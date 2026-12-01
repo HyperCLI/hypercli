@@ -147,8 +147,9 @@ async def run(mono, sdk):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sdk", choices=["rust", "node", "cross"], default="rust")
-    parser.add_argument("--cli", type=Path, help="exercise the exported Linux CLI against --fixture")
+    consumer = parser.add_mutually_exclusive_group()
+    consumer.add_argument("--sdk", choices=["rust", "node", "cross"], default="rust")
+    consumer.add_argument("--cli", type=Path, help="exercise the exported Linux CLI against --fixture")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture", action="store_true", help="use independent public SDK wire peer")
     mode.add_argument("mono_checkout", nargs="?", type=Path, help="use this checkout's product relay")

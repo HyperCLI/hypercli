@@ -250,7 +250,7 @@ export class HostRuntime {
           await stream.send(Buffer.from('F'));
         };
         const [, result] = await Promise.race([
-          Promise.all([input(), readResult(stream)]), control.ended.then((): never => { throw new Error('Host control ended'); }),
+          Promise.all([input(), readResult(stream)]), control.ended,
         ]);
         return result;
       } finally { clearTimeout(deadline); }

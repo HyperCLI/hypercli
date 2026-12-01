@@ -89,11 +89,11 @@ export function text(value: unknown): string {
 
 /** One reader for a long-lived control socket. Pongs acknowledge pings in send order. */
 export class Control {
-  readonly ended: Promise<void>;
+  readonly ended: Promise<never>;
   private readonly pongs: Array<{ resolve(): void; reject(e: Error): void }> = [];
   constructor(readonly channel: Channel, onEvent: (frame: Record<string, unknown>) => void) {
     const timer = setInterval(() => { void this.barrier().catch(() => channel.close()); }, 5000);
-    this.ended = (async () => {
+    this.ended = (async (): Promise<never> => {
       try {
         for (;;) {
           const frame = await channel.event(20000);
