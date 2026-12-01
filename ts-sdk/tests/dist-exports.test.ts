@@ -27,6 +27,15 @@ beforeAll(() => {
 // moves ahead without a rebuild, apps and their test suites silently run
 // stale code (missing exports, old behavior). This guard fails loudly.
 describe('dist export parity', () => {
+  it('exports the Node-only host clients through the published subpath', async () => {
+    const hosts = await import('@hypercli.com/sdk/hosts');
+    expect(typeof hosts.HostPublisher.register).toBe('function');
+    expect(typeof hosts.HostRuntime.prototype.connect).toBe('function');
+    expect(typeof hosts.HostRuntime.prototype.exec).toBe('function');
+    expect(() => new hosts.HostRuntime({ baseUrl: 'wss://example.test/ws', bearer: 'a', proof: '' })).toThrow();
+    const rt = new hosts.HostRuntime({ baseUrl: 'ws://example.test/ws', bearer: 'a', proof: 'p' });
+    await expect(rt.exec({ exposure: 'unpublished' })).rejects.toThrow(/WSS/);
+  });
   it('reports the release version from the published manifest', async () => {
     const root = await import('../dist/index.js');
     expect(root.APP_VERSION).toBe(pkg.version);

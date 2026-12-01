@@ -60,6 +60,13 @@ jobs:
       - run: python -m pip install websockets==15.0.1
       - run: cargo test --locked -p hypercli-sdk --test host_access
       - run: python tools/run_host_relay_turn.py --fixture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix ts-sdk
+      - run: npm --prefix ts-sdk run build
+      - run: python tools/run_host_relay_turn.py --fixture --sdk node
+      - run: python tools/run_host_relay_turn.py --fixture --sdk cross
 
   # Expands the group and smoke matrices from the manifest.
   expand:

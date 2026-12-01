@@ -5,33 +5,70 @@ import os
 from pathlib import Path
 import socket
 import sys
+import shutil
+import tarfile
+import tempfile
 
-async def cargo(port):
+
+async def node_turn(root, env, cross):
+    sdk = root / "ts-sdk"
+    # Test the npm tarball's exports, worker and native dependency, outside the
+    # SDK's self-reference. Ancestor node_modules supplies the locked npm ci deps.
+    with tempfile.TemporaryDirectory(dir=sdk) as tmp:
+        consumer = Path(tmp)
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        pack = await asyncio.create_subprocess_exec(
+            npm, "pack", "--ignore-scripts", "--silent", "--pack-destination", tmp, cwd=sdk)
+        if await pack.wait():
+            return pack.returncode
+        scope = consumer / "node_modules/@hypercli.com"
+        scope.mkdir(parents=True)
+        with tarfile.open(next(consumer.glob("*.tgz"))) as archive:
+            archive.extractall(scope, filter="data")
+        (scope / "package").rename(scope / "sdk")
+        (consumer / "package.json").write_text('{"name":"wire-test","type":"module"}')
+        if cross:
+            peer = consumer / "host-cross.mjs"
+            shutil.copy(sdk / "tests/fixtures/host-cross.mjs", peer)
+            process = await asyncio.create_subprocess_exec(
+                "cargo", "test", "--locked", "-p", "hypercli-sdk", "--test",
+                "host_cross_turn", "--", "--ignored", "--nocapture", cwd=root,
+                env={**env, "HOST_TEST_NODE_PEER": str(peer)})
+            return await process.wait()
+        (consumer / "tests").mkdir()
+        shutil.copy(sdk / "tests/integration/host-turn.test.ts", consumer / "tests")
+        process = await asyncio.create_subprocess_exec(
+            "node", sdk / "node_modules/vitest/vitest.mjs", "run", "--root", tmp, "host-turn.test.ts",
+            cwd=consumer, env=env)
+        return await process.wait()
+
+async def turn(port, sdk):
     env = {**os.environ, "HOST_TEST_WS": f"ws://127.0.0.1:{port}/ws",
            "HOST_TEST_PYTHON": sys.executable}
     # Used by the literal bare-program regression; independent of runner aliases.
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
+    root = Path(__file__).resolve().parents[1]
+    if sdk in ("node", "cross"):
+        return await node_turn(root, env, cross=sdk == "cross")
     process = await asyncio.create_subprocess_exec(
         "cargo", "test", "--locked", "-p", "hypercli-sdk", "--test",
-        "host_relay_turn", "--", "--ignored", "--nocapture",
-        cwd=Path(__file__).resolve().parents[1], env=env,
-    )
+        "host_relay_turn", "--", "--ignored", "--nocapture", cwd=root, env=env)
     return await process.wait()
 
 
-async def fixture():
+async def fixture(sdk):
     from host_relay_fixture import Fixture
     from websockets.asyncio.server import serve
 
     peer = Fixture()
     async with serve(peer.handle, "127.0.0.1", 0) as server:
-        status = await cargo(server.sockets[0].getsockname()[1])
+        status = await turn(server.sockets[0].getsockname()[1], sdk)
     if peer.errors:
         raise peer.errors[0]
     return status
 
 
-async def run(mono):
+async def run(mono, sdk):
     import uvicorn
     backend = mono.resolve() / "agents/backend"
     if not (backend / "hosts/service.py").is_file():
@@ -67,7 +104,7 @@ async def run(mono):
         server = uvicorn.Server(uvicorn.Config(app, ws="wsproto", log_level="warning"))
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         try:
-            status = await cargo(port)
+            status = await turn(port, sdk)
             if asks:
                 raise AssertionError("ordinary consume dispatched an ask")
             return status
@@ -78,8 +115,9 @@ async def run(mono):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sdk", choices=["rust", "node", "cross"], default="rust")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture", action="store_true", help="use independent public SDK wire peer")
     mode.add_argument("mono_checkout", nargs="?", type=Path, help="use this checkout's product relay")
     args = parser.parse_args()
-    sys.exit(asyncio.run(fixture() if args.fixture else run(args.mono_checkout)))
+    sys.exit(asyncio.run(fixture(args.sdk) if args.fixture else run(args.mono_checkout, args.sdk)))
