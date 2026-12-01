@@ -1,0 +1,308 @@
+use futures_util::{SinkExt, StreamExt};
+use hypercli_sdk::host_access::*;
+use serde_json::{json, Value};
+use std::{num::NonZeroU16, time::Duration};
+use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
+use tokio_tungstenite::{
+    accept_async,
+    tungstenite::{protocol::frame::coding::CloseCode, protocol::CloseFrame, Message},
+    WebSocketStream,
+};
+use uuid::Uuid;
+
+const AGENT: &str = "470a6379-999d-4108-98ce-4016e4c34cf6";
+const SESSION: &str = "22222222-2222-4222-8222-222222222222";
+const REQUEST: &str = "170c172b-f301-4c71-8590-61ae780efbb6";
+const HANDLE: &str = "beb1354b-18d8-47d1-9717-a822b15ab66a";
+
+async fn next_json(socket: &mut WebSocketStream<tokio::net::TcpStream>) -> Value {
+    loop {
+        match socket.next().await.unwrap().unwrap() {
+            Message::Text(text) => {
+                let frame: Value = serde_json::from_str(&text).unwrap();
+                if frame["type"] == "ping" {
+                    send_json(socket, json!({"type":"pong"})).await;
+                } else {
+                    return frame;
+                }
+            }
+            other => panic!("expected JSON control frame, got {other:?}"),
+        }
+    }
+}
+
+async fn send_json(socket: &mut WebSocketStream<tokio::net::TcpStream>, value: Value) {
+    socket.send(Message::text(value.to_string())).await.unwrap();
+}
+
+fn request() -> HostAccessRequest {
+    HostAccessRequest {
+        host: "workstation".into(),
+        session_id: SESSION.into(),
+        request_id: REQUEST.into(),
+        operation: Resource::Connect {
+            port: NonZeroU16::new(5173).unwrap(),
+        },
+    }
+}
+
+async fn relay(listener: TcpListener, interactive: bool, allow: bool) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut host = accept_async(stream).await.unwrap();
+        let hello = next_json(&mut host).await;
+        assert_eq!(
+            hello,
+            json!({"name":"workstation","role":"host","bearer":"owner","host_proof":""})
+        );
+        send_json(&mut host, json!({"type":"advertised","host_proof":"proof"})).await;
+
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut runtime = accept_async(stream).await.unwrap();
+        let ask = next_json(&mut runtime).await;
+        assert_eq!(
+            ask,
+            json!({
+                "type":"ask","name":"workstation","session_id":SESSION,
+                "request_id":REQUEST,"operation":{"kind":"connect","port":5173},
+                "role":"runtime","bearer":"runtime","proof":"runtime-proof"
+            })
+        );
+        assert!(ask.get("approval_seconds").is_none());
+        send_json(
+            &mut host,
+            json!({
+                "type":"request","handle":HANDLE,"request_id":REQUEST,"agent":AGENT,
+                "session_id":SESSION,"operation":ask["operation"]
+            }),
+        )
+        .await;
+        let decision = next_json(&mut host).await;
+        assert_eq!(
+            decision["type"],
+            if interactive && allow {
+                "allow"
+            } else {
+                "decline"
+            }
+        );
+        assert_eq!(decision, json!({"type":decision["type"],"handle":HANDLE}));
+        let approved = interactive && allow;
+        send_json(
+            &mut host,
+            json!({"type":"choice","handle":HANDLE,"choice":if approved {"approved"} else {"declined"}}),
+        )
+        .await;
+        send_json(
+            &mut runtime,
+            json!({
+                "type":"choice","choice":if approved {"approved"} else {"declined"},
+                "request_id":REQUEST,"exposure":if approved {json!(HANDLE)} else {Value::Null}
+            }),
+        )
+        .await;
+        if approved {
+            // These notices model a separate consumer. request_access itself has
+            // already returned and never opened or consumed the exposure.
+            send_json(
+                &mut host,
+                json!({"type":"claimed","handle":HANDLE,"exposure":HANDLE,"expires_at_ms":4_000_000_000_000u64}),
+            )
+            .await;
+            send_json(
+                &mut host,
+                json!({"type":"ready","handle":HANDLE,"port":41001}),
+            )
+            .await;
+            send_json(
+                &mut host,
+                json!({"type":"closed","handle":HANDLE,"state":"closed"}),
+            )
+            .await;
+        }
+    })
+}
+
+async fn next_event(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<HostPublisherEvent>,
+) -> HostPublisherEvent {
+    timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn ask_allow_delivers_choice_without_consuming_exposure() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base: url::Url = format!("ws://{}/ws", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let peer = relay(listener, true, true).await;
+    let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let owner = HostPublisher::register_with_requests(
+        base.clone(),
+        "owner".into(),
+        "workstation",
+        Some(events),
+    )
+    .await
+    .unwrap();
+    let runtime = HostRuntime::new(base, "runtime".into(), "runtime-proof".into());
+    let asking = tokio::spawn(async move { runtime.request_access(request()).await });
+
+    let notice = match next_event(&mut rx).await {
+        HostPublisherEvent::Request(notice) => notice,
+        other => panic!("expected request notice, got {other:?}"),
+    };
+    assert_eq!(notice.handle, Uuid::parse_str(HANDLE).unwrap());
+    assert_eq!(notice.request_id, Uuid::parse_str(REQUEST).unwrap());
+    assert_eq!(notice.agent, Uuid::parse_str(AGENT).unwrap());
+    assert_eq!(notice.session_id, Uuid::parse_str(SESSION).unwrap());
+    assert_eq!(notice.operation, request().operation);
+    owner.allow_once(notice.handle).await.unwrap();
+    assert_eq!(
+        next_event(&mut rx).await,
+        HostPublisherEvent::OwnerChoice {
+            handle: notice.handle,
+            choice: HostOwnerChoice::Approved,
+        }
+    );
+    assert_eq!(
+        asking.await.unwrap().unwrap(),
+        HostChoice::Approved {
+            request_id: REQUEST.into(),
+            exposure: notice.handle,
+        }
+    );
+    assert_eq!(
+        next_event(&mut rx).await,
+        HostPublisherEvent::Claimed {
+            handle: notice.handle,
+            exposure: notice.handle,
+            expires_at_ms: 4_000_000_000_000,
+        }
+    );
+    assert_eq!(
+        next_event(&mut rx).await,
+        HostPublisherEvent::Ready {
+            handle: notice.handle,
+            port: NonZeroU16::new(41001).unwrap(),
+        }
+    );
+    assert_eq!(
+        next_event(&mut rx).await,
+        HostPublisherEvent::Closed {
+            handle: notice.handle,
+            state: HostOperationState::Closed,
+        }
+    );
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn ask_decline_preserves_default_auto_decline() {
+    for interactive in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base: url::Url = format!("ws://{}/ws", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let peer = relay(listener, interactive, false).await;
+        let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let owner = if interactive {
+            HostPublisher::register_with_requests(
+                base.clone(),
+                "owner".into(),
+                "workstation",
+                Some(events),
+            )
+            .await
+            .unwrap()
+        } else {
+            HostPublisher::register(base.clone(), "owner".into(), "workstation")
+                .await
+                .unwrap()
+        };
+        let runtime = HostRuntime::new(base, "runtime".into(), "runtime-proof".into());
+        let asking = tokio::spawn(async move { runtime.request_access(request()).await });
+        if interactive {
+            let HostPublisherEvent::Request(notice) = next_event(&mut rx).await else {
+                panic!("expected interactive request");
+            };
+            owner.decline(notice.handle).await.unwrap();
+            assert_eq!(
+                next_event(&mut rx).await,
+                HostPublisherEvent::OwnerChoice {
+                    handle: notice.handle,
+                    choice: HostOwnerChoice::Declined,
+                }
+            );
+        }
+        assert_eq!(
+            asking.await.unwrap().unwrap(),
+            HostChoice::Declined {
+                request_id: REQUEST.into()
+            }
+        );
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn unavailable_transport_is_a_choice_for_the_same_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base: url::Url = format!("ws://{}/ws", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut runtime = accept_async(stream).await.unwrap();
+        next_json(&mut runtime).await;
+        runtime
+            .send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: "Unavailable".into(),
+            })))
+            .await
+            .unwrap();
+    });
+    let runtime = HostRuntime::new(base, "runtime".into(), "runtime-proof".into());
+    assert_eq!(
+        runtime.request_access(request()).await.unwrap(),
+        HostChoice::Unavailable {
+            request_id: REQUEST.into()
+        }
+    );
+    peer.await.unwrap();
+}
+
+#[test]
+fn access_contract_uses_exact_json_names_and_choices() {
+    let request = request();
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        json!({"host":"workstation","targetSessionId":SESSION,"requestId":REQUEST,
+            "operation":{"kind":"connect","port":5173}})
+    );
+    let mut unknown = serde_json::to_value(request).unwrap();
+    unknown["approval_seconds"] = json!(1);
+    assert!(serde_json::from_value::<HostAccessRequest>(unknown).is_err());
+    for choice in [
+        HostChoice::Approved {
+            request_id: REQUEST.into(),
+            exposure: Uuid::parse_str(HANDLE).unwrap(),
+        },
+        HostChoice::Declined {
+            request_id: REQUEST.into(),
+        },
+        HostChoice::Expired {
+            request_id: REQUEST.into(),
+        },
+        HostChoice::Unavailable {
+            request_id: REQUEST.into(),
+        },
+    ] {
+        let wire = serde_json::to_value(&choice).unwrap();
+        assert_eq!(serde_json::from_value::<HostChoice>(wire).unwrap(), choice);
+    }
+}

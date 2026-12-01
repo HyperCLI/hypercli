@@ -23,7 +23,8 @@ For credential resolution or coding-harness login, load the `hypercli-auth`
 skill. For identity and entitlements load `hypercli-account`. For media
 generation load `hypercli-flows`. For files, workspaces, or memory import
 load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For
-managed runtimes load `hypercli-agents`. For voice synthesis and
+managed runtimes load `hypercli-agents`. For owner-approved host connections
+and one-shot commands load `hypercli-host`. For voice synthesis and
 transcription load `hypercli-voice`.
 
 ## Root surface

@@ -32,6 +32,117 @@ fn default_timeout() -> NonZeroU16 {
     NonZeroU16::new(30).unwrap()
 }
 
+/// An agent-originated request for one owner decision. This grants no access by
+/// itself; an approved exposure must still be consumed by `connect` or `exec`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostAccessRequest {
+    pub host: String,
+    #[serde(rename = "targetSessionId")]
+    pub session_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+    pub operation: Resource,
+}
+
+/// The terminal owner choice returned to the requesting runtime.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HostChoice {
+    Approved { request_id: String, exposure: Uuid },
+    Declined { request_id: String },
+    Expired { request_id: String },
+    Unavailable { request_id: String },
+}
+
+/// A request delivered to an interactive publisher. Relays supply authenticated
+/// IDs; consumers cannot select an owner or agent through this payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostRequestNotice {
+    pub handle: Uuid,
+    pub request_id: Uuid,
+    pub agent: Uuid,
+    pub session_id: Uuid,
+    pub operation: Resource,
+}
+
+/// Owner-side confirmation, distinct from the runtime's correlated `HostChoice`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostOwnerChoice {
+    Approved,
+    Declined,
+    Unavailable,
+}
+
+/// Relay-reported operation state. Unknown future states remain observable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostOperationState {
+    Pending,
+    Approved,
+    Claimed,
+    Stopping,
+    Closed,
+    Unknown,
+    Expired,
+    Unavailable,
+    Declined,
+    Exited,
+    LaunchFailed,
+    Timeout,
+    Stopped,
+    Other(String),
+}
+
+impl From<String> for HostOperationState {
+    fn from(state: String) -> Self {
+        match state.as_str() {
+            "pending" => Self::Pending,
+            "approved" => Self::Approved,
+            "claimed" => Self::Claimed,
+            "stopping" => Self::Stopping,
+            "closed" => Self::Closed,
+            "unknown" => Self::Unknown,
+            "expired" => Self::Expired,
+            "unavailable" => Self::Unavailable,
+            "declined" => Self::Declined,
+            "exited" => Self::Exited,
+            "launch_failed" => Self::LaunchFailed,
+            "timeout" => Self::Timeout,
+            "stopped" => Self::Stopped,
+            _ => Self::Other(state),
+        }
+    }
+}
+
+/// Owner control events. Sending a decision is not a receipt: `OwnerChoice`
+/// arrives separately from the relay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostPublisherEvent {
+    Request(HostRequestNotice),
+    OwnerChoice {
+        handle: Uuid,
+        choice: HostOwnerChoice,
+    },
+    Claimed {
+        handle: Uuid,
+        exposure: Uuid,
+        expires_at_ms: u64,
+    },
+    Ready {
+        handle: Uuid,
+        port: NonZeroU16,
+    },
+    Closed {
+        handle: Uuid,
+        state: HostOperationState,
+    },
+    Expired {
+        handle: Uuid,
+    },
+}
+
 /// Consumer arguments. The port on the host is independent of the runtime bind.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
