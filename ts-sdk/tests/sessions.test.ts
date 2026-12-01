@@ -26,6 +26,9 @@ describe('canonical messages-page validation over HTTP', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(await api.readArtifactReference('s', `Published\n${uri}`)).toEqual(revision);
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(uri, expect.objectContaining({
+      method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
+    }));
   });
   const malformed = [null, {}, [], { items: [] }, { ...empty, items: null }, { ...empty, items: {} },
     { ...empty, has_more: null }, { ...empty, has_more: 'false' }, { ...empty, has_more: 0 },
