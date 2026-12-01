@@ -12,6 +12,8 @@ mod chat_integrations;
 mod client;
 mod config;
 mod files;
+/// Platform-independent host publication and runtime-local MCP contracts.
+pub mod host_access;
 mod instances;
 mod jobs;
 mod keys;

@@ -1,0 +1,264 @@
+//! Owner control messages and runtime-local MCP payloads. Identity comes from
+//! the caller's authenticated connection, never from a selector in a payload.
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+use std::{future::Future, net::SocketAddr, num::NonZeroU16};
+use uuid::Uuid;
+
+mod relay;
+pub use relay::{Forward, HostPublisher, HostRuntime, Publication};
+
+/// Resource authorized by the owner. No consumer port or stdin bytes belong here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Resource {
+    Connect {
+        port: NonZeroU16,
+    },
+    Exec {
+        argv: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        #[serde(rename = "timeout", default = "default_timeout")]
+        timeout_seconds: NonZeroU16,
+        #[serde(default)]
+        piped_stdin: bool,
+    },
+}
+
+fn default_timeout() -> NonZeroU16 {
+    NonZeroU16::new(30).unwrap()
+}
+
+/// Consumer arguments. The port on the host is independent of the runtime bind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectRequest {
+    pub host: String,
+    pub port: NonZeroU16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_port: Option<NonZeroU16>,
+}
+
+/// Run the one-shot publication identified by `exposure`, with optional input bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecRequest {
+    pub exposure: Uuid,
+    #[serde(
+        rename = "stdin_base64",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stdin: Option<Binary>,
+}
+
+/// Control frames for the host relay protocol.
+pub mod wire {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum OwnerCommand {
+        Publish {
+            publisher: Uuid,
+            agent: Uuid,
+            operation: Resource,
+        },
+        Withdraw {
+            exposure: Uuid,
+        },
+    }
+
+    /// Registration is not a bound endpoint or a completed invocation.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum PublicationReply {
+        Published { publisher: Uuid, exposure: Uuid },
+        Unavailable {},
+    }
+
+    /// A claim carries the original publication deadline, not a fresh duration.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum ClaimNotice {
+        Claimed {
+            exposure: Uuid,
+            handle: Uuid,
+            expires_at_ms: u64,
+        },
+    }
+
+    /// Authenticated consume lookup, before bind or I/O. Consumer-local parameters
+    /// (local port and stdin bytes) aren't part of the lookup or host authority.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(untagged, deny_unknown_fields)]
+    pub enum Lookup {
+        Named {
+            request_id: Uuid,
+            name: String,
+            operation: Resource,
+        },
+        ExactExec {
+            request_id: Uuid,
+            exposure: Uuid,
+            kind: ExecKind,
+        },
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ExecKind {
+        Exec,
+        ExecWithStdin,
+    }
+
+    impl ConnectRequest {
+        pub fn lookup(&self, request_id: Uuid) -> Lookup {
+            Lookup::Named {
+                request_id,
+                name: self.host.clone(),
+                operation: Resource::Connect { port: self.port },
+            }
+        }
+    }
+
+    impl ExecRequest {
+        pub fn lookup(&self, request_id: Uuid) -> Lookup {
+            Lookup::ExactExec {
+                request_id,
+                exposure: self.exposure,
+                kind: if self.stdin.is_some() {
+                    ExecKind::ExecWithStdin
+                } else {
+                    ExecKind::Exec
+                },
+            }
+        }
+    }
+
+    /// A terminal miss has no owner choice or pending state.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum LookupReply {
+        Approved { operation: Resource },
+        Unavailable {},
+    }
+}
+
+/// The `params` object of an ordinary MCP `tools/call`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "name",
+    content = "arguments",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum HostCall {
+    HostConnect(ConnectRequest),
+    HostExec(ExecRequest),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConnectResult {
+    Ready { id: Uuid, address: SocketAddr },
+    Unavailable {},
+    BindFailed {},
+    TransportFailed {},
+}
+
+/// JSON base64 representation; decoded bytes need not be UTF-8.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Binary(pub Vec<u8>);
+
+impl TryFrom<String> for Binary {
+    type Error = base64::DecodeError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        STANDARD.decode(value).map(Self)
+    }
+}
+
+impl From<Binary> for String {
+    fn from(value: Binary) -> Self {
+        STANDARD.encode(value.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ExecResult {
+    Exited {
+        #[serde(rename = "stdoutBase64")]
+        stdout: Binary,
+        #[serde(rename = "stderrBase64")]
+        stderr: Binary,
+        /// A nonzero remote exit is a delivered result, not a transport failure.
+        exit: i32,
+    },
+    Failed(ExecFailure),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExecFailure {
+    Unavailable {},
+    LaunchFailed {},
+    TimedOut {},
+    Stopped {},
+    TransportFailed {},
+    Unknown {},
+}
+
+/// Submit exactly one `tools/call` through the caller's existing MCP transport.
+/// The transport unwraps the MCP envelope and returns its JSON payload, or an
+/// error for failed delivery. No CLI, host discovery, fallback or retry.
+pub trait HostTransport {
+    fn call(&self, params: Value) -> impl Future<Output = Result<Value, HostError>>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HostError {
+    #[error("host exposure unavailable")]
+    Unavailable,
+    #[error("invalid host payload: {0}")]
+    Payload(#[from] serde_json::Error),
+    #[error("host call transport failed: {0}")]
+    Transport(String),
+    #[error("host returned an unexpected bound endpoint: {0}")]
+    Endpoint(SocketAddr),
+}
+
+/// Typed caller; publication and interactive choice cannot be returned as readiness.
+pub struct HostClient<T>(pub T);
+
+impl<T: HostTransport> HostClient<T> {
+    async fn call<R: DeserializeOwned>(&self, call: HostCall) -> Result<R, HostError> {
+        let payload = self.0.call(serde_json::to_value(call)?).await?;
+        Ok(serde_json::from_value(payload)?)
+    }
+
+    pub async fn connect(&self, request: ConnectRequest) -> Result<ConnectResult, HostError> {
+        let port = request.local_port;
+        let reply = self.call(HostCall::HostConnect(request)).await?;
+        if matches!(reply, ConnectResult::Unavailable {}) {
+            return Err(HostError::Unavailable);
+        }
+        if let ConnectResult::Ready { address, .. } = reply {
+            if !address.ip().is_loopback()
+                || address.port() == 0
+                || port.is_some_and(|p| p.get() != address.port())
+            {
+                return Err(HostError::Endpoint(address));
+            }
+        }
+        Ok(reply)
+    }
+
+    pub async fn exec(&self, request: ExecRequest) -> Result<ExecResult, HostError> {
+        self.call(HostCall::HostExec(request)).await
+    }
+}
