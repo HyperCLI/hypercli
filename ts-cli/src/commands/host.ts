@@ -73,7 +73,11 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
   const bearer = process.env.HYPER_AGENTS_API_KEY;
   const proof = process.env.HYPER_HOST_RUNTIME_PROOF;
   if (!bearer || !proof) throw new Error('Hosted runtime required');
-  const runtime = new HostRuntime({ baseUrl: process.env.HYPER_ACP_WS_URL || getAgentsWsUrl(), bearer, proof });
+  const baseUrl = new URL(process.env.HYPER_ACP_WS_URL || getAgentsWsUrl());
+  // The ACP socket's query belongs to ACP, not its sibling host relay.
+  baseUrl.search = '';
+  baseUrl.hash = '';
+  const runtime = new HostRuntime({ baseUrl, bearer, proof });
   if (action === 'connect') {
     const forward = await runtime.connect({ host: target, port: port(rest[0]), localPort: rest[1] && port(rest[1]) || undefined });
     ctx.output.result({ address: forward.address }, forward.address);

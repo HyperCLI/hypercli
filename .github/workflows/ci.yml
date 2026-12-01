@@ -274,7 +274,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - name: Build ts-cli CI image
         run: docker build -f docker/cli/ci.Dockerfile -t hypercli-cli-ci:${{ github.sha }} .
       - name: Run metadata tests and offline help in the CI image
@@ -291,6 +291,18 @@ jobs:
             node dist/index.js persona --help >/dev/null'
       - name: Build runtime toolchain image
         run: docker build -f docker/cli/Dockerfile -t hypercli-cli-runtime:${{ github.sha }} .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Publish and consume a command with the exported runtime CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/host-cli"
+          container=$(docker create hypercli-cli-runtime:${{ github.sha }})
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/opt/hypercli/." "$RUNNER_TEMP/host-cli/"
+          python3 -m venv "$RUNNER_TEMP/host-cli-test"
+          "$RUNNER_TEMP/host-cli-test/bin/pip" install websockets==15.0.1
+          "$RUNNER_TEMP/host-cli-test/bin/python" tools/run_host_relay_turn.py --fixture --cli "$RUNNER_TEMP/host-cli/bin/hyper"
       - name: Smoke bundled metadata help in the runtime container
         run: |
           docker run --rm hypercli-cli-runtime:${{ github.sha }} agent --help >/dev/null

@@ -5,6 +5,7 @@
 #   /opt/hypercli/bin/hyper   — ts-cli bundled+minified into a single file
 #                               (esbuild; ts-sdk inlined; skills exported
 #                               before bundling)
+#   /opt/hypercli/bin/worker.js — forked Linux host publisher exec worker
 #   /opt/hypercli/skills      — skill bodies and generated CLI JSON catalog
 
 ARG NODE_IMAGE=docker.io/library/node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
@@ -38,6 +39,7 @@ RUN --mount=type=cache,target=/root/.npm \
       '--define:HYPERCLI_SKILLS_RELATIVE_PATH="../skills/"' \
       --outfile=/bundle/opt/hypercli/bin/hyper && \
     chmod 0755 /bundle/opt/hypercli/bin/hyper && \
+    cp /opt/hypercli/ts-sdk/dist/hosts/worker.js /bundle/opt/hypercli/bin/worker.js && \
     cp /opt/hypercli/ts-cli/package.json /bundle/opt/hypercli/package.json && \
     cp -r /bundle-skills /bundle/opt/hypercli/skills && \
     cp /opt/hypercli/ts-cli/skills/*.json /bundle/opt/hypercli/skills/ && \

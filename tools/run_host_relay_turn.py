@@ -1,6 +1,7 @@
 """Run native SDK turns with --fixture, or supply MONO_CHECKOUT for the product relay."""
 import argparse
 import asyncio
+import json
 import os
 from pathlib import Path
 import socket
@@ -42,6 +43,36 @@ async def node_turn(root, env, cross):
             cwd=consumer, env=env)
         return await process.wait()
 
+async def cli_turn(cli, port):
+    """Run the exported Docker toolchain, with no checkout dependencies on its path."""
+    with tempfile.TemporaryDirectory() as home:
+        env = {"HOME": home, "PATH": os.environ["PATH"], "HYPER_AGENTS_API_BASE": f"http://127.0.0.1:{port}/agents"}
+        publisher = await asyncio.create_subprocess_exec(
+            cli, "--json", "host", "publish", "workstation", "470a6379-999d-4108-98ce-4016e4c34cf6",
+            "exec", "--", sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff'); sys.exit(7)",
+            env={**env, "HYPER_API_KEY": "test-owner"}, stdout=asyncio.subprocess.PIPE)
+        try:
+            exposure = json.loads(await asyncio.wait_for(publisher.stdout.readline(), 10))["exposure"]
+            consumer = await asyncio.create_subprocess_exec(cli, "--json", "host", "exec", exposure,
+                env={**env, "HYPER_ACP_WS_URL": f"ws://127.0.0.1:{port}/ws?token=acp-only#attachment",
+                     "HYPER_AGENTS_API_KEY": "test-runtime", "HYPER_HOST_RUNTIME_PROOF": "test-proof"},
+                stdout=asyncio.subprocess.PIPE)
+            try:
+                out, _ = await asyncio.wait_for(consumer.communicate(), 20)
+                assert consumer.returncode == 7 and json.loads(out) == {
+                    "stdoutBase64": "/w==", "stderrBase64": "", "exitCode": 7}, (consumer.returncode, out)
+            finally:
+                if consumer.returncode is None:
+                    consumer.kill()
+                    await consumer.wait()
+        finally:
+            if publisher.returncode is None:
+                publisher.terminate()
+                await asyncio.wait_for(publisher.wait(), 10)
+    print("exported hyper: publisher + consumer, stdout=ff exit=7")
+    return 0
+
+
 async def turn(port, sdk):
     env = {**os.environ, "HOST_TEST_WS": f"ws://127.0.0.1:{port}/ws",
            "HOST_TEST_PYTHON": sys.executable}
@@ -56,13 +87,14 @@ async def turn(port, sdk):
     return await process.wait()
 
 
-async def fixture(sdk):
+async def fixture(sdk, cli=None):
     from host_relay_fixture import Fixture
     from websockets.asyncio.server import serve
 
     peer = Fixture()
     async with serve(peer.handle, "127.0.0.1", 0) as server:
-        status = await turn(server.sockets[0].getsockname()[1], sdk)
+        port = server.sockets[0].getsockname()[1]
+        status = await cli_turn(cli, port) if cli else await turn(port, sdk)
     if peer.errors:
         raise peer.errors[0]
     return status
@@ -116,8 +148,11 @@ async def run(mono, sdk):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", choices=["rust", "node", "cross"], default="rust")
+    parser.add_argument("--cli", type=Path, help="exercise the exported Linux CLI against --fixture")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture", action="store_true", help="use independent public SDK wire peer")
     mode.add_argument("mono_checkout", nargs="?", type=Path, help="use this checkout's product relay")
     args = parser.parse_args()
-    sys.exit(asyncio.run(fixture(args.sdk) if args.fixture else run(args.mono_checkout, args.sdk)))
+    if args.cli and not args.fixture:
+        parser.error("--cli requires --fixture")
+    sys.exit(asyncio.run(fixture(args.sdk, args.cli) if args.fixture else run(args.mono_checkout, args.sdk)))
