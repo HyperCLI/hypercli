@@ -249,6 +249,114 @@ async fn ask_decline_preserves_default_auto_decline() {
 }
 
 #[tokio::test]
+async fn approved_unclaimed_stop_withdraws_and_closes_after_relay_ack() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base: url::Url = format!("ws://{}/ws", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let (release_pong, wait_for_pong) = tokio::sync::oneshot::channel();
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut host = accept_async(stream).await.unwrap();
+        let hello = next_json(&mut host).await;
+        assert_eq!(
+            hello,
+            json!({"name":"workstation","role":"host","bearer":"owner","host_proof":""})
+        );
+        send_json(&mut host, json!({"type":"advertised","host_proof":"proof"})).await;
+
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut runtime = accept_async(stream).await.unwrap();
+        let ask = next_json(&mut runtime).await;
+        send_json(
+            &mut host,
+            json!({
+                "type":"request","handle":HANDLE,"request_id":REQUEST,"agent":AGENT,
+                "session_id":SESSION,"operation":ask["operation"]
+            }),
+        )
+        .await;
+        assert_eq!(
+            next_json(&mut host).await,
+            json!({"type":"allow","handle":HANDLE})
+        );
+        send_json(
+            &mut host,
+            json!({"type":"choice","handle":HANDLE,"choice":"approved"}),
+        )
+        .await;
+        send_json(
+            &mut runtime,
+            json!({"type":"choice","choice":"approved","request_id":REQUEST,"exposure":HANDLE}),
+        )
+        .await;
+
+        assert_eq!(
+            next_json(&mut host).await,
+            json!({"type":"withdraw","exposure":HANDLE})
+        );
+        let ping = timeout(Duration::from_secs(5), host.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let Message::Text(ping) = ping else {
+            panic!("expected withdraw acknowledgement ping");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&ping).unwrap(),
+            json!({"type":"ping"})
+        );
+        wait_for_pong.await.unwrap();
+        send_json(&mut host, json!({"type":"pong"})).await;
+    });
+    let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let owner = HostPublisher::register_with_requests(
+        base.clone(),
+        "owner".into(),
+        "workstation",
+        Some(events),
+    )
+    .await
+    .unwrap();
+    let runtime = HostRuntime::new(base, "runtime".into(), "runtime-proof".into());
+    let asking = tokio::spawn(async move { runtime.request_access(request()).await });
+    let HostPublisherEvent::Request(notice) = next_event(&mut rx).await else {
+        panic!("expected interactive request");
+    };
+    owner.allow_once(notice.handle).await.unwrap();
+    assert_eq!(
+        next_event(&mut rx).await,
+        HostPublisherEvent::OwnerChoice {
+            handle: notice.handle,
+            choice: HostOwnerChoice::Approved,
+        }
+    );
+    assert_eq!(
+        asking.await.unwrap().unwrap(),
+        HostChoice::Approved {
+            request_id: REQUEST.into(),
+            exposure: notice.handle,
+        }
+    );
+
+    owner.stop(notice.handle).await.unwrap();
+    assert!(
+        rx.try_recv().is_err(),
+        "withdrawal closed before relay acknowledgement"
+    );
+    release_pong.send(()).unwrap();
+    assert_eq!(
+        next_event(&mut rx).await,
+        HostPublisherEvent::Closed {
+            handle: notice.handle,
+            state: HostOperationState::Stopped,
+        }
+    );
+    peer.await.unwrap();
+}
+
+#[tokio::test]
 async fn unavailable_transport_is_a_choice_for_the_same_request() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base: url::Url = format!("ws://{}/ws", listener.local_addr().unwrap())

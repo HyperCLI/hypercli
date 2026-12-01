@@ -153,16 +153,21 @@ enum PublisherCommand {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnerCommandKind {
     AllowOnce,
     Decline,
     Stop,
 }
 
+enum WithdrawAck {
+    Publication(oneshot::Sender<()>),
+    Request(Uuid),
+}
+
 struct Offer {
     fence: watch::Receiver<bool>,
-    _owner_fence: Option<watch::Sender<bool>>,
+    owner_fence: Option<watch::Sender<bool>>,
     operation: Resource,
     claimed_until: Option<SystemTime>,
     spent: bool,
@@ -234,8 +239,9 @@ impl HostPublisher {
         self.owner_command(OwnerCommandKind::Decline, handle).await
     }
 
-    /// Ask the relay to stop an active access. Local serving ends on the
-    /// subsequent relay event, not when this method returns.
+    /// Stop claimed access or withdraw an approved unclaimed interactive offer.
+    /// Closure is reported separately after the relay's close event or withdrawal
+    /// acknowledgement, not when this method returns.
     pub async fn stop(&self, handle: Uuid) -> Result<()> {
         self.owner_command(OwnerCommandKind::Stop, handle).await
     }
@@ -314,7 +320,7 @@ async fn publisher_loop(
     let mut offers: HashMap<Uuid, Offer> = HashMap::new();
     // A pong after withdraw proves that the relay processed that command.
     // Heartbeat pongs share the FIFO and cannot acknowledge a later withdraw.
-    let mut pongs: VecDeque<Option<oneshot::Sender<()>>> = VecDeque::new();
+    let mut pongs: VecDeque<Option<WithdrawAck>> = VecDeque::new();
     let mut heartbeat = interval(Duration::from_secs(5));
     let mut last_reply = tokio::time::Instant::now();
     loop {
@@ -335,13 +341,20 @@ async fn publisher_loop(
                 PublisherCommand::Withdraw {exposure, reply} => {
                     if let Some(mut offer) = offers.remove(&exposure) { offer.legs.shutdown().await; }
                     send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure})?).await?;
-                    if reply.is_some() {
-                        pongs.push_back(reply);
+                    if let Some(reply) = reply {
+                        pongs.push_back(Some(WithdrawAck::Publication(reply)));
                         send(&mut control,json!({"type":"ping"})).await?;
                     }
                 }
                 PublisherCommand::Owner {kind, handle, reply} => {
                     let result = async {
+                        if kind == OwnerCommandKind::Stop && offers.get(&handle).is_some_and(|offer| offer.owner_fence.is_some() && offer.claimed_until.is_none()) {
+                            if let Some(mut offer) = offers.remove(&handle) { offer.legs.shutdown().await; }
+                            send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure:handle})?).await?;
+                            pongs.push_back(Some(WithdrawAck::Request(handle)));
+                            send(&mut control,json!({"type":"ping"})).await?;
+                            return Ok(());
+                        }
                         let operation = match kind {
                             OwnerCommandKind::AllowOnce => {
                                 let Some((requested, _)) = requests.get(&handle) else {
@@ -370,14 +383,20 @@ async fn publisher_loop(
                 last_reply = tokio::time::Instant::now();
                 let kind = field(&frame,"type")?.to_owned();
                 if kind == "pong" {
-                    if let Some(Some(reply)) = pongs.pop_front() { let _ = reply.send(()); }
+                    match pongs.pop_front() {
+                        Some(Some(WithdrawAck::Publication(reply))) => { let _ = reply.send(()); }
+                        Some(Some(WithdrawAck::Request(handle))) => {
+                            emit(&event_sink,HostPublisherEvent::Closed {handle,state:HostOperationState::Stopped})?;
+                        }
+                        _ => (),
+                    }
                     continue;
                 }
                 if kind == "published" {
                     let PublicationReply::Published {publisher,exposure} = serde_json::from_value(frame)? else {return Err(HostError::Unavailable)};
                     let (operation,reply) = pending.remove(&publisher).ok_or_else(|| failed("unexpected publication receipt"))?;
                     let (fence, receiver) = watch::channel(false);
-                    offers.insert(exposure, Offer {fence:receiver,_owner_fence:None,operation,claimed_until:None,spent:false,legs:JoinSet::new()});
+                    offers.insert(exposure, Offer {fence:receiver,owner_fence:None,operation,claimed_until:None,spent:false,legs:JoinSet::new()});
                     // A cancelled caller drops the undelivered handle, withdrawing this offer only.
                     let _ = reply.send(Ok(Publication {id:exposure,fence,commands:Some(commands.clone())}));
                     continue;
@@ -408,7 +427,7 @@ async fn publisher_loop(
                             return Err(failed("unexpected interactive approval"));
                         };
                         let (fence, receiver) = watch::channel(false);
-                        offers.insert(id, Offer {fence:receiver,_owner_fence:Some(fence),operation,claimed_until:None,spent:false,legs:JoinSet::new()});
+                        offers.insert(id, Offer {fence:receiver,owner_fence:Some(fence),operation,claimed_until:None,spent:false,legs:JoinSet::new()});
                     } else {
                         requests.remove(&id);
                     }
