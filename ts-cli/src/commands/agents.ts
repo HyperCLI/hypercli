@@ -21,7 +21,6 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import {
-  AGENT_EXEC_STDIN_MAX_BYTES,
   APIError,
   applySessionReactionOperation,
   newerSessionMessageMeta,
@@ -49,6 +48,7 @@ import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
 import { CliError, UsageError } from '../core/errors.js';
+import { collectExecStdin } from '../core/exec-stdin.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
 
@@ -875,19 +875,8 @@ async function cmdArchiveRestore(
  * exactly like `kubectl exec -i` on a never-closing stream.
  */
 async function readPipedExecStdin(): Promise<Uint8Array | undefined> {
-  const stdin = process.stdin;
-  if (stdin.isTTY === true) return undefined;
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of stdin) {
-    const data = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : (chunk as Buffer);
-    total += data.byteLength;
-    if (total > AGENT_EXEC_STDIN_MAX_BYTES) {
-      throw new CliError(`agents exec stdin exceeds the ${AGENT_EXEC_STDIN_MAX_BYTES}-byte limit`);
-    }
-    chunks.push(data);
-  }
-  return Buffer.concat(chunks);
+  if (process.stdin.isTTY === true) return undefined;
+  return collectExecStdin('agents exec');
 }
 
 /** Test seam: tests replace `collect` instead of piping process.stdin. */

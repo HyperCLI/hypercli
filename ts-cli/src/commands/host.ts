@@ -2,6 +2,7 @@ import { getApiKey, getAgentsWsUrl } from '@hypercli.com/sdk';
 import { HostPublisher, HostRuntime, type HostResource } from '@hypercli.com/sdk/hosts';
 import { parseCommandArgs } from '../core/argv.js';
 import { UsageError } from '../core/errors.js';
+import { collectExecStdin } from '../core/exec-stdin.js';
 import type { CommandContext } from '../core/types.js';
 
 export const name = 'host';
@@ -19,13 +20,15 @@ function port(raw: string): number {
 }
 
 // Keep the foreground command alive for exactly the SDK control connection.
-async function foreground(closed: Promise<void>, close: () => Promise<void>): Promise<void> {
+async function foreground(closed: Promise<void>, close: () => Promise<void>): Promise<number> {
   let stopping: Promise<void> | undefined;
+  let interrupted = false;
   const stop = () => { stopping ??= close(); void stopping.catch(() => {}); };
-  process.once('SIGINT', stop);
+  const interrupt = () => { interrupted = true; stop(); };
+  process.once('SIGINT', interrupt);
   process.once('SIGTERM', stop);
-  try { await closed; await stopping; } finally {
-    process.off('SIGINT', stop);
+  try { await closed; await stopping; return interrupted ? 130 : 0; } finally {
+    process.off('SIGINT', interrupt);
     process.off('SIGTERM', stop);
   }
 }
@@ -42,11 +45,15 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
   if (action === 'publish') {
     const [agent, kind, value] = rest;
     let resource: HostResource;
-    if (kind === 'connect' && rest.length === 3 && split < 0 && !values.stdin && !values.cwd && !values.timeout) {
+    if (kind === 'connect' && rest.length === 3 && split < 0 && !values.stdin && values.cwd === undefined && values.timeout === undefined) {
       resource = { kind, port: port(value) };
     } else if (kind === 'exec' && rest.length === 2 && split >= 0 && args[split + 1]) {
+      const timeout = values.timeout === undefined ? undefined : Number(values.timeout);
+      if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 300)) {
+        throw new UsageError('--timeout must be an integer from 1 to 300 seconds');
+      }
       resource = { kind, argv: args.slice(split + 1), cwd: values.cwd as string | undefined,
-        timeoutSeconds: values.timeout === undefined ? undefined : Number(values.timeout), pipedStdin: values.stdin === true };
+        timeoutSeconds: timeout, pipedStdin: values.stdin === true };
     } else throw invalid();
     const bearer = getApiKey();
     if (!bearer) throw new Error('Publishing requires an owner API key');
@@ -54,11 +61,10 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
     try {
       const { exposure } = await owner.publish(agent, resource);
       ctx.output.result({ exposure }, exposure);
-      await foreground(owner.closed, () => owner.close());
+      return await foreground(owner.closed, () => owner.close());
     } finally { await owner.close(); }
-    return;
   }
-  if (split >= 0 || values.cwd || values.timeout ||
+  if (split >= 0 || values.cwd !== undefined || values.timeout !== undefined ||
       !(action === 'connect' && !values.stdin && [1, 2].includes(rest.length) || action === 'exec' && !rest.length)) throw invalid();
   const bearer = process.env.HYPER_AGENTS_API_KEY;
   const proof = process.env.HYPER_HOST_RUNTIME_PROOF;
@@ -67,17 +73,17 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
   if (action === 'connect') {
     const forward = await runtime.connect({ host: target, port: port(rest[0]), localPort: rest[1] && port(rest[1]) || undefined });
     ctx.output.result({ address: forward.address }, forward.address);
-    await foreground(forward.closed, () => forward.close());
+    return foreground(forward.closed, () => forward.close());
   } else {
-    const chunks: Buffer[] = [];
-    if (values.stdin) for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-    const result = await runtime.exec({ exposure: target, stdin: values.stdin ? Buffer.concat(chunks) : undefined });
+    const stdin = values.stdin ? await collectExecStdin('host exec') : undefined;
+    const result = await runtime.exec({ exposure: target, stdin });
     if (ctx.format === 'json') {
-      ctx.output.result({ stdoutBase64: result.stdout.toString('base64'), stderrBase64: result.stderr.toString('base64'), exit: result.exitCode });
+      ctx.output.result({ stdoutBase64: result.stdout.toString('base64'), stderrBase64: result.stderr.toString('base64'), exitCode: result.exitCode });
     } else {
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
     }
-    return result.exitCode < 0 ? 128 - result.exitCode : result.exitCode;
+    const status = result.exitCode < 0 ? 128 - result.exitCode : result.exitCode;
+    return status <= 255 ? status : 1;
   }
 }
