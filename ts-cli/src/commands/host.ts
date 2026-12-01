@@ -3,6 +3,7 @@ import { HostPublisher, HostRuntime, type HostResource } from '@hypercli.com/sdk
 import { parseCommandArgs } from '../core/argv.js';
 import { UsageError } from '../core/errors.js';
 import { collectExecStdin } from '../core/exec-stdin.js';
+import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
 
 export const name = 'host';
@@ -38,7 +39,10 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
   const { positionals, values, help } = parseCommandArgs(split < 0 ? args : args.slice(0, split), {
     stdin: { type: 'boolean' }, cwd: { type: 'string' }, timeout: { type: 'string' },
   });
-  if (help) { ctx.output.info(usage.join('\n')); return; }
+  if (help) {
+    ctx.output.result({ name, summary, usage }, renderGroupHelp({ name, summary, usage, run }));
+    return;
+  }
   const [action, target, ...rest] = positionals;
   const invalid = () => new UsageError(usage.join('\n'));
   if (!target) throw invalid();

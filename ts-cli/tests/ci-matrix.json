@@ -64,6 +64,17 @@
       "windows": false,
       "smokes": [{ "argv": ["--help"] }]
     },
+    "host": {
+      "tests": ["host"],
+      "windows": true,
+      "smokes": [
+        { "argv": ["--help"] },
+        { "argv": ["publish", "connect", "--help"] },
+        { "argv": ["publish", "exec", "--help"] },
+        { "argv": ["connect", "--help"] },
+        { "argv": ["exec", "--help"] }
+      ]
+    },
     "skills": {
       "tests": ["skills", "skills-runtime", "skills.install"],
       "windows": true,
