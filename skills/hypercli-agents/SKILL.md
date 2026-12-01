@@ -7,6 +7,7 @@ description: >
   routines, grant activation with `hyper agents activate`, dynamic
   routes, archive and restore, and OpenClaw-only configuration through
   the hidden `hyper agents config` and `hyper agents models` commands.
+  Also use for publishing inspectable evidence in a local agent DM.
   Credential precedence and API-base selection are owned by
   `hypercli-auth`.
 commands:
@@ -50,6 +51,17 @@ API-base selection — `HYPER_API_BASE` for product/inference and
 `hypercli-auth` skill; load it before changing either.
 
 ## Inspect before changing
+
+For evidence worth inspecting in the current local DM, discover
+`materialize_artifact` on the local `hypercli-agents` MCP server. If available,
+pass `targetSessionId` from the exact product conversation, a fresh `requestId`,
+and `artifact: {"v":1,"title":"Build result","data":{"Tests passed":12,"Warnings":[]}}`
+(substitute the actual facts). Never guess the session or include secrets:
+tool arguments can appear in history. This create-only tool accepts a plain
+dictionary, not thumbnails, polls, actions, or updates. For a simple answer,
+or if the tool is absent, use text. A lost response is uncertain; retry only
+the identical request with its original ID. A successful revision link means
+the evidence was retained, not that anyone saw it. Don't repeat the card in prose.
 
 Resolve a user-supplied name with bounded reads:
 

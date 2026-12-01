@@ -11,6 +11,22 @@ describe('canonical messages-page validation over HTTP', () => {
   afterEach(() => vi.unstubAllGlobals());
   const row = { session_id: 's', seq: 1, role: 'assistant', acp: { content: { type: 'text', text: 'retained' } } };
   const empty = { items: [], has_more: false, next_cursor: null };
+  it('only reads an exact same-session first-party artifact reference with current credentials', async () => {
+    const base = 'https://example.test/agents';
+    const id = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';
+    const uri = `${base}/sessions/s/artifacts/${id}/revisions/1`;
+    const revision = {sessionId: 's', artifactId: id, rev: 1, artifact: {v: 1, data: {}}, provenance: [], uri};
+    const fetch = vi.fn(async () => new Response(JSON.stringify(revision)));
+    vi.stubGlobal('fetch', fetch);
+    const api = new SessionsAPI(new HTTPClient(base, 'session-token'));
+    for (const foreign of [uri.replace('example.test', 'other.test'), uri.replace('/s/', '/other/'),
+      uri.replace('example.test', 'user@example.test'), `${uri}?token=bad`, `${uri}#fragment`]) {
+      expect(await api.readArtifactReference('s', foreign)).toBeNull();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await api.readArtifactReference('s', `Published\n${uri}`)).toEqual(revision);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   const malformed = [null, {}, [], { items: [] }, { ...empty, items: null }, { ...empty, items: {} },
     { ...empty, has_more: null }, { ...empty, has_more: 'false' }, { ...empty, has_more: 0 },
     { ...empty, next_cursor: 3 }, { ...empty, next_cursor: {} },

@@ -108,6 +108,8 @@ export interface CodingAgentAcpConnectOptions {
   mcpServers?: acp.McpServer[];
   transport?: CodingAgentAcpTransport;
   sessionId?: string;
+  /** Opt in to content-free product DM history notices on the proxy connection. */
+  artifactNotices?: boolean;
   source?: string | null;
   onUpdate?: (notification: acp.SessionNotification) => void;
   onPermissionRequest?: PermissionHandler;
@@ -145,6 +147,7 @@ export class CodingAgentAcpClient {
   private readonly pendingPrompts = new Set<{ sessionId: string; controller: AbortController }>();
   private readonly updateListeners = new Set<(notification: acp.SessionNotification) => void>();
   private readonly attachmentListeners = new Set<(attachment: SessionAttachment) => void>();
+  private readonly artifactListeners = new Set<(sessionId: string) => void>();
   private readonly snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
   private readonly errorListeners = new Set<(error: Error) => void>();
   private readonly closeListeners = new Set<(event: { code: number; reason: string }) => void>();
@@ -161,6 +164,7 @@ export class CodingAgentAcpClient {
 
   private constructor(target: CodingAgentAcpTarget, private readonly options: CodingAgentAcpConnectOptions) {
     const url = new URL(target.url);
+    if (options.transport === 'proxy' && options.artifactNotices) url.searchParams.set('artifact_notices', '1');
     if (options.source !== undefined && options.source !== null) {
       if (options.transport === 'direct') throw new Error('source requires the ACP proxy transport');
       url.searchParams.set('source', options.source);
@@ -190,6 +194,9 @@ export class CodingAgentAcpClient {
   }
   addAttachmentListener(listener: (attachment: SessionAttachment) => void): () => void {
     this.attachmentListeners.add(listener); return () => { this.attachmentListeners.delete(listener); };
+  }
+  addArtifactListener(listener: (sessionId: string) => void): () => void {
+    this.artifactListeners.add(listener); return () => { this.artifactListeners.delete(listener); };
   }
 
   addSnapshotListener(listener: (snapshot: SessionSnapshot) => void): () => void {
@@ -437,6 +444,10 @@ export class CodingAgentAcpClient {
       if (this.closedFlag || generation !== this.generation) return;
       for (const listener of this.attachmentListeners) callObserver(listener, attachment);
     };
+    const artifactPublished = (sessionId: string) => {
+      if (this.closedFlag || generation !== this.generation) return;
+      for (const listener of this.artifactListeners) callObserver(listener, sessionId);
+    };
     const productSnapshot = (snapshot: SessionSnapshot) => {
       if (this.closedFlag || generation !== this.generation) return;
       for (const listener of this.snapshotListeners) callObserver(listener, snapshot);
@@ -466,6 +477,10 @@ export class CodingAgentAcpClient {
                 && (snapshot.fingerprint === null || typeof snapshot.fingerprint === 'string')) {
               productSnapshot(snapshot);
             }
+            return;
+          }
+          if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'artifactPublished') {
+            if ('sessionId' in frame && typeof frame.sessionId === 'string') artifactPublished(frame.sessionId);
             return;
           }
           if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'attachment') {

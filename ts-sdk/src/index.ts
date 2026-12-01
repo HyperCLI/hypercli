@@ -478,6 +478,7 @@ export {
   type AcpSessionUpdate,
   type AcpSessionMessage,
   type SessionMessageEvent,
+  type ArtifactRevision,
   type SessionSubscribeOptions,
   type SessionMessageMeta,
   type SessionReactionGroup,

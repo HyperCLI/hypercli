@@ -762,8 +762,34 @@ function lostCreationReceipt(error: unknown): never {
 }
 
 /** Caller-scoped session and room API on the agents gateway base (`/agents`). */
+export interface ArtifactRevision {
+  sessionId: string;
+  artifactId: string;
+  rev: 1;
+  uri: string;
+  artifact: { v: 1; data: Record<string, unknown>; title?: string };
+  provenance: unknown[];
+}
+
 export class SessionsAPI {
   constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
+
+  artifactRevision(sessionId: string, artifactId: string, rev: number): Promise<ArtifactRevision> {
+    return this.http.get(`/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/revisions/${rev}`);
+  }
+
+  /** Resolve a tool's final text line only against this authenticated client's own API. */
+  async readArtifactReference(sessionId: string, text: string): Promise<ArtifactRevision | null> {
+    if (!this.http.base?.startsWith('https://')) return null;
+    const prefix = `${this.http.base.replace(/\/+$/, '')}/sessions/${encodeURIComponent(sessionId)}/artifacts/`;
+    const uri = text.split('\n').pop();
+    if (!uri?.startsWith(prefix)) return null;
+    const match = /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/revisions\/1$/.exec(uri.slice(prefix.length));
+    if (!match) return null;
+    const revision = await this.artifactRevision(sessionId, match[1], 1);
+    return revision.sessionId === sessionId && revision.artifactId === match[1] && revision.rev === 1 &&
+      revision.uri === uri ? revision : null;
+  }
 
   async listGrants(resource: 'rooms'|'sessions', resourceId: string, cursor?: string): Promise<GrantPeriod[]> {
     return this.http.get(`/${resource}/${encodeURIComponent(resourceId)}/grants`, cursor ? {cursor} : {});

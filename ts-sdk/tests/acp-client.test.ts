@@ -233,6 +233,17 @@ it.each([
   expect(await client.newSession()).toMatchObject({ sessionId: 'session-1' });
 });
 
+it('routes DM artifact notifications to product history without emitting a native update', async () => {
+  const f = await fixture(), client = await f.connect();
+  const updates = vi.fn();
+  client.addUpdateListener(updates);
+  const received = new Promise<string>(resolve => { client.addArtifactListener(resolve); });
+  f.peers[0].send(JSON.stringify({ type: 'artifactPublished', sessionId: 'session-1' }));
+  expect(await received).toBe('session-1');
+  expect(updates).not.toHaveBeenCalled();
+  expect(await client.newSession()).toMatchObject({ sessionId: 'session-1' });
+});
+
 it.each([null, 'a'.repeat(40)])('delivers product snapshots without changing native ACP (%s)', async fingerprint => {
   const f = await fixture(), client = await f.connect();
   const updates = vi.fn();
