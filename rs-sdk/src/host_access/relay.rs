@@ -645,7 +645,8 @@ impl HostRuntime {
         }
     }
     pub async fn connect(&self, request: ConnectRequest) -> Result<Forward> {
-        let (mut ws, op) = self.claim(request.lookup(Uuid::new_v4())).await?;
+        let id = Uuid::new_v4();
+        let (mut ws, op) = self.claim(request.lookup(id)).await?;
         if op != (Resource::Connect { port: request.port }) {
             return Err(failed("wrong published resource"));
         }
@@ -685,7 +686,7 @@ impl HostRuntime {
                 }
             }
         });
-        Ok(Forward { address, task })
+        Ok(Forward { id, address, task })
     }
 
     pub async fn exec(&self, request: ExecRequest) -> Result<ExecResult> {
@@ -836,6 +837,8 @@ impl HostRuntime {
 
 /// Only constructed after a successful lookup and actual runtime loopback bind.
 pub struct Forward {
+    /// Correlation ID used by the runtime to claim this forward.
+    pub id: Uuid,
     pub address: SocketAddr,
     task: JoinHandle<Result<()>>,
 }

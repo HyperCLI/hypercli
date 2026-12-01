@@ -10,7 +10,7 @@ export { HostUnavailableError };
 export type { HostResource, RelayOptions };
 export interface Publication { exposure: string; close(): Promise<void> }
 /** close waits for local teardown. Unexpected loss of control rejects; it is not a host stop receipt. */
-export interface HostForward { address: string; close(): Promise<void> }
+export interface HostForward { address: string; readonly closed: Promise<void>; close(): Promise<void> }
 export interface HostExecResult { stdout: Buffer; stderr: Buffer; exitCode: number }
 export class HostExecError extends Error {
   constructor(readonly reason: 'launch_failed' | 'timed_out' | 'stopped' | 'unknown') {
@@ -38,6 +38,7 @@ export class HostPublisher {
   private readonly offers = new Map<string, Offer>();
   private readonly pending = new Map<string, { offer: Offer; resolve(id: string): void; reject(error: Error): void }>();
   private readonly cleanup: Promise<void>;
+  private closing = false;
   private cleanupError?: CleanupError;
   private readonly retiring = new Set<Promise<unknown>>();
   private constructor(private options: RelayOptions, channel: Channel, private proof: string) {
@@ -143,7 +144,16 @@ export class HostPublisher {
     } finally { clearTimeout(deadline); offer.fence.signal.removeEventListener('abort', abort); }
   }
   /** Close this local publisher and await its local legs; not a remote receipt. */
-  async close() { this.control.channel.close(); await this.cleanup; }
+  get closed(): Promise<void> {
+    return this.cleanup.then(() => {
+      if (!this.closing) throw new Error('Publisher control disconnected');
+    });
+  }
+  async close() {
+    this.closing = true;
+    this.control.channel.close();
+    await this.cleanup;
+  }
 }
 
 export class HostRuntime {
@@ -206,7 +216,15 @@ export class HostRuntime {
         await cleanup;
         if (!connected) throw new Error('Forward control disconnected');
       };
-      return { address: `${addr.address}:${addr.port}`, close: () => closing ??= close() };
+      return {
+        address: `${addr.address}:${addr.port}`,
+        get closed() {
+          return cleanup.then(() => {
+            if (!closing) throw new Error('Forward control disconnected');
+          });
+        },
+        close: () => closing ??= close(),
+      };
     } catch (err) { channel.close(); await cleanup; throw err; }
   }
   async exec(request: { exposure: string; stdin?: Uint8Array }): Promise<HostExecResult> {

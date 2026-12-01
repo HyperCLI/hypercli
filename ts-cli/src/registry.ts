@@ -11,6 +11,7 @@ import * as acp from './commands/acp.js';
 import * as configure from './commands/configure.js';
 import * as files from './commands/files.js';
 import * as flow from './commands/flow.js';
+import * as host from './commands/host.js';
 import * as integrations from './commands/integrations.js';
 import * as jobs from './commands/jobs.js';
 import * as me from './commands/me.js';
@@ -37,6 +38,7 @@ export const GROUPS: readonly CommandGroup[] = [
   configure,
   skills,
   agents,
+  host,
   agent,
   routines,
   rooms,
