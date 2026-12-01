@@ -37,6 +37,36 @@ fn exec() -> ExecRequest {
     round_trip(json!({"exposure":EXP,"stdin_base64":"AP8="}))
 }
 
+#[tokio::test]
+async fn exec_rejects_another_clients_open_before_using_its_ticket() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let peer = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let claim = ws.next().await.unwrap().unwrap();
+        let claim: Value = serde_json::from_str(claim.to_text().unwrap()).unwrap();
+        assert_eq!(claim["exposure"], EXP);
+        let approval = json!({"type":"approved","operation":{"kind":"exec","argv":["demo"],"piped_stdin":true}});
+        ws.send(Message::text(approval.to_string())).await.unwrap();
+        let open = ws.next().await.unwrap().unwrap();
+        let open: Value = serde_json::from_str(open.to_text().unwrap()).unwrap();
+        assert_eq!(open["type"], "open");
+        assert!(Uuid::parse_str(open["client_id"].as_str().unwrap()).is_ok());
+        assert_ne!(open["client_id"], ID);
+        let other = json!({"type":"open","client_id":ID,"ticket":"not-ours"});
+        ws.send(Message::text(other.to_string())).await.unwrap();
+    });
+    let runtime = HostRuntime::new(url.parse().unwrap(), "test".into(), "proof".into());
+    let result = runtime.exec(exec()).await;
+    assert!(matches!(result, Err(HostError::Transport(msg)) if msg == "unexpected exec stream reply"));
+    peer.await.unwrap();
+}
+
 #[test]
 fn owner_wire_defaults_and_exact_resources() {
     for op in [

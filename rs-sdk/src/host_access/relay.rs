@@ -751,14 +751,14 @@ impl HostRuntime {
         if !piped_stdin && stdin.is_some() {
             return Err(failed("stdin not published"));
         }
-        send(
-            &mut control,
-            json!({"type":"open","client_id":Uuid::new_v4()}),
-        )
-        .await?;
+        let client_id = Uuid::new_v4().to_string();
+        send(&mut control, json!({"type":"open","client_id":client_id})).await?;
         let open = timeout(HANDSHAKE, event(&mut control))
             .await
             .map_err(failed)??;
+        if open["type"] != "open" || open["client_id"] != client_id {
+            return Err(failed("unexpected exec stream reply"));
+        }
         let ws = self.0.pair(field(&open, "ticket")?).await?;
         let (mut sink, mut source) = ws.split();
         let input = async {
