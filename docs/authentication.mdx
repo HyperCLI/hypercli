@@ -465,7 +465,7 @@ These exchanges are relative to the Agents REST base (`/agents` on the product g
 | --- | --- | --- |
 | Protected browser route | `GET /deployments/{id}/token` | Bootstrap the protected host. The token carries `purpose=agent_access`, the agent ID, `route_hosts` and expiry. |
 | Logs | `POST /deployments/{id}/logs/token` | Connect with the returned `ws_url` and logs token. |
-| Shell | `POST /deployments/{id}/shell/token` | Connect with the returned `ws_url` and shell token. |
+| Shell | `POST /deployments/{id}/shell/token` with JSON `{"shell":"/bin/bash"}` (an absolute executable path is required) | Open the returned `ws_url` with the returned `token` and `shell` as URL-encoded query parameters. |
 
 ### Protected Browser Routes
 
