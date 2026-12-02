@@ -54,14 +54,57 @@ API-base selection — `HYPER_API_BASE` for product/inference and
 
 For evidence worth inspecting in the current local DM, discover
 `materialize_artifact` on the local `hypercli-agents` MCP server. If available,
-pass `targetSessionId` from the exact product conversation, a fresh `requestId`,
-and `artifact: {"v":1,"title":"Build result","data":{"Tests passed":12,"Warnings":[]}}`
-(substitute the actual facts). Never guess the session or include secrets:
-tool arguments can appear in history. This create-only tool accepts a plain
-dictionary, not thumbnails, polls, actions, or updates. For a simple answer,
-or if the tool is absent, use text. A lost response is uncertain; retry only
-the identical request with its original ID. A successful revision link means
-the evidence was retained, not that anyone saw it. Don't repeat the card in prose.
+pass only the exact product conversation's `targetSessionId`, a fresh `requestId`
+for each new publication, and `artifact`. Never guess the session or include
+secrets: tool arguments can appear in history. For evidence only, omit
+`interaction`, for example
+`artifact: {"v":1,"title":"Build result","data":{"Tests passed":12,"Warnings":[]}}`
+(substitute the actual facts). For a simple answer, or if the tool is absent,
+use text. A lost response is uncertain; retry only the identical request with
+its original ID, never a fresh ID. A successful revision link means the
+artifact was retained, not that anyone saw it. Don't repeat the card in prose.
+
+An authored reply uses the closed artifact shape
+`{v:1,title?:string,data:{...},interaction:{kind:"reply",options:[...]}}` with
+no other fields; `title` is optional and `data` is required. Supply one to eight
+options with literal, stable `id` and `label` strings; IDs must be unique and
+both values nonblank. They are offered values, never handlers, permissions, or
+instructions. For example:
+
+```json
+{
+  "targetSessionId": "<exact-product-session-id>",
+  "requestId": "<fresh-request-id>",
+  "artifact": {
+    "v": 1,
+    "title": "Do you like pizza?",
+    "data": {},
+    "interaction": {
+      "kind": "reply",
+      "options": [
+        {"id": "fuzzy_yes", "label": "Yes"},
+        {"id": "fuzzy_no", "label": "No"}
+      ]
+    }
+  }
+}
+```
+
+Successful question publication reports user input as pending and completes
+before any answer exists; it does not return a selection. Never fabricate an
+answer or represent a reply, including one labeled “Approve,” as permission or
+a grant. Only a deliberate human choice in the app, through the product
+artifact-resolution path, can answer or dismiss the question; an agent must
+never resolve it for the human. Neither publication nor resolution
+automatically issues an agent prompt. Expiry is not an implicit “no,” dismissal,
+or grant. Reloading history and displaying a retained receipt do not resubmit a
+publication or a human choice.
+
+Keep host access on the `hypercli-host` flow: publish one evidence-only
+`hypercli.host-request` artifact without `interaction`, then call `host_request`
+with the same exact session, request ID, host, and operation. The owner's host
+choice comes from `host_request`, not an authored reply. Approval or status
+updates and history reloads require no second `materialize_artifact` call.
 
 Resolve a user-supplied name with bounded reads:
 
