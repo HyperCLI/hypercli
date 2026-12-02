@@ -14,7 +14,10 @@ Keep the machine online while you use the agent. This is different from
 **Desktop:** Sign in, open the settings cog beside **Runners**, and enable the
 local runner. Linux x86_64 and macOS (Intel or Apple silicon) support native execution. On Windows x86_64,
 native mode uses Docker with Linux containers; for Linux process execution,
-select an x86_64 WSL2 distribution with a non-root default user. Windows ARM64,
+select an x86_64 WSL2 distribution with a non-root default user. Before enabling
+the runner, run `docker info` as that user inside the selected distribution.
+The desktop app checks Docker there even if you intend to use **Host process**.
+Windows ARM64,
 mobile and browser clients cannot enroll a local runner. Refresh **Runners**
 and look for **Ready**.
 
