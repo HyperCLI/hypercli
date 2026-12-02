@@ -38,8 +38,9 @@ config file.
 
 ## Deletion
 
-`delete` prompts for confirmation. `--yes` skips the prompt and permanently
-removes the uploaded file record:
+`delete` prompts on an interactive terminal. Both `--yes` and JSON output
+skip confirmation and permanently remove the uploaded file record. With
+neither option, a noninteractive invocation refuses deletion:
 
 ```bash
 hyper files delete <file_id> --yes

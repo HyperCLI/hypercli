@@ -5,10 +5,10 @@ description: Authentication methods for HyperCLI platform and API
 
 # Authentication
 
-HyperCLI supports three authentication methods depending on how you're accessing the platform:
+Choose the authentication flow for your client:
 
 1. **Wallet Authentication** - For web users with Ethereum wallets
-2. **Turnkey Authentication** - For web users with email/passkey
+2. **App sign-in** — the web app exchanges a Privy token; Turnkey integrations can exchange a Turnkey session token.
 3. **API Key Authentication** - For SDK, CLI, and direct API access
 
 ## Wallet Authentication
@@ -25,6 +25,8 @@ Wallet authentication uses Ethereum wallet signatures to authenticate users on t
 ### Implementation Flow
 
 ```javascript
+const API_BASE = "https://api.hypercli.com/api";
+
 // Step 1: Get challenge from backend
 const challengeRes = await fetch(`${API_BASE}/auth/wallet/challenge`, {
   method: 'POST',
@@ -54,7 +56,7 @@ const { token, expires_in, user_id } = await verifyRes.json();
 
 ### API Endpoints
 
-#### POST /auth/wallet/challenge
+#### POST /api/auth/wallet/challenge
 
 Request a challenge message to sign.
 
@@ -73,7 +75,7 @@ Request a challenge message to sign.
 }
 ```
 
-#### POST /auth/wallet/login
+#### POST /api/auth/wallet/login
 
 Verify the signed message and get JWT token.
 
@@ -105,6 +107,8 @@ Verify the signed message and get JWT token.
 
 ## Turnkey Authentication
 
+The HyperCLI web app exchanges a Privy access token by posting `{"privy_token":"…"}` to `/api/auth/login`. For Turnkey integrations, use the separate `token` request field shown below.
+
 Turnkey authentication uses email/passkey login via [Turnkey](https://turnkey.com) for web users.
 
 ### How It Works
@@ -125,6 +129,8 @@ await handleLogin({
   title: "Welcome to HyperCLI",
 });
 
+const AUTH_BACKEND = "https://api.hypercli.com/api";
+
 // Step 2: Exchange Turnkey session token for HyperCLI JWT
 const loginRes = await fetch(`${AUTH_BACKEND}/auth/login`, {
   method: 'POST',
@@ -140,7 +146,7 @@ cookieUtils.setWithMaxAge('auth_token', token, expires_in);
 
 ### API Endpoint
 
-#### POST /auth/login
+#### POST /api/auth/login
 
 Exchange Turnkey session token for HyperCLI JWT.
 
@@ -161,7 +167,7 @@ Exchange Turnkey session token for HyperCLI JWT.
 
 ### Environment Variables
 
-- `NEXT_PUBLIC_AUTH_BACKEND` - Backend URL for authentication (e.g., `https://api.hypercli.com`)
+- `NEXT_PUBLIC_AUTH_BACKEND` - Backend URL for authentication (e.g., `https://api.hypercli.com/api`)
 - `NEXT_PUBLIC_API_BASE` - Alternative backend URL (some components use this)
 - `NEXT_PUBLIC_COOKIE_VALIDITY` - Cookie validity in days (default: 15)
 
@@ -453,17 +459,13 @@ HyperCLI browser routes use a separate model from the normal app session JWT.
 
 ### Agent Access Tokens
 
-For agent-specific routes and backend WebSocket flows, the backend mints short-lived ES256 agent access tokens that carry:
+These exchanges are relative to the Agents REST base (`/agents` on the product gateway). Use the token for the purpose that issued it:
 
-- `agent_id`
-- `route_prefixes`
-- expiry
-
-These are used for:
-
-- `/ws/logs/{agent_id}`
-- `/ws/shell/{agent_id}`
-- protected browser route bootstrap
+| Purpose | Exchange | Where to use the result |
+| --- | --- | --- |
+| Protected browser route | `GET /deployments/{id}/token` | Bootstrap the protected host. The token carries `purpose=agent_access`, the agent ID, `route_hosts` and expiry. |
+| Logs | `POST /deployments/{id}/logs/token` | Connect with the returned `ws_url` and logs token. |
+| Shell | `POST /deployments/{id}/shell/token` | Connect with the returned `ws_url` and shell token. |
 
 ### Protected Browser Routes
 

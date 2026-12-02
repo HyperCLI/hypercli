@@ -44,8 +44,10 @@ curl "https://api.hypercli.com/api/jobs?tag=team=ml&tag=env=prod" \
   -H "Authorization: Bearer <api-key>"
 ```
 
-Each `tag` query param is an exact `key=value` match. In the CLI, the same filter is:
+Each `tag` query parameter is an exact `key=value` match. To filter with the Python SDK:
 
-```bash
-hyper jobs list --tag team=ml --tag env=prod
+```python
+from hypercli import HyperCLI
+
+jobs = HyperCLI().jobs.list(tags=["team=ml", "env=prod"])
 ```

@@ -6,12 +6,12 @@ description: Scheduled prompts that run on an agent — one-shot or recurring.
 A routine is a prompt the platform runs on an agent on a schedule. Routines
 execute server-side, so they fire without your desktop app being open. A run
 replays the prompt over the agent's chat bridge: the agent must be running and
-on an ACP-capable runtime (Buzz Agent, OpenCode, Codex, Claude Code, Goose, or
-Kimi Code).
+on a supported runtime: Buzz Agent, OpenCode, Codex, Claude Code, Goose,
+Kimi Code, Pi, OpenClaw ACP or Hermes ACP.
 
 ## Manage Routines
 
-In the desktop app, open the agent's **Agent** tab; the Routines section lists
+In the desktop app, open **Sessions → Routines**; the section lists
 every routine with its next run time. From there you can:
 
 - **New routine** — create one.
@@ -22,7 +22,7 @@ every routine with its next run time. From there you can:
 
 Pick a frequency — Daily, Weekdays, Weekly, Monthly, Annually, or Doesn't
 repeat —
-plus a time of day and timezone. Schedules have minute-level granularity, and
+plus a time of day. Recurring cron times are evaluated in UTC. Schedules have minute-level granularity, and
 the picker accepts typed times like `9:30 AM`.
 
 For anything the pickers don't express, open the advanced section and supply a
@@ -37,11 +37,11 @@ existing session and it resumes that session's conversation instead.
 ## From The CLI
 
 ```bash
-# recurring, weekdays at 9:00 AM
+# recurring, weekdays at 09:00 UTC
 hyper routines create --cron "0 9 * * 1-5" --prompt "Summarize overnight mail" --agent my-agent
 
-# one-shot
-hyper routines create --run-at 2026-09-20T14:00:00Z --prompt "Prep the board deck" --agent my-agent
+# one-shot: set RUN_AT to a future ISO timestamp with an explicit UTC offset
+hyper routines create --run-at "$RUN_AT" --prompt "Prep the board deck" --agent my-agent
 
 hyper routines list --agent my-agent
 hyper routines run <routine-id> --wait

@@ -36,6 +36,7 @@ Notes:
 
 - Server requires a valid x402 payment (HTTP 402 flow).
 - Verified payment amount comes from the signed transfer payload.
+- Only `amount` is required in the body. Omit `user_id` to credit the wallet-derived user.
 - Minimum top-up is `$0.01`.
 - Transaction is recorded with x402 scope `top_up`.
 
@@ -47,17 +48,14 @@ Request body:
 
 ```json
 {
-  "amount": 0.10,
-  "params": {
-    "prompt": "a product photo on white background"
-  },
+  "prompt": "a product photo on white background",
   "notify_url": "https://example.com/webhook"
 }
 ```
 
 Rules:
 
-- `amount` must match the fixed flow price exactly.
+- The flow type sets the price. Send the flow inputs directly; do not wrap them in `params` or set the price in the JSON body.
 - Middleware payment amount and signed transfer amount must also match that fixed price.
 - Payer wallet is resolved from the signed authorization payload.
 - If the wallet has no account yet, HyperCLI creates or reuses a wallet-backed user for that wallet and links it into the normal backend identity path.

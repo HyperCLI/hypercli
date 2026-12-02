@@ -5,25 +5,26 @@ description: Deploy Qwen3-TTS with voice cloning, preset voices, and voice desig
 
 # Qwen3 TTS — Voice Cloning on GPU
 
-Install `hypercli-sdk` and configure `HYPER_API_KEY` to run this recipe.
-See [jobs SDK](/sdk/jobs) for launch options.
+Install `hypercli-sdk` and `requests` and configure `HYPER_API_KEY` to run this recipe.
+See [jobs SDK](/sdk/jobs) for launch options. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job) before using the examples.
 This self-hosted model recipe is separate from the managed Voice API, which
 supports reference cloning rather than preset/design synthesis.
 
-[Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS) is Alibaba's text-to-speech model with native voice cloning — give it a reference audio clip and it reproduces that voice. This guide uses our optimized container with a REST API for cloning, preset voices, and voice design.
+[Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS) supports reference voice cloning. This recipe requires your own pullable serving image implementing the REST API below.
 
 ## Requirements
 
 - **1x L40S** (or any GPU with ≥24GB VRAM)
-- Models are pre-baked in the container — no download wait
+- Set `QWEN3_TTS_IMAGE` to your serving image. It must listen on port 8998 and provide the listed endpoints. Startup time depends on how the image loads weights.
 
 ## Quick Launch
 
 ```python
+import os
 from hypercli import HyperCLI
 
 job = HyperCLI().jobs.create(
-    image="registry.example.com/hypercli/<qwen3-tts-image>:prod",
+    image=os.environ["QWEN3_TTS_IMAGE"],
     gpu_type="l40s", gpu_count=1, region="se", runtime=3600,
     interruptible=True, auth=True, ports={"lb": 8998},
     env={"TTS_MAX_SENTENCES": "2"},
@@ -48,6 +49,7 @@ The container exposes three endpoints on port 8998:
 Clone any voice from a short audio sample (5-30 seconds recommended):
 
 ```python
+import os
 import requests
 import base64
 
@@ -56,8 +58,8 @@ with open("reference_voice.wav", "rb") as f:
     audio_b64 = base64.b64encode(f.read()).decode()
 
 response = requests.post(
-    "https://YOUR-HOSTNAME-gpu.hypercli.com/v1/clone",
-    headers={"Authorization": "Bearer YOUR_JOB_TOKEN"},
+    f"https://{os.environ['JOB_HOST']}/v1/clone",
+    headers={"Authorization": f"Bearer {os.environ['JOB_TOKEN']}"},
     json={
         "text": "This is my cloned voice speaking from a GPU in the cloud.",
         "reference_audio": audio_b64,
@@ -73,8 +75,8 @@ with open("cloned_output.wav", "wb") as f:
 # Encode reference audio and clone
 REF_B64=$(base64 -w0 reference_voice.wav)
 
-curl -X POST https://YOUR-HOSTNAME-gpu.hypercli.com/v1/clone \
-  -H "Authorization: Bearer YOUR_JOB_TOKEN" \
+curl -X POST https://$JOB_HOST/v1/clone \
+  -H "Authorization: Bearer $JOB_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"text\": \"Hello from the cloud.\", \"reference_audio\": \"$REF_B64\", \"x_vector_only\": true}" \
   --output cloned.wav
@@ -85,9 +87,10 @@ curl -X POST https://YOUR-HOSTNAME-gpu.hypercli.com/v1/clone \
 Use built-in voices without a reference clip:
 
 ```python
+import os
 response = requests.post(
-    "https://YOUR-HOSTNAME-gpu.hypercli.com/v1/tts",
-    headers={"Authorization": "Bearer YOUR_JOB_TOKEN"},
+    f"https://{os.environ['JOB_HOST']}/v1/tts",
+    headers={"Authorization": f"Bearer {os.environ['JOB_TOKEN']}"},
     json={
         "text": "Welcome to HyperCLI. Your GPU is ready.",
         "voice": "default"
@@ -103,9 +106,10 @@ with open("output.wav", "wb") as f:
 Describe the voice you want in natural language:
 
 ```python
+import os
 response = requests.post(
-    "https://YOUR-HOSTNAME-gpu.hypercli.com/v1/design",
-    headers={"Authorization": "Bearer YOUR_JOB_TOKEN"},
+    f"https://{os.environ['JOB_HOST']}/v1/design",
+    headers={"Authorization": f"Bearer {os.environ['JOB_TOKEN']}"},
     json={
         "text": "The future of computing is here.",
         "description": "A deep, calm male voice with a slight British accent"

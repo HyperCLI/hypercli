@@ -54,10 +54,10 @@ Specify region when creating jobs:
 
 ```bash
 # Create in Sweden
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s --region se -- python train.py
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s --region se -- nvidia-smi
 
 # Create in Virginia
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --region va -- python train.py
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --region va -- nvidia-smi
 ```
 
 If no region specified, the system selects based on availability and pricing.

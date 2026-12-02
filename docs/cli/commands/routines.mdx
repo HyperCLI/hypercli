@@ -5,14 +5,15 @@ description: Manage scheduled agent routines and run them on demand.
 
 `hyper routines` manages the platform-side scheduled prompts described in
 [Routines](/agents/routines). The older `hyper agents routines
-list|create|delete` subcommands remain available and behave the same.
+list|create|delete` subcommands remain available. Use the top-level group to
+resolve agent names or unambiguous prefixes; legacy list expects the ID.
 
 ## Usage
 
 ```bash
 hyper routines list [--agent ID] [--json]
 hyper routines get <routine-id> [--json]
-hyper routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled]
+hyper routines create (--cron EXPR | --run-at ISO) --prompt TEXT --agent ID [--name N] [--session ID] [--disabled]
 hyper routines run <routine-id> [--wait] [--timeout S] [--json]
 hyper routines delete <routine-id> [--yes] [--json]
 ```
@@ -25,7 +26,8 @@ required:
 
 ```bash
 hyper routines create --cron "*/15 * * * *" --prompt "Check the queue" --agent my-agent
-hyper routines create --run-at 2026-09-20T14:00:00Z --prompt "Send the wrap-up" --agent my-agent --name Wrap-up
+# Set RUN_AT to a future timestamp with a UTC offset.
+hyper routines create --run-at "$RUN_AT" --prompt "Send the wrap-up" --agent my-agent --name Wrap-up
 ```
 
 `--session ID` binds the routine to an existing chat session so runs resume
@@ -36,7 +38,9 @@ creates the routine without enabling it.
 
 Triggers the routine's prompt immediately against its agent — there is no
 server-side run-now, so the CLI replays the run locally over the agent's chat
-bridge. The agent must be running and ACP-capable. The replay always runs the
+bridge. The agent must be running. Local replay supports the coding runtimes
+including Pi; scheduled OpenClaw ACP and Hermes ACP routines are not supported
+by local replay. The replay always runs the
 turn to completion; `--wait` additionally prints the assistant reply once the
 turn stops, and `--timeout S` bounds the wait.
 

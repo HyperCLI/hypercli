@@ -14,21 +14,11 @@ Attach files to a message in any of three ways:
 - drag a file onto the chat window,
 - paste from the clipboard.
 
-Each attachment is capped at 4 MB. Images show as thumbnails in the
-conversation; other files appear by name. On macOS, pasted images arrive with
-no type information, so the app sniffs the file contents and sends the correct
-type — clipboard screenshots just work.
-
-Attachments require an ACP-capable agent (Buzz Agent, OpenCode, Codex, Claude
-Code, Goose, or Kimi Code). Agents that only accept images reject file
-attachments with a note in the composer.
+Hosted agents accept uploads up to 100 MiB per file; runner uploads are limited to 50 MiB decoded. The composer supplies the uploaded path to the agent. A supported raster image of at most 4 MiB may **also** be included inline when the runtime supports image input. Larger images and binary files are delivered by path.
 
 ## Dictation
 
-Click the microphone button in the composer to record; click again to stop and
-transcribe. The transcript is inserted at the cursor, ready to edit before you
-send. Escape discards an in-progress recording. The record indicator turns red
-while the mic is live; nothing is uploaded until you stop.
+Click the microphone to start dictation. While the indicator is live, the app streams audio to the transcription service. Click again to finalize and edit the transcript before sending it as a chat message. Escape discards the draft; it does not retract audio already sent.
 
 ## Read Aloud
 

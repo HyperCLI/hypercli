@@ -12,4 +12,5 @@ hyper jobs logs <job_id> --follow
 ```
 
 The supported CLI does not implement `--tui` or `--cancel-on-exit`.
-For metrics, use the [Python jobs SDK](/sdk/jobs).
+For a GPU metrics snapshot, use `await client.jobs.metrics(jobId)` in the
+[TypeScript jobs SDK](/ts-sdk/jobs).

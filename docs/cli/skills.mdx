@@ -19,6 +19,15 @@ Open the relevant `SKILL.md` before using that command family.
 `hyper skills list` and `hyper skills export <dir>` use the generated JSON
 catalog installed alongside these skill directories and work offline.
 
+To read a bundled skill without writing files, run `hyper skills hypercli-host`.
+To write the catalog to a local directory, use `hyper skills export ./skills`;
+existing `<name>/SKILL.md` files there are overwritten.
+
+To install on a running agent, use `hyper skills install <agent-id>`.
+For a runtime without a default skills directory, pass `--dir` with the
+runtime's skills path inside its sync root. Installation needs access to the
+agent; exporting locally does not.
+
 ## Canonical catalog
 
 | Skill | Purpose | Command documentation | Canonical source |

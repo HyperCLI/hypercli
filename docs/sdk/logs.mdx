@@ -24,8 +24,7 @@ async def stream_job_logs(job_id: str):
     client = HyperCLI()
 
     async with LogStream(client, job_id) as stream:
-        initial = await stream.connect()
-        for line in initial:
+        for line in stream.get_buffer():
             print(line)
 
         async for line in stream:

@@ -36,8 +36,9 @@ For text-to-speech, cloning, and transcription from the terminal, see
 
 ## Incremental PCM framing
 
-Opt in on a voice session with `streamMode: 'incremental_pcm'` (TypeScript)
-or `stream_mode='incremental_pcm'` (Python), PCM format and chunks enabled.
+For chunked PCM, the TypeScript and Python SDKs request `incremental_pcm`
+automatically. Python `clone_stream()` defaults to PCM; specify an encoded
+format if the consumer expects encoded audio.
 The wire `speak.stream_mode` must be echoed by `start.stream_mode` before
 unknown audio totals are accepted. Older servers may ignore the request and
 return the existing known-total/final framing, which new SDKs still accept.
@@ -52,7 +53,6 @@ Source compatibility: `VoiceChunkEvent.total` is now `number | null` and
 Python `VoiceChunk.total` is `int | None`; callers doing arithmetic or showing
 progress must handle unknown totals. `final: false` does not imply another
 frame will follow in this mode. Python chunks also carry start-frame metadata.
-Release version remains governed by `versions.json` (0.8.3).
 
 This removes operator-side whole-WAV buffering for opted-in WebSocket PCM.
 The upstream Qwen worker still fully generates and encodes each text segment

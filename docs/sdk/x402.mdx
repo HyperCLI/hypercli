@@ -8,7 +8,7 @@ description: Launch pay-per-use jobs and flow renders without a normal account b
 ## Install
 
 ```bash
-pip install "x402[httpx,evm]" eth-account
+pip install 'hypercli-sdk[wallet]'
 ```
 
 ## Create A Client
@@ -83,7 +83,3 @@ print(result.access_key)
 - `access_key`
 - `status_url`
 - `cancel_url`
-
-## Deprecated Render Endpoint
-
-`create_render()` is intentionally disabled and raises an error. Use `create_flow()` instead.

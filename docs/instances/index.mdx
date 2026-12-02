@@ -14,10 +14,10 @@ HyperCLI provides on-demand and spot GPU instances across multiple regions world
 
 ```bash
 # Create a job with L40S GPU
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- python train.py
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 
 # Create with H100 GPU
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --count 8 -- torchrun --nproc_per_node=8 train.py
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --count 8 -- nvidia-smi
 ```
 
 ## Instance Types

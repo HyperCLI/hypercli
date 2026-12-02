@@ -374,11 +374,9 @@ The managed helper also supplies storage and Workspace defaults:
 - `sync_root`
   a nonblank value (OpenClaw convention: `/home/node`) is the sole persistence
   switch; no separate sync boolean is serialized
-- Workspaces boot sync
-  defaults on through `build_openclaw_workspaces_sync_env()`, which emits the
-  `HYPER_WORKSPACES_*` launch env (`HYPER_WORKSPACES_DIR` defaults to
-  `/home/node/shared`; an explicit launch `env` value wins); there is no public
-  `launch_config.workspacesSync` field
+- `build_openclaw_workspaces_sync_env()` emits `HYPER_WORKSPACES_*` runtime
+  environment variables. Those variables are separate from the backend's
+  `workspaces_sync` setting for the [hosted sync worker](/agents/workspaces#hosted-agent-sync).
 
 Memory search is configured by default, but automatic indexing is off unless you opt in with `build_openclaw_memory_index_env(...)`:
 

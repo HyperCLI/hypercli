@@ -71,14 +71,15 @@ hyper flow cancel RENDER_ID --yes
 
 `status` reads the lightweight status endpoint and reports state and progress,
 including zero progress. `wait` prints the terminal render record, including its
-result URL, `resultFileId` when supplied, or error. Pass `resultFileId` to
-`hyper files download-url FILE_ID` for a filename-preserving download.
+`resultFileId` when supplied, or an error. Signed URLs are redacted even in
+JSON output. Pass `resultFileId` to `hyper files download-url FILE_ID` to
+request a download URL.
 Failed and cancelled records produce a nonzero exit status.
 An accepted pending/running render is not a completed result: retain its ID.
 
 The SDK's existing wait policy adds up to 1,800 seconds of queue grace and
 300 seconds of active grace to the requested timeout. `--output`/`-o` selects
-the CLI output format, not a download destination; use the returned result URL.
+the CLI output format, not a download destination.
 Included history lists up to the latest 100 successful submission records.
 
 An active `render` entitlement (including grants) includes all published flows.

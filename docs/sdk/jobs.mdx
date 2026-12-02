@@ -1,6 +1,6 @@
 ---
 title: Jobs
-description: Create GPU jobs, inspect them, collect logs and metrics, and resolve jobs by ID, hostname, or IP.
+description: Create GPU jobs, inspect them, collect logs, and resolve jobs by ID, hostname, or IP.
 ---
 
 ## Create Job
@@ -12,7 +12,7 @@ client = HyperCLI()
 
 job = client.jobs.create(
     image="nvidia/cuda:12.6.3-runtime-ubuntu22.04",
-    command="python train.py",
+    command="nvidia-smi",
     gpu_type="l40s",
     gpu_count=1,
     runtime=3600,
@@ -49,8 +49,8 @@ Jobs can include optional raw tag strings. The Python SDK also accepts a dict as
 
 ```python
 job = client.jobs.create(
-    image="nvidia/cuda:12.0",
-    command="python train.py",
+    image="nvidia/cuda:12.6.3-runtime-ubuntu22.04",
+    command="nvidia-smi",
     gpu_type="l40s",
     tags=["team=ml", "env=prod"],
 )
@@ -130,5 +130,5 @@ The package exports several search helpers:
 ```python
 from hypercli import find_job, find_by_id, find_by_hostname, find_by_ip
 
-resolved = find_job(client.jobs, "abc123")
+resolved = find_job(client.jobs, job.job_id)
 ```

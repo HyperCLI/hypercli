@@ -12,7 +12,7 @@ hyper jobs gpus
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 ```
 
-Use `--dry-run` to validate a create request without launching a job.
+Use `--dry-run` to preview the request locally. It does not check remote inventory or launch a job.
 
 Pass `-f PATH` (or `--dockerfile PATH`) to build a Dockerfile on the job host:
 
@@ -48,12 +48,12 @@ hyper jobs logs <job_id> --tail 200
 hyper jobs logs <job_id> --follow
 ```
 
-For metrics, use the [Python jobs SDK](/sdk/jobs).
+For GPU metrics, use the [TypeScript jobs SDK](/ts-sdk/jobs#logs-and-metrics).
 
 ## exec
 
 ```bash
-hyper jobs exec <job_id> nvidia-smi
+hyper jobs exec <job_id> -- nvidia-smi
 hyper jobs exec <job_id> -- python -c 'import torch; print(torch.cuda.device_count())'
 ```
 

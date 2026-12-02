@@ -83,7 +83,7 @@ implemented.
 ```bash
 hyper integrations --mcp --json
 hyper integrations --mcp linear_request --help --json
-hyper integrations --mcp linear_request --args '{"method":"POST","path":"graphql","connection_id":"CONNECTION_ID"}' --json
+hyper integrations --mcp linear_request --args '{"method":"POST","path":"graphql","body":{"query":"{ viewer { id } }"},"connection_id":"CONNECTION_ID"}' --json
 ```
 
 The `--mcp` mode calls the facade `/integrations/mcp` directly: it initializes,

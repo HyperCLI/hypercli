@@ -5,8 +5,8 @@ description: Deploy MiniMax M2.5 (229B MoE, 10B active) on 4x RTX Pro 6000 GPUs.
 
 # Deploying MiniMax M2.5
 
-Install `hypercli-sdk` and configure `HYPER_API_KEY` to run these recipes.
-See [jobs SDK](/sdk/jobs) for launch options.
+Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run these recipes.
+See [jobs SDK](/sdk/jobs) for launch options. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job) before using the examples.
 
 [MiniMax M2.5](https://huggingface.co/MiniMaxAI/MiniMax-M2.5) is a 229 billion parameter Mixture-of-Experts model (10B active) that ranks #1 among open-source models on coding, math, science, and agentic tasks. It ships as native FP8, supports 196K context, and includes built-in reasoning with tool calling. This guide deploys it on 4x RTX Pro 6000 GPUs using vLLM.
 
@@ -88,11 +88,12 @@ print(job.job_id)
 MiniMax M2.5 includes built-in reasoning — thinking appears inline in the response wrapped in `<think>` tags:
 
 ```python
+import os
 from openai import OpenAI
 
 client = OpenAI(
-    api_key="YOUR_JOB_TOKEN",  # from /api/jobs/{id}/token
-    base_url="https://YOUR-HOSTNAME-gpu.hypercli.com/v1",
+    api_key=os.environ["JOB_TOKEN"],  # from /api/jobs/{id}/token
+    base_url=f"https://{os.environ['JOB_HOST']}/v1",
     timeout=120
 )
 

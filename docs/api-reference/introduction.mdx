@@ -7,7 +7,7 @@ Base URLs:
 
 - Orchestra / product API: `https://api.hypercli.com`
 - Agents control plane: `https://api.hypercli.com/agents`
-- Inference (LLM/embeddings): `https://api.agents.hypercli.com/v1`
+- Inference (LLM/embeddings): `https://api.hypercli.com/v1`
 
 Live OpenAPI specs:
 
@@ -21,7 +21,7 @@ Downloaded copies used by these docs:
 
 ## Authentication
 
-All endpoints require authentication via Bearer token (API key):
+Authenticated product endpoints accept an authorized bearer credential. Public catalogs such as `GET /flows` do not require one. For example, to read an account balance:
 
 ```bash
 curl https://api.hypercli.com/api/balance \

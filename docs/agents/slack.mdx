@@ -17,9 +17,10 @@ Slack OAuth from:
 
 ```text
 GET https://api.hypercli.com/slack/oauth/start
+Authorization: Bearer <HyperCLI user JWT>
 ```
 
-After OAuth completes, HyperCLI stores the Slack workspace install and encrypted
+Open the `authorize_url` returned in the JSON response. After OAuth completes, HyperCLI stores the Slack workspace install and encrypted
 bot token. You can check the current user's install state with:
 
 ```text
@@ -33,7 +34,8 @@ controls which agent handles are reachable through `@hyper`.
 ## Enable An Agent
 
 After Slack is connected, enable the app on each agent that should receive Slack
-messages. The product UI calls:
+messages using the agent's Slack integration toggle. To restrict channels or
+senders, the separate relay endpoint is:
 
 ```text
 POST https://api.hypercli.com/slack/agents/{agent_id}/relay
@@ -135,8 +137,9 @@ environment's `/slack/oauth/callback` URL.
 If `@hyper list` works but `@hyper <agent>` does not, check the agent handle,
 avoid reserved words, and confirm Slack is enabled on that agent.
 
-If the relay says Slack is not enabled, re-enable the agent integration at
-`/slack/agents/{agent_id}/relay` so the scoping markers are written.
+If the relay says Slack is disabled, turn on the agent's Slack integration
+(`integrations.slack.enabled`). Posting to the relay endpoint changes allowlists
+only: the user restriction applies to DMs and the channel restriction to non-DMs.
 
 If OpenClaw receives no messages, check the bot is installed in the
 workspace/channel and that the event reached the relay (`/slack/events`).

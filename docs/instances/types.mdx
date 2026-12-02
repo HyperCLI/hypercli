@@ -107,5 +107,5 @@ Efficient inference-optimized GPUs.
 hyper jobs gpus
 
 # Create job with specific GPU
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 -- python train.py
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 -- nvidia-smi
 ```

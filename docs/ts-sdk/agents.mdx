@@ -377,10 +377,9 @@ OpenClaw helpers only add defaults on top of that generic launch surface:
   caches are excluded
 - `HYPER_WORKSPACES_DIR`
   defaults to `/home/node/shared`; an explicit launch `env` value is preserved
-- Workspaces boot sync
-  is rendered through `workspacesSync` typed helper options and
-  `HYPER_WORKSPACES_*` environment variables; there is no public
-  `launch_config.workspacesSync` field
+- The SDK's `workspacesSync` helper renders `HYPER_WORKSPACES_*` runtime
+  environment variables. Those variables are separate from the backend's
+  `workspaces_sync` setting for the [hosted sync worker](/agents/workspaces#hosted-agent-sync).
 
 Memory search is configured by default, but automatic indexing is off unless you opt in. Use `memoryIndex` on the OpenClaw `createAgent(...)` call or an explicit `update(...)` before start:
 

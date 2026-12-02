@@ -57,7 +57,9 @@ access = client.deployments.refresh_token(agent_id)
 url = agent.browser_desktop_url(access["token"])
 ```
 
-Both throw when the agent is not running or the desktop route is not enabled.
+Check the deployment's advertised `desktop` route first. A running agent can
+have a hostname without a desktop route. Constructing a URL or refreshing a
+token does not confirm that the viewer is reachable.
 
 Interaction inside the desktop — clipboard, keyboard, and the viewer's file
 controls — is handled by the noVNC viewer itself.

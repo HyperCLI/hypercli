@@ -10,7 +10,22 @@ authenticated load balancers and model-specific launch options. Install
 `hypercli-sdk` and configure `HYPER_API_KEY` before running them.
 For command-line job management, use [hyper jobs](/cli/commands/jobs).
 
-Production-tested deployment recipes for popular models and workloads. Every example includes a one-liner launch command, API usage, and spot pricing.
+## Connect to a launched job
+
+The launch examples print a job ID. Set `JOB_ID` to that value in the shell
+where you will run the usage examples. Inspect `hyper jobs get "$JOB_ID"`:
+wait until the job is running and has a hostname. If it fails, inspect the
+job logs rather than submitting a duplicate. Then set:
+
+```bash
+export JOB_ID
+export JOB_HOST=$(python -c 'import os; from hypercli import HyperCLI; print(HyperCLI().jobs.get(os.environ["JOB_ID"]).hostname)')
+export JOB_TOKEN=$(python -c 'import os; from hypercli import HyperCLI; print(HyperCLI().jobs.token(os.environ["JOB_ID"]))')
+```
+
+`JOB_HOST` is the complete hostname. `JOB_TOKEN` authenticates requests to
+that job. A running job can still be loading model weights; check its logs
+for application readiness before sending your first request.
 
 ## Large Language Models
 

@@ -42,10 +42,10 @@ The original source is versioned and kept available for raw download. Reuploadin
 Conversion produces a Markdown projection under a deterministic `.tomd` path next to the source path:
 
 ```text
-projects/example/.tomd/report.md
+projects/example/.tomd/report.pdf.md
 ```
 
-That `.tomd` path is the path used by manifests, sync, search results, and projection downloads. The stored projection body and S3 object path are deterministic from the source path; authoritative Workspace/provenance frontmatter is injected when the projection is downloaded or synced. Do not treat frontmatter as a separately editable sidecar.
+The manifest identifies the source (`projects/example/report.pdf`), not the internal projection key. Downloads include provenance frontmatter.
 
 ## Processing State
 
@@ -82,7 +82,7 @@ Use `raw=True` when you need the original uploaded file:
 Path("report.pdf").write_bytes(workspaces.download("team-knowledge", "projects/example/report.pdf", raw=True))
 ```
 
-Projection frontmatter includes provenance for the original file and a `download_command` that points back to the raw source.
+Use the SDK call above for the original file. Older `download_command` metadata refers to the retired `hyper workspaces` CLI.
 
 ## Sync
 
@@ -97,17 +97,20 @@ workspaces.sync_all(output_dir, ready_only=True)
 The synced layout is:
 
 ```text
-~/shared/<workspace-slug>/<source-folder>/.tomd/<source-stem>.md
+~/shared/team-knowledge/projects/example/report.pdf.md
 ```
 
-OpenClaw boot sync defaults to `/home/node/shared` and runs before the gateway starts when boot sync is enabled. Launches may override `HYPER_WORKSPACES_DIR`; the boot-sync job and runtime receive the same resolved launch environment.
+Python `sync_manifest()` fetches projection index 1 for each file; it does not copy additional parts of a multipart conversion.
 
-| Environment variable | Default | Meaning |
-| --- | --- | --- |
-| `HYPER_WORKSPACES_BOOT_SYNC` | `1` | Enable Workspaces sync during OpenClaw startup |
-| `HYPER_WORKSPACES_DIR` | `/home/node/shared` | Projection root; an explicit launch environment value overrides the SDK default |
-| `HYPER_WORKSPACES_SYNC_READY_ONLY` | `1` | Sync only finished projections |
-| `HYPER_WORKSPACES_SYNC_WORKSPACE` | unset | Optional single Workspace slug or ID |
+### Hosted agent sync
+
+Hosted sync is disabled by default. To enable it, set `workspaces_sync` in the agent launch or update configuration, for example:
+
+```json
+{"workspaces_sync":{"enabled":true,"workspace":"team-knowledge","dir":"/home/node/shared"}}
+```
+
+The resident worker copies projections asynchronously, including multipart projections. Agent startup does not wait for synchronization. If your task needs a particular file, check for that file before using it.
 
 ## Search And Enrichment
 

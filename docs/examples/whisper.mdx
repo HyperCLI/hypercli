@@ -5,9 +5,9 @@ description: Run OpenAI Whisper Large v3 on GPU via vLLM for fast, accurate tran
 
 # Whisper Large v3 — Speech-to-Text on GPU
 
-Install `hypercli-sdk` and configure `HYPER_API_KEY` to run this recipe.
+Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run this recipe.
 See [jobs SDK](/sdk/jobs) for launch options and [hyper jobs](/cli/commands/jobs)
-for command-line monitoring.
+for command-line monitoring. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
 
 [Whisper Large v3](https://huggingface.co/openai/whisper-large-v3) is OpenAI's state-of-the-art speech recognition model. Running it on vLLM gives you an OpenAI-compatible transcription API with GPU acceleration.
 
@@ -31,7 +31,7 @@ job = HyperCLI().jobs.create(
     interruptible=True, auth=True, ports={"lb": 8000},
     command=("vllm serve openai/whisper-large-v3 "
              "--host 0.0.0.0 --port 8000 --served-model-name whisper-large-v3 "
-             "--task transcription --max-model-len 448"),
+             "--max-model-len 448"),
 )
 print(job.job_id)
 ```
@@ -39,11 +39,12 @@ print(job.job_id)
 ## Usage
 
 ```python
+import os
 from openai import OpenAI
 
 client = OpenAI(
-    api_key="YOUR_JOB_TOKEN",
-    base_url="https://YOUR-HOSTNAME-gpu.hypercli.com/v1"
+    api_key=os.environ["JOB_TOKEN"],
+    base_url=f"https://{os.environ['JOB_HOST']}/v1"
 )
 
 with open("audio.mp3", "rb") as f:
@@ -56,8 +57,8 @@ print(transcript)
 ```
 
 ```bash
-curl -X POST https://YOUR-HOSTNAME-gpu.hypercli.com/v1/audio/transcriptions \
-  -H "Authorization: Bearer YOUR_JOB_TOKEN" \
+curl -X POST https://$JOB_HOST/v1/audio/transcriptions \
+  -H "Authorization: Bearer $JOB_TOKEN" \
   -F "file=@audio.mp3" \
   -F "model=whisper-large-v3" \
   -F "response_format=text"
@@ -67,7 +68,6 @@ curl -X POST https://YOUR-HOSTNAME-gpu.hypercli.com/v1/audio/transcriptions \
 
 | Parameter | Value | Description |
 |---|---|---|
-| `--task transcription` | — | Run in transcription mode (not generation) |
 | `--max-model-len 448` | 448 | Max output tokens (Whisper's limit) |
 | `--served-model-name` | `whisper-large-v3` | Name exposed via `/v1/models` |
 

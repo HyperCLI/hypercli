@@ -203,8 +203,7 @@ const { markdownFile, markdown } = await client.workspaces.markdownFile(
 
 ## Download
 
-`downloadUrl` returns a time-limited signed URL for the original file plus a
-ready-to-run download command:
+`downloadUrl` returns a time-limited signed URL for the original file plus legacy `downloadCommand` metadata. Use the URL or `downloadFileBytes` with `raw: true`:
 
 ```ts
 const info = await client.workspaces.downloadUrl("team-knowledge", "projects/example/report.pdf");

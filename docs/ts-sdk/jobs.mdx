@@ -8,7 +8,7 @@ description: Launch GPU jobs, inspect them, stream output, and open shells from 
 ```ts
 const job = await client.jobs.create({
   image: "nvidia/cuda:12.6.3-runtime-ubuntu22.04",
-  command: "python train.py",
+  command: "nvidia-smi",
   gpuType: "l40s",
   gpuCount: 1,
   runtime: 3600,

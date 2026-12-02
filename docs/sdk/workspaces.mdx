@@ -212,8 +212,7 @@ markdown_file, markdown = client.workspaces.markdown_file(
 
 ## Download
 
-`download_url` returns a time-limited signed URL for the original file plus a
-ready-to-run download command:
+`download_url` returns a time-limited signed URL for the original file plus legacy `download_command` metadata. Use the URL or `download(..., raw=True)` with the current SDK:
 
 ```python
 info = client.workspaces.download_url("team-knowledge", "projects/example/report.pdf")
@@ -239,8 +238,8 @@ metadata payload without downloading content.
 
 ## Sync To Disk
 
-`sync_manifest` writes every Markdown projection in a workspace to a local
-directory rooted at the workspace slug:
+`sync_manifest` writes the first Markdown projection part for each selected source file to a local
+directory rooted at the workspace slug, appending `.md` to the full source path:
 
 ```python
 written = client.workspaces.sync_manifest("team-knowledge", "./shared")
