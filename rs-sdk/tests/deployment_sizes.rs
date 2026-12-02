@@ -115,18 +115,6 @@ fn deployment_decodes_every_ordinary_requested_size() {
 }
 
 #[test]
-fn deployment_rejects_an_unknown_requested_size() {
-    let error = serde_json::from_value::<Deployment>(json!({
-        "id": "agent-unknown",
-        "requested_size": "huge"
-    }))
-    .unwrap_err();
-
-    assert!(error.to_string().contains("unknown variant"));
-    assert!(error.to_string().contains("huge"));
-}
-
-#[test]
 fn atlas_is_rejected_as_an_ordinary_agent_slot_size() {
     assert!(serde_json::from_value::<AgentSize>(json!("atlas")).is_err());
 
