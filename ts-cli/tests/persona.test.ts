@@ -13,10 +13,10 @@ const REVISION = `persona-catalog-v1-${CATALOG_DIGEST}`;
 
 function artifact(markdown = '# Live assembled INDEX\n'): PersonaArtifact {
   return {
-    id: 'chief-of-staff',
-    name: 'chief-of-staff',
+    id: 'atlas',
+    name: 'atlas',
     description: 'Coordinate work.',
-    artifact: '/personas/chief-of-staff/INDEX.md',
+    artifact: '/personas/atlas/INDEX.md',
     schema: 1,
     sources: {},
     digest: DIGEST,
@@ -95,7 +95,7 @@ describe('hyper persona list|ls', () => {
     const payload = JSON.parse(result.stdout);
     expect(payload.source).toBe('live');
     expect(payload).not.toHaveProperty('degraded_offline');
-    expect(payload.personas.map((entry: { name: string }) => entry.name)).toEqual(['chief-of-staff']);
+    expect(payload.personas.map((entry: { name: string }) => entry.name)).toEqual(['atlas']);
     expect(payload.catalog.digest).toBe(CATALOG_DIGEST);
     expect(result.stderr).toBe('');
   });
@@ -104,7 +104,7 @@ describe('hyper persona list|ls', () => {
     const { client, personas } = clientFixture();
     const result = await invoke(['ls'], client);
     expect(personas.list).toHaveBeenCalledOnce();
-    expect(result.stdout).toContain('chief-of-staff');
+    expect(result.stdout).toContain('atlas');
     expect(result.stdout).toContain('SOURCE');
     expect(result.stdout).toContain('live');
   });
@@ -131,19 +131,19 @@ describe('hyper persona list|ls', () => {
 describe('hyper persona get', () => {
   it('fetches and prints exact dynamic INDEX.md bytes', async () => {
     const { client, personas } = clientFixture();
-    const result = await invoke(['get', 'chief-of-staff'], client);
+    const result = await invoke(['get', 'atlas'], client);
     expect(result.stdout).toBe('# Live assembled INDEX\n');
-    expect(personas.get).toHaveBeenCalledExactlyOnceWith('chief-of-staff');
+    expect(personas.get).toHaveBeenCalledExactlyOnceWith('atlas');
   });
 
   it('returns live metadata and Markdown in JSON', async () => {
     const { client, personas } = clientFixture();
     const result = await invoke([
-      'get', 'chief-of-staff', '--source', 'live', '--json',
+      'get', 'atlas', '--source', 'live', '--json',
     ], client);
-    expect(personas.get).toHaveBeenCalledExactlyOnceWith('chief-of-staff');
+    expect(personas.get).toHaveBeenCalledExactlyOnceWith('atlas');
     expect(JSON.parse(result.stdout)).toMatchObject({
-      name: 'chief-of-staff', markdown: '# Live assembled INDEX\n', digest: DIGEST,
+      name: 'atlas', markdown: '# Live assembled INDEX\n', digest: DIGEST,
       source: 'live',
     });
   });
@@ -151,12 +151,12 @@ describe('hyper persona get', () => {
   it('forwards an exact unknown ID to Backend rather than expanding a prefix', async () => {
     const { client, personas } = clientFixture();
     personas.get.mockRejectedValue(new PersonaError('persona_invalid', 'persona_not_found'));
-    await expect(invoke(['get', 'chief'], client)).rejects.toThrow(/persona_not_found/);
-    expect(personas.get).toHaveBeenCalledExactlyOnceWith('chief');
+    await expect(invoke(['get', 'atl'], client)).rejects.toThrow(/persona_not_found/);
+    expect(personas.get).toHaveBeenCalledExactlyOnceWith('atl');
   });
 
   it('rejects an offline get without constructing a client', async () => {
-    await expect(invoke(['get', 'chief-of-staff', '--source', 'offline'])).rejects.toThrow(UsageError);
+    await expect(invoke(['get', 'atlas', '--source', 'offline'])).rejects.toThrow(UsageError);
   });
 });
 
@@ -169,7 +169,7 @@ describe('hyper persona resolve', () => {
       agent_id: ID,
       user: '# Canonical USER\n',
       soul: '# Live assembled INDEX\n',
-      persona: 'chief-of-staff',
+      persona: 'atlas',
       revision: REVISION,
       digest: DIGEST,
       source: 'persona',
@@ -193,7 +193,7 @@ describe('hyper persona resolve', () => {
     const { client } = clientFixture();
     const result = await invoke(['resolve'], client);
     expect(result.stdout).toContain('--- USER ---\n# Canonical USER\n');
-    expect(result.stdout).toContain('--- SOUL: persona chief-of-staff');
+    expect(result.stdout).toContain('--- SOUL: persona atlas');
     expect(result.stdout).toContain('# Live assembled INDEX\n');
   });
 

@@ -12,7 +12,7 @@ import { HyperCLI } from '@hypercli.com/sdk';
 
 const client = new HyperCLI();
 const catalog = await client.personas.list();
-const artifact = await client.personas.get('chief-of-staff');
+const artifact = await client.personas.get('atlas');
 ```
 
 `list()` calls `GET /personas` and returns the current authorized discovery
@@ -49,3 +49,19 @@ The returned `PersonaResolution` contains `agentId`, `userId`, `user`, `soul`,
 
 The resolver performs no writes and does not alter ACP, runtime files, startup,
 or lifecycle behavior.
+
+## Source assembly and debugging
+
+For `atlas`, the service assembles `hypercli-personas/atlas/PERSONA.md` followed
+by `atlas/GUARDRAIL.md`, excluding frontmatter, into `atlas/INDEX.md`. Base
+`AGENT.md`/`DM.md`/`MULTI.md` guidance remains separate, and static runtime
+skills remain bundled rather than becoming persona content.
+
+SDK persona reads always return Backend state. For a per-launch content
+experiment, use the stopped-only `setEnv`/`deleteEnv` methods and the
+[CLI debug procedure](/cli/commands/agents#launch-context-debug-overrides) for
+Backend baselines, whole-file staging/readback, ingestion checks, and cleanup.
+Selected debug `PERSONA.md` replaces the entire assembled persona, including
+guardrails; there is no standalone `GUARDRAIL.md` override. Reserved Atlas
+accepts exact `HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`, with all other
+verified-launch constraints unchanged.

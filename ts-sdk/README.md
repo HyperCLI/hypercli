@@ -204,7 +204,7 @@ state. Consumers should represent that as unknown, never as an explicit no.
 
 ```typescript
 const catalog = await client.personas.list();
-const artifact = await client.personas.get('chief-of-staff');
+const artifact = await client.personas.get('atlas');
 const context = await client.personas.resolve({ agentId });
 ```
 

@@ -376,9 +376,11 @@ Use the same targeted delete flow to remove the debug flag.
 
 Prefer these methods over whole-`env` replacement for one-key experiments. Do not
 print stored launch configuration, environment, or secret values as a setup step.
-Reserved Atlas is excluded from the context-debug procedure: START requires its
-environment to equal `ATLAS_ENV` exactly, so adding the debug key causes the
-verified-launch check to reject START.
+Reserved Atlas accepts exact `HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`;
+all other verified-launch constraints remain unchanged and other launch changes
+are prohibited. Follow the mono
+[Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
+for staging, validation/readback, and cleanup.
 
 There is no public gateway route: the pod gateway binds loopback with auth
 mode `none` as an ACP hop only. Desktop/browser configuration adds the

@@ -352,9 +352,11 @@ Use the same targeted delete flow to remove the debug flag.
 
 Prefer these methods over whole-`env` replacement for one-key experiments. Do not
 print stored launch configuration, environment, or secret values as a setup step.
-Reserved Atlas is excluded from the context-debug procedure: START requires its
-environment to equal `ATLAS_ENV` exactly, so adding the debug key causes the
-verified-launch check to reject START.
+Reserved Atlas accepts exact `HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`;
+all other verified-launch constraints remain unchanged and other launch changes
+are prohibited. Follow the mono
+[Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
+for staging, validation/readback, and cleanup.
 
 Hosted Slack attaches through the relay on an existing agent (see
 [Slack App](/agents/slack)): the relay persists the scoping markers and

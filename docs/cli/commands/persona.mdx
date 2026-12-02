@@ -9,6 +9,15 @@ Backend/service path at call time. The CLI does not ship or read a generated
 persona catalog, save prompt copies, select a persona, mutate Agent metadata, or
 write `USER.md`/`SOUL.md`.
 
+`atlas` is the sole current canonical product persona ID. The catalog validates
+`hypercli-personas/atlas/PERSONA.md` and `atlas/GUARDRAIL.md`, then assembles
+their bodies in that order, without frontmatter, into generated
+`atlas/INDEX.md`. The source pair—not a hand-edited `INDEX.md`—is canonical.
+Base `AGENT.md`/`DM.md`/`MULTI.md` guidance and statically bundled skills are
+separate delivery planes; see
+[launch-context debug overrides](/cli/commands/agents#launch-context-debug-overrides)
+for the complete source/debug map.
+
 Persona selection is deliberately a separate durable metadata command:
 [`hyper agent <id> persona <persona-id>` and `--clear`](/cli/commands/agent#persona-selection).
 Default SOUL is managed with [`hyper agent <id> soul`](/cli/commands/agent#soul)
@@ -21,8 +30,8 @@ per-Agent durable base-document override.
 ```bash
 hyper persona list
 hyper persona ls --json
-hyper persona get chief-of-staff
-hyper persona get chief-of-staff --json
+hyper persona get atlas
+hyper persona get atlas --json
 ```
 
 The default source is live Backend discovery. `--source live` is accepted as an
@@ -30,7 +39,7 @@ explicit selector; there is no offline, bundled, or cached source:
 
 ```bash
 hyper persona list --source live
-hyper persona get chief-of-staff --source live
+hyper persona get atlas --source live
 ```
 
 IDs are exact lowercase hyphenated identifiers. There is no prefix, case,
@@ -80,4 +89,7 @@ in-pod `hypercli-agents` read path has the separate
 that experiment does not mutate Agent metadata or this CLI's durable behavior.
 A selected-persona `PERSONA.md` debug file replaces the entire effective body,
 including any guardrail experiment, rather than overriding `INDEX.md` or
-`GUARDRAIL.md` separately.
+`GUARDRAIL.md` separately. Reserved Atlas supports exact
+`HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`, with every other
+verified-launch constraint unchanged. The linked section provides Backend-first
+validation, file readback, and cleanup steps.

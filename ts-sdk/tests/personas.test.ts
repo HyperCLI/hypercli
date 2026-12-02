@@ -8,16 +8,16 @@ import {
 import { APIError } from '../src/errors.js';
 
 const AGENT_ID = '11111111-1111-4111-8111-111111111111';
-const MARKDOWN = '# Effective persona: chief-of-staff\n\nExact assembled bytes.\n';
+const MARKDOWN = '# Effective persona: atlas\n\nExact assembled bytes.\n';
 const DIGEST = 'a'.repeat(64);
 const CATALOG_DIGEST = 'b'.repeat(64);
 const REVISION = `persona-catalog-v1-${CATALOG_DIGEST}`;
 
 function entry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    name: 'chief-of-staff',
+    name: 'atlas',
     description: 'Coordinate current work.',
-    artifact: '/personas/chief-of-staff/INDEX.md',
+    artifact: '/personas/atlas/INDEX.md',
     schema: 1,
     sources: {
       'PERSONA.md': { sha256: 'c'.repeat(64) },
@@ -50,7 +50,7 @@ function selectedResolution() {
       display_name: null,
     },
     soul: MARKDOWN,
-    persona: { name: 'chief-of-staff', revision: REVISION, digest: DIGEST },
+    persona: { name: 'atlas', revision: REVISION, digest: DIGEST },
   };
 }
 
@@ -64,7 +64,7 @@ function fixture(options: FixtureOptions = {}) {
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, init });
-    if (url.includes('/personas/chief-of-staff')) {
+    if (url.includes('/personas/atlas')) {
       return Response.json({ ...entry(), markdown: MARKDOWN });
     }
     if (url.includes('/personas/resolve')) {
@@ -94,8 +94,8 @@ describe('live persona discovery', () => {
     const result = await api.list({ retries: 1 });
     expect(result.personas).toHaveLength(1);
     expect(result.personas[0]).toMatchObject({
-      id: 'chief-of-staff',
-      name: 'chief-of-staff',
+      id: 'atlas',
+      name: 'atlas',
       digest: DIGEST,
       revision: REVISION,
     });
@@ -106,13 +106,13 @@ describe('live persona discovery', () => {
 
   it('gets exact assembled Markdown without ID normalization', async () => {
     const { api, calls } = fixture();
-    const artifact = await api.get('chief-of-staff', { retries: 1 });
+    const artifact = await api.get('atlas', { retries: 1 });
     expect(artifact.markdown).toBe(MARKDOWN);
-    expect(calls[0].url).toBe('https://api.example.test/agents/personas/chief-of-staff');
-    await expect(api.get('Chief-of-Staff', { retries: 1 })).rejects.toMatchObject({
+    expect(calls[0].url).toBe('https://api.example.test/agents/personas/atlas');
+    await expect(api.get('Atlas', { retries: 1 })).rejects.toMatchObject({
       code: 'persona_invalid_id',
     });
-    await expect(api.get('chief_of_staff', { retries: 1 })).rejects.toMatchObject({
+    await expect(api.get('atlas_', { retries: 1 })).rejects.toMatchObject({
       code: 'persona_invalid_id',
     });
     expect(calls).toHaveLength(1);
@@ -122,10 +122,10 @@ describe('live persona discovery', () => {
     const { api, fetchMock } = fixture();
     for (const envelope of ['persona', 'entry', 'metadata']) {
       fetchMock.mockImplementation(async () => Response.json({ [envelope]: entry(), markdown: MARKDOWN }));
-      await expect(api.get('chief-of-staff', { retries: 1 })).rejects.toThrow(PersonaError);
+      await expect(api.get('atlas', { retries: 1 })).rejects.toThrow(PersonaError);
     }
     fetchMock.mockImplementation(async () => Response.json({ ...entry({ name: 'other' }), markdown: MARKDOWN }));
-    await expect(api.get('chief-of-staff', { retries: 1 })).rejects.toThrow(PersonaError);
+    await expect(api.get('atlas', { retries: 1 })).rejects.toThrow(PersonaError);
   });
 
   it('rejects duplicate, unordered, and revision-mismatched catalog entries', async () => {
@@ -151,7 +151,7 @@ describe('Backend persona resolution', () => {
       userId: 'user-1',
       user: '# Canonical USER\n',
       soul: MARKDOWN,
-      personaId: 'chief-of-staff',
+      personaId: 'atlas',
       revision: REVISION,
       digest: DIGEST,
       source: 'persona',
@@ -226,7 +226,7 @@ describe('Backend persona resolution', () => {
   it('rejects malformed selected receipts and wrong-Agent responses', async () => {
     const selected = selectedResolution();
     const { api } = fixture({
-      resolvePayload: { ...selected, persona: { name: 'chief-of-staff' } },
+      resolvePayload: { ...selected, persona: { name: 'atlas' } },
     });
     await expect(api.resolve({ retries: 1 })).rejects.toThrow(PersonaError);
 
