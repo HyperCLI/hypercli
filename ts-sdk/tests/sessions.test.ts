@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { HyperCLI, APIError, type AcpSessionRecord } from '../src/index.js';
-import { SessionsAPI, type AcpSessionState, type SessionDiscoveryStatus, type SessionImportOutcome } from '../src/sessions.js';
+import { SessionsAPI, type AcpSessionState, type ArtifactResolutionRequest, type SessionDiscoveryStatus, type SessionImportOutcome } from '../src/sessions.js';
 import { Deployments } from '../src/agents.js';
 import { HTTPClient } from '../src/http.js';
 import { WebSocketServer } from 'ws';
@@ -72,6 +72,205 @@ describe('canonical messages-page validation over HTTP', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(payload))));
     const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'test'));
     expect(await api.getMessages('s')).toMatchObject({ items: [payload.items[0]], hasMore: true, nextCursor: 'older', headSeq: null });
+  });
+});
+
+describe('product artifact polls', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const artifactId = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';
+  const baseRevision = {
+    sessionId: 's', artifactId, rev: 1,
+    uri: `https://example.test/agents/sessions/s/artifacts/${artifactId}/revisions/1`,
+    artifact: { v: 1, title: 'Forecast assumption', data: { Collected: 0.5 } },
+    provenance: [],
+  };
+
+  it('reads reply interaction and host state without discarding future fields', async () => {
+    const wire = {
+      ...baseRevision,
+      artifact: {
+        ...baseRevision.artifact,
+        interaction: {
+          kind: 'reply',
+          options: [
+            { id: 'exclude', label: 'Exclude overdue invoices', futureOption: { retained: true } },
+            { id: 'half', label: 'Assume 50% collected' },
+          ],
+          futureInteraction: 'retained',
+        },
+        futureDisplay: ['retained'],
+      },
+      decision: 'pending',
+      expiresAt: '2026-12-02T12:00:00Z',
+      futureHostState: { retained: true },
+    };
+    const get = vi.fn().mockResolvedValue(wire);
+    const api = new SessionsAPI({ get });
+
+    const revision = await api.artifactRevision('s', artifactId, 1);
+
+    expect(get).toHaveBeenCalledExactlyOnceWith(`/sessions/s/artifacts/${artifactId}/revisions/1`);
+    expect(revision).toEqual(wire);
+    expect(revision.artifact.interaction).toEqual(wire.artifact.interaction);
+    expect(revision.decision).toBe('pending');
+    expect(revision.expiresAt).toBe(wire.expiresAt);
+  });
+
+  it.each([
+    { interaction: { kind: 'vote', options: [{ id: 'half', label: 'Assume 50% collected' }] } },
+    { interaction: { kind: 'reply', options: [] } },
+    { interaction: { kind: 'reply', options: [{ id: 'half', label: 'One' }, { id: 'half', label: 'Two' }] } },
+    { interaction: { kind: 'reply', options: [{ id: 'half', label: '   ' }] } },
+    { v: 2, interaction: { kind: 'reply', options: [{ id: 'half', label: 'Assume 50% collected' }] } },
+  ])('withholds unsupported interaction controls without rejecting the read: %j', async patch => {
+    const wire = {
+      ...baseRevision,
+      artifact: { ...baseRevision.artifact, ...patch, futureDisplay: ['retained'] },
+      decision: 'pending', futureHostState: { retained: true },
+    };
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(wire) });
+
+    const revision = await api.artifactRevision('s', artifactId, 1);
+
+    expect(revision.artifact).not.toHaveProperty('interaction');
+    expect(revision.artifact).toMatchObject({ futureDisplay: ['retained'] });
+    expect(revision).toMatchObject({ decision: 'pending', futureHostState: { retained: true } });
+  });
+
+  it('applies the same interaction gate to retained product history', async () => {
+    const revision = {
+      ...baseRevision,
+      artifact: {
+        ...baseRevision.artifact,
+        interaction: { kind: 'vote', options: [{ id: 'half', label: 'Assume 50% collected' }] },
+        futureDisplay: ['retained'],
+      },
+      decision: 'pending', futureHostState: { retained: true },
+    };
+    const acp = { type: 'artifact', revision, futureFrame: { retained: true } };
+    const get = vi.fn().mockResolvedValue({
+      items: [{ session_id: 's', seq: 1, role: 'assistant', acp }],
+      has_more: false, next_cursor: null,
+    });
+    const api = new SessionsAPI({ get });
+
+    const page = await api.getMessages('s');
+
+    expect(page.items[0].acp).not.toHaveProperty('revision.artifact.interaction');
+    expect(page.items[0].acp).toMatchObject({
+      type: 'artifact', futureFrame: { retained: true },
+      revision: { decision: 'pending', futureHostState: { retained: true }, artifact: { futureDisplay: ['retained'] } },
+    });
+  });
+
+  it.each(['answered', 'dismissed', 'expired'] as const)('reads the attributed %s receipt', async decision => {
+    const receipt = {
+      requestId: 'click-21',
+      ...(decision === 'answered' ? { optionId: 'half' } : {}),
+      actorId: 'user-7',
+      resolvedAt: '2026-12-02T11:59:00Z',
+    };
+    const wire = { ...baseRevision, decision, receipt };
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(wire) });
+
+    const revision = await api.artifactRevision('s', artifactId, 1);
+
+    expect(revision).toEqual(wire);
+    expect(revision.receipt).toEqual(receipt);
+  });
+
+  it('rejects both a foreign-session reference and a wrong-session read DTO', async () => {
+    const uri = baseRevision.uri;
+    const get = vi.fn().mockResolvedValue({ ...baseRevision, sessionId: 'other' });
+    const api = new SessionsAPI({ get, base: 'https://example.test/agents' });
+
+    expect(await api.readArtifactReference('s', uri.replace('/sessions/s/', '/sessions/other/'))).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(await api.readArtifactReference('s', `Published\n${uri}`)).toBeNull();
+    expect(get).toHaveBeenCalledExactlyOnceWith(`/sessions/s/artifacts/${artifactId}/revisions/1`);
+  });
+
+  it.each([
+    { intent: 'choose', optionId: 'half' },
+    { intent: 'dismiss' },
+  ] as const)('posts only the exact $intent body to the encoded session and artifact path', async selection => {
+    const sessionId = 'session/odd id?#%';
+    const artifactPathId = 'artifact/odd id?#%';
+    const request: ArtifactResolutionRequest = { v: 1, rev: 1, requestId: 'click/21', ...selection };
+    const wire = {
+      sessionId, artifactId: artifactPathId, rev: 1,
+      uri: 'https://example.test/agents/sessions/session%2Fodd%20id%3F%23%25/artifacts/artifact%2Fodd%20id%3F%23%25/revisions/1',
+      artifact: {
+        v: 1, data: {},
+        interaction: { kind: 'reply', options: [{ id: 'half', label: 'Assume 50% collected' }] },
+      },
+      provenance: [],
+      decision: selection.intent === 'choose' ? 'answered' : 'dismissed',
+      receipt: {
+        requestId: request.requestId,
+        ...(selection.intent === 'choose' ? { optionId: selection.optionId } : {}),
+        actorId: 'user-7', resolvedAt: '2026-12-02T12:00:00Z',
+      },
+    };
+    const fetch = vi.fn(async () => new Response(JSON.stringify(wire)));
+    vi.stubGlobal('fetch', fetch);
+    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'human-token'));
+
+    expect(await api.resolveArtifact(sessionId, artifactPathId, request)).toEqual(wire);
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://example.test/agents/sessions/session%2Fodd%20id%3F%23%25/artifacts/artifact%2Fodd%20id%3F%23%25/resolutions',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer human-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+        signal: expect.any(AbortSignal),
+      },
+    );
+  });
+
+  it.each([400, 401, 403, 404, 409, 410])('propagates resolution HTTP %s errors', async status => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ detail: 'Resolution refused' }), { status }));
+    vi.stubGlobal('fetch', fetch);
+    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'human-token'));
+    const pending = api.resolveArtifact('s', artifactId, { v: 1, rev: 1, requestId: 'click-21', intent: 'dismiss' });
+
+    await expect(pending).rejects.toBeInstanceOf(APIError);
+    await expect(pending).rejects.toMatchObject({ statusCode: status, message: expect.stringContaining('Resolution refused') });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects malformed or non-product resolution fields before posting', async () => {
+    const post = vi.fn();
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    const choose = { v: 1, rev: 1, requestId: 'click-21', intent: 'choose', optionId: 'half' };
+    const malformed = [
+      null,
+      { ...choose, optionId: undefined },
+      { ...choose, optionId: '' },
+      { ...choose, intent: 'dismiss' },
+      { ...choose, intent: 'dismiss', optionId: undefined },
+      { ...choose, actorId: 'invented-user' },
+      { ...choose, callback: 'native-permission' },
+      { ...choose, v: 2 },
+      { ...choose, rev: 0 },
+      { ...choose, rev: 1.5 },
+      { ...choose, requestId: '' },
+      { ...choose, intent: 'approve' },
+    ];
+
+    for (const body of malformed) {
+      await expect(api.resolveArtifact('s', artifactId, body as never)).rejects.toThrow('Invalid artifact resolution');
+    }
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('retains the existing read-only client error', async () => {
+    const api = new SessionsAPI({ get: vi.fn() });
+    await expect(api.resolveArtifact('s', artifactId, {
+      v: 1, rev: 1, requestId: 'click-21', intent: 'choose', optionId: 'half',
+    })).rejects.toThrow('Artifact resolution requires a writable HTTP client');
   });
 });
 

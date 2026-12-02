@@ -523,7 +523,7 @@ function messageFromWire(row: Record<string, unknown>): AcpSessionMessage {
     sessionId: String(pick<unknown>(row, 'session_id', 'sessionId') ?? ''),
     seq: typeof seq === 'number' ? seq : Number(seq ?? 0),
     role: role === 'user' || role === 'tool' ? role : 'assistant',
-    acp: (row.acp && typeof row.acp === 'object' ? row.acp : {}) as Record<string, unknown>,
+    acp: productArtifactAcpFromWire((row.acp && typeof row.acp === 'object' ? row.acp : {}) as Record<string, unknown>),
     ...(row.meta !== undefined ? { meta: sessionMessageMetaFromWire(row.meta) } : {}),
     stopReason: pick<string>(row, 'stop_reason', 'stopReason') ?? null,
     createdAt: pick<string>(row, 'created_at', 'createdAt') ?? null,
@@ -765,17 +765,110 @@ function lostCreationReceipt(error: unknown): never {
 export interface ArtifactRevision {
   sessionId: string;
   artifactId: string;
-  rev: 1;
+  /** Positive immutable snapshot revision. */
+  rev: number;
   uri: string;
-  artifact: { v: 1; data: Record<string, unknown>; title?: string };
+  artifact: {
+    v: 1;
+    data: Record<string, unknown>;
+    title?: string;
+    /** Authored replies only; host-owned reviews never reuse this object. */
+    interaction?: {
+      kind: 'reply';
+      options: { id: string; label: string }[];
+    };
+  };
   provenance: unknown[];
+  /** Current host state, absent on evidence-only artifacts. Only pending replies are answerable. */
+  decision?: 'pending' | 'answered' | 'dismissed' | 'expired';
+  expiresAt?: string;
+  /** Host-attributed durable outcome; absent while a question is pending. */
+  receipt?: {
+    requestId: string;
+    optionId?: string;
+    actorId: string;
+    resolvedAt: string;
+  };
+}
+
+/** Closed product-resolution input. The server still verifies that a chosen ID is offered. */
+export interface ArtifactResolutionRequest {
+  v: 1;
+  /** Displayed immutable snapshot revision. */
+  rev: number;
+  /** Stable idempotency key; retry an uncertain submission with the same complete body. */
+  requestId: string;
+  intent: 'choose' | 'dismiss';
+  /** Required and nonempty for choose; forbidden for dismiss. */
+  optionId?: string;
+}
+
+function artifactRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Read future display fields, but expose controls only for the closed reply shape we understand. */
+function supportedReplyInteraction(value: unknown): boolean {
+  if (!artifactRecord(value) || value.kind !== 'reply' || !Array.isArray(value.options) ||
+      value.options.length < 1 || value.options.length > 8) return false;
+  const ids = new Set<string>();
+  for (const option of value.options) {
+    if (!artifactRecord(option) || typeof option.id !== 'string' || option.id.length === 0 || ids.has(option.id) ||
+        typeof option.label !== 'string' || option.label.trim().length === 0) return false;
+    ids.add(option.id);
+  }
+  return true;
+}
+
+function artifactRevisionFromWire(value: unknown): ArtifactRevision {
+  if (!artifactRecord(value)) return value as ArtifactRevision;
+  const artifact = value.artifact;
+  if (!artifactRecord(artifact) || !Object.hasOwn(artifact, 'interaction') ||
+      (artifact.v === 1 && supportedReplyInteraction(artifact.interaction))) return value as unknown as ArtifactRevision;
+  const { interaction: _unsupported, ...display } = artifact;
+  return { ...value, artifact: display } as unknown as ArtifactRevision;
+}
+
+/** Product artifact frames share the REST safety gate; native ACP payloads remain untouched. */
+function productArtifactAcpFromWire(value: Record<string, unknown>): Record<string, unknown> {
+  if (value.type !== 'artifact' || !artifactRecord(value.revision)) return value;
+  return { ...value, revision: artifactRevisionFromWire(value.revision) };
+}
+
+function checkedArtifactResolution(request: ArtifactResolutionRequest): ArtifactResolutionRequest {
+  const invalid = () => new TypeError('Invalid artifact resolution');
+  if (!request || typeof request !== 'object' || Array.isArray(request) ||
+      Object.keys(request).some(key => !['v', 'rev', 'requestId', 'intent', 'optionId'].includes(key)) ||
+      request.v !== 1 || !Number.isSafeInteger(request.rev) || request.rev < 1 ||
+      typeof request.requestId !== 'string' || request.requestId.length === 0) throw invalid();
+  if (request.intent === 'choose') {
+    if (typeof request.optionId !== 'string' || request.optionId.length === 0) throw invalid();
+  } else if (request.intent !== 'dismiss' || Object.hasOwn(request, 'optionId')) throw invalid();
+  return {
+    v: 1,
+    rev: request.rev,
+    requestId: request.requestId,
+    intent: request.intent,
+    ...(request.intent === 'choose' ? { optionId: request.optionId } : {}),
+  };
 }
 
 export class SessionsAPI {
   constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
 
-  artifactRevision(sessionId: string, artifactId: string, rev: number): Promise<ArtifactRevision> {
-    return this.http.get(`/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/revisions/${rev}`);
+  async artifactRevision(sessionId: string, artifactId: string, rev: number): Promise<ArtifactRevision> {
+    const revision = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/revisions/${rev}`);
+    return artifactRevisionFromWire(revision);
+  }
+
+  /** Submit only a human product choice or dismissal; never a native permission callback. */
+  async resolveArtifact(sessionId: string, artifactId: string, request: ArtifactResolutionRequest): Promise<ArtifactRevision> {
+    if (!this.http.post) throw new Error('Artifact resolution requires a writable HTTP client');
+    const body = checkedArtifactResolution(request);
+    const revision = await this.http.post<ArtifactRevision>(
+      `/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/resolutions`, body,
+    );
+    return artifactRevisionFromWire(revision);
   }
 
   /** Resolve a tool's final text line only against this authenticated client's own API. */
