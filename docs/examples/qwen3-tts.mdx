@@ -88,6 +88,8 @@ Use built-in voices without a reference clip:
 
 ```python
 import os
+import requests
+
 response = requests.post(
     f"https://{os.environ['JOB_HOST']}/v1/tts",
     headers={"Authorization": f"Bearer {os.environ['JOB_TOKEN']}"},
@@ -107,6 +109,8 @@ Describe the voice you want in natural language:
 
 ```python
 import os
+import requests
+
 response = requests.post(
     f"https://{os.environ['JOB_HOST']}/v1/design",
     headers={"Authorization": f"Bearer {os.environ['JOB_TOKEN']}"},
@@ -123,13 +127,6 @@ response = requests.post(
 - **`TTS_MAX_SENTENCES=2`** — Chunks input into 2-sentence batches for consistent quality. Increase for faster throughput at the cost of naturalness.
 - **Reference audio quality matters.** Clean, single-speaker, 5-30 seconds. No background noise or music.
 - **Output format:** WAV by default. The container handles chunking and stitching automatically.
-
-## Performance
-
-On a single L40S:
-- **Generation speed:** ~10 seconds for a paragraph (~50 words)
-- **Boot time:** ~2 minutes (models are pre-baked, no download)
-- **Voice cloning:** Adds ~2 seconds for speaker embedding extraction
 
 ## Spot Pricing
 

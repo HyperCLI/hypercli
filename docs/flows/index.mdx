@@ -48,18 +48,17 @@ depending on this illustrative price table.
 
 ## Auth and Billing Modes
 
-For an authenticated submission the CLI first reads `/agents/flow/access`.
-Included access uses `/agents/flow/*`; without it, the account-billed path is
-`/api/flow/*`. If access discovery fails, submission stops.
+For authenticated submissions the CLI first reads `/agents/flow/access`.
+If that check fails, submission stops. Otherwise the command and entitlement
+determine the POST endpoint:
 
-1. Account billing (JWT or API key)
-- Endpoint family: `/api/flow/*`
-- Charges your HyperCLI account balance
+| CLI command | Included access | Account billing |
+| --- | --- | --- |
+| `hyper flow submit FAMILY TEMPLATE` | `/agents/flow/catalog` | `/api/renders` |
+| `hyper flow create TYPE` (compatibility) | `/agents/flow/{flow_type}` | `/api/flow/{flow_type}` |
 
-2. x402 pay-per-use
-- Endpoint family: `/api/x402/flow/{flow_type}`
-- Pays with USDC per request
-- Returns a per-render access key for polling/cancel without a full account
+x402 checkout uses a separate endpoint, `/api/x402/flow/{flow_type}`. It pays
+with USDC per request and returns a per-render access key for polling or cancellation.
 
 See [x402 Top-Ups and Flow Checkout](/flows/x402).
 
