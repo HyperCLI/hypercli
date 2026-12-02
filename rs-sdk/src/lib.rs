@@ -105,7 +105,7 @@ pub use types::{
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
     DeploymentEvent, DeploymentFileWriteResponse, DeploymentLaunchConfig, DeploymentListFilters,
     DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus, DeploymentProfileImageResponse,
-    DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, EntitlementsSummary,
+    DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DeploymentSize, EntitlementsSummary,
     ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage, HyperAgentAgentUsageEntry,
     HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
     HyperAgentBillingUser, HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,

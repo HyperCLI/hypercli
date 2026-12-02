@@ -4660,7 +4660,7 @@ mod tests {
         );
         let summary = client.entitlements().unwrap();
         assert_eq!(summary.effective_plan_id, "historical-plan");
-        assert_eq!(summary.agent_slots[0].size, "medium");
+        assert_eq!(summary.agent_slots[0].size, AgentSize::Medium);
         assert!(summary.has_active_plan());
         plans.assert();
         entitlements.assert();
@@ -4695,7 +4695,7 @@ mod tests {
         let entitlements = client(&server).subscription_summary().unwrap();
         assert_eq!(entitlements.active_subscription_count, 0);
         assert_eq!(entitlements.active_entitlement_count, 1);
-        assert_eq!(entitlements.agent_slots[0].size, "medium");
+        assert_eq!(entitlements.agent_slots[0].size, AgentSize::Medium);
         assert!(entitlements.has_active_plan());
         summary.assert();
     }
@@ -5688,7 +5688,10 @@ mod tests {
             .update_deployment("deployment-1", &request)
             .unwrap();
 
-        assert_eq!(deployment.requested_size, Some(crate::AgentSize::Large));
+        assert_eq!(
+            deployment.requested_size,
+            Some(crate::DeploymentSize::Large)
+        );
         assert_eq!(deployment.launch_config.as_map()["env"]["EDITOR"], "nvim");
         mock.assert();
     }

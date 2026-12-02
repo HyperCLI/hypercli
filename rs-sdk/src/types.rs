@@ -80,6 +80,17 @@ pub enum AgentSize {
     Large,
 }
 
+/// Deployment size reported by inventory APIs, including the reserved Atlas slot.
+/// Ordinary create/update and capacity-selection APIs use `AgentSize` instead.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeploymentSize {
+    Small,
+    Medium,
+    Large,
+    Atlas,
+}
+
 /// A value that is explicitly present on the wire and may be JSON `null`.
 ///
 /// Request fields wrap this in `Option`: outer `None` means omit/inherit,
@@ -215,8 +226,7 @@ pub struct AgentSlot {
     pub entitlement_id: Option<String>,
     #[serde(default)]
     pub plan_id: String,
-    #[serde(default)]
-    pub size: String,
+    pub size: AgentSize,
     #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
@@ -1751,7 +1761,7 @@ pub struct Deployment {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
-    pub requested_size: Option<AgentSize>,
+    pub requested_size: Option<DeploymentSize>,
     #[serde(default)]
     pub archived_at: Option<String>,
     /// Independently nullable from `archived_at`: a new Agent has neither, an
@@ -2344,7 +2354,7 @@ mod tests {
             "requested_size": "large"
         }))
         .unwrap();
-        assert_eq!(valid.requested_size, Some(AgentSize::Large));
+        assert_eq!(valid.requested_size, Some(DeploymentSize::Large));
 
         assert!(serde_json::from_value::<Deployment>(serde_json::json!({
             "id": "agent-1",
