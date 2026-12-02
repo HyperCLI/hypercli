@@ -112,6 +112,7 @@
             "pages": [
               "agents/index",
               "agents/quickstart",
+              "agents/runners",
               "agents/desktop-app",
               "agents/chat",
               "agents/voice",

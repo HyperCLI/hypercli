@@ -69,7 +69,7 @@ export const usage = [
   'hyper agents login <id> [--flow F] [--provider X] [--session SECS] [--key-stdin] [--from-host-creds]',
   'hyper agents shell <id>',
   'hyper agents logs <id> [-f|--follow] [-n LINES] [--source both|stdout|stderr] [--generation current|previous] [--max-bytes N] [--max-lines N]',
-  'hyper agents cp <src> <dst>   (exactly one side must be <id>:<path>; remote path may be sync-root-relative, /absolute, or ~/…)',
+  'hyper agents cp <src> <dst>   (exactly one side must be <id>:<path>; use a workspace-relative or absolute remote path)',
   'hyper agents activate <code> [--extend-existing]',
   'hyper agents routines list [--agent ID]',
   'hyper agents routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled]',
@@ -700,9 +700,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
       ['state', created.state],
     ]),
   );
-  ctx.output.info(runner
-    ? 'runner launch requested'
-    : `start it with: hyper agents start ${shortId(created.id)}`);
+  ctx.output.info(`start it with: hyper agents start ${shortId(created.id)}`);
 }
 
 // ---------------------------------------------------------------------------

@@ -6,19 +6,22 @@ description: Recommended flow-first quickstart for media generation
 ## Recommended: Use Flows
 
 ```bash
-# Account-billed
-hyper flow create text-to-image --prompt "minimalist product shot"
+hyper flow catalog
+hyper flow describe qwen21 image_qwen_image_2_1_t2i
+hyper flow submit qwen21 image_qwen_image_2_1_t2i --input 'prompt=minimalist product shot'
 ```
 
-For wallet-based pay-per-use checkout, use the [Python x402 SDK](/sdk/x402).
+Use a template available in your live catalog. Submission checks `/agents/flow/access`:
+included access uses your entitlement; otherwise it uses the account-billed route.
+If the access check fails, submission stops. `hyper flow create` is the compatibility
+command. For wallet checkout, see the [Python x402 SDK](/sdk/x402).
 
 ## Poll Status
 
-From API:
+For an authenticated submission, pass the returned ID to the CLI:
 
 ```bash
-curl -H "Authorization: Bearer <jwt-or-api-key>" \
-  https://api.hypercli.com/api/flow/renders/<render_id>/status
+hyper flow wait "$RENDER_ID"
 ```
 
 If launched with x402 flow checkout, use returned access key:

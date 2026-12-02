@@ -81,6 +81,8 @@ environment `HYPER_API_KEY`, the configured canonical key, then environment
 
 ### HyperCLI
 
+- [`client.runners`](/agents/runners#check-readiness-and-get-the-id) — list the machines registered to your account and inspect their tags and readiness.
+
 - `client.agent`
   - plans
   - model catalog
@@ -143,8 +145,9 @@ print(auth.key_id)
 This resolves against the main product auth route at `/api/auth/me`.
 
 On Orchestra-backed product surfaces, scoped keys generally need `user:self`
-for this call. A flow-only key can still use `client.renders.*` helpers,
-because the SDK falls back to `/api/flow/*` when auth introspection is denied.
+for this call. Flow submission separately reads `/agents/flow/access`.
+`render: true` selects included submission; `false` selects account billing.
+If discovery fails, submission stops. A rejected included submission is not retried as paid.
 
 ### Use `client.voice` for subscription voice routes
 
@@ -157,8 +160,8 @@ with open("hello.mp3", "wb") as f:
     f.write(audio)
 ```
 
-Cloning is the supported speech-generation path for new integrations. Preset TTS
-and design helpers remain available for legacy compatibility.
+Synthesis requires reference audio. For streaming transcription, import
+`VoiceTranscriptionSession` from `hypercli`.
 
 The Python SDK sends these requests through the derived agents API base. For
 `api_url="https://api.hypercli.com"`, `client.voice.clone(...)` posts to

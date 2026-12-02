@@ -77,7 +77,6 @@ Major methods:
 - `cancel_subscription(subscription_id)`
 - `create_stripe_trial_checkout(*, success_url=None, cancel_url=None)`
 - `models()`
-- convenience inference helpers such as `chat()` and `openai()`
 
 ## Billing-backed helpers
 
@@ -119,7 +118,8 @@ Major methods:
 
 ## `client.renders`
 
-Major methods:
+Read `catalog()` to find the family, template and input names; pass them to
+`submit(family, template, inputs)`, then wait for the returned render.
 
 - `create(...)`
 - `list(...)`

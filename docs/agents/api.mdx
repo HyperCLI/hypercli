@@ -23,6 +23,12 @@ Vendored docs copy: [agents-openapi.json](/agents-openapi.json)
 
 ## Auth Modes
 
+For runner inventory, use `GET /agents/runners` with your owner credential.
+Use the returned `runner_id` for placement. See [Self-hosted runners](/agents/runners)
+for SDK examples and the distinction between registration and readiness.
+
+### Credentials
+
 - Inference endpoints (`/v1/*` on the inference host): `Authorization: Bearer hyper_api_...`
 - Plan and plan-billing endpoints (`/agents/*`): `Authorization: Bearer <jwt>`
   unless the endpoint is public or explicitly supports an agent API key

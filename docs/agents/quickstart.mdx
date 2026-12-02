@@ -5,6 +5,9 @@ description: Create and control an OpenClaw managed runtime in a few commands.
 
 ## Prerequisites
 
+This walkthrough creates a **hosted** agent. For an agent that runs on a
+workstation or server you own, follow [Self-hosted runners](/agents/runners).
+
 1. A HyperCLI API key and an active agent entitlement from the
    [console](https://console.hypercli.com).
 
@@ -57,7 +60,7 @@ agent = client.deployments.create_agent(
 agent = client.deployments.wait_for_state(agent.id, {"stopped"}, timeout=330)
 agent = client.deployments.start(agent.id)
 agent = client.deployments.wait_running(agent.id, timeout=300)
-print(agent.id, agent.state, agent.vnc_url)
+print(agent.id, agent.state)
 
 result = client.deployments.exec(agent, ["echo", "hello world"])
 print(result.stdout)

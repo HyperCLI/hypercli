@@ -4,7 +4,7 @@ description: TypeScript CLI reference for managed agents, sessions, routes, file
 ---
 
 This page describes `@hypercli.com/cli`. Use `hyper agents --help` for the
-command inventory and `hyper agents <command> --help` for flags.
+common commands; the sections below also cover routes, archive and restore.
 
 ## Create, start, and inspect
 
@@ -28,9 +28,15 @@ ID prefixes can be used to select agents.
 
 Create options include `--image`, `--size`, repeated `--env KEY=VALUE` and
 `--secret KEY=VALUE`, `--sync-root`, `--sync-include` or `--sync-exclude`,
-registry credentials, runner placement, and `--dry-run`. Pass a custom
-command after `--`. See [runtime images](/agents/images) and
+registry credentials, runner placement, and `--dry-run`. OpenClaw, Hermes and generic
+runtimes accept custom argv after `--`; coding runtimes own their entrypoint.
+See [runtime images](/agents/images) and
 [persistence](/agents/coding-runtimes).
+
+For self-hosted compute, select `--runner-id UUID` or `--runner-tags a,b`
+and specify `--executor process` or `--executor docker`. `--cwd` at create
+time is a path on the runner machine. See [register and use a runner](/agents/runners)
+for an example, prerequisites and how to find the UUID.
 
 ```bash
 hyper agents create custom --runtime generic --image example/agent:prod \
@@ -136,14 +142,15 @@ hyper agents logs docs-demo -n 200 -f
 ```
 
 Exec and shell use authenticated backend WebSockets; no public shell route is
-required. File transfers obtain scoped credentials and transfer directly to
-the agent file service. Relative remote paths are relative to the sync root;
-the CLI also accepts absolute paths and `~/…`.
+required. Use `agent:relative/path` for the hosted sync root or the runner's
+assignment workspace. Absolute uploads use exec. Absolute downloads use native
+Files for a process runner and exec otherwise. `~/…` is not expanded.
 
 Captured logs support `--source both|stdout|stderr`,
 `--generation current|previous`, `--max-bytes`, and `--max-lines`. Runner
 captures are replacement snapshots, not a chronological merge of stdout and
-stderr. Logs may contain application data; avoid sharing sensitive output.
+stderr. For example, `hyper agents logs docs-demo --source stderr --generation previous --max-lines 100 --json`
+reads the previous capture. An unavailable capture reports a reason and exits 1.
 
 ## Routes
 
@@ -155,7 +162,7 @@ hyper agents routes remove docs-demo web
 ```
 
 Named updates preserve other routes. Authentication is enabled by default.
-`--prefix` and `--root` are mutually exclusive. Desired route configuration
+Use `--prefix` to specify a route prefix. Desired route configuration
 and resolved `route_statuses` are separate response fields.
 
 The base OpenClaw launch has no public route. Desktop access requires explicit

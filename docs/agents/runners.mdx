@@ -1,0 +1,107 @@
+---
+title: Self-hosted runners
+description: Register your own machine, check that it is ready, and run an agent on it.
+---
+
+A **runner** is the program that executes agents on a machine you control.
+HyperCLI keeps the agent record, accepts lifecycle requests, and connects
+clients to the agent. The runner supplies compute and the working directory.
+Keep the machine online while you use the agent. This is different from
+[sharing one port or command with a hosted agent](/cli/commands/host).
+
+## Connect a machine
+
+**Desktop:** Sign in, open the settings cog beside **Runners**, and enable the
+local runner. Linux x86_64 and macOS (Intel or Apple silicon) support native execution. On Windows x86_64,
+native mode uses Docker with Linux containers; for Linux process execution,
+select an x86_64 WSL2 distribution with a non-root default user. Windows ARM64,
+mobile and browser clients cannot enroll a local runner. Refresh **Runners**
+and look for **Ready**.
+
+**Headless Linux x86_64:** The [release installer](https://github.com/HyperCLI/hypercli/releases/tag/app-latest)
+installs `hyper-runner` and `hyper-acp` into `~/.local/bin` and verifies both
+binary checksums. You need `curl` and `sha256sum` on the machine that will execute the agents:
+
+```bash
+curl -fsSLo install.sh https://github.com/HyperCLI/hypercli/releases/download/app-latest/install.sh
+sh install.sh
+export PATH="$HOME/.local/bin:$PATH"
+hyper-runner --version
+hyper-runner --name workstation-a --print-connect
+```
+
+The preview does not register a runner. Configure your HyperCLI account's
+user key with the `agents` grant using `hyper configure` or the `HYPER_API_KEY`
+environment variable ([authentication](/authentication)). An inference key
+cannot enroll a runner. Start `hyper-runner --name workstation-a` in the
+foreground. It registers on first startup and opens an outbound control connection;
+no inbound port or pairing code is needed. Keep its state directory (default
+`~/.hypercli/runner`) between starts so it
+reuses the same runner ID. Installing the binaries alone does not start a service.
+
+## Check readiness and get the ID
+
+Use the runner inventory in the desktop app, or list your runners with the
+SDK using the same account and environment:
+
+```python
+from hypercli import HyperCLI
+
+for runner in HyperCLI().runners.list():
+    print(runner.name, runner.runner_id, runner.tags, runner.connected, runner.ready)
+```
+
+```typescript
+import { HyperCLI } from '@hypercli.com/sdk';
+
+for (const runner of await new HyperCLI().runners.list()) {
+  console.log(runner.name, runner.runnerId, runner.tags, runner.connected, runner.ready);
+}
+```
+
+`connected` describes the control connection; `ready` indicates that the
+responding backend has received the runner's readiness information. A registered runner
+can be offline. Look for an advertised `process` or `docker` tag before
+choosing an executor.
+
+## Create and start an agent
+
+In the desktop app, choose runner placement in **New Agent**, select the
+machine and its executor, then create the agent. For the CLI, copy a runner
+ID from inventory into `RUNNER_ID`. This example uses a Docker-capable runner:
+
+```bash
+hyper agents create runner-demo --runtime opencode --runner-id "$RUNNER_ID" --executor docker
+hyper agents wait runner-demo --state STOPPED --timeout 330
+hyper agents start runner-demo
+hyper agents wait runner-demo --state RUNNING --timeout 300
+hyper agents chat runner-demo "What is your working directory?"
+hyper agents stop runner-demo --yes
+```
+
+- **Docker:** the runtime executes in a container on the runner. Docker must
+  be accessible to the runner's OS user.
+- **Process:** the runtime executes under the runner's OS account. Install the
+  selected runtime's executable and make it available to that user. An image
+  is for Docker, not a way to install a process runtime.
+- To use a particular project, pass `--cwd` with an absolute working directory
+  **on the runner** when creating the agent. A path on the computer issuing
+  the CLI command may not exist on the runner.
+- Instead of an ID, `--runner-tags linux,docker` selects a runner in your
+  account matching **all** listed tags. If several match, pin the UUID.
+  Add `--dry-run` to inspect the CLI payload without contacting the backend;
+  it does not check the machine or launch anything.
+
+## If the agent does not start
+
+| What you see | What to check |
+| --- | --- |
+| No matching runner | Compare the account, environment, runner ID and every requested tag with the inventory. |
+| Ambiguous target | More than one registered runner matches. Pass `--runner-id`. |
+| Executor not advertised | Use an executor shown in that runner's tags. For Docker, check the daemon from the runner's OS account. |
+| Runner listed but not ready | Creation can succeed offline; starting needs the pinned runner ready. Refresh inventory and check the process and its outbound connection. Do not delete the registration to reconnect. |
+| Workspace access fails | Check the path and permissions on the runner, including access by the container user for Docker. |
+
+Use `hyper agents status runner-demo` for the agent's state and
+`hyper agents logs runner-demo` for available runtime output. Those are agent
+diagnostics; inspect the runner itself to diagnose registration or connectivity.

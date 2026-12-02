@@ -45,6 +45,7 @@ Platform:
 
 HyperCLI:
 
+- [`runners`](/agents/runners#check-readiness-and-get-the-id) — list your machines and inspect their advertised executors and readiness.
 - `agent`
 - `deployments`
 - `personas`
@@ -76,8 +77,9 @@ console.log(auth.keyId);
 This resolves against the main product auth route at `/api/auth/me`.
 
 On Orchestra-backed product surfaces, scoped keys generally need `user:self`
-for this call. A flow-only key can still use `client.renders.*` helpers,
-because the SDK falls back to `/api/flow/*` when auth introspection is denied.
+for this call. Flow submission separately reads `/agents/flow/access`.
+`render: true` selects included submission; `false` selects account billing.
+If discovery fails, submission stops. A rejected included submission is not retried as paid.
 
 ### Use `client.voice` for subscription voice routes
 
@@ -89,8 +91,8 @@ const audio = await client.voice.clone({
 });
 ```
 
-Cloning is the supported speech-generation path for new integrations. Preset TTS
-and design helpers remain available for legacy compatibility.
+Synthesis requires reference audio. For transcription, use
+`client.voice.transcribe({ audio })` or `client.voice.connectTranscription()`.
 
 The TypeScript SDK sends these requests through the derived agents API base.
 For `apiUrl: "https://api.hypercli.com"`, `client.voice.clone(...)` posts to
@@ -158,8 +160,7 @@ const agent = await client.deployments.createAgent("openclaw_acp", {
 await client.deployments.waitForState(agent.id, ['STOPPED'], 330_000);
 await client.deployments.start(agent.id);
 const running = await client.deployments.waitRunning(agent.id);
-console.log(running.publicUrl);
-console.log(running.desktopUrl);
+console.log(running.id, running.state);
 ```
 
 ## Detailed Pages

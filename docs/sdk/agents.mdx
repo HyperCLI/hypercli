@@ -170,12 +170,9 @@ Subscriptions expose current trial timing as
 `None` when the account has no value for them, and a subscription with no
 current trial has `trial=None`.
 
-This namespace also exposes convenience helpers such as:
-
-- `chat()`
-- `openai()`
-
-Those are account/inference helpers, not agent runtime helpers.
+Use `client.models.list()` to discover inference models.
+For generation, configure an [OpenAI-compatible or Anthropic client](/inference/quickstart).
+Chatting with a deployed agent uses ACP, a separate surface from inference.
 
 ## Grants And Balance Purchases
 

@@ -33,7 +33,9 @@ hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- n
 ## 5. Run A Flow
 
 ```bash
-hyper flow create text-to-image --prompt "a cinematic landscape"
+hyper flow catalog
+hyper flow describe qwen21 image_qwen_image_2_1_t2i
+hyper flow submit qwen21 image_qwen_image_2_1_t2i --input 'prompt=a cinematic landscape'
 ```
 
 ## 6. Agent Plans And Inference
@@ -57,4 +59,5 @@ hyper agents wait my-agent --state RUNNING
 hyper agents shell my-agent
 ```
 
-See [Agents](/agents/index) for runtimes, sizes, and desktop access.
+That example uses managed compute. See [Agents](/agents/index) for runtimes
+and sizes, or [Self-hosted runners](/agents/runners) to use your own machine.

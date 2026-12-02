@@ -1,6 +1,6 @@
 ---
 title: HyperCLI
-description: GPU orchestration, media flows, inference, and managed OpenClaw agents.
+description: GPU jobs, media flows, inference, and agents running on HyperCLI or your own machines.
 ---
 
 HyperCLI is the platform surface behind GPU jobs, hosted model access, media
@@ -55,7 +55,7 @@ using newly added APIs; a version in source is not a published release.
     icon="terminal"
     href="/agents/index"
   >
-    Operate OpenClaw desktop containers with files, shell access, and routes.
+    Run coding agents, OpenClaw, and other runtimes on managed compute or your own runner.
   </Card>
 </Columns>
 
@@ -88,6 +88,10 @@ using newly added APIs; a version in source is not a published release.
 </Columns>
 
 ## Common Entry Points
+
+For code examples, choose the [TypeScript SDK](/ts-sdk/index), [Python SDK](/sdk/index),
+or [Rust SDK](/rs-sdk/index). For agent workflows, see [runners](/agents/runners),
+[shared workspaces](/agents/workspaces), and [scheduled routines](/agents/routines).
 
 <Columns cols={2}>
   <Card
@@ -147,8 +151,9 @@ export HYPER_API_KEY=hyper_...
 # Launch a GPU job
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 
-# Run a managed flow
-hyper flow create text-to-image --prompt "a product hero image"
+# Discover managed flow templates and their input schema
+hyper flow catalog
+hyper flow describe qwen21 image_qwen_image_2_1_t2i
 
 # Inspect identity and entitlements
 hyper me

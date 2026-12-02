@@ -35,6 +35,7 @@ use hypercli_sdk::{discover_client_config, HyperCliClient};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = HyperCliClient::new(discover_client_config()?)?;
+    println!("Available inference models: {}", client.models().list()?.len());
     for deployment in client.list_deployments()? {
         println!("{} {}", deployment.id, deployment.state);
     }
@@ -50,6 +51,10 @@ The client includes blocking API methods. Construct and drop it outside a
 Tokio runtime; its async session API shares the configured HTTP transport.
 
 ## Deployment and session APIs
+
+`hypercli_sdk::host_access` lets a hosted agent consume a port or literal
+command published on the owner's machine. See [host access](/cli/commands/host)
+for how this differs from running a command inside a deployment.
 
 - `create_deployment` accepts `CreateDeploymentRequest`; set an explicit
   `image`, since Rust does not choose runtime images.

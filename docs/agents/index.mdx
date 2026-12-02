@@ -1,12 +1,20 @@
 ---
 title: Agents Overview
-description: Managed runtime containers for desktops, coding agents, and custom workloads
+description: Choose managed compute or a self-hosted runner for your agent.
 ---
 
 ## What Are Agents?
 
-Agents are fully managed runtime containers. Depending on the runtime family,
-an agent can provide:
+An agent is a runtime you operate through HyperCLI. Choose where it runs:
+
+| Placement | Where the work happens | When to choose it |
+| --- | --- | --- |
+| Hosted | HyperCLI provisions the runtime on managed compute. | You want a managed environment, independent of your machine. |
+| [Self-hosted runner](/agents/runners) | A runner you register executes the agent on your machine, as a process or in Docker. | You want the runtime and workspace on hardware you control. |
+
+If a **hosted** agent only needs one local port or command, use [host sharing](/cli/commands/host) instead. Sharing a resource does not move the agent onto your machine.
+
+Depending on runtime and placement, an agent can provide:
 
 - **Desktop** — browser-accessible desktop on desktop-enabled OpenClaw runtimes
 - **Shell access** — backend WebSocket PTY terminal
@@ -20,7 +28,7 @@ Agents are ideal for autonomous AI workflows, development environments,
 API-style services, or any task that needs a persistent Linux runtime with
 programmatic control.
 
-## Architecture
+## Hosted architecture
 
 ```
 Client (CLI / SDK)
@@ -44,7 +52,7 @@ agent state. The managed control plane performs scheduling and lifecycle work;
 clients read snapshots from REST and use SDK deployment events as refresh
 signals.
 
-## Hostnames
+## Hosted routes
 
 Agents ship no public gateway route: the OpenClaw pod gateway binds loopback
 with auth mode `none` as an ACP hop only. Optional prefixed routes are
@@ -64,7 +72,7 @@ Current auth split:
 
 ## Lifecycle
 
-Agents move through these states:
+Typical hosted lifecycle operations:
 
 ```
 create → CREATING → STOPPED
