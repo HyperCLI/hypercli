@@ -15,6 +15,8 @@ The Python SDK exposes two HyperCLI-related namespaces:
   - files
   - exec
   - shell and logs WebSockets
+  - `env()`, `set_env()`, and `delete_env()` for nonsecret launch values
+  - `secret_names()`, `secret()`, `set_secret()`, and `delete_secret()` for launch secrets
 
 ```python
 from hypercli import HyperCLI
@@ -349,8 +351,34 @@ agent = client.deployments.wait_for_state(agent.id, {"stopped"}, timeout=330)
 agent = client.deployments.start(agent.id)
 ```
 
-`start(...)` starts the Backend-stored launch
-config. To change launch settings, call `update(..., launch_config=...)` first.
+`start(...)` starts the Backend-stored launch config. Change launch settings
+explicitly before START; for one environment value, use the targeted method below
+instead of replacing the whole launch configuration.
+
+### Per-key launch environment
+
+```python
+client.deployments.set_env(agent.id, "HYPER_ACP_CONTEXT_DEBUG", "1")
+agent.set_env("MY_FLAG", "debug")
+
+client.deployments.delete_env(agent.id, "MY_FLAG")
+agent.delete_env("HYPER_ACP_CONTEXT_DEBUG")
+```
+
+`set_env` sends `PATCH /agents/deployments/{id}/env/{key}` with `{"value": ...}`;
+`delete_env` sends DELETE to the same key route. Both are available on
+`client.deployments` and a hydrated Agent. They preserve unrelated environment,
+secrets, and launch fields and are **STOPPED-only**. They do not hot-update a
+running process: START after the mutation and create a fresh session for
+launch-gated behavior such as
+[context debug overrides](/cli/commands/agents#launch-context-debug-overrides).
+Use the same targeted delete flow to remove the debug flag.
+
+Prefer these methods over whole-`env` replacement for one-key experiments. Do not
+print stored launch configuration, environment, or secret values as a setup step.
+Reserved Atlas is excluded from the context-debug procedure: START requires its
+environment to equal `ATLAS_ENV` exactly, so adding the debug key causes the
+verified-launch check to reject START.
 
 There is no public gateway route: the pod gateway binds loopback with auth
 mode `none` as an ACP hop only. Desktop/browser configuration adds the
@@ -637,6 +665,15 @@ Important computed properties:
 - `is_archived`
 - `is_deleted`
 
+Launch-environment methods on both the hydrated Agent and `client.deployments`:
+
+- `env()`, `set_env(key, value)`, and `delete_env(key)`
+- `secret_names()`, `secret(key)`, `set_secret(key, value)`, and
+  `delete_secret(key)`
+
+The deployment namespace takes the Agent ID as the first argument; the hydrated
+Agent supplies its own ID.
+
 ## Metrics, Exec, Files, Copy
 
 ```python
@@ -707,7 +744,9 @@ Shell token requests contain only the selected absolute `shell` path. The JWT
 is carried only in the WebSocket query string; there is no auth frame, header,
 cookie, or subprotocol.
 
-Generic deployments expose `env()`, `secret_names()`, and `secret(key)`.
+Generic deployments expose `env()`, `set_env()`, `delete_env()`, `secret_names()`,
+`secret(key)`, `set_secret()`, and `delete_secret()`. Use targeted mutations while
+STOPPED rather than replacing an entire launch environment.
 
 To mint a child key for one exact agent:
 

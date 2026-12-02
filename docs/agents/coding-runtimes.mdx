@@ -8,11 +8,25 @@ runtime and the ACP-native Hermes runtime. The ACP families and OpenClaw
 use `/home/node`; Hermes uses `/home/hermes`. They do not all use the same
 inference, API-authentication, or backup policy.
 
-The Python and TypeScript coding-agent helpers apply the defaults below.
-Their selected state also includes `.hypercli/USER.md` and `.hypercli/SOUL.md`
-for persona persistence. A
-Buzz-managed launch retains the corresponding runtime image and adds
-`hyper-acp` with Buzz credentials; it does not change the runtime's native authentication intent.
+The Python and TypeScript coding-agent helpers apply the defaults below. They
+do **not** add `.hypercli/USER.md` or `.hypercli/SOUL.md` to selected state and do
+not persist canonical context in runtime files. The owner's durable
+[account USER](/cli/commands/user), default
+[Agent SOUL/persona selection](/cli/commands/agent), effective persona body, and
+persona greeting are resolved dynamically from Backend at read time. Existing
+native files remain user-owned; they are not a canonical context projection.
+
+HyperCLI skill and artifact guidance is a separate delivery plane and remains
+statically bundled in runtime images. `hyper skills install` copies the CLI's
+bundled skill snapshot into an Agent; it is not dynamic catalog delivery, so the
+broader no-pre-baked-guidance requirement is not currently satisfied. The
+flag-gated files under `.hypercli/context` are only
+[per-launch debug overrides](/cli/commands/agents#launch-context-debug-overrides),
+not durable USER/SOUL persistence.
+
+A Buzz-managed launch retains the corresponding runtime image and adds
+`hyper-acp` with Buzz credentials; it does not change the runtime's native
+authentication intent.
 
 ## Runtime matrix
 

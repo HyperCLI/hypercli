@@ -9,6 +9,13 @@ Backend/service path at call time. The CLI does not ship or read a generated
 persona catalog, save prompt copies, select a persona, mutate Agent metadata, or
 write `USER.md`/`SOUL.md`.
 
+Persona selection is deliberately a separate durable metadata command:
+[`hyper agent <id> persona <persona-id>` and `--clear`](/cli/commands/agent#persona-selection).
+Default SOUL is managed with [`hyper agent <id> soul`](/cli/commands/agent#soul)
+or [`hyper soul`](/cli/commands/soul); account USER is managed with
+[`hyper user`](/cli/commands/user). There is no per-Agent canonical USER or
+per-Agent durable base-document override.
+
 ## Dynamic discovery
 
 ```bash
@@ -66,3 +73,11 @@ Human output labels the USER and effective SOUL sections. JSON provides
 `source`. Source is `"persona"` for a selected assembled artifact and
 `"canonical"` for default SOUL. Empty canonical USER or SOUL remains empty; a
 fetch or authorization failure is not converted into empty content.
+
+The CLI itself always returns the Backend-resolved content above. Only the
+in-pod `hypercli-agents` read path has the separate
+[launch-debug override](/cli/commands/agents#launch-context-debug-overrides);
+that experiment does not mutate Agent metadata or this CLI's durable behavior.
+A selected-persona `PERSONA.md` debug file replaces the entire effective body,
+including any guardrail experiment, rather than overriding `INDEX.md` or
+`GUARDRAIL.md` separately.

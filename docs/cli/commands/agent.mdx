@@ -1,10 +1,11 @@
 ---
 title: hyper agent
-description: Read or update canonical Agent soul and role metadata.
+description: Read or update canonical Agent SOUL, persona selection, and role metadata.
 ---
 
-The TypeScript CLI exposes canonical Agent semantic metadata through the
-Backend. These commands do not read or write runtime persona files.
+The TypeScript CLI exposes durable Agent semantic metadata through
+`PATCH /agents/deployments/{id}` and the corresponding GET reads. These commands
+do not read or write runtime context files or change a launch environment.
 
 ## Soul
 
@@ -15,9 +16,27 @@ hyper agent <id> soul -f SOUL.md
 cat SOUL.md | hyper agent <id> soul -f -
 ```
 
-Reads emit only Markdown on stdout. `-f` replaces `Agent.meta.soul` with the
-file's UTF-8 contents, including empty content. JSON output is
-`{"agent_id":"...","soul":"..."}`.
+Reads emit only Markdown on stdout. `-f` replaces canonical `Agent.meta.soul`
+with the file's UTF-8 contents, including empty content. JSON output is
+`{"agent_id":"...","soul":"..."}`. This is default SOUL, not necessarily
+effective SOUL: a selected persona wins. Use
+[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for the
+current effective body and [`hyper soul`](/cli/commands/soul) for the shorthand.
+
+## Persona selection
+
+```bash
+hyper agent <id> persona
+hyper agent <id> persona chief-of-staff
+hyper agent <id> persona --clear
+hyper agent <id> persona --json
+```
+
+The value is an exact catalog persona ID stored in `Agent.meta.persona`; `--clear`
+removes the selection and restores default SOUL as effective SOUL. Selection does
+not author persona source, modify default SOUL, or change USER. Discover and
+inspect IDs with [`hyper persona list|get`](/cli/commands/persona#dynamic-discovery).
+JSON output includes `agent_id` and `persona`, with `"persona":null` when unset.
 
 ## Role
 
@@ -33,5 +52,14 @@ nonblank, at most 64 characters, and preserved verbatim. An empty-string set
 clears `Agent.meta.role`. An unset role emits zero raw bytes; JSON is
 `{"agent_id":"...","role":null}`.
 
-An Agent runtime key may read and update only its own soul and role. Other
-credentials must be authorized for the explicit Agent.
+An Agent runtime key may read its own SOUL, persona selection, and role, but its
+only metadata self-write is role. SOUL and persona writes require Agent owner
+access and, for API keys, `agents:*`; runtime self-writes are denied even with
+wildcard scope, including clears. Other credentials must be authorized for the
+explicit Agent.
+
+These durable Backend edits are distinct from the per-launch
+[context debug overrides](/cli/commands/agents#launch-context-debug-overrides).
+They take effect on later dynamic resolver reads and do not require replacing an
+image or writing `SOUL.md`/`PERSONA.md`. USER remains the owner's account-level
+[`hyper user`](/cli/commands/user) profile, not per-Agent metadata.

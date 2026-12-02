@@ -189,6 +189,8 @@ Use this namespace for:
 - files
 - exec
 - backend WS logs and shells
+- `env()`, `setEnv()`, and `deleteEnv()` for nonsecret launch values
+- `secretNames()`, `secret()`, `setSecret()`, and `deleteSecret()` for launch secrets
 
 `budget()` now returns:
 
@@ -325,15 +327,34 @@ await client.deployments.waitForState(agent.id, ["STOPPED"], 330_000);
 await client.deployments.start(agent.id);
 ```
 
-`start(...)` starts the Backend-stored launch config. To change launch
-settings, update them explicitly before START:
+`start(...)` starts the Backend-stored launch config. Change launch settings
+explicitly before START; for one environment value, use the targeted method below
+instead of replacing the whole launch configuration.
+
+### Per-key launch environment
 
 ```ts
-const launchConfig = await client.deployments.storedLaunchConfig(agent.id);
-launchConfig.env.MY_FLAG = "1";
-await client.deployments.update(agent.id, { launchConfig });
-await client.deployments.start(agent.id);
+await client.deployments.setEnv(agent.id, "HYPER_ACP_CONTEXT_DEBUG", "1");
+await agent.setEnv("MY_FLAG", "debug");
+
+await client.deployments.deleteEnv(agent.id, "MY_FLAG");
+await agent.deleteEnv("HYPER_ACP_CONTEXT_DEBUG");
 ```
+
+`setEnv` sends `PATCH /agents/deployments/{id}/env/{key}` with `{ value }`;
+`deleteEnv` sends DELETE to the same key route. Both are available on
+`client.deployments` and a hydrated Agent. They preserve unrelated environment,
+secrets, and launch fields and are **STOPPED-only**. They do not hot-update a
+running process: START after the mutation and create a fresh session for
+launch-gated behavior such as
+[context debug overrides](/cli/commands/agents#launch-context-debug-overrides).
+Use the same targeted delete flow to remove the debug flag.
+
+Prefer these methods over whole-`env` replacement for one-key experiments. Do not
+print stored launch configuration, environment, or secret values as a setup step.
+Reserved Atlas is excluded from the context-debug procedure: START requires its
+environment to equal `ATLAS_ENV` exactly, so adding the debug key causes the
+verified-launch check to reject START.
 
 Hosted Slack attaches through the relay on an existing agent (see
 [Slack App](/agents/slack)): the relay persists the scoping markers and
@@ -622,8 +643,12 @@ Important methods:
 - `refreshToken()`
 - `waitRunning()`
 - `env()`
+- `setEnv()`
+- `deleteEnv()`
 - `secretNames()`
 - `secret(key)`
+- `setSecret()`
+- `deleteSecret()`
 - `exec()`
 - `filesList()`
 - `fileRead()`

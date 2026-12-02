@@ -141,16 +141,67 @@ hyper agents shell docs-demo
 hyper agents logs docs-demo -n 200 -f
 ```
 
-Exec and shell use authenticated backend WebSockets; no public shell route is
-required. Use `agent:relative/path` for the hosted sync root or the runner's
-assignment workspace. Absolute uploads use exec. Absolute downloads use native
-Files for a process runner and exec otherwise. `~/…` is not expanded.
+Copy syntax is `hyper agents cp <src> <dst>` with exactly one remote
+`<agent>:<path>` operand: local-to-remote uploads and remote-to-local downloads.
+Use `agent:relative/path` for the hosted sync root or the runner's assignment
+workspace. Absolute uploads use exec. Absolute downloads use native Files for a
+process runner and exec otherwise. `~/…` is not expanded.
+
+For the usual hosted launch-debug home (`HYPER_HOME` unset and sync root equal to
+home), context files can be staged and retrieved relative to that root:
+
+```bash
+hyper agents cp ./AGENT.md docs-demo:.hypercli/context/AGENT.md
+hyper agents cp docs-demo:.hypercli/context/AGENT.md ./AGENT.downloaded.md
+```
+
+Use the actual absolute context path when `HYPER_HOME` overrides the anchor, home
+and sync root differ, or the target is outside the sync root, for example
+`docs-demo:/home/node/.hypercli/context/AGENT.md`. A runner's assignment
+workspace is not necessarily its `HYPER_HOME`; do not guess from the runtime
+name.
 
 Captured logs support `--source both|stdout|stderr`,
 `--generation current|previous`, `--max-bytes`, and `--max-lines`. Runner
 captures are replacement snapshots, not a chronological merge of stdout and
 stderr. For example, `hyper agents logs docs-demo --source stderr --generation previous --max-lines 100 --json`
 reads the previous capture. An unavailable capture reports a reason and exits 1.
+
+## Launch-context debug overrides
+
+For a disposable ordinary Agent, the exact opt-in is
+`HYPER_ACP_CONTEXT_DEBUG=1`. While the Agent is STOPPED, set that single key with
+TypeScript [`setEnv`](/ts-sdk/agents#per-key-launch-environment) or Python
+[`set_env`](/sdk/agents#per-key-launch-environment), then START and create a fresh
+session. Existing sessions do not acquire new launch environment. Remove it with
+`deleteEnv`/`delete_env` through the same stopped-only flow.
+
+The context directory is `$HYPER_HOME/context` when nonempty, otherwise
+`$HOME/.hypercli/context`. The supported Backend-content files are `USER.md`,
+`SOUL.md`, selected-persona `PERSONA.md`, `AGENT.md`, `DM.md`, and `MULTI.md`;
+`ROOMS.md` is a separate debug-only Room overlay. Backend resolution/fetch still
+happens first for the six canonical content planes, so a Backend failure is not
+hidden by a local file. Hyper-ACP writes none of these files and reads none when
+the flag is not exactly `1`.
+
+Overrides must be nonblank regular UTF-8 files within their byte limits: 16 KiB
+for AGENT/DM/MULTI/ROOMS and 256 KiB for USER/SOUL/PERSONA. Blank, oversized,
+unreadable, invalid UTF-8, symlink, and other non-regular inputs fall back with a
+diagnostic (or insert no ROOMS overlay); the context directory itself must not be
+a symlink.
+There are no standalone `GUARDRAIL.md`, `INDEX.md`, or `SKILL.md` context
+overrides. With a selected persona, `PERSONA.md` replaces the whole effective
+body, so include the complete experimental body and any guardrail customization
+in that file.
+
+These are per-launch diagnostics, not durable metadata or a per-Agent base
+override. Use [`hyper user`](/cli/commands/user),
+[`hyper agent`](/cli/commands/agent), [`hyper soul`](/cli/commands/soul), and
+[`hyper persona`](/cli/commands/persona) for canonical context. Reserved Atlas is
+excluded: its START requires an environment exactly equal to `ATLAS_ENV`, and the
+extra debug key makes that check fail. Maintainers should use mono
+`docs/AGENT-DEBUG.md` as the canonical end-to-end runbook rather than treating
+this command reference as a second specification.
 
 ## Routes
 

@@ -1,6 +1,6 @@
 ---
 title: hyper soul
-description: Read or update the resolved Agent soul.
+description: Read or update canonical default Agent SOUL.
 ---
 
 `hyper soul` is a shorthand for `hyper agent <id> soul`.
@@ -17,3 +17,17 @@ API key is bound to. A user-scoped or otherwise unbound key cannot infer an
 Agent and requires `--agent <id>`. Raw output is Markdown only; `--json`
 returns `{"agent_id":"...","soul":"..."}`. No environment-variable or
 runtime-file fallback is used.
+
+This command reads and writes default `Agent.meta.soul`. A selected persona takes
+priority for effective SOUL; use
+[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for the
+effective body and [`hyper agent <id> persona`](/cli/commands/agent#persona-selection)
+to set or clear that selection. SOUL/persona writes require Agent owner access
+and, for API keys, `agents:*`. An exactly bound runtime key may read its own SOUL
+but cannot update it, even with wildcard scope; its only metadata self-write is
+role.
+
+Durable SOUL edits do not write runtime files or require the launch-debug restart
+flow. A local `SOUL.md` is only a
+[per-launch debug override](/cli/commands/agents#launch-context-debug-overrides),
+not a canonical SOUL update.

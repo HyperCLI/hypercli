@@ -3,8 +3,10 @@ title: hyper user
 description: Read or update canonical account profile Markdown.
 ---
 
-The TypeScript CLI reads and writes top-level `User.meta.profile` through the
-public Backend profile API. It does not read or write a local USER.md.
+The TypeScript CLI reads and writes top-level `User.meta.profile` through
+`GET/PATCH /agents/users/profile`. This is one durable account-wide USER shared
+by the owner's Agents; there is no per-Agent canonical USER. The command does
+not read or write a local USER.md.
 
 ```bash
 hyper user
@@ -16,4 +18,12 @@ cat USER.md | hyper user -f -
 Default output is only profile Markdown. Unset or empty content emits zero raw
 bytes. JSON output is `{"user_id":"...","profile":"..."}`. `-f` writes the
 file's exact UTF-8 contents, including an empty file. Profile writes require a
-user-scoped credential; an exactly bound Agent key may read its owner's profile.
+user-family credential; an exactly bound Agent key may read its owner's profile
+but cannot write it.
+
+Canonical edits are visible to later dynamic resolver reads without a launch
+restart. A debug `USER.md` under the in-pod context directory is only a
+[per-launch override](/cli/commands/agents#launch-context-debug-overrides); it
+neither reads nor changes this durable account profile. Use
+[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) to read
+USER together with an Agent's effective SOUL.
