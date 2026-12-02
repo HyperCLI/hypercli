@@ -488,16 +488,16 @@ async def test_agents_logs_stream_ws_rejects_legacy_jwt_key(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_agents_logs_stream_ws_follow_still_errors_when_stopped(monkeypatch):
+async def test_agents_logs_stream_ws_follow_propagates_token_errors(monkeypatch):
     agents = Deployments(DummyHTTP(), api_key="sk-hyper-test")
 
-    def stopped_token(agent_id):
-        raise APIError(409, "Agent is not running")
+    def unavailable_token(agent_id):
+        raise APIError(503, "Agent logs temporarily unavailable")
 
-    monkeypatch.setattr(agents, "logs_token", stopped_token)
+    monkeypatch.setattr(agents, "logs_token", unavailable_token)
 
     with pytest.raises(APIError) as excinfo:
         async for _ in agents.logs_stream_ws("agent-1", follow=True):
             pass
 
-    assert excinfo.value.status_code == 409
+    assert excinfo.value.status_code == 503
