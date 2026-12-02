@@ -1,4 +1,10 @@
-# Agent chat setup
+# HyperCLI CLI
+
+Install `@hypercli.com/cli` with npm on Node.js 22 or later. Run `hyper --help`
+for the installed commands. See the [CLI reference](../docs/cli/index.mdx)
+and [host publish, connect and exec](../docs/cli/commands/host.mdx).
+
+## Agent chat setup
 
 ```sh
 hyper agents chat <agent> 'Use the MCP tools' --cwd /workspace/project --mcp-servers servers.json

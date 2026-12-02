@@ -11,7 +11,7 @@ the full method surface.
 
 | Directory | Package | Language | Highlights |
 |---|---|---|---|
-| [`ts-sdk/`](ts-sdk) | `@hypercli.com/sdk` | TypeScript (Node.js >= 22) | Jobs, files, deployments, keys, workspaces |
+| [`ts-sdk/`](ts-sdk) | `@hypercli.com/sdk` | TypeScript (Node.js >= 18) | Jobs, files, deployments, keys, workspaces, host access |
 | [`py-sdk/`](py-sdk) | `hypercli-sdk` | Python | Jobs, instances, renders/ComfyUI, deployments, workspaces |
 | [`rs-sdk/`](rs-sdk) | `hypercli-sdk` | Rust | Core product API |
 
@@ -22,6 +22,11 @@ The TypeScript CLI ships the `hyper` binary and reads `~/.hypercli` credentials.
 | Directory | Package | Status |
 |---|---|---|
 | [`ts-cli/`](ts-cli) | `@hypercli.com/cli` | Current CLI (`npm install -g @hypercli.com/cli`) |
+
+To let one hosted agent reach a local service or run one command on your
+machine, see [Host ports and commands](docs/cli/commands/host.mdx).
+The [Node SDK](ts-sdk/README.md#host-access-node-only) and
+[Rust SDK](rs-sdk/README.md#host-access) expose the same operations.
 
 ## Documentation
 

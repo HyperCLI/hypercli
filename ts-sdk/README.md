@@ -43,14 +43,11 @@ import { HyperCLI } from '@hypercli.com/sdk';
 // Initialize client (uses HYPER_API_KEY from env or ~/.hypercli/config)
 const client = new HyperCLI();
 
-// Or pass API key directly
-const client = new HyperCLI({ apiKey: 'your_key' });
-
 // Check balance
 const balance = await client.billing.balance();
 console.log(`Balance: $${balance.total}`);
 
-// Launch a GPU job
+// Preview a GPU job without starting it
 const job = await client.jobs.create({
   image: 'nvidia/cuda:12.0-runtime-ubuntu22.04',
   gpuType: 'l40s',
@@ -60,8 +57,7 @@ const job = await client.jobs.create({
   env: { MODEL: 'llama-3' },
 });
 
-console.log(`Job started: ${job.jobId}`);
-console.log(`Hostname: ${job.hostname}`);
+console.log('Dry-run result:', job);
 ```
 
 ## Configuration
@@ -125,7 +121,7 @@ cache, or ACP pagination extension is involved.
 
 ```typescript
 const balance = await client.billing.balance();
-const txs = await client.billing.transactions(limit: 10);
+const txs = await client.billing.transactions(10);
 ```
 
 ### Jobs
@@ -156,19 +152,21 @@ ws.close();
 
 ### Agents Exec/Shell
 
+For commands that run on the **publisher's** machine, see [Host access](#host-access-node-only).
+
 ```typescript
 const models = await client.agent.models();
 const activation = await client.agent.redeemGrantCode('PROMO123');
 const renewal = await client.agent.redeemGrantCode('PROMO123', { extendExisting: true });
 
 // Execute command in a hypercli-openclaw agent container
-const agentExec = await client.agents.exec(agentId, ['ls', '-la']);
+const agentExec = await client.deployments.exec(agentId, ['ls', '-la']);
 
 // One live Reef metrics sample
-const agentMetrics = await client.agents.metrics(agentId);
+const agentMetrics = await client.deployments.metrics(agentId);
 
 // Interactive shell for a hypercli-openclaw agent
-const agentWs = await client.agents.shellConnect(agentId);
+const agentWs = await client.deployments.shellConnect(agentId);
 agentWs.close();
 ```
 
@@ -555,7 +553,8 @@ const status = await client.renders.status(render.renderId);
 
 ```typescript
 // Upload local file
-const file = await client.files.upload('./image.png');
+const localFile = await client.files.upload('./image.png');
+await client.files.waitReady(localFile.id);
 
 // Upload from URL
 const file = await client.files.uploadUrl('https://example.com/image.png');
@@ -641,6 +640,22 @@ const response = await fetch(`${comfy.baseUrl}/prompt`, {
 
 ## API Reference
 
+### Host access (Node only)
+
+Import `HostPublisher` and `HostRuntime` from `@hypercli.com/sdk/hosts`.
+On the owner machine, register once with `HostPublisher.register({ baseUrl,
+bearer, host })`, where `baseUrl` is the Agents WebSocket base ending in `/ws`.
+Then call `publisher.publish(agentId, { kind: 'connect', port: 5173 })`.
+Keep the publisher alive; call `publication.close()` to withdraw the offer.
+
+Inside the selected hosted agent, construct `new HostRuntime({ baseUrl, bearer,
+proof })` with its START credentials. `runtime.connect({ host, port: 5173 })`
+returns a forward with an `address` and a `close()` method.
+`runtime.exec({ exposure })` consumes a published exec offer and returns
+`stdout` and `stderr` buffers and the observed `exitCode`. Supply `stdin`
+only when the owner enabled piped input. See the [host CLI walkthrough](../docs/cli/commands/host.mdx)
+for an end-to-end example.
+
 ### Client
 
 - `client.billing` - Billing API
@@ -652,7 +667,7 @@ const response = await fetch(`${comfy.baseUrl}/prompt`, {
 - `client.keys` - API keys management
 - `client.agent` - hosted inference API
 - `client.personas` - dynamic persona discovery and Backend context resolution
-- `client.agents` - hosted agents `hypercli-openclaw` exec/shell API
+- `client.deployments` - hosted agent lifecycle, exec, metrics, and shell
 
 ### Job Helpers
 

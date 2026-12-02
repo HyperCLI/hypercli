@@ -1,0 +1,47 @@
+---
+title: Host ports and commands
+description: Give one hosted agent access to a service or literal command on your machine.
+---
+
+`hyper host publish` runs on the machine with the service or executable.
+Publishing is approval for one named agent. Keep that foreground process
+running. Both sides connect outbound; you do not open an inbound firewall port.
+
+## Connect to a local service
+
+With a service already listening on the owner machine's loopback port `5173`:
+
+```bash
+# Owner machine, authenticated as the agent's owner
+hyper host publish workstation <agent-id> connect 5173
+```
+
+```bash
+# Inside that hosted agent, using its runtime credentials
+hyper host connect workstation 5173
+```
+
+Use the printed loopback address **inside the agent**; successive TCP clients
+can use the same forward. Keep both commands running while using it.
+Another process in the same agent network namespace can use the listener.
+
+## Execute once on the owner machine
+
+```bash
+# Owner machine with Git installed, in the repository to inspect
+hyper host publish workstation <agent-id> exec -- git rev-parse HEAD
+
+# Inside the selected hosted agent, using the exposure from the publisher
+hyper --json host exec <exposure-id>
+```
+
+Arguments after `--` are literal; no shell is inserted. JSON results contain
+`exitCode`, `stdoutBase64`, and `stderrBase64`. A nonzero process exit is an
+observed result. An unavailable offer or missing exit receipt is a failure;
+do not rerun the command automatically. To pipe stdin, publish with `exec
+--stdin -- PROGRAM ...` and consume with `hyper host exec <exposure-id> --stdin`.
+
+The hosted agent can also use `host_connect` or `host_exec` on its local
+`hypercli-agents` MCP server. Consuming an existing offer does not ask for
+permission again. The separate `host_request` flow asks an owner for an offer;
+see the [host skill](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host/SKILL.md).

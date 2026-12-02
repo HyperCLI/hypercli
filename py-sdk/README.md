@@ -35,8 +35,8 @@ client = HyperCLI()
 
 # Check balance
 balance = client.billing.balance()
-print(f"Balance: ${balance.total:.2f}")
-print(f"Rewards: ${balance.rewards:.2f}")
+print(f"Balance: ${balance.total}")
+print(f"Rewards: ${balance.rewards}")
 
 # List transactions
 for tx in client.billing.transactions(limit=10):
@@ -61,11 +61,6 @@ job = client.jobs.get("job_id")
 
 # Get job logs
 logs = client.jobs.logs("job_id")
-
-# Get GPU metrics
-metrics = client.jobs.metrics("job_id")
-for gpu in metrics.gpus:
-    print(f"GPU {gpu.index}: {gpu.utilization}% util, {gpu.temperature}°C")
 
 # Cancel a job
 client.jobs.cancel("job_id")

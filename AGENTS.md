@@ -1,6 +1,6 @@
 # Release versions
 
-`versions.json` is the sole release-version authority: `{ "appVersion": "0.8.0" }`.
+[`versions.json`](versions.json) is the sole release-version authority (`appVersion`).
 Edit only that value to change a release version; then run
 `python3 tools/sync_versions.py`. All managed manifests, local lock entries,
 dependency constraints and runtime constants are committed projections. Never

@@ -224,6 +224,7 @@
               "cli/commands/agent",
               "cli/commands/agent-legacy",
               "cli/commands/agents",
+              "cli/commands/host",
               "cli/commands/billing",
               "cli/commands/comfyui",
               "cli/commands/files",

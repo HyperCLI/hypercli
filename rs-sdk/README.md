@@ -2,7 +2,7 @@
 
 `hypercli-sdk` is the reusable typed Rust client for HyperCLI managed-agent
 deployments. Executable integrations belong in their own top-level packages;
-the Buzz provider lives in `../buzz-backend-provider/`.
+the Buzz provider lives in `acp/buzz-backend-provider/` in the private monorepo.
 
 The Rust SDK does not choose runtime images. Generic callers set
 `CreateDeploymentRequest.image` themselves, while the Buzz provider owns its
@@ -26,6 +26,17 @@ secret-looking fields, omit authorization headers, and never record response
 bodies.
 
 ## Launch and lifecycle updates
+
+### Host access
+
+Use `hypercli_sdk::host_access::{HostPublisher, HostRuntime, Resource}`.
+On the owner machine, `HostPublisher::register` opens the publishing connection;
+`publish(agent_id, resource)` offers one port or literal command to one agent.
+Keep the publisher and publication alive. Inside the selected hosted agent,
+`HostRuntime::new` takes the Agents WebSocket base, runtime bearer and hosted
+START proof. Use `connect(ConnectRequest)` for a loopback forward or
+`exec(ExecRequest)` for a one-shot command result. See the
+[public types](src/host_access.rs) and [host walkthrough](../docs/cli/commands/host.mdx).
 
 ### ACP working-directory conveniences
 

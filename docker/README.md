@@ -20,13 +20,14 @@ Local builds, from the private mono root:
 docker build -t hypercli-agent-tools:local -f hypercli/docker/cli/Dockerfile hypercli
 docker build -t hypercli-acp:local -f acp/hyper-acp/Dockerfile acp/hyper-acp
 docker build -t hypercli-runner:local -f docker/agent-base/runner.Dockerfile .
-docker build -t hypercli-agent-base:local --build-arg TOOLCHAIN_IMAGE=hypercli-agent-tools:local --build-arg ACP_IMAGE=hypercli-acp:local --build-arg RUNNER_IMAGE=hypercli-runner:local docker/agent-base
+BUZZ_REF=$(sed -n 's/^buzz-sdk = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' acp/hyper-acp/adapters/buzz/Cargo.toml)
+docker build -t hypercli-agent-base:local --build-arg "BUZZ_REF=${BUZZ_REF:?missing Buzz SDK revision}" --build-arg TOOLCHAIN_IMAGE=hypercli-agent-tools:local --build-arg ACP_IMAGE=hypercli-acp:local --build-arg RUNNER_IMAGE=hypercli-runner:local docker/agent-base
 docker build -t hypercli-openclaw:local --build-arg HYPERCLI_AGENT_BASE_IMAGE=hypercli-agent-base:local -f hypercli/docker/openclaw/Dockerfile hypercli/docker/openclaw
 docker build -t hypercli-hermes:local --build-arg HYPERCLI_AGENT_BASE_IMAGE=hypercli-agent-base:local hypercli/docker/hermes-agent
 ```
 
 The base build also needs the `BUZZ_REF` build arg (the pinned buzz-sdk commit
-from `acp/hyper-acp/plugins/buzz/Cargo.toml`); `agents/scripts/build-image.sh`
+from `acp/hyper-acp/adapters/buzz/Cargo.toml`); `agents/scripts/build-image.sh`
 resolves it automatically.
 
 The old `hypercli-agent-images` repo is retired; its README lives on as
