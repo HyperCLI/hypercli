@@ -36,7 +36,7 @@ Keep the publisher and publication alive. Inside the selected hosted agent,
 `HostRuntime::new` takes the Agents WebSocket base, runtime bearer and hosted
 START proof. Use `connect(ConnectRequest)` for a loopback forward or
 `exec(ExecRequest)` for a one-shot command result. See the
-[public types](src/host_access.rs) and [host walkthrough](../docs/cli/commands/host.mdx).
+[public types](src/host_access.rs) and [host walkthrough](https://github.com/HyperCLI/hypercli/blob/main/docs/cli/commands/host.mdx).
 
 ### ACP working-directory conveniences
 

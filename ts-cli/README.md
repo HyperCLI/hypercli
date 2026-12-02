@@ -1,8 +1,8 @@
 # HyperCLI CLI
 
 Install `@hypercli.com/cli` with npm on Node.js 22 or later. Run `hyper --help`
-for the installed commands. See the [CLI reference](../docs/cli/index.mdx)
-and [host publish, connect and exec](../docs/cli/commands/host.mdx).
+for the installed commands. See the [CLI reference](https://github.com/HyperCLI/hypercli/blob/main/docs/cli/index.mdx)
+and [host publish, connect and exec](https://github.com/HyperCLI/hypercli/blob/main/docs/cli/commands/host.mdx).
 
 ## Agent chat setup
 

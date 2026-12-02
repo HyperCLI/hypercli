@@ -653,7 +653,7 @@ proof })` with its START credentials. `runtime.connect({ host, port: 5173 })`
 returns a forward with an `address` and a `close()` method.
 `runtime.exec({ exposure })` consumes a published exec offer and returns
 `stdout` and `stderr` buffers and the observed `exitCode`. Supply `stdin`
-only when the owner enabled piped input. See the [host CLI walkthrough](../docs/cli/commands/host.mdx)
+only when the owner enabled piped input. See the [host CLI walkthrough](https://github.com/HyperCLI/hypercli/blob/main/docs/cli/commands/host.mdx)
 for an end-to-end example.
 
 ### Client
