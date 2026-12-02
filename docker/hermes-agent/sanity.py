@@ -448,6 +448,91 @@ def main() -> None:
     finally:
         run("docker", "volume", "rm", "-f", volume, check=False)
 
+    # Failed-turn error delivery: drive the real patched prompt() of the ACP
+    # adapter inside the image with stubs — a fake connection that records
+    # session_update calls, and a fake agent whose conversation run first
+    # streams text through the adapter's stream callback and then returns a
+    # failed result (the shape conversation_loop returns on non-retryable
+    # model errors such as the gateway's HTTP 403 missing_token_budget). The
+    # turn must surface the failure text in the chat (after the streamed text,
+    # separated by a blank line, exactly once) instead of ending silently,
+    # and the stop reason must stay unchanged.
+    failed_turn_probe = run(
+        "docker", "run", "--rm",
+        "--entrypoint", "/opt/hermes/.venv/bin/python", IMAGE,
+        "-c",
+        "\n".join(
+            [
+                "import asyncio, threading",
+                "RECORDED = []",
+                "class FakeConn:",
+                "    async def session_update(self, session_id, update):",
+                "        RECORDED.append((session_id, update))",
+                "    async def request_permission(self, *args, **kwargs):",
+                "        raise AssertionError('request_permission must not be called')",
+                "class FakeAgent:",
+                "    model = 'test-model'",
+                "    provider = 'test-provider'",
+                "    def __init__(self):",
+                "        self.stream_delta_callback = None",
+                "    def run_conversation(self, user_message, conversation_history, task_id, persist_user_message):",
+                "        if self.stream_delta_callback:",
+                "            self.stream_delta_callback('Partial answer before the failure. ')",
+                "        return {",
+                "            'final_response': 'Gateway rejected the turn: 403 missing_token_budget',",
+                "            'messages': [],",
+                "            'api_calls': 1,",
+                "            'completed': False,",
+                "            'failed': True,",
+                "            'error': '403 missing_token_budget',",
+                "        }",
+                "from acp_adapter.session import SessionManager, SessionState",
+                "from acp_adapter.server import HermesACPAgent",
+                "from acp.schema import TextContentBlock",
+                "session_id = 'sanity-failed-turn'",
+                "fake_agent = FakeAgent()",
+                "manager = SessionManager()",
+                "state = SessionState(",
+                "    session_id=session_id,",
+                "    agent=fake_agent,",
+                "    cwd='/tmp',",
+                "    model='test-model',",
+                "    cancel_event=threading.Event(),",
+                ")",
+                "with manager._lock:",
+                "    manager._sessions[session_id] = state",
+                "server = HermesACPAgent(session_manager=manager)",
+                "server.on_connect(FakeConn())",
+                "response = asyncio.run(server.prompt(",
+                "    [TextContentBlock(type='text', text='please fail after streaming')],",
+                "    session_id=session_id,",
+                "))",
+                "def update_kind(update):",
+                "    return getattr(update, 'session_update', None) or getattr(update, 'sessionUpdate', None)",
+                "def update_text(update):",
+                "    content = getattr(update, 'content', None)",
+                "    if content is None:",
+                "        return ''",
+                "    blocks = content if isinstance(content, list) else [content]",
+                "    return ''.join(getattr(block, 'text', '') or '' for block in blocks)",
+                "chunks = [update_text(u) for _, u in RECORDED if update_kind(u) == 'agent_message_chunk']",
+                "STREAMED = 'Partial answer before the failure. '",
+                "FAILURE = 'Gateway rejected the turn: 403 missing_token_budget'",
+                "assert chunks and chunks[0] == STREAMED, chunks",
+                "assert chunks[-1] == '\\n\\n' + FAILURE, chunks",
+                "assert sum(1 for c in chunks if FAILURE in c) == 1, chunks",
+                "assert response.stop_reason == 'end_turn', response.stop_reason",
+                "print('acp failed-turn probe ok')",
+            ]
+        ),
+        check=False,
+    )
+    assert failed_turn_probe.returncode == 0, (
+        failed_turn_probe.stdout,
+        failed_turn_probe.stderr,
+    )
+    assert "acp failed-turn probe ok" in failed_turn_probe.stdout
+
     print("Hermes agent image contract passed")
 
 
