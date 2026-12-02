@@ -1,5 +1,6 @@
 use hypercli_sdk::{
-    AgentCapacity, AgentSize, ClientConfig, Deployment, DeploymentSize, HyperCliClient,
+    AgentCapacity, AgentSize, ClientConfig, CreateDeploymentRequest, Deployment, DeploymentSize,
+    HyperCliClient, ManagedRuntime,
 };
 use secrecy::SecretString;
 use serde_json::{json, Value};
@@ -20,7 +21,9 @@ fn atlas_capacity_wire() -> Value {
         "items": [{
             "id": "agent-atlas",
             "state": "STOPPED",
-            "requested_size": "atlas"
+            "requested_size": "atlas",
+            "slot_type": "atlas",
+            "meta": {"persona": "atlas"}
         }],
         "total_agents": 1,
         "max_agents_per_account": 4,
@@ -61,6 +64,15 @@ fn public_list_decodes_the_complete_capacity_wire_shape_with_an_atlas_item() {
         capacity.items[0].requested_size,
         Some(DeploymentSize::Atlas)
     );
+    assert_eq!(capacity.items[0].slot_type.as_deref(), Some("atlas"));
+    assert_eq!(
+        capacity.items[0]
+            .meta
+            .extra
+            .get("persona")
+            .and_then(Value::as_str),
+        Some("atlas")
+    );
     assert_eq!(capacity.total_agents, 1);
     assert_eq!(capacity.max_agents_per_account, 4);
     assert_eq!(capacity.running_agents, 0);
@@ -84,7 +96,9 @@ fn public_detail_decodes_an_atlas_deployment() {
             json!({
                 "id": "agent-atlas",
                 "state": "STOPPED",
-                "requested_size": "atlas"
+                "requested_size": "atlas",
+                "slot_type": "atlas",
+                "meta": {"persona": "atlas"}
             })
             .to_string(),
         )
@@ -94,6 +108,11 @@ fn public_detail_decodes_an_atlas_deployment() {
 
     assert_eq!(deployment.id, "agent-atlas");
     assert_eq!(deployment.requested_size, Some(DeploymentSize::Atlas));
+    assert_eq!(deployment.slot_type.as_deref(), Some("atlas"));
+    assert_eq!(
+        deployment.meta.extra.get("persona").and_then(Value::as_str),
+        Some("atlas")
+    );
     response.assert();
 }
 
@@ -111,6 +130,20 @@ fn deployment_decodes_every_ordinary_requested_size() {
         }))
         .unwrap();
         assert_eq!(deployment.requested_size, Some(expected));
+        assert_eq!(deployment.slot_type, None);
+    }
+}
+
+#[test]
+fn ordinary_create_serializes_the_three_agent_sizes() {
+    for (size, wire) in [
+        (AgentSize::Small, "small"),
+        (AgentSize::Medium, "medium"),
+        (AgentSize::Large, "large"),
+    ] {
+        let mut request = CreateDeploymentRequest::new(ManagedRuntime::Opencode);
+        request.size = Some(size);
+        assert_eq!(serde_json::to_value(request).unwrap()["size"], json!(wire));
     }
 }
 

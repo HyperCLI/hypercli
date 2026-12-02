@@ -182,18 +182,25 @@ def test_agent_from_dict_parses_requested_size_and_rejects_unknown_size():
 
 
 def test_atlas_deployment_readers_keep_ordinary_slots_separate():
-    atlas = {"id": "agent-123", "state": "STOPPED", "requested_size": "atlas", "slot_type": "atlas"}
+    atlas = {
+        "id": "agent-123", "state": "STOPPED", "requested_size": "atlas", "slot_type": "atlas",
+        "meta": {"persona": "atlas"},
+    }
     ordinary = {"id": "other", "handle": "Atlas", "requested_size": "small", "meta": {"persona": "atlas"}}
     undesignated = {"id": "undesignated", "requested_size": "atlas"}
     deployments = Deployments(MagicMock(spec=HTTPClient), api_key="test", api_base="https://example.test/agents")
     with patch.object(deployments, "_get", side_effect=[
         {"items": [ordinary, undesignated, atlas]}, atlas, {"items": [], "agent_slots": [{"size": "atlas"}]},
     ]):
-        assert [(agent.requested_size, agent.slot_type) for agent in deployments.list()] == [
+        listed = deployments.list()
+        assert [(agent.requested_size, agent.slot_type) for agent in listed] == [
             ("small", None), ("atlas", None), ("atlas", "atlas"),
         ]
+        assert listed[0].meta == {"persona": "atlas"}
+        assert listed[2].meta == {"persona": "atlas"}
         detail = deployments.get(atlas["id"])
         assert (detail.requested_size, detail.slot_type) == ("atlas", "atlas")
+        assert detail.meta == {"persona": "atlas"}
         assert Agent.from_dict({**atlas, "slot_type": None}).slot_type is None
         with pytest.raises(ValueError, match="Agent slot size"):
             deployments.list_with_capacity()
@@ -234,7 +241,10 @@ def test_reserved_atlas_size_rejected_before_any_deployment_request(agents_clien
 
 @pytest.mark.parametrize("created", [True, False])
 def test_create_atlas_posts_bodyless_and_binds_receipt(agents_client, created):
-    snapshot = {"id": "agent-123", "state": "STOPPED", "requested_size": "atlas", "slot_type": "atlas"}
+    snapshot = {
+        "id": "agent-123", "state": "STOPPED", "requested_size": "atlas", "slot_type": "atlas",
+        "meta": {"persona": "atlas"},
+    }
     post = Mock(return_value=httpx.Response(200, json={"created": created, "deployment": snapshot}))
     with patch("hypercli.agents.httpx.Client", return_value=httpx.Client(transport=httpx.MockTransport(post))):
         result = agents_client.create_atlas()
@@ -246,6 +256,7 @@ def test_create_atlas_posts_bodyless_and_binds_receipt(agents_client, created):
     assert result.created is created
     assert result.deployment.id == snapshot["id"]
     assert result.deployment.slot_type == "atlas"
+    assert result.deployment.meta == {"persona": "atlas"}
     assert result.deployment._deployments is agents_client
 
 

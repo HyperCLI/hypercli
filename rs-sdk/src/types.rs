@@ -1763,6 +1763,8 @@ pub struct Deployment {
     #[serde(default)]
     pub requested_size: Option<DeploymentSize>,
     #[serde(default)]
+    pub slot_type: Option<String>,
+    #[serde(default)]
     pub archived_at: Option<String>,
     /// Independently nullable from `archived_at`: a new Agent has neither, an
     /// ARCHIVED Agent has both, and a restored Agent may carry a prefix with no

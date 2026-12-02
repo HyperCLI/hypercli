@@ -49,7 +49,10 @@ describe('Agents SDK', () => {
   });
 
   it('reads Atlas in lists and details without granting an ordinary slot', async () => {
-    const atlas = { id: 'agent-123', state: 'STOPPED', requested_size: 'atlas', slot_type: 'atlas' };
+    const atlas = {
+      id: 'agent-123', state: 'STOPPED', requested_size: 'atlas', slot_type: 'atlas',
+      meta: { persona: 'atlas' },
+    };
     const ordinary = { id: 'other', handle: 'Atlas', requested_size: 'small', meta: { persona: 'atlas' } };
     const get = vi.fn()
       .mockResolvedValueOnce({ items: [ordinary, { ...atlas, id: 'undesignated', slot_type: undefined }, atlas] })
@@ -60,7 +63,11 @@ describe('Agents SDK', () => {
     expect(agents.map(agent => [agent.requestedSize, agent.slotType])).toEqual([
       ['small', null], ['atlas', null], ['atlas', 'atlas'],
     ]);
-    expect(await deployments.get(atlas.id)).toMatchObject({ requestedSize: 'atlas', slotType: 'atlas' });
+    expect(agents[0]?.meta).toEqual({ persona: 'atlas' });
+    expect(agents[2]?.meta).toEqual({ persona: 'atlas' });
+    expect(await deployments.get(atlas.id)).toMatchObject({
+      requestedSize: 'atlas', slotType: 'atlas', meta: { persona: 'atlas' },
+    });
     expect(Agent.fromDict({ ...atlas, slot_type: null }).slotType).toBeNull();
     await expect(deployments.listWithCapacity()).rejects.toThrow('Agent slot size');
   });
@@ -100,13 +107,18 @@ describe('Agents SDK', () => {
   it.each([true, false])('posts once without a body and binds the Atlas receipt (created=%s)', async created => {
     const base = 'https://example.test/agents';
     const deployments = new Deployments(new HTTPClient(base, 'test'), 'test', base);
-    const snapshot = { id: 'agent-123', state: 'STOPPED', requested_size: 'atlas', slot_type: 'atlas' };
+    const snapshot = {
+      id: 'agent-123', state: 'STOPPED', requested_size: 'atlas', slot_type: 'atlas',
+      meta: { persona: 'atlas' },
+    };
     const fetch = vi.fn().mockResolvedValue(Response.json({ created, deployment: snapshot }));
     vi.stubGlobal('fetch', fetch);
     const result = await deployments.createAtlas();
     expect(result.created).toBe(created);
     expect(result.deployment).toBeInstanceOf(Agent);
-    expect(result.deployment).toMatchObject({ id: snapshot.id, slotType: 'atlas', _deployments: deployments });
+    expect(result.deployment).toMatchObject({
+      id: snapshot.id, slotType: 'atlas', meta: { persona: 'atlas' }, _deployments: deployments,
+    });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(`${base}/deployments/atlas`, expect.objectContaining({
       method: 'POST', body: undefined,
     }));
