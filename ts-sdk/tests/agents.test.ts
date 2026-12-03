@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AGENT_RUNTIME_INACTIVE_STATES,
+  AGENT_STOPPING_DELETE_OFFER_SECONDS,
   AGENT_TRANSITIONAL_STATES,
   Agent,
   CANONICAL_AGENT_STATES,
@@ -15,6 +16,7 @@ import {
   launchConfigHasDesktop,
   attachSlackRelayAgent,
   getSlackInstallStatus,
+  isAgentDeleteOfferable,
   isAgentRuntimeInactiveState,
   isAgentTransitionalState,
   listSlackDirectoryConversations,
@@ -1887,6 +1889,65 @@ describe('Agents SDK', () => {
     expect(isAgentRuntimeInactiveState('no_namespace')).toBe(true);
     expect(isAgentTransitionalState('FUTURE_SERVER_STATE')).toBe(false);
   });
+
+  it.each([
+    [{ since_seconds: 421 }, 421],
+    [{ since_seconds: null }, null],
+    [{ since_seconds: 'soon' }, null],
+    [{ since_seconds: -5 }, null],
+    // An older Backend sends no field at all: the age is unknown, never zero.
+    [{}, null],
+  ] as const)('maps wire fields $0 to sinceSeconds $1', async (fields, expected) => {
+    const http = {
+      get: vi.fn().mockResolvedValue({
+        id: 'agent-123',
+        user_id: 'user-456',
+        state: 'STOPPING',
+        ...fields,
+      }),
+    } as unknown as HTTPClient;
+    const deployments = new Deployments(http, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
+
+    const agent = await deployments.get('agent-123');
+
+    expect(agent.sinceSeconds).toBe(expected);
+    expect(Agent.fromDict({ id: 'bare', user_id: 'user-456', state: 'STOPPING' }).sinceSeconds).toBeNull();
+  });
+
+  it('offers Delete on hosted STOPPING at the exact 300s boundary and never below it', () => {
+    expect(AGENT_STOPPING_DELETE_OFFER_SECONDS).toBe(300);
+    const hostedStopping = (sinceSeconds: number | null) => ({ state: 'STOPPING', runner: null, sinceSeconds });
+
+    expect(isAgentDeleteOfferable(hostedStopping(299))).toBe(false);
+    expect(isAgentDeleteOfferable(hostedStopping(299.999))).toBe(false);
+    expect(isAgentDeleteOfferable(hostedStopping(300))).toBe(true);
+    expect(isAgentDeleteOfferable(hostedStopping(3600))).toBe(true);
+    // Unknown age is never offered, whatever the spelling.
+    expect(isAgentDeleteOfferable(hostedStopping(null))).toBe(false);
+    expect(isAgentDeleteOfferable({ state: 'STOPPING', runner: null })).toBe(false);
+  });
+
+  it('never offers Delete for a runner-placed STOPPING Agent, however old', () => {
+    const runner = { tags: ['linux'], runnerId: 'ab72fe95-8821-40ab-978c-158890c162aa' };
+
+    expect(isAgentDeleteOfferable({ state: 'STOPPING', runner, sinceSeconds: 3600 })).toBe(false);
+  });
+
+  it.each(['STOPPED', 'FAILED', 'ARCHIVED', 'NO_NAMESPACE'])(
+    'keeps ordinary delete eligibility for %s regardless of age',
+    (state) => {
+      expect(isAgentDeleteOfferable({ state, runner: null, sinceSeconds: null })).toBe(true);
+      expect(isAgentDeleteOfferable({ state, runner: null, sinceSeconds: 0 })).toBe(true);
+      expect(isAgentDeleteOfferable({ state: state.toLowerCase(), runner: null, sinceSeconds: 7200 })).toBe(true);
+    },
+  );
+
+  it.each(['CREATING', 'STARTING', 'RESTORING', 'RUNNING', 'ARCHIVING', 'DELETED', 'FUTURE_SERVER_STATE'])(
+    'never offers Delete for %s',
+    (state) => {
+      expect(isAgentDeleteOfferable({ state, runner: null, sinceSeconds: 99999 })).toBe(false);
+    },
+  );
 
   it.each([
     ['ARCHIVING', true, false, false],

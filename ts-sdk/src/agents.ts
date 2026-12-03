@@ -1606,6 +1606,39 @@ export function isAgentRuntimeInactiveState(state: string): boolean {
   return AGENT_RUNTIME_INACTIVE_STATES.has(state.toUpperCase());
 }
 
+/** Seconds a hosted Agent must have been in STOPPING before an owner DELETE is worth offering. */
+export const AGENT_STOPPING_DELETE_OFFER_SECONDS = 300;
+
+const AGENT_DELETE_OFFERED_STATES: ReadonlySet<AgentState> = new Set([
+  'STOPPED',
+  'FAILED',
+  'ARCHIVED',
+  'NO_NAMESPACE',
+]);
+
+/**
+ * Whether an owner DELETE is worth offering for this Agent. Presentation only:
+ * never permission, and never a promise that the DELETE succeeds. The Backend
+ * admits every DELETE and Lagoon decides one from STOPPING, refusing it for as
+ * long as the Agent owner or its Namespace remains, whatever the age.
+ *
+ * STOPPED, FAILED, ARCHIVED and NO_NAMESPACE keep their ordinary delete
+ * eligibility. A hosted STOPPING Agent is offered only once `sinceSeconds`
+ * reaches {@link AGENT_STOPPING_DELETE_OFFER_SECONDS}; below that a healthy
+ * stop is usually still in progress. A runner-placed STOPPING Agent and an
+ * unknown age are never offered.
+ */
+export function isAgentDeleteOfferable(
+  agent: Pick<AgentStateFields, 'state' | 'runner' | 'sinceSeconds'>,
+): boolean {
+  const state = String(agent.state ?? '').toUpperCase();
+  if (state !== 'STOPPING') return AGENT_DELETE_OFFERED_STATES.has(state);
+  const hosted = agent.runner === null || agent.runner === undefined;
+  return hosted
+    && typeof agent.sinceSeconds === 'number'
+    && agent.sinceSeconds >= AGENT_STOPPING_DELETE_OFFER_SECONDS;
+}
+
 export type DeploymentMetaObservedState = 'RUNNING' | 'STOPPED';
 
 export interface DeploymentMetaStatus {
@@ -1692,6 +1725,13 @@ export interface AgentStateFields {
   launchEpoch?: number;
   createdAt?: Date | null;
   updatedAt?: Date | null;
+  /**
+   * Whole seconds since the Backend last accepted a write of this row. Not a
+   * state-entry age: an ordinary edit moves it too, and a re-projected state
+   * does not. The Backend computed it when it serialized the response, so it
+   * is stale by however long the caller has held the object.
+   */
+  sinceSeconds?: number | null;
   launchConfig?: Record<string, any> | null;
   meta?: AgentMeta | null;
   routes: Record<string, AgentRouteConfig>;
@@ -1736,6 +1776,7 @@ export interface AgentHydrationData {
   launch_epoch?: number;
   created_at?: string | null;
   updated_at?: string | null;
+  since_seconds?: number | null;
   launch_config?: Record<string, any> | null;
   meta?: Record<string, any> | null;
   routes?: Record<string, AgentRouteConfig> | null;
@@ -1748,6 +1789,12 @@ export interface AgentHydrationData {
 function parseDate(value: unknown): Date | null {
   if (typeof value !== 'string' || !value) return null;
   return new Date(value.replace('Z', '+00:00'));
+}
+
+function parseSinceSeconds(value: unknown): number | null {
+  // Absent on an older Backend, and null when the row has no last write:
+  // both mean "age unknown", which no caller may read as zero.
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function metaStatusFromDict(data: unknown): DeploymentMetaStatus | null {
@@ -2219,6 +2266,7 @@ function agentStateFromDict(data: AgentHydrationData): AgentStateFields {
     launchEpoch: data.launch_epoch ?? 0,
     createdAt: parseDate(data.created_at),
     updatedAt: parseDate(data.updated_at),
+    sinceSeconds: parseSinceSeconds(data.since_seconds),
     launchConfig,
     meta: agentMetaFromDict(data.meta),
     routes: data.routes ?? (
@@ -2700,6 +2748,7 @@ export class Agent {
   public readonly launchEpoch: number;
   public readonly createdAt: Date | null;
   public readonly updatedAt: Date | null;
+  public readonly sinceSeconds: number | null;
   public launchConfig: Record<string, any> | null;
   public readonly meta: AgentMeta | null;
   public routes: Record<string, AgentRouteConfig>;
@@ -2744,6 +2793,7 @@ export class Agent {
     this.launchEpoch = fields.launchEpoch ?? 0;
     this.createdAt = fields.createdAt ?? null;
     this.updatedAt = fields.updatedAt ?? null;
+    this.sinceSeconds = fields.sinceSeconds ?? null;
     this.launchConfig = fields.launchConfig ?? null;
     this.meta = fields.meta ? structuredClone(fields.meta) : null;
     this.routes = { ...fields.routes };
