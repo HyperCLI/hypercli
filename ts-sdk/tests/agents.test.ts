@@ -1933,6 +1933,21 @@ describe('Agents SDK', () => {
     expect(isAgentDeleteOfferable({ state: 'STOPPING', runner, sinceSeconds: 3600 })).toBe(false);
   });
 
+  it.each(['FAILED', 'NO_NAMESPACE', 'ARCHIVED'])(
+    'never offers Delete for a runner-placed %s Agent',
+    (state) => {
+      const runner = { tags: ['linux'], runnerId: 'ab72fe95-8821-40ab-978c-158890c162aa' };
+
+      expect(isAgentDeleteOfferable({ state, runner, sinceSeconds: 7200 })).toBe(false);
+    },
+  );
+
+  it('offers Delete for a runner-placed STOPPED Agent', () => {
+    const runner = { tags: ['linux'], runnerId: 'ab72fe95-8821-40ab-978c-158890c162aa' };
+
+    expect(isAgentDeleteOfferable({ state: 'STOPPED', runner, sinceSeconds: null })).toBe(true);
+  });
+
   it.each(['STOPPED', 'FAILED', 'ARCHIVED', 'NO_NAMESPACE'])(
     'keeps ordinary delete eligibility for %s regardless of age',
     (state) => {

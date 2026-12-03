@@ -1625,17 +1625,18 @@ const AGENT_DELETE_OFFERED_STATES: ReadonlySet<AgentState> = new Set([
  * STOPPED, FAILED, ARCHIVED and NO_NAMESPACE keep their ordinary delete
  * eligibility. A hosted STOPPING Agent is offered only once `sinceSeconds`
  * reaches {@link AGENT_STOPPING_DELETE_OFFER_SECONDS}; below that a healthy
- * stop is usually still in progress. A runner-placed STOPPING Agent and an
- * unknown age are never offered.
+ * stop is usually still in progress. Runner-placed Agents are offered only for
+ * STOPPED, and a hosted STOPPING Agent with unknown age is never offered.
  */
 export function isAgentDeleteOfferable(
   agent: Pick<AgentStateFields, 'state' | 'runner' | 'sinceSeconds'>,
 ): boolean {
   const state = String(agent.state ?? '').toUpperCase();
-  if (state !== 'STOPPING') return AGENT_DELETE_OFFERED_STATES.has(state);
   const hosted = agent.runner === null || agent.runner === undefined;
-  return hosted
-    && typeof agent.sinceSeconds === 'number'
+  if (state === 'STOPPED') return true;
+  if (!hosted) return false;
+  if (state !== 'STOPPING') return AGENT_DELETE_OFFERED_STATES.has(state);
+  return typeof agent.sinceSeconds === 'number'
     && agent.sinceSeconds >= AGENT_STOPPING_DELETE_OFFER_SECONDS;
 }
 
