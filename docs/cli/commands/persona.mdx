@@ -66,6 +66,8 @@ by `hyper soul` and `hyper user`:
 
 - An exactly bound Agent runtime key may omit `--agent`. A user-scoped key must
   pass `--agent <id>`; the CLI never guesses an Agent.
+- On managed Atlas, `resolve` uses `HYPER_ATLAS_PARTICIPANT_KEY` to identify
+  the deployment. `list` and `get` keep their usual credentials.
 - A valid exact `Agent.meta.persona` returns the current service-assembled
   `INDEX.md` as `soul`, together with unchanged canonical `User.meta.profile`
   as `user`. JSON also returns the artifact identity, revision, and digest.
