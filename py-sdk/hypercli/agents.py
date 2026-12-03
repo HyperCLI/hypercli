@@ -18,6 +18,7 @@ import mimetypes
 import re
 import secrets
 import shlex
+import socket
 import time
 import warnings
 from typing import (
@@ -2069,6 +2070,40 @@ class ExecResult:
         )
 
 
+_one_shot_ws_connection_class: type | None = None
+
+
+def _one_shot_ws_connection_factory() -> type:
+    """Subclass of the websockets sync client connection for one-shot calls.
+
+    ``websockets.sync`` terminates connections by closing the socket and then
+    joining its recv thread, which works only while that thread is parked in
+    its selector. A TLS 1.3 server's post-handshake records (e.g.
+    NewSessionTickets) can instead leave the thread blocked inside
+    ``SSL_read``; closing the socket does not interrupt that in-progress read
+    on Linux, so ``recv_events_thread.join()`` blocked for minutes past
+    ``open_timeout`` when a dev server accepted TCP and TLS but never answered
+    the upgrade (CI hang of 2026-12-03). ``shutdown()`` interrupts the read,
+    so every teardown path (opening-handshake failure, closing handshake,
+    error teardown) terminates promptly. Passed to ``connect`` through the
+    library's documented ``create_connection`` factory hook.
+    """
+    global _one_shot_ws_connection_class
+    if _one_shot_ws_connection_class is None:
+        from websockets.sync.client import ClientConnection
+
+        class OneShotClientConnection(ClientConnection):
+            def close_socket(self) -> None:
+                try:
+                    self.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                super().close_socket()
+
+        _one_shot_ws_connection_class = OneShotClientConnection
+    return _one_shot_ws_connection_class
+
+
 def _validate_agent_ws_token(
     data: object,
     *,
@@ -2488,6 +2523,7 @@ class Deployments:
                 open_timeout=min(timeout, 10),
                 close_timeout=10,
                 max_size=AGENT_EXEC_RESULT_MAX_MESSAGE_BYTES,
+                create_connection=_one_shot_ws_connection_factory(),
             ) as ws:
                 if request is not None:
                     ws.send(json.dumps(request, separators=(",", ":")))
