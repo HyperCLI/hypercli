@@ -161,6 +161,32 @@ describe('hyper persona get', () => {
 });
 
 describe('hyper persona resolve', () => {
+  it('uses the Atlas participant only for resolution, even when the product key is set', async () => {
+    const participant = `hyper_atlas_${'1'.repeat(32)}_${'a'.repeat(64)}`;
+    vi.stubEnv('HYPER_ATLAS_PARTICIPANT_KEY', participant);
+    vi.stubEnv('HYPER_API_KEY', `hyper_api_${'P'.repeat(48)}`);
+    vi.stubEnv('HYPER_AGENTS_API_BASE', 'https://agents.example.test/agents');
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ agent_id: ID, user: { id: 'owner', profile: '' }, soul: '', persona: null }),
+    );
+    try {
+      await invoke(['resolve', '--agent', ID]);
+      expect(fetch).toHaveBeenCalledOnce();
+      const [url, options] = fetch.mock.calls[0];
+      expect(String(url)).toBe(`https://agents.example.test/agents/personas/resolve?agent_id=${ID}`);
+      expect(new Headers(options?.headers).get('authorization')).toBe(`Bearer ${participant}`);
+      const { client, personas } = clientFixture();
+      await invoke(['list'], client);
+      expect(personas.list).toHaveBeenCalledOnce();
+      vi.stubEnv('HYPER_ATLAS_PARTICIPANT_KEY', '');
+      await expect(invoke(['resolve'], client)).rejects.toThrow('Invalid Atlas participant credential');
+      expect(personas.resolve).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('returns selected live INDEX.md and canonical USER with explicit agent semantics', async () => {
     const { client, personas } = clientFixture();
     const result = await invoke(['resolve', '--agent', ID, '--json'], client);
