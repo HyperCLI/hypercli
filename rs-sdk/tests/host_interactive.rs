@@ -250,6 +250,16 @@ async fn ask_decline_preserves_default_auto_decline() {
 
 #[tokio::test]
 async fn approved_unclaimed_stop_withdraws_and_closes_after_relay_ack() {
+    preclaim_withdrawal(None).await;
+}
+
+#[tokio::test]
+async fn helper_launch_failure_preserves_approval_and_waits_for_withdraw_ack() {
+    let dir = tempfile::tempdir().unwrap();
+    preclaim_withdrawal(Some(dir.path().join("absent-helper"))).await;
+}
+
+async fn preclaim_withdrawal(missing_helper: Option<std::path::PathBuf>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base: url::Url = format!("ws://{}/ws", listener.local_addr().unwrap())
         .parse()
@@ -311,13 +321,28 @@ async fn approved_unclaimed_stop_withdraws_and_closes_after_relay_ack() {
         send_json(&mut host, json!({"type":"pong"})).await;
     });
     let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let owner = HostPublisher::register_with_requests(
-        base.clone(),
-        "owner".into(),
-        "workstation",
-        Some(events),
-    )
-    .await
+    let launch_failed = missing_helper.is_some();
+    let owner = match missing_helper {
+        None => {
+            HostPublisher::register_with_requests(
+                base.clone(),
+                "owner".into(),
+                "workstation",
+                Some(events),
+            )
+            .await
+        }
+        Some(helper) => {
+            HostPublisher::register_with_helper(
+                base.clone(),
+                "owner".into(),
+                "workstation",
+                Some(events),
+                helper,
+            )
+            .await
+        }
+    }
     .unwrap();
     let runtime = HostRuntime::new(base, "runtime".into(), "runtime-proof".into());
     let asking = tokio::spawn(async move { runtime.request_access(request()).await });
@@ -340,7 +365,9 @@ async fn approved_unclaimed_stop_withdraws_and_closes_after_relay_ack() {
         }
     );
 
-    owner.stop(notice.handle).await.unwrap();
+    if !launch_failed {
+        owner.stop(notice.handle).await.unwrap();
+    }
     assert!(
         rx.try_recv().is_err(),
         "withdrawal closed before relay acknowledgement"
@@ -350,7 +377,11 @@ async fn approved_unclaimed_stop_withdraws_and_closes_after_relay_ack() {
         next_event(&mut rx).await,
         HostPublisherEvent::Closed {
             handle: notice.handle,
-            state: HostOperationState::Stopped,
+            state: if launch_failed {
+                HostOperationState::Unavailable
+            } else {
+                HostOperationState::Stopped
+            },
         }
     );
     peer.await.unwrap();

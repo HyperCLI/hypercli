@@ -29,6 +29,10 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
+#[path = "proxy.rs"]
+mod proxy;
+pub use proxy::run_share_worker;
+
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Result<T> = std::result::Result<T, HostError>;
 const HANDSHAKE: Duration = Duration::from_secs(5);
@@ -136,6 +140,7 @@ impl Drop for HostPublisher {
 }
 
 enum PublisherCommand {
+    WorkerExited(Uuid),
     Publish {
         agent: Uuid,
         selector: Resource,
@@ -163,9 +168,11 @@ enum OwnerCommandKind {
 enum WithdrawAck {
     Publication(oneshot::Sender<()>),
     Request(Uuid),
+    WorkerExited(Uuid),
 }
 
 struct Offer {
+    worker: Option<proxy::Worker>,
     fence: watch::Receiver<bool>,
     owner_fence: Option<watch::Sender<bool>>,
     operation: Resource,
@@ -173,6 +180,42 @@ struct Offer {
     spent: bool,
     legs: JoinSet<Result<()>>,
 }
+impl Offer {
+    async fn approved(
+        helper: Option<&std::path::Path>,
+        exposure: Uuid,
+        operation: Resource,
+        commands: &mpsc::UnboundedSender<PublisherCommand>,
+    ) -> Result<(Self, watch::Sender<bool>)> {
+        let worker = match helper {
+            Some(path) => {
+                Some(proxy::Worker::start(path, &operation, exposure, commands.clone()).await?)
+            }
+            None => None,
+        };
+        let (fence, receiver) = watch::channel(false);
+        Ok((
+            Self {
+                worker,
+                fence: receiver,
+                owner_fence: None,
+                operation,
+                claimed_until: None,
+                spent: false,
+                legs: JoinSet::new(),
+            },
+            fence,
+        ))
+    }
+
+    async fn close(mut self) {
+        self.legs.shutdown().await;
+        if let Some(worker) = self.worker {
+            worker.close().await;
+        }
+    }
+}
+
 impl HostPublisher {
     pub async fn register(base: Url, bearer: SecretString, name: &str) -> Result<Self> {
         Self::register_with_requests(base, bearer, name, None).await
@@ -183,6 +226,28 @@ impl HostPublisher {
         bearer: SecretString,
         name: &str,
         event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
+    ) -> Result<Self> {
+        Self::register_backend(base, bearer, name, event_sink, None).await
+    }
+
+    /// Register the same owner control connection, executing approved operations only in
+    /// the specified installed foreground helper (one child per exposure, no fallback).
+    pub async fn register_with_helper(
+        base: Url,
+        bearer: SecretString,
+        name: &str,
+        event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
+        helper: PathBuf,
+    ) -> Result<Self> {
+        Self::register_backend(base, bearer, name, event_sink, Some(helper)).await
+    }
+
+    async fn register_backend(
+        base: Url,
+        bearer: SecretString,
+        name: &str,
+        event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
+        helper: Option<PathBuf>,
     ) -> Result<Self> {
         let mut identity = Identity {
             base,
@@ -205,6 +270,7 @@ impl HostPublisher {
             commands.clone(),
             rx,
             event_sink,
+            helper,
         ));
         Ok(Self { commands, task })
     }
@@ -314,6 +380,7 @@ async fn publisher_loop(
     commands: mpsc::UnboundedSender<PublisherCommand>,
     mut rx: mpsc::UnboundedReceiver<PublisherCommand>,
     event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
+    helper: Option<PathBuf>,
 ) -> Result<()> {
     let mut pending = HashMap::new();
     let mut requests: HashMap<Uuid, (Resource, Option<Resource>)> = HashMap::new();
@@ -326,6 +393,14 @@ async fn publisher_loop(
     loop {
         tokio::select! {
             Some(command) = rx.recv() => match command {
+                PublisherCommand::WorkerExited(exposure) => {
+                    if let Some(offer) = offers.remove(&exposure) {
+                        offer.close().await;
+                        send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure})?).await?;
+                        pongs.push_back(Some(WithdrawAck::WorkerExited(exposure)));
+                        send(&mut control,json!({"type":"ping"})).await?;
+                    }
+                }
                 PublisherCommand::Publish {agent, selector, operation, reply} => {
                     if reply.is_closed() { continue; }
                     if offers.len()+pending.len() >= 16 {
@@ -339,7 +414,7 @@ async fn publisher_loop(
                     pending.insert(publisher,(operation,reply));
                 }
                 PublisherCommand::Withdraw {exposure, reply} => {
-                    if let Some(mut offer) = offers.remove(&exposure) { offer.legs.shutdown().await; }
+                    if let Some(offer) = offers.remove(&exposure) { offer.close().await; }
                     send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure})?).await?;
                     if let Some(reply) = reply {
                         pongs.push_back(Some(WithdrawAck::Publication(reply)));
@@ -349,7 +424,7 @@ async fn publisher_loop(
                 PublisherCommand::Owner {kind, handle, reply} => {
                     let result = async {
                         if kind == OwnerCommandKind::Stop && offers.get(&handle).is_some_and(|offer| offer.owner_fence.is_some() && offer.claimed_until.is_none()) {
-                            if let Some(mut offer) = offers.remove(&handle) { offer.legs.shutdown().await; }
+                            if let Some(offer) = offers.remove(&handle) { offer.close().await; }
                             send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure:handle})?).await?;
                             pongs.push_back(Some(WithdrawAck::Request(handle)));
                             send(&mut control,json!({"type":"ping"})).await?;
@@ -385,6 +460,9 @@ async fn publisher_loop(
                 if kind == "pong" {
                     match pongs.pop_front() {
                         Some(Some(WithdrawAck::Publication(reply))) => { let _ = reply.send(()); }
+                        Some(Some(WithdrawAck::WorkerExited(handle))) => {
+                            emit(&event_sink,HostPublisherEvent::Closed {handle,state:HostOperationState::Unavailable})?;
+                        }
                         Some(Some(WithdrawAck::Request(handle))) => {
                             emit(&event_sink,HostPublisherEvent::Closed {handle,state:HostOperationState::Stopped})?;
                         }
@@ -395,8 +473,15 @@ async fn publisher_loop(
                 if kind == "published" {
                     let PublicationReply::Published {publisher,exposure} = serde_json::from_value(frame)? else {return Err(HostError::Unavailable)};
                     let (operation,reply) = pending.remove(&publisher).ok_or_else(|| failed("unexpected publication receipt"))?;
-                    let (fence, receiver) = watch::channel(false);
-                    offers.insert(exposure, Offer {fence:receiver,owner_fence:None,operation,claimed_until:None,spent:false,legs:JoinSet::new()});
+                    let (offer,fence) = match Offer::approved(helper.as_deref(),exposure,operation,&commands).await {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure})?).await?;
+                            let _ = reply.send(Err(error));
+                            continue;
+                        }
+                    };
+                    offers.insert(exposure, offer);
                     // A cancelled caller drops the undelivered handle, withdrawing this offer only.
                     let _ = reply.send(Ok(Publication {id:exposure,fence,commands:Some(commands.clone())}));
                     continue;
@@ -426,8 +511,20 @@ async fn publisher_loop(
                         let Some((_,Some(operation))) = requests.remove(&id) else {
                             return Err(failed("unexpected interactive approval"));
                         };
-                        let (fence, receiver) = watch::channel(false);
-                        offers.insert(id, Offer {fence:receiver,owner_fence:Some(fence),operation,claimed_until:None,spent:false,legs:JoinSet::new()});
+                        let (mut offer, fence) = match Offer::approved(helper.as_deref(),id,operation,&commands).await {
+                            Ok(pair) => pair,
+                            Err(_) => {
+                                send(&mut control,serde_json::to_value(OwnerCommand::Withdraw {exposure:id})?).await?;
+                                // The owner really approved. Report local execution unavailability
+                                // separately, after the relay processes the withdrawal.
+                                emit(&event_sink, HostPublisherEvent::OwnerChoice {handle:id,choice})?;
+                                pongs.push_back(Some(WithdrawAck::WorkerExited(id)));
+                                send(&mut control,json!({"type":"ping"})).await?;
+                                continue;
+                            }
+                        };
+                        offer.owner_fence = Some(fence);
+                        offers.insert(id, offer);
                     } else {
                         requests.remove(&id);
                     }
@@ -436,7 +533,7 @@ async fn publisher_loop(
                 }
                 if kind == "expired" {
                     requests.remove(&id);
-                    if let Some(mut offer) = offers.remove(&id) { offer.legs.shutdown().await; }
+                    if let Some(offer) = offers.remove(&id) { offer.close().await; }
                     emit(&event_sink,HostPublisherEvent::Expired {handle:id})?;
                     continue;
                 }
@@ -446,7 +543,7 @@ async fn publisher_loop(
                     } else {
                         HostOperationState::from(field(&frame,"state")?.to_owned())
                     };
-                    if let Some(mut offer) = offers.remove(&id) { offer.legs.shutdown().await; }
+                    if let Some(offer) = offers.remove(&id) { offer.close().await; }
                     emit(&event_sink,HostPublisherEvent::Closed {handle:id,state})?;
                     continue;
                 }
@@ -471,12 +568,13 @@ async fn publisher_loop(
                         offer.spent = matches!(offer.operation,Resource::Exec {..});
                         let identity = identity.clone();
                         let op = offer.operation.clone();
+                        let worker = offer.worker.as_ref().map(|worker| worker.input.clone());
                         let mut fence = offer.fence.clone();
                         offer.legs.spawn(async move {
                             tokio::select! {
                                 biased;
                                 _ = fence.wait_for(|closed| *closed) => Ok(()),
-                                result = serve_offer(identity, ticket, expiry, op) => result,
+                                result = serve_offer(identity, ticket, expiry, op, worker) => result,
                             }
                         });
                     }
@@ -497,11 +595,19 @@ async fn serve_offer(
     ticket: String,
     expiry: SystemTime,
     operation: Resource,
+    worker: Option<proxy::ProxyInput>,
 ) -> Result<()> {
     let ws = identity.pair(&ticket).await?;
     if SystemTime::now() >= expiry {
         return Err(HostError::Unavailable);
     }
+    if let Some(worker) = worker {
+        return worker.route(ws, expiry).await;
+    }
+    serve_paired(ws, operation, false).await
+}
+
+async fn serve_paired(ws: Ws, operation: Resource, in_worker: bool) -> Result<()> {
     match operation {
         Resource::Connect { port } => {
             let socket = TcpStream::connect(("127.0.0.1", port.get()))
@@ -514,7 +620,7 @@ async fn serve_offer(
             cwd,
             timeout_seconds,
             piped_stdin,
-        } => run_process(ws, argv, cwd, timeout_seconds, piped_stdin).await,
+        } => run_process(ws, argv, cwd, timeout_seconds, piped_stdin, in_worker).await,
     }
 }
 
@@ -608,14 +714,25 @@ async fn drain(
 mod windows_job;
 
 #[cfg(unix)]
-struct ProcessGroup(i32);
+struct ProcessGroup {
+    child: i32,
+    group: i32,
+    publisher_group: Option<i32>,
+}
 
 #[cfg(unix)]
 impl Drop for ProcessGroup {
     fn drop(&mut self) {
-        // The group leader is still our unreaped child. Its PGID cannot be reused.
+        // An inline command owns its group. In a one-shot worker the publisher
+        // reserves the worker's PID until its whole group has been swept. Leave
+        // that group before killing the command tree so we can deliver its exit
+        // receipt. If the publisher group vanished on parent death, the worker
+        // is killed along with the command; there is no receipt to deliver.
         unsafe {
-            libc::kill(-self.0, libc::SIGKILL);
+            if let Some(publisher) = self.publisher_group {
+                libc::setpgid(0, publisher);
+            }
+            libc::kill(-self.group, libc::SIGKILL);
         }
     }
 }
@@ -623,42 +740,47 @@ impl Drop for ProcessGroup {
 #[cfg(unix)]
 impl ProcessGroup {
     async fn wait(self) -> Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::fd::{FromRawFd, OwnedFd};
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, self.0, 0) };
-            if fd < 0 {
-                return Err(failed(io::Error::last_os_error()));
-            }
-            let exited = tokio::io::unix::AsyncFd::new(unsafe { OwnedFd::from_raw_fd(fd as i32) })
-                .map_err(failed)?;
-            let _ready = exited.readable().await.map_err(failed)?;
-        }
-        #[cfg(not(target_os = "linux"))]
-        loop {
-            {
-                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-                let rc = unsafe {
-                    libc::waitid(
-                        libc::P_PID,
-                        self.0 as _,
-                        &mut info,
-                        libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-                    )
-                };
-                if rc < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() != io::ErrorKind::Interrupted {
-                        return Err(failed(err));
-                    }
-                } else if unsafe { info.si_pid() } != 0 {
-                    break;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        Ok(())
+        wait_unreaped(self.child).await
     }
+}
+
+#[cfg(unix)]
+async fn wait_unreaped(pid: i32) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        if fd < 0 {
+            return Err(failed(io::Error::last_os_error()));
+        }
+        let exited = tokio::io::unix::AsyncFd::new(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+            .map_err(failed)?;
+        let _ready = exited.readable().await.map_err(failed)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    loop {
+        {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid as _,
+                    &mut info,
+                    libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+                )
+            };
+            if rc < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() != io::ErrorKind::Interrupted {
+                    return Err(failed(err));
+                }
+            } else if unsafe { info.si_pid() } != 0 {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
 }
 
 async fn run_process(
@@ -667,10 +789,20 @@ async fn run_process(
     cwd: Option<String>,
     seconds: NonZeroU16,
     piped: bool,
+    _in_worker: bool,
 ) -> Result<()> {
     let mut cmd = Command::new(&argv[0]);
     #[cfg(unix)]
-    cmd.process_group(0);
+    let publisher_group = if _in_worker {
+        let parent = unsafe { libc::getpgid(libc::getppid()) };
+        if unsafe { libc::getpgrp() } != std::process::id() as i32 || parent <= 0 {
+            return Err(failed("worker lacks an isolated process group"));
+        }
+        Some(parent)
+    } else {
+        cmd.process_group(0);
+        None
+    };
     #[cfg(windows)]
     cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED);
     cmd.args(&argv[1..])
@@ -695,7 +827,15 @@ async fn run_process(
         }
     };
     #[cfg(unix)]
-    let group = ProcessGroup(child.id().unwrap() as i32);
+    let group = ProcessGroup {
+        child: child.id().unwrap() as i32,
+        group: if _in_worker {
+            std::process::id() as i32
+        } else {
+            child.id().unwrap() as i32
+        },
+        publisher_group,
+    };
     #[cfg(windows)]
     let job = match windows_job::attach_and_resume(&child) {
         Ok(job) => job,

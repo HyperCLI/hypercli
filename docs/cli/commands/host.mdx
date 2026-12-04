@@ -45,3 +45,14 @@ The hosted agent can also use `host_connect` or `host_exec` on its local
 `hypercli-agents` MCP server. Consuming an existing offer does not ask for
 permission again. The separate `host_request` flow asks an owner for an offer;
 see the [host skill](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host/SKILL.md).
+
+## Standalone foreground publisher
+
+`hyper-proxy` is also available as a standalone desktop release asset for
+Linux amd64, universal macOS, and Windows amd64. With owner credentials
+configured, use `hyper-proxy HOST AGENT_UUID connect PORT` or
+`hyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]`.
+It prints the exposure ID and stays in the foreground. Ctrl-C withdraws the
+share. The nominated hosted agent uses the same `host_connect` or `host_exec`
+consumer as above. The app uses the bundled executable automatically; do not
+start a second publisher for an app-owned handle.
