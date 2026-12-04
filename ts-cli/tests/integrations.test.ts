@@ -173,8 +173,8 @@ describe('hyper integrations metadata search and resolution', () => {
       tags: { environment: 'work', service: 'mail' },
     }]);
     const client = fakeClient({ searchConnections });
-    await integrations.run(makeCtx(client, 'table'), ['search', 'generic-password', 'work', '--tag', 'environment=work']);
-    expect(searchConnections).toHaveBeenCalledWith('generic-password', 'work', { tags: { environment: 'work' } });
+    await integrations.run(makeCtx(client, 'table'), ['search', 'generic-password', 'work', '--tag', 'environment=work', '--tag', 'service=mail']);
+    expect(searchConnections).toHaveBeenCalledWith('generic-password', 'work', { tags: { environment: 'work', service: 'mail' } });
     expect(stdout()).toContain('Work mail');
     expect(stdout()).toContain('{"environment":"work","service":"mail"}');
   });

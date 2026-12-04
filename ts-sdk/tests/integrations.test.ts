@@ -248,12 +248,14 @@ describe('IntegrationsAPI', () => {
   });
 
   it('replaces and clears tags through the generic update route', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ provider: 'generic-password', tags: {} }));
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ provider: 'generic-password', tags: {} }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    await api.updateConnection('generic-password', 'c1', { tags: { environment: 'prod' } });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ tags: { environment: 'prod' } });
     await api.updateConnection('generic-password', 'c1', { tags: {} });
-    expect(fetchMock.mock.calls[0][0]).toContain('/connections/generic-password?connection_id=c1');
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ tags: {} });
+    expect(fetchMock.mock.calls[1][0]).toContain('/connections/generic-password?connection_id=c1');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ tags: {} });
     await expect(api.updateConnection('generic-password', 'c1', { tags: { nested: { no: true } as unknown as string } })).rejects.toThrow('Invalid connection tags');
   });
 

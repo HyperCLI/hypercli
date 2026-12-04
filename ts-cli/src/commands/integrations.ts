@@ -4,6 +4,9 @@
  *
  *   hyper integrations providers
  *   hyper integrations connections
+ *   hyper integrations search <provider> [query] [--tag KEY=VALUE ...]
+ *   hyper integrations resolve <provider> <name>
+ *   hyper integrations update <provider> --connection ID
  *   hyper integrations status <agent>
  *   hyper integrations connect <provider> [--wait] [--timeout SECONDS]
  *   hyper integrations disconnect <provider>
@@ -11,6 +14,7 @@
  *   hyper integrations disable <provider> [--agent <name|id>]
  *   hyper integrations unset <provider> --agent <name|id>
  *   hyper integrations token <provider>
+ *   hyper integrations import <provider> --file <path|-> [--label NAME] [--tag KEY=VALUE ...]
  *   hyper integrations call <provider> <METHOD> <path> [body]
  *
  * `token` prints ONLY the raw access token on stdout in table mode so it is
@@ -427,7 +431,7 @@ async function cmdCredentials(ctx: CommandContext, args: string[]): Promise<void
 
 async function cmdImport(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, { connection: { type: 'string' }, file: { type: 'string' }, label: { type: 'string' }, tag: { type: 'string', multiple: true } });
-  const name = provider(parsed, 'hyper integrations import <provider> --file <path|-> [--connection ID]');
+  const name = provider(parsed, 'hyper integrations import <provider> --file <path|-> [--connection ID] [--label NAME] [--tag KEY=VALUE ...]');
   const file = stringOption(parsed.values.file);
   if (!file) throw new UsageError('--file is required; use - for stdin');
   let payload: { credentials: Record<string, unknown>; connection_config?: Record<string, unknown> };

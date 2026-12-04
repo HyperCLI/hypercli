@@ -308,9 +308,8 @@ export class IntegrationsAPI {
   }
 
   /** PATCH /connections/{provider} — update supplied metadata only. */
-  async updateConnection(provider: string, connectionId: string, options: { enabled?: boolean; label?: string | null; tags?: Record<string, string> }): Promise<{ provider: string; enabled?: boolean; label?: string | null; tags?: Record<string, string> }> {
+  async updateConnection(provider: string, connectionId: string, options: { label?: string | null; tags?: Record<string, string> }): Promise<{ provider: string; label?: string | null; tags?: Record<string, string> }> {
     const body: Record<string, unknown> = {};
-    if (options.enabled !== undefined) body.enabled = options.enabled;
     if (options.label !== undefined) body.label = options.label;
     if (options.tags !== undefined) body.tags = connectionTags(options.tags);
     if (Object.keys(body).length === 0) throw new APIError(400, 'Nothing to update');
