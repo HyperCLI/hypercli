@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { deriveIntegrationsApiBase, IntegrationsAPI, type ConnectionInfo } from '../src/integrations.js';
+
+const CONTRACT = JSON.parse(readFileSync(new URL('../../tests/fixtures/integrations-connection-metadata.json', import.meta.url), 'utf8'));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -264,6 +267,20 @@ describe('IntegrationsAPI', () => {
     await expect(api.updateConnection('generic-password', 'c1', { tags: { nested: { no: true } as unknown as string } })).rejects.toThrow('Invalid connection tags');
     await expect(api.updateConnection('generic-password', 'c1', { tags: new Map([['environment', 'prod']]) as unknown as Record<string, string> })).rejects.toThrow('Invalid connection tags');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('matches the shared backend/SDK metadata contract fixture', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
+      connected: true, backend_available: true, connections: [CONTRACT.public_summary],
+    } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    const [entry] = await api.listConnections({ provider: CONTRACT.provider.name });
+    expect(entry.connections?.[0]).toEqual(CONTRACT.sdk_connection);
+    expect(JSON.stringify(entry)).not.toContain('synthetic-fixture-password');
+    for (const invalid of CONTRACT.invalid_tags) {
+      await expect(api.updateConnection('generic-password', 'c1', { tags: invalid.value })).rejects.toThrow('Invalid connection tags');
+    }
   });
 
   it('never chooses arbitrarily among duplicate exact labels', async () => {

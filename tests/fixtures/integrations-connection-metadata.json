@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "provider": {
+    "name": "generic-password",
+    "provider_id": "private-api-basic",
+    "auth": "BASIC",
+    "connect_flow": "import",
+    "modes": ["credentials"]
+  },
+  "limits": {
+    "max_tags": 32,
+    "max_tag_key_length": 64,
+    "max_tag_value_length": 256,
+    "max_tags_json_bytes": 4096
+  },
+  "raw_connection": {
+    "connection_id": "6d77d1eb-4a5b-4a57-b5bc-92e3a2d93b2e",
+    "created_at": "2026-12-04T10:00:00Z",
+    "metadata": {
+      "hyper_enabled": true,
+      "hyper_name": "Work router",
+      "hyper_label": "legacy-label",
+      "hyper_tags": {
+        "environment": "prod",
+        "purpose": "mail"
+      },
+      "internal_only": "must-not-be-public"
+    },
+    "credentials": {
+      "type": "BASIC",
+      "username": "",
+      "password": "synthetic-fixture-password"
+    }
+  },
+  "public_summary": {
+    "connection_id": "6d77d1eb-4a5b-4a57-b5bc-92e3a2d93b2e",
+    "created_at": "2026-12-04T10:00:00Z",
+    "enabled": true,
+    "label": "Work router",
+    "tags": {
+      "environment": "prod",
+      "purpose": "mail"
+    }
+  },
+  "sdk_connection": {
+    "id": "6d77d1eb-4a5b-4a57-b5bc-92e3a2d93b2e",
+    "errors": [],
+    "hyperEnabled": true,
+    "label": "Work router",
+    "createdAt": "2026-12-04T10:00:00Z",
+    "tags": {
+      "environment": "prod",
+      "purpose": "mail"
+    }
+  },
+  "replacement_semantics": {
+    "omitted": "preserve-on-update-default-empty-on-create",
+    "empty_object": {},
+    "whole_dictionary": {
+      "environment": "staging"
+    },
+    "label_null": null
+  },
+  "invalid_tags": [
+    {"name": "nonstring-value", "value": {"environment": 1}},
+    {"name": "boolean-is-not-a-string", "value": {"environment": true}},
+    {"name": "nested-object", "value": {"environment": {"name": "prod"}}},
+    {"name": "nested-array", "value": {"environment": ["prod"]}},
+    {"name": "null-is-not-empty-object", "value": null}
+  ]
+}
