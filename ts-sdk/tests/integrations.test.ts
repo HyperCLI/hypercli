@@ -99,9 +99,17 @@ describe('IntegrationsAPI', () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ label: null });
   });
 
-  it('keeps legacy structurally constructed connection fixtures type-compatible', () => {
+  it('keeps legacy fixtures compatible without treating missing tags as an empty map', async () => {
     const row: ConnectionInfo = { id: 'c1', errors: [], hyperEnabled: true, label: null, createdAt: null };
     expect(row.tags).toBeUndefined();
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
+      connected: true, backend_available: true,
+      connections: [{ connection_id: 'c1', label: 'Legacy', enabled: true }],
+    } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    await expect(api.searchConnections('generic-password', undefined, { tags: { environment: 'prod' } }))
+      .rejects.toMatchObject({ statusCode: 503 });
   });
 
   it('requires an API key', () => {

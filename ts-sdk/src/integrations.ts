@@ -116,7 +116,7 @@ function connectionTags(value: unknown, statusCode = 400): Record<string, string
 }
 
 function tagMatches(row: ConnectionInfo, tags: Record<string, string>): boolean {
-  return Object.entries(tags).every(([key, value]) => (row.tags ?? {})[key] === value);
+  return Object.entries(tags).every(([key, value]) => row.tags?.[key] === value);
 }
 
 function connectionInfoFromDict(data: any): ConnectionInfo {
@@ -125,7 +125,7 @@ function connectionInfoFromDict(data: any): ConnectionInfo {
     errors: Array.isArray(data?.errors) ? data.errors.map(String) : [],
     hyperEnabled: data?.hyper_enabled ?? data?.hyperEnabled ?? (typeof data?.enabled === 'boolean' ? data.enabled : null),
     label: typeof data?.label === 'string' && data.label ? data.label : null,
-    tags: connectionTags(data?.tags, 502),
+    tags: data?.tags === undefined ? undefined : connectionTags(data.tags, 502),
     createdAt: stringOrNull(data?.created_at ?? data?.createdAt),
   };
 }
@@ -255,6 +255,9 @@ export class IntegrationsAPI {
     const entry = entries.find((candidate) => candidate.name === provider);
     if (!entry || !entry.backendAvailable) throw new APIError(503, 'Integration backend unavailable');
     let rows = entry.connections ?? (entry.connection ? [entry.connection] : []);
+    if (Object.keys(tags).length > 0 && rows.some((row) => row.tags === undefined)) {
+      throw new APIError(503, 'Connection tag metadata unavailable; upgrade the facade for authoritative tag search');
+    }
     rows = rows.filter((row) => tagMatches(row, tags));
     if (query === undefined || query.length === 0) return rows;
     const needle = query.toLowerCase();

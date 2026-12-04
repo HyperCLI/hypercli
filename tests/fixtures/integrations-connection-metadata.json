@@ -53,14 +53,6 @@
       "purpose": "mail"
     }
   },
-  "replacement_semantics": {
-    "omitted": "preserve-on-update-default-empty-on-create",
-    "empty_object": {},
-    "whole_dictionary": {
-      "environment": "staging"
-    },
-    "label_null": null
-  },
   "invalid_tags": [
     {"name": "nonstring-value", "value": {"environment": 1}},
     {"name": "boolean-is-not-a-string", "value": {"environment": true}},
