@@ -510,7 +510,6 @@ export {
   type RoomUpdateOptions,
   type RoomUser,
 } from './sessions.js';
-export { correlateSendToHistory, sendCorrelationMeta, SEND_CORRELATION_KEY, SEND_CORRELATION_NAMESPACE } from './send-correlation.js';
 export {
   MemoryAPI,
   type MemorySummary,

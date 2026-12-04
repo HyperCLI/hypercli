@@ -3,8 +3,6 @@ import NodeWebSocket from 'ws';
 import * as acp from '@agentclientprotocol/sdk';
 import { createWebSocketStream, MemoryAcpCookieStore, type WebSocketConstructor, type WebSocketLike } from '@agentclientprotocol/sdk/experimental/ws-client';
 
-import { sendCorrelationMeta } from './send-correlation.js';
-
 export type { ContentBlock, SessionNotification, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 export type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk';
 export type CodingAgentAcpProtocolVersion = 1;
@@ -309,12 +307,7 @@ export class CodingAgentAcpClient {
     if (result.configOptions) this.sessionConfig.set(sessionId, result.configOptions);
     return result;
   }
-  /** Send one user turn. With `correlationId`, the request plants the
-   * namespaced `_meta` send marker (see send-correlation.ts) so the persisted
-   * user history row can be identified exactly later; without it the request
-   * is byte-identical to v1. */
-  async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[],
-               options: { correlationId?: string } = {}): Promise<acp.PromptResponse> {
+  async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[]): Promise<acp.PromptResponse> {
     const pending = { sessionId, controller: new AbortController() };
     this.pendingPrompts.add(pending);
     try {
@@ -322,9 +315,7 @@ export class CodingAgentAcpClient {
       pending.controller.signal.throwIfAborted();
     } finally { this.pendingPrompts.delete(pending); }
     const blocks = typeof prompt === 'string' ? [{ type: 'text' as const, text: prompt }] : Array.isArray(prompt) ? prompt : [prompt];
-    const params: Record<string, unknown> = { sessionId, prompt: blocks };
-    if (options.correlationId !== undefined) Object.assign(params, sendCorrelationMeta(options.correlationId));
-    return this.observe('prompt', () => this.request<acp.PromptResponse>('session/prompt', params));
+    return this.observe('prompt', () => this.request<acp.PromptResponse>('session/prompt', { sessionId, prompt: blocks }));
   }
   async cancel(sessionId: string): Promise<void> {
     for (const pending of this.pendingPrompts) {
