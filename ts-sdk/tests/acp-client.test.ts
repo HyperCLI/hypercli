@@ -138,6 +138,19 @@ it('direct platform and standalone ACP clients do not infer a setup API', async 
   expect(f.calls('session/resume').at(-1)?.params).toEqual({ sessionId: 'standalone', cwd: '/standalone', mcpServers: [] });
 });
 
+it('prompt plants the namespaced send marker only when a correlation id is supplied', async () => {
+  const f = await fixture(), client = await f.connect();
+  const { sessionId } = await client.newSession();
+  await client.prompt(sessionId, 'hello', { correlationId: 'send-1' });
+  expect(f.calls('session/prompt')[0].params).toEqual({
+    sessionId,
+    prompt: [{ type: 'text', text: 'hello' }],
+    _meta: { hypercli: { send_id: 'send-1' } },
+  });
+  await client.prompt(sessionId, 'plain');
+  expect(f.calls('session/prompt')[1].params).toEqual({ sessionId, prompt: [{ type: 'text', text: 'plain' }] });
+});
+
 it('malformed platform setup fails before native resume', async () => {
   const f = await fixture(), client = await f.connect({ cwd: '/fallback' });
   f.sessionSetup.mockResolvedValue({ session_id: 'existing', agent_id: 'agent', setup: {} });
