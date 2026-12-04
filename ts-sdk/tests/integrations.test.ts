@@ -277,6 +277,34 @@ describe('IntegrationsAPI', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('normalizes legacy whitespace fallback without narrowing authoritative Unicode matches', async () => {
+    const legacyResponse = () => jsonResponse({ connections: { 'generic-password': {
+      connected: true, backend_available: true,
+      connections: [{ connection_id: 'c1', label: 'Work router', tags: { locale: 'Straße' }, enabled: true }],
+    } } });
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(legacyResponse)
+      .mockImplementationOnce(legacyResponse)
+      .mockResolvedValueOnce(jsonResponse({ connections: { 'generic-password': {
+        connected: true, backend_available: true, filters_applied: true,
+        connections: [{ connection_id: 'c1', label: 'Work router', tags: { locale: 'Straße' }, enabled: true }],
+      } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    expect((await api.searchConnections('generic-password', ' work ')).map((row) => row.id)).toEqual(['c1']);
+    expect((await api.resolveConnection('generic-password', ' Work router ')).id).toBe('c1');
+    expect((await api.searchConnections('generic-password', 'STRASSE')).map((row) => row.id)).toEqual(['c1']);
+  });
+
+  it('accepts the shared non-BMP 256-code-point boundary', async () => {
+    const value = CONTRACT.non_bmp_boundary.character.repeat(CONTRACT.non_bmp_boundary.count);
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ provider: 'generic-password', tags: { emoji: value } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    await api.updateConnection('generic-password', 'c1', { tags: { emoji: value } });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tags.emoji).toBe(value);
+  });
+
   it('matches the shared backend/SDK metadata contract fixture', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
       connected: true, backend_available: true, connections: [CONTRACT.public_summary],

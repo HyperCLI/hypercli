@@ -71,12 +71,13 @@ function stringOption(value: unknown): string | undefined {
 function tagsOption(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return undefined;
   const values = Array.isArray(value) ? value : [value];
-  const tags: Record<string, string> = {};
+  const tags = Object.create(null) as Record<string, string>;
   for (const item of values) {
     if (typeof item !== 'string') throw new UsageError('--tag expects KEY=VALUE');
     const separator = item.indexOf('=');
     if (separator <= 0) throw new UsageError('--tag expects KEY=VALUE');
     const key = item.slice(0, separator);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(key)) throw new UsageError('Invalid tag key');
     if (Object.hasOwn(tags, key)) throw new UsageError(`duplicate --tag key '${key}'`);
     tags[key] = item.slice(separator + 1);
   }

@@ -48,6 +48,8 @@ export interface ConnectionEntry extends Provider {
   backendAvailable: boolean;
   connection: ConnectionInfo | null;
   connections?: ConnectionInfo[];
+  /** True when the facade authoritatively applied the requested filters. */
+  filtersApplied?: boolean;
 }
 
 export interface ConnectSession {
@@ -107,7 +109,7 @@ function connectionTags(value: unknown, statusCode = 400): Record<string, string
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) throw new APIError(statusCode, 'Invalid connection tags');
   const entries = Object.entries(value);
-  if (entries.length > 32 || entries.some(([key, item]) => !TAG_KEY.test(key) || typeof item !== 'string' || item.length > 256)) {
+  if (entries.length > 32 || entries.some(([key, item]) => !TAG_KEY.test(key) || typeof item !== 'string' || Array.from(item).length > 256)) {
     throw new APIError(statusCode, 'Invalid connection tags');
   }
   const tags = Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b))) as Record<string, string>;
@@ -137,6 +139,7 @@ function connectionEntryFromDict(name: string, data: any): ConnectionEntry {
     backendAvailable: data?.backend_available !== undefined ? Boolean(data.backend_available) : true,
     connection: data?.connection ? connectionInfoFromDict(data.connection) : null,
     connections: Array.isArray(data?.connections) ? data.connections.map(connectionInfoFromDict) : undefined,
+    filtersApplied: data?.filters_applied === true ? true : undefined,
   };
 }
 
@@ -258,9 +261,10 @@ export class IntegrationsAPI {
     if (Object.keys(tags).length > 0 && rows.some((row) => row.tags === undefined)) {
       throw new APIError(503, 'Connection tag metadata unavailable; upgrade the facade for authoritative tag search');
     }
+    if (entry.filtersApplied === true) return rows;
     rows = rows.filter((row) => tagMatches(row, tags));
-    if (query === undefined || query.length === 0) return rows;
-    const needle = query.toLowerCase();
+    if (query === undefined || query.trim().length === 0) return rows;
+    const needle = query.trim().toLowerCase();
     return rows.filter((row) => row.id.toLowerCase().includes(needle)
       || (row.label ?? '').toLowerCase().includes(needle)
       || Object.entries(row.tags ?? {}).some(([key, value]) => key.toLowerCase().includes(needle) || value.toLowerCase().includes(needle)));
@@ -271,12 +275,15 @@ export class IntegrationsAPI {
     const entries = await this.listConnections({ provider, name });
     const entry = entries.find((candidate) => candidate.name === provider);
     if (!entry || !entry.backendAvailable) throw new APIError(503, 'Integration backend unavailable');
-    const rows = (entry.connections ?? (entry.connection ? [entry.connection] : [])).filter((row) => row.label === name);
-    if (rows.length === 0) throw new APIError(404, 'Connection name not found');
-    if (rows.length > 1) {
-      throw new APIError(409, `Multiple connections have that name; use connection_id: ${rows.map((row) => row.id).join(', ')}`);
+    const rows = (entry.connections ?? (entry.connection ? [entry.connection] : []));
+    if (entry.filtersApplied === true && rows.length === 1) return rows[0];
+    const normalizedName = name.trim();
+    const matches = rows.filter((row) => row.label === normalizedName);
+    if (matches.length === 0) throw new APIError(404, 'Connection name not found');
+    if (matches.length > 1) {
+      throw new APIError(409, `Multiple connections have that name; use connection_id: ${matches.map((row) => row.id).join(', ')}`);
     }
-    return rows[0];
+    return matches[0];
   }
 
   /** POST /connections/{provider}/start — begin an OAuth connect session. */

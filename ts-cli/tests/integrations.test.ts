@@ -193,6 +193,15 @@ describe('hyper integrations metadata search and resolution', () => {
     await integrations.run(makeCtx(client, 'table'), ['update', 'generic-password', '--connection', 'c1', '--clear-tags']);
     expect(updateConnection).toHaveBeenLastCalledWith('generic-password', 'c1', { tags: {} });
   });
+
+  it('rejects prototype keys before any metadata mutation', async () => {
+    const updateConnection = vi.fn(async () => ({}));
+    const client = fakeClient({ updateConnection });
+    await expect(integrations.run(makeCtx(client, 'table'), [
+      'update', 'generic-password', '--connection', 'c1', '--tag', '__proto__=x',
+    ])).rejects.toThrow('Invalid tag key');
+    expect(updateConnection).not.toHaveBeenCalled();
+  });
 });
 
 function connectionFixture(overrides: Record<string, unknown>): Record<string, unknown> {

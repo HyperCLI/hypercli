@@ -53,6 +53,10 @@
       "purpose": "mail"
     }
   },
+  "non_bmp_boundary": {
+    "character": "🧪",
+    "count": 256
+  },
   "invalid_tags": [
     {"name": "nonstring-value", "value": {"environment": 1}},
     {"name": "boolean-is-not-a-string", "value": {"environment": true}},
