@@ -13825,6 +13825,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Member Grant Id"
+          },
+          "added": {
+            "type": "boolean",
+            "title": "Added",
+            "default": false
           }
         },
         "type": "object",
