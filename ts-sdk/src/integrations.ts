@@ -39,7 +39,7 @@ export interface ConnectionInfo {
   hyperEnabled: boolean | null;
   /** User-pencilled display name, or provider-derived label. */
   label: string | null;
-  tags: Record<string, string>;
+  tags?: Record<string, string>;
   createdAt: string | null;
 }
 
@@ -104,6 +104,8 @@ const TAG_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 function connectionTags(value: unknown, statusCode = 400): Record<string, string> {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new APIError(statusCode, 'Invalid connection tags');
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) throw new APIError(statusCode, 'Invalid connection tags');
   const entries = Object.entries(value);
   if (entries.length > 32 || entries.some(([key, item]) => !TAG_KEY.test(key) || typeof item !== 'string' || item.length > 256)) {
     throw new APIError(statusCode, 'Invalid connection tags');
@@ -114,7 +116,7 @@ function connectionTags(value: unknown, statusCode = 400): Record<string, string
 }
 
 function tagMatches(row: ConnectionInfo, tags: Record<string, string>): boolean {
-  return Object.entries(tags).every(([key, value]) => row.tags[key] === value);
+  return Object.entries(tags).every(([key, value]) => (row.tags ?? {})[key] === value);
 }
 
 function connectionInfoFromDict(data: any): ConnectionInfo {
@@ -258,7 +260,7 @@ export class IntegrationsAPI {
     const needle = query.toLowerCase();
     return rows.filter((row) => row.id.toLowerCase().includes(needle)
       || (row.label ?? '').toLowerCase().includes(needle)
-      || Object.entries(row.tags).some(([key, value]) => key.toLowerCase().includes(needle) || value.toLowerCase().includes(needle)));
+      || Object.entries(row.tags ?? {}).some(([key, value]) => key.toLowerCase().includes(needle) || value.toLowerCase().includes(needle)));
   }
 
   /** Resolve one exact label without choosing arbitrarily among duplicates. */
@@ -313,7 +315,16 @@ export class IntegrationsAPI {
     if (options.label !== undefined) body.label = options.label;
     if (options.tags !== undefined) body.tags = connectionTags(options.tags);
     if (Object.keys(body).length === 0) throw new APIError(400, 'Nothing to update');
-    return this.request('PATCH', `/connections/${encodeRef(provider)}`, body, { connection_id: connectionId });
+    const data = await this.request<any>('PATCH', `/connections/${encodeRef(provider)}`, body, { connection_id: connectionId });
+    const result: { provider: string; label?: string | null; tags?: Record<string, string> } = {
+      provider: typeof data?.provider === 'string' ? data.provider : provider,
+    };
+    if (data?.label !== undefined) {
+      if (data.label !== null && typeof data.label !== 'string') throw new APIError(502, 'Invalid connection metadata');
+      result.label = data.label;
+    }
+    if (data?.tags !== undefined) result.tags = connectionTags(data.tags, 502);
+    return result;
   }
 
   /** DELETE /connections/{provider}. */

@@ -77,6 +77,16 @@ describe('generic integration commands', () => {
       'X-HyperCLI-Connection-Id': 'c1', 'Nango-Proxy-Notion-Version': '2022-06-28', Authorization: 'Bearer synthetic-hyper-key',
     });
   });
+  it('update emits only allowlisted metadata even if the server returns credentials', async () => {
+    fetchMock.mockResolvedValue(response({
+      provider: 'generic-password', label: 'Work mail', tags: {},
+      password: 'synthetic-canary', credentials: { password: 'synthetic-canary' },
+    }));
+    await run(ctx(), ['update', 'generic-password', '--connection', 'c1', '--label', 'Work mail']);
+    const output = JSON.parse(chunks.join(''));
+    expect(output).toEqual({ provider: 'generic-password', label: 'Work mail', tags: {} });
+    expect(chunks.join('')).not.toContain('synthetic-canary');
+  });
   it('does not pretend --wait proves reconnect completion', async () => {
     await expect(run(ctx(), ['connect', 'fourth', '--connection', 'c1', '--wait'])).rejects.toThrow('cannot prove');
     expect(fetchMock).not.toHaveBeenCalled();

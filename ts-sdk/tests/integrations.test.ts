@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deriveIntegrationsApiBase, IntegrationsAPI } from '../src/integrations.js';
+import { deriveIntegrationsApiBase, IntegrationsAPI, type ConnectionInfo } from '../src/integrations.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -94,6 +94,11 @@ describe('IntegrationsAPI', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ provider: 'notion', label: null }));
     await api.setConnectionLabel('notion', null, 'c1');
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ label: null });
+  });
+
+  it('keeps legacy structurally constructed connection fixtures type-compatible', () => {
+    const row: ConnectionInfo = { id: 'c1', errors: [], hyperEnabled: true, label: null, createdAt: null };
+    expect(row.tags).toBeUndefined();
   });
 
   it('requires an API key', () => {
@@ -257,6 +262,8 @@ describe('IntegrationsAPI', () => {
     expect(fetchMock.mock.calls[1][0]).toContain('/connections/generic-password?connection_id=c1');
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ tags: {} });
     await expect(api.updateConnection('generic-password', 'c1', { tags: { nested: { no: true } as unknown as string } })).rejects.toThrow('Invalid connection tags');
+    await expect(api.updateConnection('generic-password', 'c1', { tags: new Map([['environment', 'prod']]) as unknown as Record<string, string> })).rejects.toThrow('Invalid connection tags');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('never chooses arbitrarily among duplicate exact labels', async () => {
