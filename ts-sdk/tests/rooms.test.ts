@@ -495,3 +495,22 @@ it.each(['same UUIDs', 'different session', 'missing session', 'different messag
   else await expect(result).rejects.toThrow('Outcome unknown');
   expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${session}/room/messages`,{body:'hello',message_id:id},{retries:1,redirect:'error'});
 });
+
+describe('enrollRoomMember', () => {
+  const receipt = { room_id: ROOM_ID, subject_id: USER_B, member_grant_id: AGENT_B };
+  const enroll = (reply: unknown) => new SessionsAPI({ get: vi.fn(), post: vi.fn().mockResolvedValue(reply) })
+    .enrollRoomMember(ROOM_ID, { email: 'rae@example.com' });
+
+  it('passes through whether this call added the member', async () => {
+    expect((await enroll({ ...receipt, added: true })).added).toBe(true);
+    expect((await enroll({ ...receipt, added: false })).added).toBe(false);
+  });
+
+  it('accepts a receipt from a backend without the added field', async () => {
+    expect((await enroll(receipt)).added).toBeUndefined();
+  });
+
+  it('rejects a non-boolean added', async () => {
+    await expect(enroll({ ...receipt, added: 'yes' })).rejects.toThrow('Invalid membership receipt');
+  });
+});

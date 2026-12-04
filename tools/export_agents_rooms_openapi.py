@@ -13,7 +13,8 @@ execution). Ambient environment is cleared, dotenv loading is disabled, and
 network access/database engine creation are blocked. Dummy configuration only
 satisfies import-time settings validation; it does not supply API schemas.
 Only /agents/rooms paths and their generated component closure are merged, so
-unrelated snapshot content is preserved. Conflicting shared components fail.
+unrelated snapshot content is preserved. A changed component that non-room
+paths also reference fails.
 This is a source snapshot, not evidence of a deployed backend version.
 """
 
@@ -118,6 +119,13 @@ def main():
         raise ValueError("Backend exported no room paths")
     snapshot["paths"] = {path: item for path, item in snapshot["paths"].items()
                          if not room_path(path)}
+    # Components the remaining (non-room) paths reach; only these are truly shared.
+    shared, frontier = set(), list(references(snapshot["paths"]))
+    while frontier:
+        ref = frontier.pop()
+        if ref not in shared:
+            shared.add(ref)
+            frontier.extend(references(resolve(snapshot, ref)))
     snapshot["paths"].update(rooms)
     pending = list(references(rooms))
     # Security requirements name components rather than using $ref.
@@ -136,7 +144,7 @@ def main():
             raise ValueError(f"Unexpected reference: {ref}")
         value = resolve(generated, ref)
         components = snapshot.setdefault("components", {}).setdefault(category, {})
-        if name in components and components[name] != value and not name.startswith("Room"):
+        if ref in shared and components.get(name, value) != value and not name.startswith("Room"):
             raise ValueError(f"Shared component changed: {ref}")
         components[name] = value
         pending.extend(references(value))

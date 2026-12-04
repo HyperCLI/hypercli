@@ -1169,12 +1169,15 @@ export class SessionsAPI {
   /**
    * Enroll an existing account in the parent (`POST /rooms/{room_id}/members`).
    * Returns its current membership period; does not grant access to any child.
+   * `added` is true only when this call issued the membership (false for an existing
+   * member or a retry); it is absent from backends older than the field.
    */
   async enrollRoomMember(roomId: string, target: {email:string} | {user_id:string}) {
     if (!this.http.post) throw new Error('Room enrollment requires a writable HTTP client');
-    const receipt = await this.http.post<{room_id:string; subject_id:string; member_grant_id:string}>(
+    const receipt = await this.http.post<{room_id:string; subject_id:string; member_grant_id:string; added?: boolean}>(
       `/rooms/${encodeURIComponent(roomId)}/members`, target, { retries: 1, redirect: 'error' });
     if (receipt.room_id !== roomId || !receipt.subject_id || !receipt.member_grant_id ||
+        (receipt.added !== undefined && typeof receipt.added !== 'boolean') ||
         ('user_id' in target && receipt.subject_id !== target.user_id)) throw new TypeError('Invalid membership receipt');
     return receipt;
   }
