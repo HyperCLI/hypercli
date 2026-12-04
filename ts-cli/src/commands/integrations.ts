@@ -42,6 +42,9 @@ export const usage = [
   'hyper integrations --mcp <tool> [--args JSON] [--json]',
   'hyper integrations providers [--json]',
   'hyper integrations connections [--json]',
+  'hyper integrations search <provider> [query] [--tag KEY=VALUE ...] [--json]',
+  'hyper integrations resolve <provider> <name> [--json]',
+  'hyper integrations update <provider> --connection ID [--label NAME | --clear-label] [--tag KEY=VALUE ... | --clear-tags]',
   'hyper integrations status <agent> [--json]',
   'hyper integrations connect <provider> [--new | --connection ID] [--wait] [--timeout SECONDS]',
   'hyper integrations disconnect <provider> [--connection ID]',
@@ -50,7 +53,7 @@ export const usage = [
   'hyper integrations unset <provider> --agent <name|id>',
   'hyper integrations token <provider> [--connection ID] [--json]',
   'hyper integrations credentials <provider> [--connection ID] [--field FIELD] [--json]',
-  'hyper integrations import <provider> --file <path|-> [--connection ID]',
+  'hyper integrations import <provider> --file <path|-> [--connection ID] [--label NAME] [--tag KEY=VALUE ...]',
   'hyper integrations call <provider> <METHOD> <path> [body] [--connection ID] [--headers JSON] [--json]',
 ];
 
@@ -59,6 +62,21 @@ const WAIT_POLL_INTERVAL_MS = 2000;
 
 function stringOption(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
+}
+
+function tagsOption(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value : [value];
+  const tags: Record<string, string> = {};
+  for (const item of values) {
+    if (typeof item !== 'string') throw new UsageError('--tag expects KEY=VALUE');
+    const separator = item.indexOf('=');
+    if (separator <= 0) throw new UsageError('--tag expects KEY=VALUE');
+    const key = item.slice(0, separator);
+    if (Object.hasOwn(tags, key)) throw new UsageError(`duplicate --tag key '${key}'`);
+    tags[key] = item.slice(separator + 1);
+  }
+  return tags;
 }
 
 /** APIError -> CliError with the server detail verbatim (incl. relay 400s). */
@@ -124,6 +142,64 @@ async function cmdConnections(ctx: CommandContext, args: string[]): Promise<void
       (entry.connections ?? (entry.connection ? [entry.connection] : [])).map((c) => c.id).join(', '),
     ]),
   });
+}
+
+async function cmdSearch(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args, { tag: { type: 'string', multiple: true } });
+  const [providerName, query, ...rest] = parsed.positionals;
+  if (!providerName || rest.length > 0) {
+    throw new UsageError('usage: hyper integrations search <provider> [query] [--tag KEY=VALUE ...]');
+  }
+  const client = await ctx.client();
+  let rows;
+  try { rows = await client.integrations.searchConnections(providerName, query, { tags: tagsOption(parsed.values.tag) }); }
+  catch (err) { throw toCliError(err, 'failed to search connections'); }
+  ctx.output.result(rows, {
+    columns: ['LABEL', 'CONNECTION_ID', 'ENABLED', 'CREATED_AT', 'TAGS'],
+    rows: rows.map((row) => [
+      row.label ?? '',
+      row.id,
+      row.hyperEnabled === null || row.hyperEnabled === undefined ? '' : row.hyperEnabled ? 'yes' : 'no',
+      row.createdAt ?? '',
+      JSON.stringify(row.tags ?? {}),
+    ]),
+  });
+}
+
+async function cmdResolve(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args);
+  const [providerName, connectionName, ...rest] = parsed.positionals;
+  if (!providerName || !connectionName || rest.length > 0) {
+    throw new UsageError('usage: hyper integrations resolve <provider> <name>');
+  }
+  const client = await ctx.client();
+  let connection;
+  try { connection = await client.integrations.resolveConnection(providerName, connectionName); }
+  catch (err) { throw toCliError(err, 'failed to resolve connection'); }
+  ctx.output.result(connection, connection.id);
+}
+
+async function cmdUpdate(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args, {
+    connection: { type: 'string' }, label: { type: 'string' }, 'clear-label': { type: 'boolean', default: false },
+    tag: { type: 'string', multiple: true }, 'clear-tags': { type: 'boolean', default: false },
+  });
+  const providerName = provider(parsed, 'hyper integrations update <provider> --connection ID');
+  const connectionId = stringOption(parsed.values.connection);
+  if (!connectionId) throw new UsageError('--connection is required');
+  if (parsed.values.label !== undefined && parsed.values['clear-label']) throw new UsageError('Choose --label or --clear-label, not both');
+  if (parsed.values.tag !== undefined && parsed.values['clear-tags']) throw new UsageError('Choose --tag or --clear-tags, not both');
+  const options: { label?: string | null; tags?: Record<string, string> } = {};
+  if (parsed.values['clear-label']) options.label = null;
+  else if (parsed.values.label !== undefined) options.label = stringOption(parsed.values.label);
+  if (parsed.values['clear-tags']) options.tags = {};
+  else if (parsed.values.tag !== undefined) options.tags = tagsOption(parsed.values.tag);
+  if (options.label === undefined && options.tags === undefined) throw new UsageError('Nothing to update');
+  const client = await ctx.client();
+  let result;
+  try { result = await client.integrations.updateConnection(providerName, connectionId, options); }
+  catch (err) { throw toCliError(err, 'failed to update connection'); }
+  ctx.output.result(result, `updated ${providerName}  ${connectionId}`);
 }
 
 async function cmdConnect(ctx: CommandContext, args: string[]): Promise<void> {
@@ -350,7 +426,7 @@ async function cmdCredentials(ctx: CommandContext, args: string[]): Promise<void
 }
 
 async function cmdImport(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { connection: { type: 'string' }, file: { type: 'string' } });
+  const parsed = parseCommandArgs(args, { connection: { type: 'string' }, file: { type: 'string' }, label: { type: 'string' }, tag: { type: 'string', multiple: true } });
   const name = provider(parsed, 'hyper integrations import <provider> --file <path|-> [--connection ID]');
   const file = stringOption(parsed.values.file);
   if (!file) throw new UsageError('--file is required; use - for stdin');
@@ -370,7 +446,10 @@ async function cmdImport(ctx: CommandContext, args: string[]): Promise<void> {
   } catch { throw new UsageError('Could not read native Nango credentials JSON (expected credentials and optional connection_config objects)'); }
   const client = await ctx.client();
   let connection;
-  try { connection = await client.integrations.importConnection(name, payload.credentials, { connectionId: stringOption(parsed.values.connection), connectionConfig: payload.connection_config }); }
+  try { connection = await client.integrations.importConnection(name, payload.credentials, {
+    connectionId: stringOption(parsed.values.connection), connectionConfig: payload.connection_config,
+    label: stringOption(parsed.values.label), tags: tagsOption(parsed.values.tag),
+  }); }
   catch (err) { throw privateRequestError(err, 'failed to import connection'); }
   ctx.output.result(connection, `connected ${name}  ${connection.id}`);
 }
@@ -416,6 +495,9 @@ async function cmdCall(ctx: CommandContext, args: string[]): Promise<void> {
 const COMMANDS: Record<string, (ctx: CommandContext, args: string[]) => Promise<void>> = {
   providers: cmdProviders,
   connections: cmdConnections,
+  search: cmdSearch,
+  resolve: cmdResolve,
+  update: cmdUpdate,
   status: cmdStatus,
   connect: cmdConnect,
   disconnect: cmdDisconnect,

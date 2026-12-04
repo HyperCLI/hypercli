@@ -41,6 +41,9 @@ afterEach(() => {
 interface FakeHandlers {
   listProviders?: () => Promise<unknown>;
   listConnections?: () => Promise<unknown>;
+  searchConnections?: (provider: string, query?: string, options?: unknown) => Promise<unknown>;
+  resolveConnection?: (provider: string, name: string) => Promise<unknown>;
+  updateConnection?: (provider: string, id: string, options: unknown) => Promise<unknown>;
   setConnectionEnabled?: (provider: string, enabled: boolean) => Promise<unknown>;
   mintToken?: () => Promise<unknown>;
   getAgent?: (ref: string) => Promise<unknown>;
@@ -52,6 +55,9 @@ function fakeClient(handlers: FakeHandlers): HyperCLI {
     integrations: {
       listProviders: handlers.listProviders ?? (async () => []),
       listConnections: handlers.listConnections ?? (async () => []),
+      searchConnections: handlers.searchConnections ?? (async () => []),
+      resolveConnection: handlers.resolveConnection ?? (async () => ({})),
+      updateConnection: handlers.updateConnection ?? (async () => ({})),
       setConnectionEnabled: handlers.setConnectionEnabled ?? (async () => ({})),
       mintToken: handlers.mintToken ?? (async () => ({})),
     },
@@ -157,6 +163,35 @@ describe('hyper integrations connections', () => {
     await integrations.run(makeCtx(client, 'json'), ['connections', '--json']);
 
     expect(JSON.parse(stdout())).toEqual(rows);
+  });
+});
+
+describe('hyper integrations metadata search and resolution', () => {
+  it('passes repeated exact tags and renders canonical tag JSON', async () => {
+    const searchConnections = vi.fn(async () => [{
+      id: 'c1', label: 'Work mail', hyperEnabled: true, createdAt: null,
+      tags: { environment: 'work', service: 'mail' },
+    }]);
+    const client = fakeClient({ searchConnections });
+    await integrations.run(makeCtx(client, 'table'), ['search', 'generic-password', 'work', '--tag', 'environment=work']);
+    expect(searchConnections).toHaveBeenCalledWith('generic-password', 'work', { tags: { environment: 'work' } });
+    expect(stdout()).toContain('Work mail');
+    expect(stdout()).toContain('{"environment":"work","service":"mail"}');
+  });
+
+  it('prints only the resolved ID in table mode', async () => {
+    const client = fakeClient({ resolveConnection: async () => ({ id: 'c1', label: 'Work mail', tags: {} }) });
+    await integrations.run(makeCtx(client, 'table'), ['resolve', 'generic-password', 'Work mail']);
+    expect(stdout()).toBe('c1\n');
+  });
+
+  it('updates replacement tags and clears tags without merging keys', async () => {
+    const updateConnection = vi.fn(async () => ({}));
+    const client = fakeClient({ updateConnection });
+    await integrations.run(makeCtx(client, 'table'), ['update', 'generic-password', '--connection', 'c1', '--tag', 'environment=prod']);
+    expect(updateConnection).toHaveBeenLastCalledWith('generic-password', 'c1', { tags: { environment: 'prod' } });
+    await integrations.run(makeCtx(client, 'table'), ['update', 'generic-password', '--connection', 'c1', '--clear-tags']);
+    expect(updateConnection).toHaveBeenLastCalledWith('generic-password', 'c1', { tags: {} });
   });
 });
 

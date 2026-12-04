@@ -3,6 +3,7 @@
  * (GitHub, Slack, ...) fronted by the /integrations FastAPI service.
  */
 import { requestWithRetry, responseAPIError } from './http.js';
+import { APIError } from './errors.js';
 import { getAgentsApiBaseUrl } from './config.js';
 
 export function deriveIntegrationsApiBase(agentsApiBase?: string): string {
@@ -38,6 +39,7 @@ export interface ConnectionInfo {
   hyperEnabled: boolean | null;
   /** User-pencilled display name, or provider-derived label. */
   label: string | null;
+  tags: Record<string, string>;
   createdAt: string | null;
 }
 
@@ -97,12 +99,31 @@ function providerFromDict(data: any): Provider {
   };
 }
 
+const TAG_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+function connectionTags(value: unknown, statusCode = 400): Record<string, string> {
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new APIError(statusCode, 'Invalid connection tags');
+  const entries = Object.entries(value);
+  if (entries.length > 32 || entries.some(([key, item]) => !TAG_KEY.test(key) || typeof item !== 'string' || item.length > 256)) {
+    throw new APIError(statusCode, 'Invalid connection tags');
+  }
+  const tags = Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b))) as Record<string, string>;
+  if (new TextEncoder().encode(JSON.stringify(tags)).length > 4096) throw new APIError(statusCode, 'Invalid connection tags');
+  return tags;
+}
+
+function tagMatches(row: ConnectionInfo, tags: Record<string, string>): boolean {
+  return Object.entries(tags).every(([key, value]) => row.tags[key] === value);
+}
+
 function connectionInfoFromDict(data: any): ConnectionInfo {
   return {
     id: String(data?.id ?? data?.connection_id ?? ''),
     errors: Array.isArray(data?.errors) ? data.errors.map(String) : [],
     hyperEnabled: data?.hyper_enabled ?? data?.hyperEnabled ?? (typeof data?.enabled === 'boolean' ? data.enabled : null),
     label: typeof data?.label === 'string' && data.label ? data.label : null,
+    tags: connectionTags(data?.tags, 502),
     createdAt: stringOrNull(data?.created_at ?? data?.createdAt),
   };
 }
@@ -210,10 +231,47 @@ export class IntegrationsAPI {
   }
 
   /** GET /connections — per-provider connection state for the caller. */
-  async listConnections(): Promise<ConnectionEntry[]> {
-    const data = await this.request<any>('GET', '/connections');
+  async listConnections(options: { provider?: string; query?: string; name?: string; tags?: Record<string, string> } = {}): Promise<ConnectionEntry[]> {
+    const query: Record<string, string | number | Array<string | number>> = {};
+    if (options.provider !== undefined) query.provider = options.provider;
+    if (options.query !== undefined) query.query = options.query;
+    if (options.name !== undefined) query.name = options.name;
+    if (options.tags !== undefined) {
+      const tags = connectionTags(options.tags);
+      const filters = Object.entries(tags).map(([key, value]) => `${key}=${value}`);
+      if (filters.length > 0) query.tag = filters;
+    }
+    const data = await this.request<any>('GET', '/connections', undefined, query);
     const connections = data?.connections && typeof data.connections === 'object' ? data.connections : {};
     return Object.entries(connections).map(([name, entry]) => connectionEntryFromDict(name, entry));
+  }
+
+  /** Metadata-only search; re-filter defensively when an older facade ignores query parameters. */
+  async searchConnections(provider: string, query?: string, options: { tags?: Record<string, string> } = {}): Promise<ConnectionInfo[]> {
+    const tags = connectionTags(options.tags);
+    const entries = await this.listConnections({ provider, ...(query !== undefined ? { query } : {}), ...(options.tags !== undefined ? { tags } : {}) });
+    const entry = entries.find((candidate) => candidate.name === provider);
+    if (!entry || !entry.backendAvailable) throw new APIError(503, 'Integration backend unavailable');
+    let rows = entry.connections ?? (entry.connection ? [entry.connection] : []);
+    rows = rows.filter((row) => tagMatches(row, tags));
+    if (query === undefined || query.length === 0) return rows;
+    const needle = query.toLowerCase();
+    return rows.filter((row) => row.id.toLowerCase().includes(needle)
+      || (row.label ?? '').toLowerCase().includes(needle)
+      || Object.entries(row.tags).some(([key, value]) => key.toLowerCase().includes(needle) || value.toLowerCase().includes(needle)));
+  }
+
+  /** Resolve one exact label without choosing arbitrarily among duplicates. */
+  async resolveConnection(provider: string, name: string): Promise<ConnectionInfo> {
+    const entries = await this.listConnections({ provider, name });
+    const entry = entries.find((candidate) => candidate.name === provider);
+    if (!entry || !entry.backendAvailable) throw new APIError(503, 'Integration backend unavailable');
+    const rows = (entry.connections ?? (entry.connection ? [entry.connection] : [])).filter((row) => row.label === name);
+    if (rows.length === 0) throw new APIError(404, 'Connection name not found');
+    if (rows.length > 1) {
+      throw new APIError(409, `Multiple connections have that name; use connection_id: ${rows.map((row) => row.id).join(', ')}`);
+    }
+    return rows[0];
   }
 
   /** POST /connections/{provider}/start — begin an OAuth connect session. */
@@ -249,6 +307,16 @@ export class IntegrationsAPI {
     return this.request('PATCH', `/connections/${encodeRef(provider)}`, { label }, connectionId ? { connection_id: connectionId } : undefined);
   }
 
+  /** PATCH /connections/{provider} — update supplied metadata only. */
+  async updateConnection(provider: string, connectionId: string, options: { enabled?: boolean; label?: string | null; tags?: Record<string, string> }): Promise<{ provider: string; enabled?: boolean; label?: string | null; tags?: Record<string, string> }> {
+    const body: Record<string, unknown> = {};
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.label !== undefined) body.label = options.label;
+    if (options.tags !== undefined) body.tags = connectionTags(options.tags);
+    if (Object.keys(body).length === 0) throw new APIError(400, 'Nothing to update');
+    return this.request('PATCH', `/connections/${encodeRef(provider)}`, body, { connection_id: connectionId });
+  }
+
   /** DELETE /connections/{provider}. */
   async disconnect(provider: string, connectionId?: string): Promise<{ provider: string; deleted: boolean }> {
     return this.request('DELETE', `/connections/${encodeRef(provider)}`, undefined, connectionId ? { connection_id: connectionId } : undefined);
@@ -267,9 +335,12 @@ export class IntegrationsAPI {
   }
 
   /** Import native Nango credentials. Existing connection IDs must belong to the caller. */
-  async importConnection(provider: string, credentials: Record<string, unknown>, options: { connectionId?: string; connectionConfig?: Record<string, unknown> } = {}): Promise<ConnectionInfo> {
+  async importConnection(provider: string, credentials: Record<string, unknown>, options: { connectionId?: string; connectionConfig?: Record<string, unknown>; label?: string | null; tags?: Record<string, string> } = {}): Promise<ConnectionInfo> {
+    const body: Record<string, unknown> = { credentials, connection_config: options.connectionConfig ?? {} };
+    if (options.label !== undefined) body.label = options.label;
+    if (options.tags !== undefined) body.tags = connectionTags(options.tags);
     const data = await this.request('POST', `/connections/${encodeRef(provider)}/import`,
-      { credentials, connection_config: options.connectionConfig ?? {} }, options.connectionId ? { connection_id: options.connectionId } : undefined);
+      body, options.connectionId ? { connection_id: options.connectionId } : undefined);
     return connectionInfoFromDict(data.connection);
   }
 

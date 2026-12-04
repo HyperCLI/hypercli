@@ -47,8 +47,11 @@ describe('generic integration commands', () => {
         && Object.keys(body.credentials).sort().join(',') === 'apiKey,type';
       return valid ? response({ connection: { connection_id: 'c1', enabled: true } }) : response({ detail: 'Invalid native credentials' }, 400);
     });
-    await run(ctx(), ['import', 'openai', '--file', '/synthetic.json']);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ credentials: { type: 'API_KEY', apiKey: 'synthetic-key' }, connection_config: {} });
+    await run(ctx(), ['import', 'openai', '--file', '/synthetic.json', '--label', 'Work key', '--tag', 'environment=work']);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      credentials: { type: 'API_KEY', apiKey: 'synthetic-key' }, connection_config: {},
+      label: 'Work key', tags: { environment: 'work' },
+    });
     expect(chunks.join('')).not.toContain('synthetic-key');
     expect(JSON.parse(chunks.join('')).id).toBe('c1');
     readFile.mockResolvedValue(JSON.stringify({ credentials: { type: 'API_KEY', api_key: 'synthetic-key' } }));

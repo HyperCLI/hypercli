@@ -217,4 +217,55 @@ describe('IntegrationsAPI', () => {
       detail: 'Slack is managed by the HyperCLI Slack relay',
     });
   });
+
+  it('imports and searches metadata without exposing unexpected credential fields', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ connection: {
+        connection_id: 'c1', label: 'Work mail', tags: { service: 'mail', environment: 'work' },
+        enabled: true, password: 'synthetic-canary',
+      } }))
+      .mockResolvedValueOnce(jsonResponse({ connections: { 'generic-password': {
+        connected: true, backend_available: true, modes: ['credentials'], connections: [
+          { connection_id: 'c1', label: 'Work mail', tags: { environment: 'work', service: 'mail' }, enabled: true },
+          { connection_id: 'c2', label: 'Other', tags: { environment: 'prod', service: 'mail' }, enabled: true },
+        ],
+      } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+
+    const created = await api.importConnection('generic-password', { type: 'BASIC', username: '', password: 'synthetic-canary' }, {
+      label: 'Work mail', tags: { service: 'mail', environment: 'work' },
+    });
+    expect(created).toEqual({ id: 'c1', errors: [], hyperEnabled: true, label: 'Work mail', tags: { environment: 'work', service: 'mail' }, createdAt: null });
+    expect(JSON.stringify(created)).not.toContain('synthetic-canary');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ label: 'Work mail', tags: { environment: 'work', service: 'mail' } });
+
+    const rows = await api.searchConnections('generic-password', 'work', { tags: { environment: 'work' } });
+    expect(rows.map((row) => row.id)).toEqual(['c1']);
+    expect(fetchMock.mock.calls[1][0]).toContain('provider=generic-password');
+    expect(fetchMock.mock.calls[1][0]).toContain('query=work');
+    expect(fetchMock.mock.calls[1][0]).toContain('tag=environment%3Dwork');
+  });
+
+  it('replaces and clears tags through the generic update route', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ provider: 'generic-password', tags: {} }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    await api.updateConnection('generic-password', 'c1', { tags: {} });
+    expect(fetchMock.mock.calls[0][0]).toContain('/connections/generic-password?connection_id=c1');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ tags: {} });
+    await expect(api.updateConnection('generic-password', 'c1', { tags: { nested: { no: true } as unknown as string } })).rejects.toThrow('Invalid connection tags');
+  });
+
+  it('never chooses arbitrarily among duplicate exact labels', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
+      connected: true, backend_available: true, connections: [
+        { connection_id: 'c1', label: 'Duplicate', tags: {} },
+        { connection_id: 'c2', label: 'Duplicate', tags: {} },
+      ],
+    } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    await expect(api.resolveConnection('generic-password', 'Duplicate')).rejects.toMatchObject({ statusCode: 409 });
+  });
 });
