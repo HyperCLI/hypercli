@@ -14,3 +14,8 @@ build standalone using their committed projections; no parent checkout is needed
 In the mono checkout, also run with `--parent ..` to synchronize private packages.
 Protocol/schema/API/database format versions and external dependency pins are
 independent of the app release. See `docs/versioning.md` for scope and exclusions.
+
+## Push ownership
+
+Subagents may commit assigned work locally and return the commit SHA and test
+results. Subagents must never push any ref. Only the parent or maintainer pushes.
