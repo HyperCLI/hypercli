@@ -140,7 +140,7 @@ export class HyperCLI {
     // API namespaces
     this.billing = new Billing(this._http);
     this.jobs = new Jobs(this._http);
-    this.user = new UserAPI(this._http, this._http, this._agentsHttp);
+    this.user = new UserAPI(this._http, this._http, this._agentsHttp, this._apiKey.startsWith('hyper_api_atlas_'));
     this.feedback = new FeedbackAPI(this._agentsHttp);
     this.instances = new Instances(this._http);
     this.renders = new Renders(this._http);

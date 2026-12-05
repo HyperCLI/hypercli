@@ -185,6 +185,7 @@ export class UserAPI {
     private http: HTTPClient,
     private authHttp: HTTPClient = http,
     private profileHttp: HTTPClient = authHttp,
+    private atlasProductKey = false,
   ) {}
 
   /**
@@ -199,7 +200,9 @@ export class UserAPI {
    * Resolve the current auth context, including key capabilities.
    */
   async authMe(): Promise<AuthMe> {
-    const data = await this.authHttp.get('/api/auth/me');
+    const data = this.atlasProductKey
+      ? await this.profileHttp.get('/me')
+      : await this.authHttp.get('/api/auth/me');
     return authMeFromDict(data);
   }
 

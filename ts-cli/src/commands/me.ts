@@ -264,7 +264,9 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   let agentIdentity: AgentAccessIdentity | null = null;
   try {
     const resolved: AgentAccessIdentity = await client.deployments.accessIdentity();
-    if (resolved.isAgentRuntimeKey) agentIdentity = resolved;
+    if (resolved.isAgentRuntimeKey || (authMe.authType === 'atlas_product' && resolved.agentId && authMe.tags.includes(`agent:${resolved.agentId}`))) {
+      agentIdentity = resolved;
+    }
   } catch {
     agentIdentity = null;
   }
