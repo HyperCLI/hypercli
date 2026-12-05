@@ -63,3 +63,27 @@ It prints the exposure ID and stays in the foreground. Ctrl-C withdraws the
 share. The nominated hosted agent uses the same `host_connect` or `host_exec`
 consumer as above. The app uses the bundled executable automatically; do not
 start a second publisher for an app-owned handle.
+
+## Review agent requests from a second terminal
+
+On the owner machine, start an interactive publisher:
+
+```bash
+hyper-proxy serve workstation
+```
+
+In another terminal under the same OS user, inspect pending requests. Check
+the agent ID and the exact port or literal command, then pass the listed `id`
+verbatim:
+
+```bash
+hyper-proxy requests
+hyper-proxy allow --request <id>
+```
+
+The second process talks to the running publisher through local IPC; it does
+not need an API key. `approved` confirms the owner decision, not a successful
+connection or command execution. A duplicate or stale ID fails. An app that
+embeds the Rust publisher can expose the same endpoint with
+`enable_owner_control`; in that case, use the two review commands directly
+instead of starting `serve`.

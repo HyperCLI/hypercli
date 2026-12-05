@@ -1,9 +1,19 @@
-use hypercli_sdk::host_access::{run_share_worker, HostPublisher, HostPublisherEvent, Resource};
+use hypercli_sdk::host_access::{
+    run_share_worker, HostPublisher, HostPublisherEvent, OwnerControl, Resource,
+};
 use std::num::NonZeroU16;
 use tracing_subscriber::{filter::filter_fn, prelude::*, EnvFilter};
 use uuid::Uuid;
 
-const USAGE: &str = "hyper-proxy HOST AGENT_UUID connect PORT\nhyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]";
+const USAGE: &str = "hyper-proxy serve HOST\nhyper-proxy requests\nhyper-proxy allow --request ID\nhyper-proxy HOST AGENT_UUID connect PORT\nhyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]";
+
+fn endpoint() -> Result<OwnerControl, Box<dyn std::error::Error>> {
+    match std::env::var("HYPER_OWNER_CONTROL_INSTANCE") {
+        Ok(id) => Ok(OwnerControl::named(id.parse()?)),
+        Err(std::env::VarError::NotPresent) => Ok(OwnerControl::default()),
+        Err(error) => Err(error.into()),
+    }
+}
 
 fn operation(args: &[String]) -> Result<Resource, &'static str> {
     if let [kind, port] = args {
@@ -74,6 +84,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!(success = result.is_ok(), "share worker stopped");
         result?;
         return Ok(());
+    }
+    if args == ["requests"] {
+        let requests = serde_json::to_string(&endpoint()?.requests().await?)?;
+        // JSON escapes C0 controls. Escape all non-ASCII characters too so
+        // untrusted argv cannot inject C1 or bidi controls into a terminal.
+        for ch in requests.chars() {
+            if ch.is_ascii() && !ch.is_control() {
+                print!("{ch}");
+            } else {
+                for unit in ch.encode_utf16(&mut [0; 2]) {
+                    print!("\\u{unit:04x}");
+                }
+            }
+        }
+        println!();
+        return Ok(());
+    }
+    match args.as_slice() {
+        [cmd, flag, id] if cmd == "allow" && flag == "--request" => {
+            endpoint()?.allow(id.parse()?).await?;
+            println!("approved");
+            return Ok(());
+        }
+        [cmd, host] if cmd == "serve" => {
+            let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut publisher = HostPublisher::register_with_helper(
+                hypercli_sdk::discover_agents_ws_url()?,
+                hypercli_sdk::discover_client_config()?.api_key,
+                host,
+                Some(events),
+                std::env::current_exe()?,
+            )
+            .await?;
+            publisher.enable_owner_control(endpoint()?)?;
+            loop {
+                tokio::select! {
+                    result = tokio::signal::ctrl_c() => { result?; return Ok(()); }
+                    event = rx.recv() => if event.is_none() { return Err("publisher disconnected".into()); }
+                }
+            }
+        }
+        _ => (),
     }
     let [host, agent, rest @ ..] = args.as_slice() else {
         return Err(USAGE.into());

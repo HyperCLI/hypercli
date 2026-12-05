@@ -86,8 +86,9 @@ async fn relay(listener: TcpListener, interactive: bool, allow: bool) -> JoinHan
                 "decline"
             }
         );
-        assert_eq!(decision, json!({"type":decision["type"],"handle":HANDLE}));
         let approved = interactive && allow;
+        assert_eq!(decision["handle"], HANDLE);
+        assert_eq!(decision["approval"].is_string(), approved);
         send_json(
             &mut host,
             json!({"type":"choice","handle":HANDLE,"choice":if approved {"approved"} else {"declined"}}),
@@ -97,18 +98,31 @@ async fn relay(listener: TcpListener, interactive: bool, allow: bool) -> JoinHan
             &mut runtime,
             json!({
                 "type":"choice","choice":if approved {"approved"} else {"declined"},
-                "request_id":REQUEST,"exposure":if approved {json!(HANDLE)} else {Value::Null}
+                "approval":decision["approval"],"ttl_ms":300000,"request_id":REQUEST,"exposure":if approved {json!(HANDLE)} else {Value::Null}
             }),
         )
         .await;
         if approved {
             // These notices model a separate consumer. request_access itself has
             // already returned and never opened or consumed the exposure.
-            send_json(
-                &mut host,
-                json!({"type":"claimed","handle":HANDLE,"exposure":HANDLE,"expires_at_ms":4_000_000_000_000u64}),
-            )
-            .await;
+            let claim = json!({"type":"claimed","handle":HANDLE,"exposure":HANDLE,
+                "expires_at_ms":4_000_000_000_000u64,"agent":AGENT,"attempt":REQUEST,
+                "approval":decision["approval"],"operation":ask["operation"]});
+            for (field, invalid) in [
+                ("agent", json!(HANDLE)),
+                ("operation", json!({"kind":"connect","port":1})),
+                ("approval", Value::Null),
+                ("approval", json!("invalid")),
+            ] {
+                let mut bad = claim.clone();
+                bad[field] = invalid;
+                send_json(&mut host, bad).await;
+                assert_eq!(next_json(&mut host).await["accepted"], false);
+            }
+            send_json(&mut host, claim.clone()).await;
+            assert_eq!(next_json(&mut host).await["accepted"], true);
+            send_json(&mut host, claim).await;
+            assert_eq!(next_json(&mut host).await["accepted"], false);
             send_json(
                 &mut host,
                 json!({"type":"ready","handle":HANDLE,"port":41001}),
@@ -175,14 +189,12 @@ async fn ask_allow_delivers_choice_without_consuming_exposure() {
             exposure: notice.handle,
         }
     );
-    assert_eq!(
+    assert!(matches!(
         next_event(&mut rx).await,
         HostPublisherEvent::Claimed {
-            handle: notice.handle,
-            exposure: notice.handle,
-            expires_at_ms: 4_000_000_000_000,
-        }
-    );
+            handle, exposure, expires_at_ms
+        } if handle == notice.handle && exposure == handle && expires_at_ms < 4_000_000_000_000
+    ));
     assert_eq!(
         next_event(&mut rx).await,
         HostPublisherEvent::Ready {
@@ -286,10 +298,10 @@ async fn preclaim_withdrawal(missing_helper: Option<std::path::PathBuf>) {
             }),
         )
         .await;
-        assert_eq!(
-            next_json(&mut host).await,
-            json!({"type":"allow","handle":HANDLE})
-        );
+        let decision = next_json(&mut host).await;
+        assert_eq!(decision["type"], "allow");
+        assert_eq!(decision["handle"], HANDLE);
+        assert!(decision["approval"].is_string());
         send_json(
             &mut host,
             json!({"type":"choice","handle":HANDLE,"choice":"approved"}),
@@ -297,7 +309,7 @@ async fn preclaim_withdrawal(missing_helper: Option<std::path::PathBuf>) {
         .await;
         send_json(
             &mut runtime,
-            json!({"type":"choice","choice":"approved","request_id":REQUEST,"exposure":HANDLE}),
+            json!({"type":"choice","choice":"approved","approval":decision["approval"],"ttl_ms":300000,"request_id":REQUEST,"exposure":HANDLE}),
         )
         .await;
 

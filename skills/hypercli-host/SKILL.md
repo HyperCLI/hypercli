@@ -121,7 +121,7 @@ Then call `host_request` with the same session, request ID, host, and operation:
 }
 ```
 
-Only after owner approval, consume the approved connect with `host_connect`:
+The runtime retains the grant privately; keep using the same runtime. Only after owner approval, consume the approved connect with `host_connect`:
 
 ```json
 { "host": "mbp", "port": 5173 }

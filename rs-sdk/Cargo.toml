@@ -13,6 +13,10 @@ categories = ["api-bindings"]
 base64 = "0.22"
 dirs.workspace = true
 futures-util.workspace = true
+jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
+getrandom = "0.3"
+# Tungstenite emits entire control frames at log::Trace, including credentials.
+log = { version = "0.4", features = ["max_level_debug"] }
 nostr.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -31,7 +35,7 @@ uuid = { workspace = true, features = ["serde"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 mockito = "1"

@@ -38,6 +38,45 @@ START proof. Use `connect(ConnectRequest)` for a loopback forward or
 `exec(ExecRequest)` for a one-shot command result. See the
 [public types](src/host_access.rs) and [host walkthrough](https://github.com/HyperCLI/hypercli/blob/main/docs/cli/commands/host.mdx).
 
+**Embedding the interactive publisher in a desktop app.** Keep one
+`HostPublisher` for the lifetime of the owner's sharing session. Register with
+`HostPublisher::register_with_helper(base, bearer, handle, Some(events), helper_path)`;
+`events` is an unbounded sender of `HostPublisherEvent`, and `helper_path` is
+the installed `hyper-proxy` executable. Keep the bearer and publisher in the
+native process. The webview needs request details and opaque request handles.
+
+On `HostPublisherEvent::Request(notice)`, correlate the **original** operation,
+agent, session, request ID and host with the DM card. For the owner review, call
+`prepare_operation(notice.operation.clone())` and display the returned operation,
+including every literal argument and the absolute working-directory path. Keep
+that native value and pass it to `publisher.allow_reviewed(notice.handle, reviewed)`
+only when the owner approves. Use `publisher.decline(notice.handle)` to refuse.
+Review does not probe the requested paths. Allow authorizes the literal selection:
+the publisher then resolves the working directory and, on Windows, the `.exe`.
+It signs and retains that exact execution plan; claiming does not repeat those
+lookups. On Unix a bare program name retains its usual executable-search semantics. A successful send is not a connection:
+use `OwnerChoice` for the relay's decision, `Claimed` for consumption, and
+`Ready` for the forward's bind. Only application traffic proves that the target
+service answered. For an exec, report the observed output and exit status.
+Use `publisher.stop(handle)` to revoke; drop the publisher when the user turns
+sharing off, logs out, or changes accounts.
+
+To let another process under the same OS user review these requests, call
+`publisher.enable_owner_control(OwnerControl::default())` on the mutable
+interactive publisher. This is the endpoint used by `hyper-proxy requests`
+and `hyper-proxy allow --request ID`. An embedded Rust caller can use
+`endpoint.requests().await` on the selected `OwnerControl` instance and pass the
+returned `PendingApproval.id` to its `allow(id).await`. This review ID is
+distinct from the DM request ID. For independent publishers, use
+`OwnerControl::named(instance)` and set `HYPER_OWNER_CONTROL_INSTANCE` to
+that UUID in the CLI. Dropping the publisher ends its local control service.
+
+On the agent side, retain the same `HostRuntime` (or a clone) from
+`request_access` through `connect` or `exec`. It receives the one-time grant
+in the authenticated reply and presents it privately at claim time. A newly
+constructed runtime does not inherit it. Do not copy tokens into a card or
+save them in chat history.
+
 ### ACP working-directory conveniences
 
 The explicit `AcpClient::new_session(cwd)` and `resume_session(cwd,

@@ -8,7 +8,10 @@ use std::{future::Future, net::SocketAddr, num::NonZeroU16};
 use uuid::Uuid;
 
 mod relay;
-pub use relay::{run_share_worker, Forward, HostPublisher, HostRuntime, Publication};
+pub use relay::{
+    prepare_operation, run_share_worker, Forward, HostPublisher, HostRuntime, OwnerControl,
+    PendingApproval, Publication,
+};
 
 /// Resource authorized by the owner. No consumer port or stdin bytes belong here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

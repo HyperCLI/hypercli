@@ -5,10 +5,11 @@ use futures_util::{SinkExt, StreamExt};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io,
     path::PathBuf,
     process::Stdio,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -29,8 +30,13 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
+#[path = "approval.rs"]
+mod approval;
+#[path = "owner_control.rs"]
+mod owner_control;
 #[path = "proxy.rs"]
 mod proxy;
+pub use owner_control::{OwnerControl, PendingApproval};
 pub use proxy::run_share_worker;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -63,9 +69,15 @@ impl Identity {
             "{}/hosts/{channel}",
             self.base.path().trim_end_matches('/')
         ));
+        // Control can contain a JSON-escaped exec spec and its base64url JWT.
+        let limit = if channel == "control" {
+            1024 * 1024
+        } else {
+            64 * 1024
+        };
         let cfg = WebSocketConfig::default()
-            .max_message_size(Some(65536))
-            .max_frame_size(Some(65536));
+            .max_message_size(Some(limit))
+            .max_frame_size(Some(limit));
         let (mut ws, _) = timeout(
             HANDSHAKE,
             connect_async_with_config(url.as_str(), Some(cfg), false),
@@ -132,14 +144,20 @@ fn field<'a>(frame: &'a Value, key: &str) -> Result<&'a str> {
 pub struct HostPublisher {
     commands: mpsc::UnboundedSender<PublisherCommand>,
     task: JoinHandle<Result<()>>,
+    local_control: Option<JoinHandle<()>>,
+    accepts_requests: bool,
 }
 impl Drop for HostPublisher {
     fn drop(&mut self) {
+        if let Some(task) = &self.local_control {
+            task.abort();
+        }
         self.task.abort();
     }
 }
 
 enum PublisherCommand {
+    Requests(oneshot::Sender<Vec<PendingApproval>>),
     WorkerExited(Uuid),
     Publish {
         agent: Uuid,
@@ -154,12 +172,14 @@ enum PublisherCommand {
     Owner {
         kind: OwnerCommandKind,
         handle: Uuid,
+        reviewed: Option<Resource>,
         reply: oneshot::Sender<Result<()>>,
     },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnerCommandKind {
+    AllowLocal,
     AllowOnce,
     Decline,
     Stop,
@@ -172,6 +192,7 @@ enum WithdrawAck {
 }
 
 struct Offer {
+    approval: Option<approval::Grant>,
     worker: Option<proxy::Worker>,
     fence: watch::Receiver<bool>,
     owner_fence: Option<watch::Sender<bool>>,
@@ -196,6 +217,7 @@ impl Offer {
         let (fence, receiver) = watch::channel(false);
         Ok((
             Self {
+                approval: None,
                 worker,
                 fence: receiver,
                 owner_fence: None,
@@ -268,12 +290,9 @@ impl HostPublisher {
             role: "host",
             proof: "".into(),
         };
-        let mut control = identity
-            .socket(
-                "control",
-                json!({"name":name,"accepts_requests":accepts_requests}),
-            )
-            .await?;
+        let signer = accepts_requests.then(approval::Signer::new).transpose()?;
+        let hello = json!({"name":name,"accepts_requests":accepts_requests});
+        let mut control = identity.socket("control", hello).await?;
         let frame = timeout(HANDSHAKE, event(&mut control))
             .await
             .map_err(failed)??;
@@ -289,13 +308,35 @@ impl HostPublisher {
             rx,
             event_sink,
             helper,
+            signer,
         ));
-        Ok(Self { commands, task })
+        Ok(Self {
+            commands,
+            task,
+            local_control: None,
+            accepts_requests,
+        })
+    }
+
+    /// Serve `hyper-proxy requests` and `allow` for this authenticated publisher.
+    /// The listener is restricted to this OS user and ends with the publisher.
+    /// Binding fails if another publisher owns the same endpoint.
+    pub fn enable_owner_control(&mut self, endpoint: OwnerControl) -> Result<()> {
+        if !self.accepts_requests {
+            return Err(failed("interactive publisher required"));
+        }
+        if self.local_control.is_some() {
+            return Err(failed("owner control already enabled"));
+        }
+        self.local_control = Some(endpoint.serve(self.commands.clone())?);
+        Ok(())
     }
 
     pub async fn publish(&self, agent: Uuid, operation: Resource) -> Result<Publication> {
         let selector = operation.clone();
-        let operation = prepare_operation(operation)?;
+        let operation = tokio::task::spawn_blocking(move || resolve_publication(operation))
+            .await
+            .map_err(failed)??;
         let (reply, result) = oneshot::channel();
         self.commands
             .send(PublisherCommand::Publish {
@@ -314,28 +355,45 @@ impl HostPublisher {
     /// Send one owner approval. The returned result only confirms local socket
     /// delivery; the relay's owner choice is a separate publisher event.
     pub async fn allow_once(&self, handle: Uuid) -> Result<()> {
-        self.owner_command(OwnerCommandKind::AllowOnce, handle)
+        self.owner_command(OwnerCommandKind::AllowOnce, handle, None)
+            .await
+    }
+
+    /// Approve only if `reviewed` equals the stored literal review returned by
+    /// [`prepare_operation`]. Resolve host paths after that check, recheck the
+    /// live review ID, and sign the exact plan that will be handed to the worker.
+    /// As with `allow_once`, relay confirmation arrives via `OwnerChoice`.
+    pub async fn allow_reviewed(&self, handle: Uuid, reviewed: Resource) -> Result<()> {
+        self.owner_command(OwnerCommandKind::AllowOnce, handle, Some(reviewed))
             .await
     }
 
     /// Send one owner refusal without manufacturing a choice receipt.
     pub async fn decline(&self, handle: Uuid) -> Result<()> {
-        self.owner_command(OwnerCommandKind::Decline, handle).await
+        self.owner_command(OwnerCommandKind::Decline, handle, None)
+            .await
     }
 
     /// Stop claimed access or withdraw an approved unclaimed interactive offer.
     /// Closure is reported separately after the relay's close event or withdrawal
     /// acknowledgement, not when this method returns.
     pub async fn stop(&self, handle: Uuid) -> Result<()> {
-        self.owner_command(OwnerCommandKind::Stop, handle).await
+        self.owner_command(OwnerCommandKind::Stop, handle, None)
+            .await
     }
 
-    async fn owner_command(&self, kind: OwnerCommandKind, handle: Uuid) -> Result<()> {
+    async fn owner_command(
+        &self,
+        kind: OwnerCommandKind,
+        handle: Uuid,
+        reviewed: Option<Resource>,
+    ) -> Result<()> {
         let (reply, result) = oneshot::channel();
         self.commands
             .send(PublisherCommand::Owner {
                 kind,
                 handle,
+                reviewed,
                 reply,
             })
             .map_err(|_| failed("publisher disconnected"))?;
@@ -346,7 +404,53 @@ impl HostPublisher {
     }
 }
 
-fn prepare_operation(mut operation: Resource) -> Result<Resource> {
+/// Prepare a literal owner review without inspecting the requested executable or directory.
+/// Relative and omitted working directories are anchored to the publisher process cwd.
+/// Path components and argv remain literal during review. Only on explicit Allow
+/// does the publisher resolve the cwd and Windows executable, then sign and retain
+/// that exact execution plan. Claims never repeat the path lookup.
+/// Display this value and pass it unchanged to `HostPublisher::allow_reviewed`.
+pub fn prepare_operation(mut operation: Resource) -> Result<Resource> {
+    if let Resource::Exec {
+        argv,
+        cwd,
+        timeout_seconds,
+        ..
+    } = &mut operation
+    {
+        if argv.first().is_none_or(String::is_empty)
+            || argv.len() > 256
+            || timeout_seconds.get() > 300
+            || argv
+                .iter()
+                .any(|arg| arg.contains('\0') || arg.len() > 16384)
+            || argv.iter().map(String::len).sum::<usize>() > 32768
+            || cwd
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 4096 || s.contains('\0'))
+        {
+            return Err(failed("invalid exec request"));
+        }
+        let path = PathBuf::from(cwd.as_deref().unwrap_or(""));
+        let path = if path.is_absolute() {
+            path
+        } else {
+            std::env::current_dir().map_err(failed)?.join(path)
+        };
+        if !path.is_absolute() {
+            return Err(failed("ambiguous working directory"));
+        }
+        *cwd = Some(
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| failed("non-Unicode working directory"))?,
+        );
+    }
+    Ok(operation)
+}
+
+// Only for explicit owner publication or approval. Run on the blocking pool.
+fn resolve_publication(mut operation: Resource) -> Result<Resource> {
     if let Resource::Exec {
         argv,
         cwd,
@@ -399,9 +503,15 @@ async fn publisher_loop(
     mut rx: mpsc::UnboundedReceiver<PublisherCommand>,
     event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
     helper: Option<PathBuf>,
+    signing: Option<approval::Signer>,
 ) -> Result<()> {
     let mut pending = HashMap::new();
-    let mut requests: HashMap<Uuid, (Resource, Option<Resource>)> = HashMap::new();
+    let mut requests: HashMap<Uuid, (HostRequestNotice, Option<(Resource, approval::Grant)>)> =
+        HashMap::new();
+    let mut reviews: HashMap<Uuid, PendingApproval> = HashMap::new();
+    let mut local_decisions = HashMap::new();
+    let mut resolving = HashSet::new();
+    let mut preparations = JoinSet::new();
     let mut offers: HashMap<Uuid, Offer> = HashMap::new();
     // A pong after withdraw proves that the relay processed that command.
     // Heartbeat pongs share the FIFO and cannot acknowledge a later withdraw.
@@ -439,7 +549,29 @@ async fn publisher_loop(
                         send(&mut control,json!({"type":"ping"})).await?;
                     }
                 }
-                PublisherCommand::Owner {kind, handle, reply} => {
+                PublisherCommand::Requests(reply) => {
+                    let _ = reply.send(reviews.values().cloned().collect());
+                }
+                PublisherCommand::Owner {kind, handle, reviewed, reply} => {
+                    if matches!(kind, OwnerCommandKind::AllowLocal | OwnerCommandKind::AllowOnce) {
+                        let local = kind == OwnerCommandKind::AllowLocal;
+                        let review = if local {
+                            reviews.iter().find(|(_, r)| r.id == handle)
+                        } else { reviews.get_key_value(&handle) };
+                        let Some((&handle, review)) = review else {
+                            let _ = reply.send(Err(HostError::Unavailable));
+                            continue;
+                        };
+                        if reply.is_closed() || preparations.len() >= 16 || reviewed.as_ref().is_some_and(|expected| expected != &review.operation)
+                            || !resolving.insert(review.id) {
+                            let _ = reply.send(Err(HostError::Unavailable));
+                            continue;
+                        }
+                        let id = review.id;
+                        let operation = review.operation.clone();
+                        preparations.spawn_blocking(move || (handle, id, local, reply, resolve_publication(operation)));
+                        continue;
+                    }
                     let result = async {
                         if kind == OwnerCommandKind::Stop && offers.get(&handle).is_some_and(|offer| offer.owner_fence.is_some() && offer.claimed_until.is_none()) {
                             if let Some(offer) = offers.remove(&handle) { offer.close().await; }
@@ -448,28 +580,47 @@ async fn publisher_loop(
                             send(&mut control,json!({"type":"ping"})).await?;
                             return Ok(());
                         }
-                        let operation = match kind {
-                            OwnerCommandKind::AllowOnce => {
-                                let Some((requested, _)) = requests.get(&handle) else {
-                                    return Err(failed("unknown host request"));
-                                };
-                                Some(prepare_operation(requested.clone())?)
-                            }
-                            OwnerCommandKind::Decline | OwnerCommandKind::Stop => None,
-                        };
-                        let kind = match kind {
-                            OwnerCommandKind::AllowOnce => "allow",
-                            OwnerCommandKind::Decline => "decline",
-                            OwnerCommandKind::Stop => "stop",
-                        };
-                        send(&mut control,json!({"type":kind,"handle":handle})).await?;
-                        if let (Some(operation), Some((_, prepared))) = (operation, requests.get_mut(&handle)) {
-                            *prepared = Some(operation);
+                        if kind == OwnerCommandKind::Decline && !matches!(requests.get(&handle), Some((_, None))) {
+                            return Err(failed("request is no longer pending"));
                         }
+                        if kind == OwnerCommandKind::Stop {
+                            if let Some(fence) = offers.get(&handle).and_then(|offer| offer.owner_fence.as_ref()) {
+                                fence.send_replace(true);
+                            }
+                        }
+                        let action = if kind == OwnerCommandKind::Decline { "decline" } else { "stop" };
+                        send(&mut control,json!({"type":action,"handle":handle})).await?;
+                        reviews.remove(&handle);
+                        if kind == OwnerCommandKind::Decline { requests.remove(&handle); }
                         Ok(())
                     }.await;
                     let _ = reply.send(result);
                 }
+            },
+            Some(result) = preparations.join_next(), if !preparations.is_empty() => {
+                let (handle, id, local, reply, prepared) = result.map_err(failed)?;
+                resolving.remove(&id);
+                // The socket kept processing expiry, decline and disconnect while
+                // this owner-initiated path lookup ran. Never mint for an old review.
+                let Some((notice, state @ None)) = requests.get_mut(&handle) else {
+                    let _ = reply.send(Err(HostError::Unavailable));
+                    continue;
+                };
+                if reply.is_closed() || reviews.get(&handle).is_none_or(|review| review.id != id) {
+                    let _ = reply.send(Err(HostError::Unavailable));
+                    continue;
+                }
+                let operation = match prepared {
+                    Ok(operation) => operation,
+                    Err(err) => { let _ = reply.send(Err(err)); continue; }
+                };
+                let key = signing.as_ref().ok_or(HostError::Unavailable)?;
+                let (grant, token) = key.mint(notice, &operation)?;
+                send(&mut control,json!({"type":"allow","handle":handle,"approval":token})).await?;
+                *state = Some((operation, grant));
+                reviews.remove(&handle);
+                if local { local_decisions.insert(handle, reply); }
+                else { let _ = reply.send(Ok(())); }
             },
             frame = event(&mut control) => {
                 let frame = frame?;
@@ -518,15 +669,26 @@ async fn publisher_loop(
                     let mut notice = frame.clone();
                     notice.as_object_mut().unwrap().remove("type");
                     let notice: HostRequestNotice = serde_json::from_value(notice)?;
-                    requests.insert(notice.handle,(notice.operation.clone(),None));
+                    if requests.contains_key(&notice.handle) { continue; }
+                    if let Ok(operation) = prepare_operation(notice.operation.clone()) {
+                        reviews.insert(notice.handle, PendingApproval {
+                            id: Uuid::new_v4(), request_id: notice.request_id, agent: notice.agent,
+                            session_id: notice.session_id, operation,
+                        });
+                    }
+                    requests.insert(notice.handle,(notice.clone(),None));
                     emit(&event_sink,HostPublisherEvent::Request(notice))?;
                     continue;
                 }
                 let Some(id) = frame["handle"].as_str().and_then(|s| Uuid::parse_str(s).ok()) else {continue};
                 if kind == "choice" {
+                    reviews.remove(&id);
                     let choice: HostOwnerChoice = serde_json::from_value(frame["choice"].clone())?;
+                    if let Some(reply) = local_decisions.remove(&id) {
+                        let _ = reply.send(if choice == HostOwnerChoice::Approved { Ok(()) } else { Err(HostError::Unavailable) });
+                    }
                     if choice == HostOwnerChoice::Approved {
-                        let Some((_,Some(operation))) = requests.remove(&id) else {
+                        let Some((_,Some((operation, grant)))) = requests.remove(&id) else {
                             return Err(failed("unexpected interactive approval"));
                         };
                         let (mut offer, fence) = match Offer::approved(helper.as_deref(),id,operation,&commands).await {
@@ -542,6 +704,7 @@ async fn publisher_loop(
                             }
                         };
                         offer.owner_fence = Some(fence);
+                        offer.approval = Some(grant);
                         offers.insert(id, offer);
                     } else {
                         requests.remove(&id);
@@ -550,6 +713,8 @@ async fn publisher_loop(
                     continue;
                 }
                 if kind == "expired" {
+                    local_decisions.remove(&id);
+                    reviews.remove(&id);
                     requests.remove(&id);
                     if let Some(offer) = offers.remove(&id) { offer.close().await; }
                     emit(&event_sink,HostPublisherEvent::Expired {handle:id})?;
@@ -573,15 +738,25 @@ async fn publisher_loop(
                 let Some(offer) = offers.get_mut(&id) else { continue };
                 match kind.as_str() {
                     "claimed" => {
-                        let ClaimNotice::Claimed {exposure, expires_at_ms,..} = serde_json::from_value(frame)?;
-                        if exposure != id { return Err(failed("wrong exposure")); }
-                        offer.claimed_until = UNIX_EPOCH.checked_add(Duration::from_millis(expires_at_ms));
-                        emit(&event_sink,HostPublisherEvent::Claimed {handle:id,exposure,expires_at_ms})?;
+                        let expiry = frame["expires_at_ms"].as_u64()
+                            .and_then(|ms| UNIX_EPOCH.checked_add(Duration::from_millis(ms)));
+                        let mut end = expiry.filter(|t| *t > SystemTime::now() && offer.claimed_until.is_none()
+                            && frame["exposure"] == json!(id) && !*offer.fence.borrow());
+                        if let Some(grant) = &offer.approval {
+                            end = end.and_then(|end| signing.as_ref()?.verify(grant, &offer.operation, &frame)
+                                .ok().map(|limit| end.min(limit)));
+                            let Some(attempt) = frame["attempt"].as_str().and_then(|s| Uuid::parse_str(s).ok()) else { continue };
+                            send(&mut control,json!({"type":"claim_result","handle":id,"attempt":attempt,"accepted":end.is_some()})).await?;
+                        }
+                        let Some(end) = end else { continue };
+                        offer.claimed_until = Some(end);
+                        let expires_at_ms = end.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+                        emit(&event_sink,HostPublisherEvent::Claimed {handle:id,exposure:id,expires_at_ms})?;
                     }
                     "open" if !offer.spent && !*offer.fence.borrow() => {
                         while offer.legs.try_join_next().is_some() {}
                         if offer.legs.len() >= 16 { continue; }
-                        let expiry = offer.claimed_until.ok_or_else(|| failed("unclaimed exposure"))?;
+                        let Some(expiry) = offer.claimed_until else { continue };
                         let ticket = field(&frame,"ticket")?.to_owned();
                         offer.spent = matches!(offer.operation,Resource::Exec {..});
                         let identity = identity.clone();
@@ -934,9 +1109,21 @@ async fn run_process(
     sink.send(Message::binary(frame)).await.map_err(failed)
 }
 
-/// Runtime identity: no ambient owner key fallback.
+/// Authenticated runtime. Clones share pending grants in memory. Constructing a
+/// new runtime, even with the same credentials, does not transfer those grants.
 #[derive(Clone)]
-pub struct HostRuntime(Identity);
+pub struct HostRuntime {
+    identity: Identity,
+    grants: Arc<Mutex<HashMap<Uuid, Arc<RuntimeGrant>>>>,
+}
+
+struct RuntimeGrant {
+    host: String,
+    operation: Resource,
+    token: SecretString,
+    deadline: tokio::time::Instant,
+    claiming: tokio::sync::Mutex<()>,
+}
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct HostPresence {
@@ -945,7 +1132,10 @@ pub struct HostPresence {
 }
 impl HostRuntime {
     pub async fn list_hosts(&self) -> Result<Vec<HostPresence>> {
-        let mut ws = self.0.socket("control", json!({"type":"list"})).await?;
+        let mut ws = self
+            .identity
+            .socket("control", json!({"type":"list"}))
+            .await?;
         let frame = timeout(HANDSHAKE, event(&mut ws)).await.map_err(failed)??;
         if frame["type"] != "hosts" {
             return Err(failed("unexpected host list reply"));
@@ -963,12 +1153,15 @@ impl HostRuntime {
             .collect())
     }
     pub fn new(base: Url, bearer: SecretString, proof: SecretString) -> Self {
-        Self(Identity {
-            base,
-            bearer,
-            proof,
-            role: "runtime",
-        })
+        Self {
+            identity: Identity {
+                base,
+                bearer,
+                proof,
+                role: "runtime",
+            },
+            grants: Default::default(),
+        }
     }
 
     /// Ask the owner for access without consuming an approved exposure or
@@ -986,7 +1179,7 @@ impl HostRuntime {
             "request_id":request.request_id,
             "operation":request.operation,
         });
-        let mut control = match self.0.socket("control", hello).await {
+        let mut control = match self.identity.socket("control", hello).await {
             Err(HostError::Unavailable) => return Ok(unavailable()),
             result => result?,
         };
@@ -1002,6 +1195,8 @@ impl HostRuntime {
         }
         let object = frame.as_object_mut().unwrap();
         object.remove("type");
+        let token = object.remove("approval");
+        let ttl = object.remove("ttl_ms");
         if object.get("exposure").is_some_and(Value::is_null) {
             object.remove("exposure");
         }
@@ -1015,14 +1210,72 @@ impl HostRuntime {
         if !correlated {
             return Err(failed("wrong host request"));
         }
+        if let HostChoice::Approved { exposure, .. } = &choice {
+            let Some(Value::String(token)) = token else {
+                return Ok(unavailable());
+            };
+            let ttl = ttl
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v > 0 && *v <= 300_000)
+                .ok_or(HostError::Unavailable)?;
+            let now = tokio::time::Instant::now();
+            let mut grants = self.grants.lock().unwrap();
+            grants.retain(|_, grant| {
+                grant.deadline > now
+                    && !(matches!(request.operation, Resource::Connect { .. })
+                        && grant.host.eq_ignore_ascii_case(&request.host)
+                        && grant.operation == request.operation)
+            });
+            if grants.len() >= 1024 {
+                return Err(HostError::Unavailable);
+            }
+            grants.insert(
+                *exposure,
+                Arc::new(RuntimeGrant {
+                    host: request.host,
+                    operation: request.operation,
+                    token: token.into(),
+                    deadline: now + Duration::from_millis(ttl),
+                    claiming: Default::default(),
+                }),
+            );
+        }
         Ok(choice)
     }
 
     async fn claim(&self, lookup: Lookup) -> Result<(Ws, Resource)> {
-        let mut ws = self
-            .0
-            .socket("control", serde_json::to_value(lookup)?)
-            .await?;
+        let cached = {
+            let mut grants = self.grants.lock().unwrap();
+            grants.retain(|_, grant| grant.deadline > tokio::time::Instant::now());
+            match &lookup {
+                Lookup::ExactExec { exposure, .. } => {
+                    grants.get(exposure).map(|g| (*exposure, g.clone()))
+                }
+                Lookup::Named {
+                    name,
+                    operation: op @ Resource::Connect { .. },
+                    ..
+                } => grants
+                    .iter()
+                    .find(|(_, g)| g.host.eq_ignore_ascii_case(name) && g.operation == *op)
+                    .map(|(id, g)| (*id, g.clone())),
+                _ => None,
+            }
+        };
+        let mut hello = serde_json::to_value(lookup)?;
+        let _claim = if let Some((id, grant)) = &cached {
+            hello["exposure"] = json!(id);
+            hello["approval"] = json!(grant.token.expose_secret());
+            Some(
+                grant
+                    .claiming
+                    .try_lock()
+                    .map_err(|_| HostError::Unavailable)?,
+            )
+        } else {
+            None
+        };
+        let mut ws = self.identity.socket("control", hello).await?;
         let mut frame = timeout(HANDSHAKE, event(&mut ws)).await.map_err(failed)??;
         // The relay echoes an omitted runtime bind as local_port:null. It is
         // never part of a publisher's resource or a source of bind authority.
@@ -1033,7 +1286,18 @@ impl HostRuntime {
                 .remove("local_port");
         }
         match serde_json::from_value(frame)? {
-            LookupReply::Approved { operation } => Ok((ws, operation)),
+            LookupReply::Approved { operation } => {
+                if let Some((id, grant)) = &cached {
+                    let mut grants = self.grants.lock().unwrap();
+                    if grants
+                        .get(id)
+                        .is_some_and(|current| Arc::ptr_eq(current, grant))
+                    {
+                        grants.remove(id);
+                    }
+                }
+                Ok((ws, operation))
+            }
             LookupReply::Unavailable {} => Err(HostError::Unavailable),
         }
     }
@@ -1049,7 +1313,7 @@ impl HostRuntime {
                 .map_err(failed)?;
         let address = listener.local_addr().map_err(failed)?;
         send(&mut ws, json!({"type":"ready","port":address.port()})).await?;
-        let identity = self.0.clone();
+        let identity = self.identity.clone();
         let task = tokio::spawn(async move {
             let mut clients = std::collections::HashMap::new();
             let mut streams = JoinSet::new();
@@ -1153,7 +1417,7 @@ impl HostRuntime {
         if open["type"] != "open" || open["client_id"] != client_id {
             return Err(failed("unexpected exec stream reply"));
         }
-        let ws = self.0.pair(field(&open, "ticket")?).await?;
+        let ws = self.identity.pair(field(&open, "ticket")?).await?;
         let (mut sink, mut source) = ws.split();
         let input = async {
             if let Some(Binary(bytes)) = stdin {
