@@ -33,7 +33,7 @@ impl Worker {
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::inherit());
         // A terminal interrupt belongs to the foreground publisher. Its private
         // worker must see pipe EOF so SDK process-group / Job teardown can run.
         #[cfg(unix)]
@@ -44,7 +44,7 @@ impl Worker {
                 | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
         );
 
-        for key in ["PATH", "SystemRoot", "HOME", "TMPDIR", "TEMP"] {
+        for key in ["PATH", "SystemRoot", "HOME", "TMPDIR", "TEMP", "RUST_LOG"] {
             if let Some(value) = std::env::var_os(key) {
                 cmd.env(key, value);
             }
@@ -234,7 +234,11 @@ pub async fn run_share_worker() -> Result<()> {
             .await
             .map_err(failed)?
             .map_err(failed)?;
-            serve_paired(local_socket(stream, Role::Client).await, operation, true).await
+            tracing::info!(target: "hyper_proxy", "share stream paired");
+            let result =
+                serve_paired(local_socket(stream, Role::Client).await, operation, true).await;
+            tracing::info!(target: "hyper_proxy", success = result.is_ok(), "share stream closed");
+            result
         });
     }
     legs.shutdown().await;
