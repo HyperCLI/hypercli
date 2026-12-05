@@ -70,6 +70,10 @@ returned `PendingApproval.id` to its `allow(id).await`. This review ID is
 distinct from the DM request ID. For independent publishers, use
 `OwnerControl::named(instance)` and set `HYPER_OWNER_CONTROL_INSTANCE` to
 that UUID in the CLI. Dropping the publisher ends its local control service.
+When restarting on the same endpoint, use
+`publisher.enable_owner_control_after_shutdown(endpoint).await`: on Windows
+this allows pending pipe I/O to finish closing, while a live owner still
+prevents the replacement from binding. `enable_owner_control` remains fail-fast.
 
 On the agent side, retain the same `HostRuntime` (or a clone) from
 `request_access` through `connect` or `exec`. It receives the one-time grant

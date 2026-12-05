@@ -322,13 +322,35 @@ impl HostPublisher {
     /// The listener is restricted to this OS user and ends with the publisher.
     /// Binding fails if another publisher owns the same endpoint.
     pub fn enable_owner_control(&mut self, endpoint: OwnerControl) -> Result<()> {
+        self.check_owner_control_available()?;
+        self.local_control = Some(endpoint.serve(self.commands.clone())?);
+        Ok(())
+    }
+
+    /// Like [`Self::enable_owner_control`], but on Windows give the runtime
+    /// up to one second to retire a previous publisher's named-pipe handles.
+    /// A publisher that still owns the endpoint prevents acquisition.
+    pub async fn enable_owner_control_after_shutdown(
+        &mut self,
+        endpoint: OwnerControl,
+    ) -> Result<()> {
+        #[cfg(windows)]
+        {
+            self.check_owner_control_available()?;
+            self.local_control = Some(endpoint.serve_after_shutdown(self.commands.clone()).await?);
+            Ok(())
+        }
+        #[cfg(unix)]
+        self.enable_owner_control(endpoint)
+    }
+
+    fn check_owner_control_available(&self) -> Result<()> {
         if !self.accepts_requests {
             return Err(failed("interactive publisher required"));
         }
         if self.local_control.is_some() {
             return Err(failed("owner control already enabled"));
         }
-        self.local_control = Some(endpoint.serve(self.commands.clone())?);
         Ok(())
     }
 

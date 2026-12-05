@@ -105,8 +105,26 @@ impl OwnerControl {
         self,
         commands: mpsc::UnboundedSender<PublisherCommand>,
     ) -> Result<JoinHandle<()>> {
-        let mut listener = platform::Listener::bind(self.instance).map_err(failed)?;
-        Ok(tokio::spawn(async move {
+        let listener = platform::Listener::bind(self.instance).map_err(failed)?;
+        Ok(Self::run(listener, commands))
+    }
+
+    #[cfg(windows)]
+    pub(super) async fn serve_after_shutdown(
+        self,
+        commands: mpsc::UnboundedSender<PublisherCommand>,
+    ) -> Result<JoinHandle<()>> {
+        let listener = platform::Listener::bind_after_shutdown(self.instance)
+            .await
+            .map_err(failed)?;
+        Ok(Self::run(listener, commands))
+    }
+
+    fn run(
+        mut listener: platform::Listener,
+        commands: mpsc::UnboundedSender<PublisherCommand>,
+    ) -> JoinHandle<()> {
+        tokio::spawn(async move {
             loop {
                 let incoming = tokio::select! {
                     _ = commands.closed() => break,
@@ -145,6 +163,6 @@ impl OwnerControl {
                 })
                 .await;
             }
-        }))
+        })
     }
 }

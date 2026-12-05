@@ -161,7 +161,8 @@ async fn exercise() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             };
             publisher
-                .enable_owner_control(OwnerControl::named(instance))
+                .enable_owner_control_after_shutdown(OwnerControl::named(instance))
+                .await
                 .unwrap();
             cli(instance, &["allow", "--request", &id], false).await;
             assert!(matches!(

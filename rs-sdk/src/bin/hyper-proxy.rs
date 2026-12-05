@@ -117,7 +117,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::env::current_exe()?,
             )
             .await?;
-            publisher.enable_owner_control(endpoint()?)?;
+            publisher
+                .enable_owner_control_after_shutdown(endpoint()?)
+                .await?;
             loop {
                 tokio::select! {
                     result = tokio::signal::ctrl_c() => { result?; return Ok(()); }

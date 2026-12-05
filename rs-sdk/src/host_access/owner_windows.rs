@@ -7,9 +7,13 @@ use std::{
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
 };
+use tokio::time::{sleep, Duration, Instant};
 use uuid::Uuid;
 use windows_sys::Win32::{
-    Foundation::{LocalFree, HANDLE},
+    Foundation::{
+        LocalFree, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_NOT_CONNECTED, HANDLE,
+    },
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -114,20 +118,71 @@ impl Listener {
         })
     }
 
+    pub async fn bind_after_shutdown(instance: Uuid) -> io::Result<Self> {
+        // Mio cancels outstanding reads/connects on Drop. The completion
+        // packets still own the old handles until Tokio drives the IOCP.
+        // Always request FIRST_PIPE_INSTANCE; access denied is also the
+        // normal response to a *live* publisher. Never join its pipe.
+        let sid = user_sid(unsafe { GetCurrentProcess() })?;
+        let name = address(&sid, instance);
+        let until = Instant::now() + Duration::from_secs(1);
+        loop {
+            match server(&name, &sid, true) {
+                Ok(socket) => return Ok(Self { socket, name, sid }),
+                Err(e)
+                    if matches!(
+                        e.raw_os_error().map(|n| n as u32),
+                        Some(ERROR_ACCESS_DENIED | ERROR_PIPE_BUSY)
+                    ) && Instant::now() < until =>
+                {
+                    sleep(Duration::from_millis(10)).await;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
-        self.socket.connect().await?;
-        // Keep ownership continuously, including while servicing this client.
-        let next = server(&self.name, &self.sid, false)?;
-        Ok(std::mem::replace(&mut self.socket, next))
+        loop {
+            let connected = match self.socket.connect().await {
+                Ok(()) => true,
+                // A short-lived client may already have closed before accept.
+                Err(e)
+                    if matches!(
+                        e.raw_os_error().map(|n| n as u32),
+                        Some(ERROR_NO_DATA | ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED)
+                    ) =>
+                {
+                    false
+                }
+                Err(e) => return Err(e),
+            };
+            // Create the successor while we still own the current instance.
+            let next = server(&self.name, &self.sid, false)?;
+            let previous = std::mem::replace(&mut self.socket, next);
+            if connected {
+                return Ok(previous);
+            }
+        }
     }
 }
 
 pub(super) async fn connect(instance: Uuid) -> io::Result<NamedPipeClient> {
     let sid = user_sid(unsafe { GetCurrentProcess() })?;
     // SecurityAnonymous prevents an impostor endpoint impersonating the caller.
-    let socket = ClientOptions::new()
-        .security_qos_flags(0)
-        .open(address(&sid, instance))?;
+    let name = address(&sid, instance);
+    let mut options = ClientOptions::new();
+    options.security_qos_flags(0);
+    // Independent CLI processes can open concurrently, before accept has
+    // installed the successor. OwnerControl::call bounds the whole exchange.
+    let socket = loop {
+        match options.open(&name) {
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                sleep(Duration::from_millis(10)).await;
+            }
+            result => break result?,
+        }
+    };
     unsafe {
         let mut pid = 0;
         if GetNamedPipeServerProcessId(socket.as_raw_handle(), &mut pid) == 0 {
@@ -148,17 +203,61 @@ pub(super) async fn connect(instance: Uuid) -> io::Result<NamedPipeClient> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        time::timeout,
+    };
 
     #[tokio::test]
     async fn publisher_collision_preserves_pipe_until_owner_exits() {
         let id = Uuid::new_v4();
         let mut listener = Listener::bind(id).unwrap();
-        assert!(Listener::bind(id).is_err());
+        assert!(Listener::bind_after_shutdown(id).await.is_err());
+        let mut client = connect(id).await.unwrap();
+        let mut accepted = listener.accept().await.unwrap();
+        drop(listener);
+        // Even the last accepted instance still owns the name. A contender
+        // must not divert traffic or join the old publisher as a server.
+        assert!(Listener::bind_after_shutdown(id).await.is_err());
+        client.write_u8(42).await.unwrap();
+        assert_eq!(accepted.read_u8().await.unwrap(), 42);
+        drop((accepted, client));
+        let mut replacement = Listener::bind_after_shutdown(id).await.unwrap();
         let client = connect(id).await.unwrap();
-        let accepted = listener.accept().await.unwrap();
+        let accepted = replacement.accept().await.unwrap();
         assert!(Listener::bind(id).is_err());
-        drop((accepted, client, listener));
-        assert!(connect(id).await.is_err());
-        assert!(Listener::bind(id).is_ok());
+        drop((accepted, client, replacement));
+    }
+
+    #[tokio::test]
+    async fn concurrent_client_waits_for_verified_successor_and_reads_large_reply() {
+        let id = Uuid::new_v4();
+        let mut listener = Listener::bind(id).unwrap();
+        let first = connect(id).await.unwrap();
+        let second = connect(id);
+        tokio::pin!(second);
+        // The first instance is occupied and no successor exists yet.
+        assert!(timeout(Duration::from_millis(25), &mut second)
+            .await
+            .is_err());
+        let first_server = listener.accept().await.unwrap();
+        let mut second = timeout(Duration::from_secs(2), second)
+            .await
+            .unwrap()
+            .unwrap();
+        drop((first, first_server));
+        let mut server = listener.accept().await.unwrap();
+        let expected = vec![b'x'; 128 * 1024];
+        let mut received = vec![0; expected.len()];
+        timeout(Duration::from_secs(5), async {
+            tokio::try_join!(
+                server.write_all(&expected),
+                second.read_exact(&mut received)
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(received == expected);
     }
 }
