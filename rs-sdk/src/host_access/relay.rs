@@ -41,6 +41,12 @@ pub use proxy::run_share_worker;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Result<T> = std::result::Result<T, HostError>;
+// A downstream release_max_level_* can override our ordinary max_level_info.
+// Check the resolved logging level in the consuming build, not only in tests.
+const _: () = assert!(
+    (log::STATIC_MAX_LEVEL as usize) <= (log::LevelFilter::Info as usize),
+    "host relay requires log level Info or lower to protect WebSocket credentials"
+);
 const HANDSHAKE: Duration = Duration::from_secs(5);
 fn failed(e: impl std::fmt::Display) -> HostError {
     HostError::Transport(e.to_string())
