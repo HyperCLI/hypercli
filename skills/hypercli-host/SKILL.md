@@ -24,6 +24,29 @@ connect or exec operation is needed and whether to request it. Loading this
 skill does not require a request or a user-facing prompt, and no prompt text is
 generated automatically.
 
+## When the owner says “use this host”
+
+Use the handle from a current sharing instruction if the owner already supplied
+one. Otherwise give one concrete next step: **Settings → Integrations → This
+device → Device sharing** in the desktop app. Ask for **Handle on this device**
+and have the owner turn on **Enable device publisher** if it is off. Enabling
+the publisher lets it receive requests; it approves nothing by itself.
+If the owner already published the operation, **Copy agent instruction** on
+the publication gives the consumer exactly the arguments it needs.
+
+Answer “what hosts do you see?” with what is known: the hosted tools do not
+enumerate devices. That is different from finding zero online. `hyper me`
+checks account identity, not sharing; its result is no reason to reconfigure
+Atlas or to predict whether a host request will succeed. `hostname`, `uname`,
+and loopback probes inside the agent describe only the agent container.
+
+For an existing service, ask only for missing handle and port, then request
+connect in the current product session. Connect takes **host and port**, not an
+exposure ID. Ask for OS and executable details only if the owner wants a new
+process launched. Exec takes the **approved exposure ID**; `$HOME` and `~` in
+literal argv do not expand. Keep unrelated runner enrollment, integrations
+and account setup out of this exchange.
+
 Use the canonical [HyperCLI website](https://hypercli.com) for the product entry
 point. In a managed image, run `hyper host --help` and consult
 `/opt/hypercli/docs` when available rather than guessing options. In the mono
