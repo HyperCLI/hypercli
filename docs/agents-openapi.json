@@ -8316,6 +8316,79 @@
           }
         }
       }
+    },
+    "/agents/skills": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "List Skills",
+        "operationId": "list_skills_agents_skills_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillIndex"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ProductBearer": []
+          }
+        ]
+      }
+    },
+    "/agents/skills/{name}": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Get Skill",
+        "operationId": "get_skill_agents_skills__name__get",
+        "security": [
+          {
+            "ProductBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13834,6 +13907,91 @@
           "member_grant_id"
         ],
         "title": "ParentMemberReceipt"
+      },
+      "Skill": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commands"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "commands"
+        ],
+        "title": "Skill"
+      },
+      "SkillDocument": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commands"
+          },
+          "markdown": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Markdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "commands",
+          "markdown"
+        ],
+        "title": "SkillDocument"
+      },
+      "SkillIndex": {
+        "properties": {
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/Skill"
+            },
+            "type": "array",
+            "title": "Skills"
+          }
+        },
+        "type": "object",
+        "required": [
+          "skills"
+        ],
+        "title": "SkillIndex"
+      }
+    },
+    "securitySchemes": {
+      "ProductBearer": {
+        "type": "http",
+        "description": "HyperCLI product API key",
+        "scheme": "bearer"
       }
     }
   }
