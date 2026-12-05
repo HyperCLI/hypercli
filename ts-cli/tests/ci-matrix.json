@@ -69,6 +69,7 @@
       "windows": true,
       "smokes": [
         { "argv": ["--help"] },
+        { "argv": ["ls", "--help"] },
         { "argv": ["publish", "connect", "--help"] },
         { "argv": ["publish", "exec", "--help"] },
         { "argv": ["connect", "--help"] },
