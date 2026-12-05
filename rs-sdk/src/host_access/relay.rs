@@ -54,7 +54,16 @@ struct Identity {
     proof: SecretString,
 }
 impl Identity {
-    async fn socket(&self, channel: &str, mut hello: Value) -> Result<Ws> {
+    async fn socket(&self, channel: &str, hello: Value) -> Result<Ws> {
+        self.dial(channel, hello, None).await
+    }
+
+    async fn dial(
+        &self,
+        channel: &str,
+        mut hello: Value,
+        connect_approval: Option<&SecretString>,
+    ) -> Result<Ws> {
         if self.base.scheme() != "wss"
             && !(self.base.scheme() == "ws"
                 && self
@@ -65,10 +74,17 @@ impl Identity {
             return Err(failed("expected secure relay or local test endpoint"));
         }
         let mut url = self.base.clone();
+        if url.query().is_some() || !url.username().is_empty() || url.password().is_some() {
+            return Err(failed("expected credential-free host relay URL"));
+        }
         url.set_path(&format!(
             "{}/hosts/{channel}",
             self.base.path().trim_end_matches('/')
         ));
+        if let Some(token) = connect_approval {
+            url.query_pairs_mut()
+                .append_pair("token", token.expose_secret());
+        }
         // Control can contain a JSON-escaped exec spec and its base64url JWT.
         let limit = if channel == "control" {
             1024 * 1024
@@ -84,7 +100,7 @@ impl Identity {
         )
         .await
         .map_err(failed)?
-        .map_err(failed)?;
+        .map_err(|_| failed("host relay handshake failed"))?;
         hello["role"] = self.role.into();
         hello["bearer"] = self.bearer.expose_secret().into();
         hello[if self.role == "host" {
@@ -1284,10 +1300,23 @@ impl HostRuntime {
                 _ => None,
             }
         };
+        let connect = matches!(
+            lookup,
+            Lookup::Named {
+                operation: Resource::Connect { .. },
+                ..
+            }
+        );
         let mut hello = serde_json::to_value(lookup)?;
+        let mut query = None;
         let _claim = if let Some((id, grant)) = &cached {
             hello["exposure"] = json!(id);
-            hello["approval"] = json!(grant.token.expose_secret());
+            if connect {
+                approval::check_connect_transport(grant.token.expose_secret(), &grant.operation)?;
+                query = Some(&grant.token);
+            } else {
+                hello["approval"] = json!(grant.token.expose_secret());
+            }
             Some(
                 grant
                     .claiming
@@ -1297,7 +1326,7 @@ impl HostRuntime {
         } else {
             None
         };
-        let mut ws = self.identity.socket("control", hello).await?;
+        let mut ws = self.identity.dial("control", hello, query).await?;
         let mut frame = timeout(HANDSHAKE, event(&mut ws)).await.map_err(failed)??;
         // The relay echoes an omitted runtime bind as local_port:null. It is
         // never part of a publisher's resource or a source of bind authority.

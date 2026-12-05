@@ -29,6 +29,15 @@ mod tests {
             },
         };
         let (grant, token) = signer.mint(&notice, &notice.operation).unwrap();
+        assert!(check_connect_transport(&token, &notice.operation).is_ok());
+        assert!(check_connect_transport("hyper_api_broad", &notice.operation).is_err());
+        assert!(check_connect_transport(
+            &token,
+            &Resource::Connect {
+                port: 9224.try_into().unwrap(),
+            }
+        )
+        .is_err());
         let mut frame = json!({"agent":notice.agent,"operation":notice.operation,"approval":token});
         assert!(Signer::new()
             .unwrap()
@@ -61,6 +70,36 @@ fn claims(agent: Uuid, operation: &Resource, nonce: Uuid, exp: u64) -> Result<Va
     payload["exp"] = json!(exp);
     payload["jti"] = json!(nonce);
     Ok(payload)
+}
+
+/// Limit what we put in a URL. Only the publisher can authenticate the signature.
+pub(super) fn check_connect_transport(token: &str, operation: &Resource) -> Result<()> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let (_, signature) = token.rsplit_once('.').ok_or(HostError::Unavailable)?;
+    if signature.len() != 43 || URL_SAFE_NO_PAD.decode(signature).is_err() {
+        return Err(HostError::Unavailable);
+    }
+    let data = jsonwebtoken::dangerous::insecure_decode::<Value>(token)
+        .map_err(|_| HostError::Unavailable)?;
+    let payload = data.claims;
+    let agent = payload["sub"]
+        .as_str()
+        .and_then(|sub| sub.strip_prefix("agent:"))
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or(HostError::Unavailable)?;
+    let nonce =
+        serde_json::from_value(payload["jti"].clone()).map_err(|_| HostError::Unavailable)?;
+    let exp = payload["exp"].as_u64().ok_or(HostError::Unavailable)?;
+    let now = get_current_timestamp();
+    if data.header.alg != Algorithm::HS256
+        || exp <= now
+        || exp > now + 360
+        || !matches!(operation, Resource::Connect { .. })
+        || payload != claims(agent, operation, nonce, exp)?
+    {
+        return Err(HostError::Unavailable);
+    }
+    Ok(())
 }
 
 impl Signer {

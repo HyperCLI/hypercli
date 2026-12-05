@@ -46,6 +46,82 @@ fn request() -> HostAccessRequest {
     }
 }
 
+#[tokio::test]
+async fn interactive_connect_puts_only_the_scoped_approval_in_the_request_line() {
+    use jsonwebtoken::{encode, get_current_timestamp, EncodingKey, Header};
+    use tokio_tungstenite::{
+        accept_hdr_async,
+        tungstenite::handshake::server::{Request, Response},
+    };
+
+    // Both request-line and control-frame diagnostics must remain compiled
+    // out even if an embedding application enables verbose transport logs.
+    assert!(log::STATIC_MAX_LEVEL <= log::LevelFilter::Info);
+    let token = encode(
+        &Header::default(),
+        &json!({
+            "op":"connect","port":5173,"sub":format!("agent:{AGENT}"),
+            "jti":HANDLE,"exp":get_current_timestamp()+300
+        }),
+        &EncodingKey::from_secret(&[1; 32]),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let runtime = HostRuntime::new(
+        format!("ws://{}/ws", listener.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+        "runtime-key".into(),
+        "runtime-proof".into(),
+    );
+    let peer = tokio::spawn(async move {
+        let accept = |expected: String| {
+            move |req: &Request, response: Response| {
+                assert!(req.uri().path_and_query().unwrap().as_str() == expected);
+                Ok(response)
+            }
+        };
+        let path = "/ws/hosts/control";
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ask = accept_hdr_async(stream, accept(path.into())).await.unwrap();
+        assert_eq!(next_json(&mut ask).await["type"], "ask");
+        send_json(
+            &mut ask,
+            json!({"type":"choice","choice":"approved","request_id":REQUEST,
+                                    "exposure":HANDLE,"approval":token,"ttl_ms":300000}),
+        )
+        .await;
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_hdr_async(stream, accept(format!("{path}?token={token}")))
+            .await
+            .unwrap();
+        let first = next_json(&mut ws).await;
+        assert!(
+            first["role"] == "runtime"
+                && first["bearer"] == "runtime-key"
+                && first["proof"] == "runtime-proof"
+        );
+        assert!(first.get("approval").is_none() && first["exposure"] == HANDLE);
+        assert_eq!(first["operation"], json!({"kind":"connect","port":5173}));
+        send_json(
+            &mut ws,
+            json!({"type":"approved","operation":first["operation"]}),
+        )
+        .await;
+        assert_eq!(next_json(&mut ws).await["type"], "ready");
+    });
+    runtime.request_access(request()).await.unwrap();
+    let _forward = runtime
+        .connect(ConnectRequest {
+            host: "workstation".into(),
+            port: 5173.try_into().unwrap(),
+            local_port: None,
+        })
+        .await
+        .unwrap();
+    peer.await.unwrap();
+}
+
 async fn relay(listener: TcpListener, interactive: bool, allow: bool) -> JoinHandle<()> {
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
