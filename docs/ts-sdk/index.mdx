@@ -169,3 +169,68 @@ console.log(running.id, running.state);
 - [Agents And Deployments](/ts-sdk/agents)
 - [Personas](/ts-sdk/personas)
 - [TypeScript SDK Reference](/ts-sdk/reference)
+
+## Request access to a private host port
+
+Use `HostRuntime` **inside the hosted agent** to ask an interactive host owner
+for one exact port. Supply the Agents WebSocket base (ending in `/ws`, no query),
+that runtime's API key, and its separate runtime proof. Use the actual product
+session ID and the request card's request ID. For agent-generated cards see
+[Host ports and commands](/cli/commands/host).
+
+```ts
+import { HostRuntime } from '@hypercli.com/sdk/hosts';
+
+const runtime = new HostRuntime({ baseUrl, bearer: runtimeKey, proof: runtimeProof });
+const choice = await runtime.requestConnect({ host: 'workstation', port: 5173,
+  targetSessionId, requestId });
+if (choice.choice === 'approved') {
+  const forward = await runtime.connectApproved(choice);
+  try { await useService(forward.address); } // 127.0.0.1:port in this Node process's namespace
+  finally { await forward.close(); }
+}
+```
+
+Requesting alone opens no listener. `declined`, `expired`, and `unavailable`
+are terminal choices. Pass the original approved object to the same runtime
+instance. Copying, serializing, or passing the exposure ID alone cannot claim
+it. A claim attempt spends the local approval even if the connection fails.
+A bound listener doesn't prove the target service answered. For existing manual
+publications use `HostPublisher.publish` and `HostRuntime.connect({host, port})`
+as before; no interactive request or approval query is involved.
+
+### Browser or webview callers
+
+A trusted client acting **as the runtime** can use the browser entry with the
+same explicit credentials. `connectApproved` opens one paired binary stream;
+it does not bind or return a TCP address. `end()` half-closes input; `read()`
+returns `null` at peer EOF. Read promptly; the SDK bounds queued input and
+outgoing WebSocket buffering and fails the stream on overflow.
+
+```ts
+import { BrowserHostRuntime } from '@hypercli.com/sdk/browser';
+
+const runtime = new BrowserHostRuntime({ baseUrl, bearer: runtimeKey, proof: runtimeProof });
+const choice = await runtime.requestConnect({ host, port, targetSessionId, requestId });
+if (choice.choice === 'approved') {
+  const stream = await runtime.connectApproved(choice);
+  try {
+    stream.write(requestBytes);
+    stream.end();
+    for (let bytes; (bytes = await stream.read()) !== null;) consume(bytes);
+  } finally { stream.close(); }
+}
+```
+
+The desktop owner webview has a different role: it reviews requests via its
+native sharing commands (`mac_sharing_requests`, `mac_sharing_allow_once`,
+`mac_sharing_decline`, `mac_sharing_stop`). The native host owns the signing
+key and service connection. Don't provision runtime credentials in an owner UI.
+
+**Wire authentication:** ordinary ACP WebSocket dials already use `?token=`
+for their client credential. On `/ws/hosts/control`, **only the approved
+connect claim** uses `?token=`, carrying the one-use owner approval. The runtime
+key and proof still travel separately in the first JSON frame on ask, claim,
+and stream dials. The SDK returns neither the approval JWT nor the dial URL;
+redact the query from proxy logs and network captures. The desktop iframe's
+`/_jwt_auth?jwt=…` bootstrap is unrelated and cannot authorize a host port.

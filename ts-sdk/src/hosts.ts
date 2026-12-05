@@ -6,6 +6,8 @@ import { createConnection, createServer, type Socket } from 'node:net';
 import { CleanupError, prepare, type HostResource } from './hosts/operation.js';
 import { bridge, Channel, Control, HostUnavailableError, port, sendBytes, text, type RelayOptions } from './hosts/wire.js';
 
+import { ConnectApprovals, type ApprovedHostConnect, type HostConnectRequest, type RuntimeOptions } from './hosts/interactive.js';
+export type { ApprovedHostConnect, HostConnectChoice, HostConnectRequest } from './hosts/interactive.js';
 export { HostUnavailableError };
 export type { HostResource, RelayOptions };
 export interface Publication { exposure: string; close(): Promise<void> }
@@ -174,16 +176,20 @@ export async function listHosts(options: RelayOptions & { proof?: string }): Pro
 }
 
 export class HostRuntime {
-  private readonly options: RelayOptions & { proof: string };
-  constructor(options: RelayOptions & { proof: string }) {
+  readonly #approvals = new ConnectApprovals();
+  readonly #options: RuntimeOptions;
+  constructor(options: RuntimeOptions) {
     if (!options.proof) throw new Error('Missing runtime proof');
-    this.options = { ...options, baseUrl: String(options.baseUrl) };
+    this.#options = { ...options, baseUrl: String(options.baseUrl) };
   }
-  private socket(channel: 'streams' | 'control', fields: Record<string, unknown>) {
-    return new Channel(this.options, channel, { role: 'runtime', proof: this.options.proof, ...fields });
+  private socket(channel: 'streams' | 'control', fields: Record<string, unknown>, approval?: string) {
+    return new Channel(this.#options, channel, { role: 'runtime', proof: this.#options.proof, ...fields }, approval);
   }
-  private async claim(selector: Record<string, unknown>) {
-    const channel = this.socket('control', { request_id: randomUUID(), ...selector });
+  requestConnect(request: HostConnectRequest) {
+    return this.#approvals.ask(request, hello => this.socket('control', hello));
+  }
+  private async claim(selector: Record<string, unknown>, approval?: string) {
+    const channel = this.socket('control', { request_id: randomUUID(), ...selector }, approval);
     try {
       const frame = await channel.event(5000);
       if (frame.type === 'unavailable') throw new HostUnavailableError();
@@ -194,7 +200,15 @@ export class HostRuntime {
   async connect(request: { host: string; port: number; localPort?: number }): Promise<HostForward> {
     const target = port(request.port);
     const local = request.localPort === undefined ? 0 : port(request.localPort);
-    const { channel, op } = await this.claim({ name: request.host, operation: { kind: 'connect', port: target } });
+    return this.forward(target, local, { name: request.host, operation: { kind: 'connect', port: target } });
+  }
+  async connectApproved(choice: ApprovedHostConnect, localPort?: number): Promise<HostForward> {
+    const local = localPort === undefined ? 0 : port(localPort);
+    const { target, selector, token } = this.#approvals.take(choice);
+    return this.forward(target, local, selector, token);
+  }
+  private async forward(target: number, local: number, selector: Record<string, unknown>, approval?: string): Promise<HostForward> {
+    const { channel, op } = await this.claim(selector, approval);
     const clients = new Map<string, Socket>();
     const legs = new Set<Channel>();
     const server = createServer({ allowHalfOpen: true }, socket => {

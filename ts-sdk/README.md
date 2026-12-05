@@ -678,3 +678,6 @@ for an end-to-end example.
 ## License
 
 MIT
+
+For private host access from Node or a trusted browser runtime, see
+[Request access to a private host port](../docs/ts-sdk/index.mdx#request-access-to-a-private-host-port).

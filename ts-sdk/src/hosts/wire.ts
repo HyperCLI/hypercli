@@ -2,11 +2,8 @@ import { once } from 'node:events';
 import type { Socket } from 'node:net';
 import WebSocket from 'ws';
 
-export class HostUnavailableError extends Error {
-  constructor() { super('Host resource unavailable'); this.name = 'HostUnavailableError'; }
-}
-
-export interface RelayOptions { baseUrl: string | URL; bearer: string }
+import { HostUnavailableError, controlMessage, relayUrl, type RelayOptions } from './interactive.js';
+export { HostUnavailableError, port, type RelayOptions } from './interactive.js';
 type Hello = Record<string, unknown>;
 type Frame = { data: Buffer; binary: boolean };
 
@@ -19,16 +16,8 @@ export class Channel {
   private error?: Error;
   readonly closed: Promise<void>;
 
-  constructor(options: RelayOptions, channel: 'control' | 'streams', hello: Hello) {
-    const url = new URL(options.baseUrl);
-    if (url.protocol !== 'wss:' && !(url.protocol === 'ws:' &&
-      ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) {
-      throw new Error('Host relay requires WSS or a loopback test endpoint');
-    }
-    if (!options.bearer || url.username || url.password || url.search || url.hash) {
-      throw new Error('Invalid host relay configuration');
-    }
-    url.pathname = `${url.pathname.replace(/\/$/, '')}/hosts/${channel}`;
+  constructor(options: RelayOptions, channel: 'control' | 'streams', hello: Hello, approval?: string) {
+    const url = relayUrl(options, channel, approval);
     this.ws = new WebSocket(url, { maxPayload: 65536, handshakeTimeout: 5000, perMessageDeflate: false });
     this.closed = new Promise(resolve => this.ws.once('close', (code) => {
       this.error = code === 1008 ? new HostUnavailableError() : new Error('Host transport closed');
@@ -63,9 +52,7 @@ export class Channel {
   async event(ms?: number): Promise<Record<string, unknown>> {
     const frame = await this.next(ms);
     if (frame.binary) throw new Error('Expected host control message');
-    const value = JSON.parse(frame.data.toString());
-    if (!value || typeof value !== 'object' || typeof value.type !== 'string') throw new Error('Invalid control message');
-    return value;
+    return controlMessage(frame.data.toString());
   }
   async binary(): Promise<Buffer> {
     const frame = await this.next();
@@ -114,11 +101,6 @@ export class Control {
       void this.channel.send({ type: 'ping' }).catch(err => { reject(err); this.channel.close(); });
     });
   }
-}
-
-export function port(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > 65535) throw new RangeError('Invalid TCP port');
-  return value;
 }
 
 export async function sendBytes(channel: Channel, bytes: Buffer, tag?: number) {

@@ -88,3 +88,6 @@ export class BrowserHyperCLI {
     });
   }
 }
+
+export { BrowserHostRuntime, type HostByteStream, type HostConnectRequest,
+  type HostConnectChoice, type ApprovedHostConnect } from './browser-hosts.js';
