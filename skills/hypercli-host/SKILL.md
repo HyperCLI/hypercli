@@ -44,10 +44,10 @@ the handle they just supplied. Otherwise:
    is unavailable or failed, say “I can’t list devices from here,” not “You
    have no hosts.”
 
-When selection is still needed, point to **Settings → Integrations → This
-device → Device sharing**. Ask for **Handle on this device** and have the
-owner turn on **Enable device publisher** if it is off. Discovery and enabling
-the publisher approve nothing; the owner still approves the exact operation.
+When selection is still needed, point to **Settings → Proxy → Device sharing**.
+Ask for **Handle on this device** and have the owner turn on **Allow agents to
+access this machine** if it is off. Discovery and enabling the publisher approve
+nothing; the owner still approves the exact operation.
 
 `hyper me`
 checks account identity, not sharing; its result is no reason to reconfigure
