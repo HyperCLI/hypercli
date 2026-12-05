@@ -64,6 +64,79 @@ use text. A lost response is uncertain; retry only the identical request with
 its original ID, never a fresh ID. A successful revision link means the
 artifact was retained, not that anyone saw it. Don't repeat the card in prose.
 
+Use the exact current DM's product session ID: `HYPER_SESSION_ID` from the
+invocation when supplied, or another explicitly supplied exact ID. Never guess,
+select the latest chat, or substitute a native session ID. `requestId` is fresh
+for a genuinely new publication and stable only for an identical retry.
+
+### Data presentations
+
+The closed `{v:1,title?,data,interaction?}` envelope is unchanged. The following
+`data.type` values are ordinary app presentation conventions inside the intended
+arbitrary `data` object, not private ACP fields or a schema bypass. Put each
+example below in `artifact.data` and omit `interaction` for evidence:
+
+A table needs one to eight columns with unique nonblank `key` strings, nonblank
+`label` strings, and an array of row objects. Other top-level fields remain
+labeled facts:
+
+```json
+{
+  "type": "hypercli.table",
+  "columns": [
+    {"key": "invoice", "label": "Invoice"},
+    {"key": "amount", "label": "Amount"}
+  ],
+  "rows": [
+    {"invoice": "INV-001", "amount": "$2,400"},
+    {"invoice": "INV-002", "amount": "$1,800"}
+  ],
+  "Source": "Read-only fixture"
+}
+```
+
+Cells preserve literal empty/zero/false/null/nested values; missing cells remain
+distinct. Empty rows show `No rows`. Tables show fifty rows initially and reveal
+more only on request.
+
+An excerpt requires string `text`, accepts `format:"plain"`, `"code"`, or
+`"diff"`, and may carry a nonblank display-only `path`:
+
+```json
+{
+  "type": "hypercli.excerpt",
+  "text": "Assertion failed: expected ready\n  at example.test.ts:42",
+  "format": "code",
+  "path": "/display-only/example.test.ts",
+  "Source": "Test output"
+}
+```
+
+The path is never read. Text is never interpreted as HTML or Markdown. Empty
+text shows `No content`; an invalid diff remains literal. Copy uses the app's
+ordinary success/failure feedback.
+
+A link requires a valid credential-free HTTPS `url` and accepts an optional
+string `description`:
+
+```json
+{
+  "type": "hypercli.link",
+  "url": "https://product.example.test/evidence/1",
+  "description": "Agent-supplied source; not independently verified",
+  "Retrieved": "2026-12-05T12:00:00Z"
+}
+```
+
+Rendering never fetches, embeds, or opens the URL. Only the user's deliberate
+Open link action uses the app's external opener. HTTP, non-HTTPS schemes,
+malformed URLs, and URLs containing username/password remain inert literal
+fields. Unknown or malformed registered types also fall back to literal fields.
+
+These three presentations may carry the closed reply interaction below without
+changing its semantics. They do not support attachment references, rich media,
+website/PDF viewers, editing, charts, or external actions.
+
 An authored reply uses the closed artifact shape
 `{v:1,title?:string,data:{...},interaction:{kind:"reply",options:[...]}}` with
 no other fields; `title` is optional and `data` is required. Supply one to eight
@@ -91,7 +164,10 @@ instructions. For example:
 ```
 
 Successful question publication reports user input as pending and completes
-before any answer exists; it does not return a selection. Never fabricate an
+before any answer exists; it does not return a selection. The app may offer the
+first option as a composer suggestion, but never selects or submits it by
+default. An answer remains durable product artifact state; it never arrives as
+the user's next chat message and never starts a native turn. Never fabricate an
 answer or represent a reply, including one labeled “Approve,” as permission or
 a grant. Only a deliberate human choice in the app, through the product
 artifact-resolution path, can answer or dismiss the question; an agent must
