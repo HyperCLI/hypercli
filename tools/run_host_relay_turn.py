@@ -74,8 +74,11 @@ async def cli_turn(cli, port):
 
 
 async def turn(port, sdk):
+    # Windows venv python.exe launches a second interpreter. The worker-exit
+    # witness must see the actual share worker as its immediate parent.
+    command_python = sys._base_executable if os.name == "nt" else sys.executable
     env = {**os.environ, "HOST_TEST_WS": f"ws://127.0.0.1:{port}/ws",
-           "HOST_TEST_PYTHON": sys.executable}
+           "HOST_TEST_PYTHON": command_python}
     # Used by the literal bare-program regression; independent of runner aliases.
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     root = Path(__file__).resolve().parents[1]
