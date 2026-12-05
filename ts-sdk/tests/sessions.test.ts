@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { HyperCLI, APIError, type AcpSessionRecord } from '../src/index.js';
-import { SessionsAPI, type AcpSessionState, type ArtifactResolutionRequest, type SessionDiscoveryStatus, type SessionImportOutcome } from '../src/sessions.js';
+import { SessionsAPI, artifactRevisionFromSessionEvent, type AcpSessionState, type ArtifactResolutionRequest, type SessionDiscoveryStatus, type SessionImportOutcome, type SessionMessageEvent } from '../src/sessions.js';
 import { Deployments } from '../src/agents.js';
 import { HTTPClient } from '../src/http.js';
 import { WebSocketServer } from 'ws';
@@ -85,6 +85,56 @@ describe('product artifact polls', () => {
     artifact: { v: 1, title: 'Forecast assumption', data: { Collected: 0.5 } },
     provenance: [],
   };
+  const artifactEvent = (revision: unknown = baseRevision): SessionMessageEvent => ({
+    type: 'sessionMessage', sessionId: 's',
+    message: {
+      sessionId: 's', seq: 1, role: 'assistant', acp: { type: 'artifact', revision },
+      stopReason: null, createdAt: null, deliveredAt: null, completedAt: null,
+      participantKind: 'agent', participantId: 'atlas',
+    },
+  });
+
+  it('narrows an exact committed artifact publication without changing its revision', () => {
+    const revision = {
+      ...baseRevision,
+      artifact: {
+        v: 1, title: 'Host connect request',
+        data: { type: 'hypercli.host-request', host: { handle: 'mbp' }, operation: { kind: 'connect', port: 9222 } },
+      },
+    };
+    expect(artifactRevisionFromSessionEvent(artifactEvent(revision))).toEqual(revision);
+  });
+
+  it('withholds unsupported interaction controls from an observed artifact', () => {
+    const event = artifactEvent({
+      ...baseRevision,
+      artifact: { v: 1, data: {}, interaction: { kind: 'vote', options: [] } },
+    });
+    expect(artifactRevisionFromSessionEvent(event)?.artifact).not.toHaveProperty('interaction');
+  });
+
+  it('rejects non-artifacts and malformed or mismatched artifact identities', () => {
+    const nonArtifact = artifactEvent();
+    nonArtifact.message.acp = { type: 'artifact_resolution' };
+    expect(artifactRevisionFromSessionEvent(nonArtifact)).toBeNull();
+
+    const foreignEvent = artifactEvent();
+    foreignEvent.sessionId = 'other';
+    expect(artifactRevisionFromSessionEvent(foreignEvent)).toBeNull();
+    const foreignRow = artifactEvent();
+    foreignRow.message.sessionId = 'other';
+    expect(artifactRevisionFromSessionEvent(foreignRow)).toBeNull();
+
+    for (const revision of [
+      { ...baseRevision, sessionId: 'other' },
+      { ...baseRevision, artifactId: '' },
+      { ...baseRevision, rev: 0 },
+      { ...baseRevision, rev: 1.5 },
+      { ...baseRevision, artifact: { v: 2, data: {} } },
+      { ...baseRevision, artifact: { v: 1, data: null } },
+      { ...baseRevision, artifact: { v: 1, data: [] } },
+    ]) expect(artifactRevisionFromSessionEvent(artifactEvent(revision))).toBeNull();
+  });
 
   it('reads reply interaction and host state without discarding future fields', async () => {
     const wire = {
@@ -514,6 +564,35 @@ describe('session observer loopback', () => {
       expect(frames.filter(type => type === 'sessionSubscribe')).toHaveLength(2);
       expect(frames.every(type => ['sessionSubscribe', 'sessionUnsubscribe'].includes(type))).toBe(true);
     } finally { controller.abort(); await close(); }
+  });
+
+  it('narrows a committed artifact delivered by the existing subscription', async () => {
+    const { wss, api, close } = await server();
+    const stop = new AbortController();
+    const revision = {
+      sessionId: 's', artifactId: 'artifact-observer', rev: 1, uri: 'https://example.test/revision', provenance: [],
+      artifact: { v: 1, data: { type: 'hypercli.host-request', host: { handle: 'mbp' }, operation: { kind: 'connect', port: 9222 } } },
+    };
+    const observed: unknown[] = [];
+    wss.on('connection', ws => {
+      ws.send(JSON.stringify({ type: 'ready' }));
+      ws.on('message', raw => {
+        const frame = JSON.parse(String(raw));
+        if (frame.type !== 'sessionSubscribe') return;
+        ws.send(JSON.stringify({ ...frame, type: 'sessionSubscribed' }));
+        ws.send(JSON.stringify({ type: 'sessionMessage', sessionId: 's', message: {
+          session_id: 's', seq: 1, role: 'assistant', participant_id: 'atlas', participant_kind: 'agent',
+          acp: { type: 'artifact', revision },
+        } }));
+      });
+    });
+    try {
+      await api.subscribe('s', event => {
+        observed.push(artifactRevisionFromSessionEvent(event));
+        stop.abort();
+      }, { signal: stop.signal });
+      expect(observed).toEqual([revision]);
+    } finally { stop.abort(); await close(); }
   });
 
   it.each(['denied', 'foreign', 'wrong-ack', 'callback'])('fails honestly without reconnecting: %s', async mode => {

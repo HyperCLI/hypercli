@@ -838,6 +838,23 @@ function productArtifactAcpFromWire(value: Record<string, unknown>): Record<stri
   return { ...value, revision: artifactRevisionFromWire(value.revision) };
 }
 
+/**
+ * Narrow a committed artifact publication from the existing session observer.
+ * Resolution rows intentionally return null: they do not carry a full revision.
+ * The caller retains the original message for sequence, publisher and timestamp.
+ */
+export function artifactRevisionFromSessionEvent(event: SessionMessageEvent): ArtifactRevision | null {
+  if (event.type !== 'sessionMessage' || !event.sessionId || !event.message ||
+      event.message.sessionId !== event.sessionId) return null;
+  const acp = event.message.acp;
+  if (!artifactRecord(acp) || acp.type !== 'artifact' || !artifactRecord(acp.revision)) return null;
+  const revision = artifactRevisionFromWire(acp.revision);
+  if (revision.sessionId !== event.sessionId || typeof revision.artifactId !== 'string' || !revision.artifactId ||
+      !Number.isSafeInteger(revision.rev) || revision.rev < 1 || !artifactRecord(revision.artifact) ||
+      revision.artifact.v !== 1 || !artifactRecord(revision.artifact.data)) return null;
+  return revision;
+}
+
 function checkedArtifactResolution(request: ArtifactResolutionRequest): ArtifactResolutionRequest {
   const invalid = () => new TypeError('Invalid artifact resolution');
   if (!request || typeof request !== 'object' || Array.isArray(request) ||

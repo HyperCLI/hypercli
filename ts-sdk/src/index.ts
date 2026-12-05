@@ -487,6 +487,7 @@ export {
   type SessionReactionOperation,
   type RoomReactionTick,
   applySessionReactionOperation,
+  artifactRevisionFromSessionEvent,
   newerSessionMessageMeta,
   sessionMessageMetaFromWire,
   sessionReactionDisplay,
