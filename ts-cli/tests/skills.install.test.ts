@@ -25,6 +25,8 @@ const ALL_NAMES = [
   'hypercli-compute',
   'hypercli-flows',
   'hypercli-host',
+  'hypercli-host-connect',
+  'hypercli-host-exec',
   'hypercli-knowledge',
   'hypercli-voice',
 ];
