@@ -16,11 +16,9 @@ not persist canonical context in runtime files. The owner's durable
 persona greeting are resolved dynamically from Backend at read time. Existing
 native files remain user-owned; they are not a canonical context projection.
 
-HyperCLI skill and artifact guidance is a separate delivery plane and remains
-statically bundled in runtime images. `hyper skills install` copies the CLI's
-bundled skill snapshot into an Agent; it is not dynamic catalog delivery, so the
-broader no-pre-baked-guidance requirement is not currently satisfied. The
-flag-gated files under `.hypercli/context` are only
+Read live HyperCLI skills using product MCP `hyper_skills` or `hyper skills`.
+Native skill roots remain user-owned; `hyper skills install` explicitly copies
+the CLI's packaged snapshot. The flag-gated files under `.hypercli/context` are only
 [per-launch debug overrides](/cli/commands/agents#launch-context-debug-overrides),
 not durable USER/SOUL persistence.
 

@@ -190,9 +190,8 @@ selection it is Backend `Agent.meta.soul`. Both include canonical
 `User.meta.profile`. Base guidance comes from `hypercli-base/AGENT.md`, `DM.md`,
 and `MULTI.md` through `/agents/base/AGENT`, `/agents/base/DM`, and
 `/agents/base/MULTI`, respectively, and remains separate from the persona
-artifact. Static skills are the exception to dynamic delivery:
-`/opt/hypercli/skills` and native skill roots remain bundled, and `hyper skills
-install` copies the CLI snapshot.
+artifact. Skills list/inspection reads the Backend catalog, while explicit
+`hyper skills install` copies the CLI snapshot.
 
 Overrides must be nonblank regular UTF-8 files within their byte limits: 16 KiB
 for AGENT/DM/MULTI/ROOMS and 256 KiB for USER/SOUL/PERSONA. Blank, oversized,

@@ -54,8 +54,8 @@ or lifecycle behavior.
 
 For `atlas`, the service assembles `hypercli-personas/atlas/PERSONA.md` followed
 by `atlas/GUARDRAIL.md`, excluding frontmatter, into `atlas/INDEX.md`. Base
-`AGENT.md`/`DM.md`/`MULTI.md` guidance remains separate, and static runtime
-skills remain bundled rather than becoming persona content.
+`AGENT.md`/`DM.md`/`MULTI.md` guidance remains separate, and skills are read from their own
+authenticated catalog.
 
 SDK persona reads always return Backend state. For a per-launch content
 experiment, use the stopped-only `setEnv`/`deleteEnv` methods and the

@@ -178,5 +178,5 @@ operator-approved restart to read newly written sign-in state; do not
 restart it implicitly.
 
 If installed versions disagree with this matrix, stop and inspect their
-current `--help` output and `/opt/hypercli/skills`. Do not improvise a
+current `--help` output and `hyper skills list`. Do not improvise a
 login bridge.

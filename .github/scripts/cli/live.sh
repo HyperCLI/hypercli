@@ -119,7 +119,7 @@ case "${GROUP}/${SUB}" in
     ;;
 
   skills/list|skills/ls)
-    step "skills ${SUB} (bundled inventory)"
+    step "skills ${SUB} (authenticated live inventory)"
     "${CLI[@]}" skills "${SUB}" --dev | tee /tmp/skills-list.txt
     grep -q '^NAME' /tmp/skills-list.txt
     grep -q 'hypercli-agents' /tmp/skills-list.txt

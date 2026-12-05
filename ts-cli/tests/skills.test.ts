@@ -1,16 +1,9 @@
-/**
- * hyper skills — golden-sample group tests.
- *
- * run() is invoked with a CommandContext built exactly like the entrypoint
- * builds it (format resolved from the same argv), with a client() that fails
- * if ever called: this group must stay offline.
- */
-
+import { HyperCLI } from '@hypercli.com/sdk';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseUniversal } from '../src/core/argv';
 import { CliError, UsageError } from '../src/core/errors';
 import { createOutput } from '../src/core/output';
@@ -49,7 +42,10 @@ async function invoke(args: string[]): Promise<Captured> {
   }) as typeof process.stderr.write;
 
   const ctx: CommandContext = {
-    client: () => Promise.reject(new Error('skills group must not use the API client')),
+    client: async () => {
+      if (args[0] === 'export') throw new Error('export should stay offline');
+      return new HyperCLI({ apiKey: 'fixture', agentsApiBaseUrl: 'https://skills.test/agents' });
+    },
     output: createOutput(format),
     format,
   };
@@ -63,101 +59,41 @@ async function invoke(args: string[]): Promise<Captured> {
   }
 }
 
-// The bundled skills JSONs are committed projections produced by the mono
-// skills service (services/hypercli-skills/project_bundle.py); these tests
-// exercise the CLI against the committed bundle as shipped.
+const live = { name: 'live-only', description: 'Live fixture.', commands: ['hyper skills'] };
+const installFetch = (response: () => Response) => {
+  const fetch = vi.fn(async () => response());
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+};
 
-describe('hyper skills (inventory)', () => {
-  it('table lists all bundled skills and fits 80 columns', async () => {
-    const { stdout, stderr } = await invoke([]);
-    expect(stderr).toBe('');
-    const [header] = stdout.split('\n');
-    expect(header).toContain('NAME');
-    expect(header).toContain('DESCRIPTION');
-    expect(header).toContain('COMMANDS');
-    for (const skillName of ALL_NAMES) {
-      expect(stdout).toContain(skillName);
-    }
-    for (const line of stdout.trimEnd().split('\n')) {
-      expect(line.length).toBeLessThanOrEqual(80);
-    }
+afterEach(() => vi.unstubAllGlobals());
+
+describe('live skill reads', () => {
+  it.each(['', 'list', 'ls'])('lists the Backend catalog for %j', async (alias) => {
+    const fetch = installFetch(() => Response.json({ skills: [live] }));
+    const { stdout } = await invoke(alias ? [alias, '--json'] : ['--json']);
+    expect(JSON.parse(stdout)).toEqual([live]);
+    expect(fetch).toHaveBeenCalledWith('https://skills.test/agents/skills', expect.objectContaining({
+      redirect: 'error', headers: expect.objectContaining({ Authorization: 'Bearer fixture' }),
+    }));
   });
 
-  it("'list' aliases the bare inventory", async () => {
-    const { stdout } = await invoke(['list']);
-    for (const skillName of ALL_NAMES) {
-      expect(stdout).toContain(skillName);
-    }
+  it('lets Backend resolve the requested prefix and renders its full document', async () => {
+    const doc = { ...live, markdown: '---\nname: live-only\n---\n# Live body\n' };
+    const fetch = installFetch(() => Response.json(doc));
+    expect((await invoke(['live'])).stdout.trim()).toBe('# Live body');
+    expect(JSON.parse((await invoke(['live', '--json'])).stdout)).toEqual(doc);
+    expect(fetch).toHaveBeenCalledWith('https://skills.test/agents/skills/live', expect.anything());
   });
 
-  it("'ls' aliases the bare inventory", async () => {
-    const { stdout, stderr } = await invoke(['ls']);
-    expect(stderr).toBe('');
-    const [header] = stdout.split('\n');
-    expect(header).toContain('NAME');
-    for (const skillName of ALL_NAMES) {
-      expect(stdout).toContain(skillName);
-    }
+  it('propagates Backend rejection even for an installed name', async () => {
+    installFetch(() => Response.json({ detail: 'Product API key required' }, { status: 401 }));
+    await expect(invoke(['hypercli'])).rejects.toThrow('Product API key required');
+    await expect(invoke(['list'])).rejects.toThrow('Product API key required');
   });
 
-  it('--json emits the full index array', async () => {
-    const { stdout } = await invoke(['--json']);
-    const data = JSON.parse(stdout) as { name: string; description: string; commands: string[] }[];
-    expect(data.map((s) => s.name)).toEqual(ALL_NAMES);
-    for (const skill of data) {
-      expect(typeof skill.description).toBe('string');
-      expect(Array.isArray(skill.commands)).toBe(true);
-    }
-  });
-});
-
-describe('hyper skills <name>', () => {
-  it("prefix 'auth' resolves and cats the body markdown", async () => {
-    const { stdout, stderr } = await invoke(['auth']);
-    expect(stderr).toBe('');
-    expect(stdout).toContain('HyperCLI Auth');
-    expect(stdout.startsWith('# ')).toBe(true);
-  });
-
-  it('exact match resolves without prefix ambiguity', async () => {
-    const { stdout } = await invoke(['hypercli-agents']);
-    expect(stdout).toContain('#');
-  });
-
-  it('--json emits {name, description, commands, markdown}', async () => {
-    const { stdout } = await invoke(['auth', '--json']);
-    const data = JSON.parse(stdout) as Record<string, unknown>;
-    expect(data.name).toBe('hypercli-auth');
-    expect(typeof data.description).toBe('string');
-    expect(Array.isArray(data.commands)).toBe(true);
-    expect(String(data.markdown)).toContain('HyperCLI Auth');
-  });
-
-  it('unknown name errors listing available skills', async () => {
-    const err = await invoke(['bogus']).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CliError);
-    const message = (err as Error).message;
-    expect(message).toContain("unknown skill 'bogus'");
-    for (const skillName of ALL_NAMES) {
-      expect(message).toContain(skillName);
-    }
-    expect((err as CliError).exitCode).toBe(1);
-  });
-
-  it('ambiguous prefix errors listing candidates', async () => {
-    const err = await invoke(['hypercli-a']).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CliError);
-    const message = (err as Error).message;
-    expect(message).toContain("ambiguous skill prefix 'hypercli-a'");
-    expect(message).toContain('hypercli-account');
-    expect(message).toContain('hypercli-agents');
-    expect(message).toContain('hypercli-auth');
-  });
-
-  it('extra positionals are a usage error (exit 2)', async () => {
-    const err = await invoke(['auth', 'extra']).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(UsageError);
-    expect((err as UsageError).exitCode).toBe(2);
+  it('rejects extra arguments before requesting the catalog', async () => {
+    await expect(invoke(['auth', 'extra'])).rejects.toBeInstanceOf(UsageError);
   });
 });
 

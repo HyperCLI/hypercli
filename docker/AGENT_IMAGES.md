@@ -111,8 +111,8 @@ The base image carries the bundled HyperCLI toolchain:
 | --- | --- | --- |
 | `hyper` | TypeScript `@hypercli.com/cli`, built from `ts-sdk` + `ts-cli` and bundled into one executable | `/opt/hypercli/bin/hyper` |
 
-The toolchain image builds from the checked-out public source and exports
-skill bodies plus the CLI's generated JSON catalog to `/opt/hypercli/skills`.
+The toolchain image builds from the checked-out public source and packages
+CLI JSON for explicit skill export/install in `/opt/hypercli/lib/cli-skills`.
 The source checkout is not retained in the runtime image.
 The TypeScript CLI owns the `hyper` name on `PATH`; every
 agent image layered on the base (OpenClaw, Hermes, ACP/coding providers)
@@ -130,11 +130,8 @@ projections remain under `/home/node/shared`. The main process initializes the
 workspace directly under `/home/node`. It seeds only missing files, so restored
 user content is preserved.
 
-Coding images read skill bodies from `/opt/hypercli/skills`, without workspace
-skill links or a static Markdown index. No Buzz
-instructions are delivered over ACP: the Buzz plugin supplies no compiled prompt,
-and
-nothing is copied into the image workspace as a skill file.
+Coding images discover current HyperCLI skills through the product MCP or CLI.
+No skill bodies or indexes are seeded into the workspace.
 
 Coding images boot generic ACP by default. Intentional Buzz/Nostr launches
 inject the agent identity, relay URL, and owner-signed authorization tag and
@@ -156,12 +153,8 @@ native build tools, Node/npm/npx, pinned Corepack/pnpm/Yarn, media/PDF tools,
 editors, archives, HyperCLI with all extras, and passwordless sudo for their
 actual runtime users. Runtime-specific applications and plugins remain separate.
 
-Both runtimes clone HyperCLI into `/opt/hypercli`, including the bundled
-`/opt/hypercli/skills` library. OpenClaw synchronizes those skills into its
-state directory on launch. Hermes seeds missing skills into
-`/home/hermes/.hermes/skills` and also registers `/opt/hypercli/skills` as
-`skills.external_dirs`, so the immutable image skills are visible as an
-externally owned source.
+OpenClaw and Hermes preserve native user skills; neither seeds platform skill
+bodies on startup. Read platform skills through the product MCP or CLI.
 
 Coding images keep their retained runtime root mounted as the runtime user's
 home directory and reserve `$HOME/shared` for HyperCLI Workspace projections.

@@ -27,6 +27,7 @@ import { SessionsAPI } from './sessions.js';
 import { MemoryAPI } from './memory.js';
 import { IntegrationsAPI } from './integrations.js';
 import { PersonasAPI } from './personas.js';
+import { SkillCatalog } from './skill-catalog.js';
 import { defaultAgentsWsUrl, resolveAgentsApiBase } from './agent-urls.js';
 
 export interface HyperCLIOptions {
@@ -108,6 +109,7 @@ export class HyperCLI {
   public readonly agent: HyperAgent;
   public readonly deployments: Deployments;
   public readonly personas: PersonasAPI;
+  public readonly skills: SkillCatalog;
 
   constructor(options: HyperCLIOptions = {}) {
     // Handle explicit undefined vs explicitly passed empty string
@@ -179,6 +181,7 @@ export class HyperCLI {
       options.timeout,
     );
     this.personas = new PersonasAPI(this._agentsHttp);
+    this.skills = new SkillCatalog(this._agentsHttp);
   }
 
   get apiUrl(): string {

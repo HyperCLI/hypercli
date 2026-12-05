@@ -18,7 +18,7 @@ this repository or its build contexts.
   Hyper-ACP prepends as prompt text, not private ACP fields or a host rejection
   framework.
   Buzz submits ordinary ACP turns; no compiled Buzz prompt asset is supplied.
-- `/opt/hypercli/skills` contains the installed HyperCLI skill bodies.
+- Use product MCP `hyper_skills` or `hyper skills` to read current platform skills.
 - `hypercli-base/AGENT.md` (served at `/agents/base/AGENT`) is the canonical
   runtime-neutral hosted-agent instruction document; no image seeds an
   instruction file. It must direct runtimes to the `hypercli-agents` MCP server first

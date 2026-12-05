@@ -1,6 +1,6 @@
 ---
 title: Agent skills
-description: Canonical HyperCLI skills installed in managed coding-agent images.
+description: Discover and inspect live HyperCLI skills with an authenticated product key.
 ---
 
 HyperCLI publishes task-focused agent skills alongside the CLI source. Each
@@ -9,18 +9,12 @@ linked below remain the detailed CLI reference.
 
 ## Managed-image discovery
 
-Managed coding-agent images install the canonical skill bodies at
-`/opt/hypercli/skills/<name>/SKILL.md`.
+`hyper skills list` and `hyper skills <name-or-prefix>` read the authenticated
+Backend catalog. All valid product keys can discover platform skills. Verified
+agent credentials can also discover agent-only skills. Product MCP `hyper_skills`
+returns the same catalog or skill document. Neither surface has an offline fallback.
 
-OpenCode reads this directory through its generated config. Images do not
-create workspace skill symlinks or a static Markdown skill index.
-Open the relevant `SKILL.md` before using that command family.
-
-`hyper skills list` and `hyper skills export <dir>` use the generated JSON
-catalog installed alongside these skill directories and work offline.
-
-To read a bundled skill without writing files, run `hyper skills hypercli-host`.
-To write the catalog to a local directory, use `hyper skills export ./skills`;
+`hyper skills export ./skills` writes the CLI's packaged snapshot offline;
 existing `<name>/SKILL.md` files there are overwritten.
 
 To install on a running agent, use `hyper skills install <agent-id>`.

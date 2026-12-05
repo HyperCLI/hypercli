@@ -115,9 +115,6 @@
     }
   },
   "model": "hypercli/default-anthropic",
-  "skills": {
-    "paths": ["/opt/hypercli/skills"]
-  },
   "permission": {
     "skill": {
       "*": "allow"

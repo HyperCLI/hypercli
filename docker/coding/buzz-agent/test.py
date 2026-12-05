@@ -77,7 +77,7 @@ assert defaults == {
     "OPENAI_COMPAT_API": "chat",
     "OPENAI_COMPAT_API_KEY": "image-sanity-placeholder",
     "BUZZ_MODEL_PREFIX": None,
-    "hypercli_skill_exists": True,
+    "hypercli_skill_exists": False,
     "legacy_agents_skills_exists": False,
     "foreign_harness_dirs_exist": False,
 }
@@ -98,7 +98,7 @@ assert preserved == {
     "OPENAI_COMPAT_API": "responses",
     "OPENAI_COMPAT_API_KEY": "user-key",
     "BUZZ_MODEL_PREFIX": None,
-    "hypercli_skill_exists": True,
+    "hypercli_skill_exists": False,
     "legacy_agents_skills_exists": False,
     "foreign_harness_dirs_exist": False,
 }

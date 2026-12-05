@@ -8,7 +8,7 @@
  *
  * index.json is the single source of truth for listSkills() and name
  * resolution — the skills directory is never scanned, so the build-time
- * allowlist fully controls what `hyper skills` can see. getSkill()
+ * allowlist controls explicit export/install only. getSkill()
  * resolves an exact name or an unambiguous case-insensitive prefix against
  * the index, then loads <name>.json for the full markdown record; failures
  * list candidate skill names on the error.

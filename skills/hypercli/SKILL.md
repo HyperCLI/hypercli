@@ -34,7 +34,7 @@ The v1 command tree is deliberately small:
 - `hyper me`: identity, capabilities, and entitlements for the active key.
 - `hyper configure`: write the local product API key to
   `~/.hypercli/config`.
-- `hyper skills`: inventory and print the skills bundled with this CLI.
+- `hyper skills`: list and read the skills authorized for your current product key.
 - Groups: `hyper agents`, `hyper routines`, `hyper jobs`, `hyper flow`,
   `hyper files`, `hyper voice`, `hyper host`, `hyper websearch`,
   `hyper llm chat`, `hyper llm image`.

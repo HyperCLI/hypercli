@@ -283,10 +283,6 @@ removed_layout_paths = [
     workspace / ".agents",
 ]
 
-hypercli_skills = sorted(
-    path.parent.name
-    for path in Path("/opt/hypercli/skills").glob("*/SKILL.md")
-)
 runtime = Path("/opt/hypercli/share/runtime/runtime").read_text().strip()
 runtime_state_dir = {
     "claude-code": ".claude",
@@ -316,12 +312,7 @@ payload = {
             "opencode": ".config/opencode/AGENTS.md",
         }[runtime]
     ),
-    "hypercli_skill_names": {
-        skill: f"name: {skill}" in (
-            Path("/opt/hypercli/skills") / f"{skill}/SKILL.md"
-        ).read_text(encoding="utf-8")
-        for skill in hypercli_skills
-    },
+    "baked_skills": Path("/opt/hypercli/skills").exists(),
     "directory_modes": {
         str(path): stat.S_IMODE(path.stat().st_mode)
         for path in runtime_dirs
@@ -441,8 +432,7 @@ def assert_common_contract(
     assert payload["runtime"] == runtime
     # The platform seeds no instruction file: a fresh boot has none.
     assert payload["native_instruction_file_exists"] is False, payload
-    assert payload["hypercli_skill_names"]
-    assert all(payload["hypercli_skill_names"].values())
+    assert not payload["baked_skills"]
     assert not any(payload["removed_layout_paths"].values()), payload[
         "removed_layout_paths"
     ]

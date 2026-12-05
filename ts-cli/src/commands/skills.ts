@@ -1,5 +1,5 @@
 /**
- * `hyper skills` — inventory, inspect, export, and install bundled skills.
+ * `hyper skills` — live inventory and inspection; packaged export and install.
  *
  *   hyper skills                  inventory table: name, description, commands
  *   hyper skills list | ls        alias of bare `hyper skills`
@@ -38,11 +38,11 @@ import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { canonicalRuntimeName } from './agents.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
-import { getSkill, listSkills, type BundledSkill } from '../core/skills-runtime.js';
+import { getSkill, listSkills } from '../core/skills-runtime.js';
 import type { CommandContext } from '../core/types.js';
 
 export const name = 'skills';
-export const summary = 'List, inspect, export, and install bundled skills.';
+export const summary = 'List and inspect live skills, or export and install the packaged snapshot.';
 export const usage = [
   'hyper skills [--json]',
   'hyper skills ls|list [--json]',
@@ -107,24 +107,6 @@ const SYNC_ROOT_BY_RUNTIME: Readonly<Record<string, string>> = {
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
-}
-
-/**
- * Exact name, then unambiguous prefix (rules and error text live in core).
- * A bare segment like `auth` also resolves in the `hypercli-` namespace, so
- * `hyper skills auth` finds hypercli-auth.
- */
-function findSkill(target: string): BundledSkill {
-  try {
-    return getSkill(target);
-  } catch (err) {
-    if (target.startsWith('hypercli')) throw err;
-    try {
-      return getSkill(`hypercli-${target}`);
-    } catch {
-      throw err;
-    }
-  }
 }
 
 function printHelp(): void {
@@ -386,7 +368,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   }
 
   if (!target || target === 'list' || target === 'ls') {
-    const skills = listSkills();
+    const { skills } = await api('list skills', async () => (await ctx.client()).skills.list());
     const width = (process.stdout.columns ?? 80) >= 40 ? (process.stdout.columns ?? 80) : 80;
     const nameWidth = Math.max('NAME'.length, ...skills.map((s) => s.name.length));
     let commandsWidth = Math.min(
@@ -413,7 +395,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     return;
   }
 
-  const skill = findSkill(target);
+  const skill = await api('inspect skill', async () => (await ctx.client()).skills.get(target));
   ctx.output.result(
     {
       name: skill.name,

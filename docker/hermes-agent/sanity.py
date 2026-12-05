@@ -181,9 +181,7 @@ def main() -> None:
         assert "provider: custom:hypercli" in seeded
         assert "memory:" in seeded
         assert "provider: mem0" in seeded
-        assert "skills:" in seeded
-        assert "external_dirs:" in seeded
-        assert "- /opt/hypercli/skills" in seeded
+        assert "/opt/hypercli/skills" not in seeded
         assert f"default: {MODEL}" in seeded
         assert "transport: anthropic_messages" in seeded
         assert "gateway:" not in seeded
@@ -375,12 +373,12 @@ def main() -> None:
         run(
             "docker", "run", "--rm", "--entrypoint", "/bin/sh",
             "-v", f"{volume}:/home/hermes", IMAGE,
-            "-c", "chown -R 12345:12346 /home/hermes && rm -rf /home/hermes/.hermes/skills/hypercli",
+            "-c", "test ! -e /home/hermes/.hermes/skills/hypercli && chown -R 12345:12346 /home/hermes",
         )
         ownership = run(
             "docker", "run", "--rm", "-e", "PUID=12345", "-e", "PGID=12346",
             "-v", f"{volume}:/home/hermes", IMAGE,
-            "stat", "-c", "%u:%g", "/home/hermes/.hermes/skills/hypercli",
+            "stat", "-c", "%u:%g", "/home/hermes/.hermes/skills",
         ).stdout
         assert ownership.rstrip().endswith("12345:12346")
 
@@ -388,6 +386,8 @@ def main() -> None:
             "docker", "run", "--rm", "--entrypoint", "/bin/sh",
             "-v", f"{volume}:/home/hermes", IMAGE,
             "-c",
+            "mkdir -p /home/hermes/.hermes/skills/hypercli && "
+            "echo edited > /home/hermes/.hermes/skills/hypercli/SKILL.md && "
             "touch /home/hermes/.hermes/skills/hypercli/user-extra.txt && "
             "chown -R 0:0 /home/hermes/.hermes/skills /home/hermes/.hermes/config.yaml",
         )
@@ -395,13 +395,14 @@ def main() -> None:
             "docker", "run", "--rm", "-e", "PUID=12345", "-e", "PGID=12346",
             "-v", f"{volume}:/home/hermes", IMAGE,
             "sh", "-c",
+            "grep -qx edited /home/hermes/.hermes/skills/hypercli/SKILL.md && "
             "stat -c '%u:%g' /home/hermes/.hermes/skills/hypercli/SKILL.md "
             "/home/hermes/.hermes/config.yaml "
             "/home/hermes/.hermes/skills/hypercli/user-extra.txt /home/hermes/shared",
         ).stdout.splitlines()
         repaired = [line for line in repaired_output if re.fullmatch(r"\d+:\d+", line)]
         assert repaired == [
-            "12345:12346",
+            "0:0",
             "12345:12346",
             "0:0",
             "12345:12346",

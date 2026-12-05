@@ -5,7 +5,7 @@ runtimes. The same images can also be launched by the Buzz provider when the
 agent is intentionally a Buzz/Nostr agent.
 
 This is the canonical human architecture document for these images. `AGENTS.md`
-contains maintainer guardrails. Skill bodies are installed at `/opt/hypercli/skills`.
+contains maintainer guardrails. Use `hyper skills` for current skill guidance.
 The images seed no instruction file: hosted-agent instructions and mode guidance
 are Backend documents that Hyper-ACP prepends to each ACP session prompt (see
 "Runtime instruction roots").
@@ -298,7 +298,6 @@ The image must provide:
 
 - `/usr/local/bin/hyper-acp`, built from the selected HyperCLI ref or explicit SHA;
 - the runtime CLI and any required ACP adapter from the matrix above;
-- `/opt/hypercli/skills`, the canonical installed skill bodies;
 - `/opt/hypercli/share/runtime`, containing `.buzz-commit` provenance, the
   concrete image's `runtime` marker, and runtime-specific config seeds;
 - `/opt/hypercli/bin/entrypoint` and runtime-specific `*-entrypoint` scripts;
@@ -329,13 +328,8 @@ host-authored ACP extensions.
 Hosted Buzz sessions send `mcpServers: []`; the connector publishes completed
 replies locally. Retired context-injection assets are not part of this path.
 
-Bundled HyperCLI skills live in `/opt/hypercli/skills`. Runtime
-entrypoints no longer create workspace skill symlink farms. No Buzz-specific
-instructions are delivered over ACP;
-no workspace skill file carries them either. OpenCode reads skills directly from `/opt/hypercli/skills` through
-its generated config. The CLI's generated `index.json` and per-skill JSON files
-live alongside the skill directories and support offline `hyper skills list`
-and `hyper skills export`; no static Markdown index is installed.
+Use `hyper_skills` on product MCP or `hyper skills` on the CLI for authenticated
+skill reads. The images preserve native user skills and do not seed bundled bodies.
 
 No image seeds an instruction file. Hosted-agent instructions are the Backend
 base document `AGENT` (`hypercli-base/AGENT.md`), which Hyper-ACP fetches at

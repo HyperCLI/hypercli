@@ -31,7 +31,6 @@ RUN groupadd -g 10000 hermes \
     && UV_NO_CONFIG=1 uv sync --frozen --no-install-project --extra all --extra messaging --extra otlp --extra anthropic --extra bedrock --extra azure-identity --extra hindsight \
     && UV_NO_CONFIG=1 uv pip install --no-cache-dir --no-deps -e . \
     && UV_NO_CONFIG=1 uv pip install --python /opt/hermes/.venv/bin/python "mem0ai>=2.0.10,<3" qdrant-client \
-    && test -n "$(find /opt/hypercli/skills -type f -name SKILL.md -print -quit)" \
     && hyper --help >/dev/null \
     && hyper-acp --help >/dev/null \
     && test -x /opt/hermes/.venv/bin/hermes-acp \
@@ -41,7 +40,6 @@ COPY --chmod=0644 config.yaml /opt/hypercli-hermes/config.yaml
 COPY --chmod=0644 mem0.json /opt/hypercli-hermes/mem0.json
 COPY --chmod=0755 entrypoint.sh /opt/hypercli-hermes/entrypoint.sh
 COPY --chmod=0755 init.sh /opt/hypercli-hermes/init.sh
-COPY --chmod=0755 skills.sh /opt/hypercli-hermes/skills.sh
 COPY --chmod=0755 configure_mem0.py /opt/hypercli-hermes/configure_mem0.py
 COPY --chmod=0755 config.py /opt/hypercli-hermes/config.py
 COPY --chmod=0755 env.py /opt/hypercli-hermes/env.py
