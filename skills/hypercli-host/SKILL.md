@@ -16,6 +16,9 @@ commands:
 
 # HyperCLI Host Access
 
+For a port forward and destination check, load `hypercli-host-connect`.
+For one host command and its exit receipt, load `hypercli-host-exec`.
+
 Host access is disconnected by default. The agent decides whether an exact
 connect or exec operation is needed and whether to request it. Loading this
 skill does not require a request or a user-facing prompt, and no prompt text is

@@ -24,7 +24,8 @@ skill. For identity and entitlements load `hypercli-account`. For media
 generation load `hypercli-flows`. For files, workspaces, or memory import
 load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For
 managed runtimes load `hypercli-agents`. For owner-approved host connections
-and one-shot commands load `hypercli-host`. For voice synthesis and
+load `hypercli-host-connect`; for one-shot host commands load `hypercli-host-exec`.
+Both use `hypercli-host` for the owner approval flow. For voice synthesis and
 transcription load `hypercli-voice`.
 
 ## Root surface
