@@ -14,7 +14,8 @@ commands:
 For “which revision is my local checkout on?”, the command must run in the
 owner's checkout, not the agent's workspace.
 
-1. **Identify the operation.** Agree on literal argv, the owner's working
+1. **Identify the operation.** Use `hypercli-host` for device selection.
+   Agree on literal argv, the owner's working
    directory, timeout and whether stdin is needed. If no matching offer exists,
    use the request card and `host_request` flow in `hypercli-host` with those
    exact values. Alternatively the owner can publish from their machine:

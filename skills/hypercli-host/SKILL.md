@@ -26,16 +26,30 @@ generated automatically.
 
 ## When the owner says “use this host”
 
-Use the handle from a current sharing instruction if the owner already supplied
-one. Otherwise give one concrete next step: **Settings → Integrations → This
-device → Device sharing** in the desktop app. Ask for **Handle on this device**
-and have the owner turn on **Enable device publisher** if it is off. Enabling
-the publisher lets it receive requests; it approves nothing by itself.
-If the owner already published the operation, **Copy agent instruction** on
-the publication gives the consumer exactly the arguments it needs.
+If the owner already published the exact operation, use **Copy agent instruction**
+on its publication; consume that offer rather than requesting approval again.
+For a new request, use the device the owner explicitly selected for this DM or
+the handle they just supplied. Otherwise:
 
-Answer “what hosts do you see?” with what is known: the hosted tools do not
-enumerate devices. That is different from finding zero online. `hyper me`
+1. Check the local `hypercli-agents` tool list for `host_list`. Use it **only if
+   advertised**. The CLI equivalent is `hyper host ls` **only if** the installed
+   `hyper host --help` lists it. Older versions provide neither.
+2. Count only this owner's online devices **accepting new requests**. An
+   owner-side `hyper-proxy` process serving an existing share declines new
+   requests. Being online or having an exposure does not make it an approval
+   target. If eligibility is unknown, do not claim the device accepts requests.
+3. For one eligible device, name it on the exact-operation request card without
+   another selection prompt. For several, ask which handle to use. For a
+   successful empty list, say no devices are accepting requests. If discovery
+   is unavailable or failed, say “I can’t list devices from here,” not “You
+   have no hosts.”
+
+When selection is still needed, point to **Settings → Integrations → This
+device → Device sharing**. Ask for **Handle on this device** and have the
+owner turn on **Enable device publisher** if it is off. Discovery and enabling
+the publisher approve nothing; the owner still approves the exact operation.
+
+`hyper me`
 checks account identity, not sharing; its result is no reason to reconfigure
 Atlas or to predict whether a host request will succeed. `hostname`, `uname`,
 and loopback probes inside the agent describe only the agent container.

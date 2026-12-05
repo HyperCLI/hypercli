@@ -38,8 +38,8 @@ different host or service. For a one-shot command use `hypercli-host-exec`.
 
 ## Example: an owner-provided Chrome debugging port
 
-Ask for the enabled device-sharing handle if the owner hasn't supplied it;
-`hyper host --help` has no host-list command. Use the actual product DM session
+Use `hypercli-host` to select the request target before asking the owner for a
+handle. Use the actual product DM session
 ID for the request, never the participant's internal session ID. If the owner
 already has a dedicated browser listening on loopback `9223`, request only
 `connect` to `9223`. No OS, browser executable, or exec approval is needed.
