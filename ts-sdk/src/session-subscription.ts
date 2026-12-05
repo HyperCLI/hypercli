@@ -1,4 +1,8 @@
+import type { SessionSnapshot } from './acp.js';
 import type { SessionSubscribeOptions } from './sessions.js';
+
+const snapshotFingerprint = (value: unknown): value is string | null => value === null ||
+  typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 
 /** Dedicated product observer transport. Protocol/application failures are terminal. */
 export async function subscribeSession(
@@ -122,6 +126,14 @@ export async function subscribeSession(
               try { options.onRoomActivity?.(live.map(lease => lease.actor)); } catch (error) { finish(error); }
             };
             publish();
+            return;
+          }
+          if (frame.type === 'sessionSnapshot') {
+            // Activity is only a wakeup. A bad/foreign hint cannot replace or
+            // interrupt canonical message observation, and null stays unknown.
+            if (frame.sessionId !== sessionId || !Object.hasOwn(frame, 'fingerprint') ||
+                !snapshotFingerprint(frame.fingerprint)) return;
+            await options.onSessionActivity?.(frame as unknown as SessionSnapshot);
             return;
           }
           if (frame.type !== 'sessionMessage' || frame.sessionId !== sessionId) throw new Error('Invalid session observer event');

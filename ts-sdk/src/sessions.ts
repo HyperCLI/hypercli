@@ -9,6 +9,7 @@
 import type { HTTPClient } from './http.js';
 import { defaultAgentsWsUrl } from './agent-urls.js';
 import { subscribeSession } from './session-subscription.js';
+import type { SessionSnapshot } from './acp.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
 
 /** Stored standard setup for one platform session's agent leg. */
@@ -307,6 +308,8 @@ export interface SessionSubscribeOptions {
   onRoomActivity?: (actors: { kind: 'agent' | 'user'; id: string }[]) => void;
   /** Optional typing sender for this registration, cleared on disconnect. */
   onTypingChannel?: (send: ((active: boolean) => void) | null) => void;
+  /** Best-effort completed-turn wakeup for this exact session; REST remains authoritative. */
+  onSessionActivity?: (snapshot: SessionSnapshot) => void | Promise<void>;
   /** Called after each correlated subscription ACK; resync history here if needed. */
   onReady?: () => void | Promise<void>;
 }

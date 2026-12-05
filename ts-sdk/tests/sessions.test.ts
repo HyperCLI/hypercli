@@ -390,6 +390,42 @@ describe('session observer loopback', () => {
     } finally { stop.abort(); await close(); }
   });
 
+  it('delivers only exact valid session activity and preserves canonical messages', async () => {
+    const { wss, api, close } = await server();
+    const stop = new AbortController();
+    const activities: unknown[] = [];
+    const fingerprint = 'a'.repeat(40);
+    wss.on('connection', ws => {
+      ws.send(JSON.stringify({ type: 'ready' }));
+      ws.on('message', bytes => {
+        const command = JSON.parse(String(bytes));
+        if (command.type !== 'sessionSubscribe') return;
+        ws.send(JSON.stringify({ ...command, type: 'sessionSubscribed' }));
+        for (const frame of [
+          { type: 'sessionSnapshot', sessionId: 's', fingerprint },
+          { type: 'sessionSnapshot', sessionId: 'other', fingerprint },
+          { type: 'sessionSnapshot', sessionId: 's' },
+          { type: 'sessionSnapshot', sessionId: 's', fingerprint: 'not-a-fingerprint' },
+          { type: 'sessionSnapshot', sessionId: 's', fingerprint: null },
+          { type: 'sessionSnapshot', sessionId: 's', fingerprint },
+          { type: 'sessionMessage', sessionId: 's', message: row },
+        ]) ws.send(JSON.stringify(frame));
+      });
+    });
+    try {
+      await api.subscribe('s', () => stop.abort(), {
+        signal: stop.signal,
+        onSessionActivity: activity => { activities.push(activity); },
+      });
+      expect(activities).toEqual([
+        { type: 'sessionSnapshot', sessionId: 's', fingerprint },
+        { type: 'sessionSnapshot', sessionId: 's', fingerprint: null },
+        { type: 'sessionSnapshot', sessionId: 's', fingerprint },
+      ]);
+      expect(stop.signal.aborted).toBe(true);
+    } finally { stop.abort(); await close(); }
+  });
+
   it.each(['ready', 'ack'])('treats a missing %s frame after opening as terminal', async phase => {
     const originalSetTimeout = globalThis.setTimeout;
     // Shorten only the acknowledgement deadline, which the SDK arms once the
