@@ -53,7 +53,7 @@ async fn relay(listener: TcpListener, interactive: bool, allow: bool) -> JoinHan
         let hello = next_json(&mut host).await;
         assert_eq!(
             hello,
-            json!({"name":"workstation","role":"host","bearer":"owner","host_proof":""})
+            json!({"name":"workstation","accepts_requests":interactive,"role":"host","bearer":"owner","host_proof":""})
         );
         send_json(&mut host, json!({"type":"advertised","host_proof":"proof"})).await;
 
@@ -271,7 +271,7 @@ async fn preclaim_withdrawal(missing_helper: Option<std::path::PathBuf>) {
         let hello = next_json(&mut host).await;
         assert_eq!(
             hello,
-            json!({"name":"workstation","role":"host","bearer":"owner","host_proof":""})
+            json!({"name":"workstation","accepts_requests":true,"role":"host","bearer":"owner","host_proof":""})
         );
         send_json(&mut host, json!({"type":"advertised","host_proof":"proof"})).await;
 
