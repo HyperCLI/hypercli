@@ -2,11 +2,19 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createConnection, type AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { BrowserHostRuntime } from '../src/browser.js';
 import { HostRuntime } from '../src/hosts.js';
 
-const secret = 'fixture.approval.signature';
+const now = Math.floor(Date.now() / 1000);
+const claims = { op: 'connect', port: 5173, sub: `agent:${randomUUID()}`, jti: randomUUID(), exp: now + 300 };
+const header = { alg: 'HS256', typ: 'JWT' };
+const signature = Buffer.alloc(32).toString('base64url');
+const encode = (text: string) => Buffer.from(text).toString('base64url');
+function compact(payload: object = claims, metadata: object = header) {
+  return `${encode(JSON.stringify(metadata))}.${encode(JSON.stringify(payload))}.${signature}`;
+}
+const secret = compact();
 const request = { host: 'desk', port: 5173, targetSessionId: randomUUID(), requestId: randomUUID() };
 const exposure = randomUUID();
 const approved = { type: 'choice', choice: 'approved', request_id: request.requestId, exposure, approval: secret, ttl_ms: 5000 };
@@ -116,6 +124,46 @@ it('expired receipts cannot initiate a claim', async () => {
     if (choice.choice !== 'approved') throw new Error('Expected approval');
     await new Promise(resolve => setTimeout(resolve, 10));
     await expect(runtime.connectApproved(choice)).rejects.toThrow('unavailable');
+    expect(fixture.hellos).toHaveLength(1);
+  } finally { await fixture.close(); }
+});
+
+it.each([
+  ['broad API key', 'hyper_api_runtime'],
+  ['too long', 'a'.repeat(1025)],
+  ['extra segment', `${secret}.x`],
+  ['wrong algorithm', compact(claims, { alg: 'none' })],
+  ['unexpected header', compact(claims, { ...header, kid: 'another credential' })],
+  ['truncated signature', secret.slice(0, -1)],
+  ['noncanonical signature', secret.slice(0, -1) + 'B'],
+  ['padded encoding', secret + '='],
+  ['wrong target', compact({ ...claims, port: 80 })],
+  ['wrong operation', compact({ ...claims, op: 'exec' })],
+  ['wrong subject', compact({ ...claims, sub: randomUUID() })],
+  ['wrong nonce', compact({ ...claims, jti: 'nonce' })],
+  ['extra claim', compact({ ...claims, aud: 'other' })],
+  ['duplicate claim', `${encode(JSON.stringify(header))}.${encode(`{"op":"exec",${JSON.stringify(claims).slice(1)}`)}.${signature}`],
+  ['expired JWT', compact({ ...claims, exp: now })],
+  ['unbounded JWT', compact({ ...claims, exp: now + 3600 })],
+])('rejects %s before issuing a receipt or dialing a claim', async (_label, token) => {
+  const fixture = await relay({ ...approved, approval: token });
+  try {
+    for (const Runtime of [BrowserHostRuntime, HostRuntime]) {
+      await expect(new Runtime(fixture.options).requestConnect(request)).rejects.toThrow(/^Invalid host approval$/);
+    }
+    expect(fixture.hellos.map(({ url }) => url)).toEqual(['/ws/hosts/control', '/ws/hosts/control']);
+  } finally { await fixture.close(); }
+});
+
+it('checks JWT expiry again before constructing the claim URL', async () => {
+  const fixture = await relay();
+  try {
+    const runtime = new BrowserHostRuntime(fixture.options);
+    const receipt = await runtime.requestConnect(request);
+    if (receipt.choice !== 'approved') throw new Error('Expected approval');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(claims.exp * 1000);
+    try { await expect(runtime.connectApproved(receipt)).rejects.toThrow('unavailable'); }
+    finally { clock.mockRestore(); }
     expect(fixture.hellos).toHaveLength(1);
   } finally { await fixture.close(); }
 });

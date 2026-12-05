@@ -1,4 +1,4 @@
-import { ConnectApprovals, HostUnavailableError, controlMessage, relayUrl, type ApprovedHostConnect,
+import { ConnectApprovals, HostUnavailableError, controlMessage, relayUrl, type ConnectGrant, type ApprovedHostConnect,
   type HostConnectRequest, type RuntimeOptions } from './hosts/interactive.js';
 
 export { HostUnavailableError };
@@ -14,7 +14,7 @@ class BrowserChannel {
   readonly closed: Promise<void>;
   #closeError: Error = transportError();
 
-  constructor(options: RuntimeOptions, kind: 'control' | 'streams', fields: Record<string, unknown>, approval?: string) {
+  constructor(options: RuntimeOptions, kind: 'control' | 'streams', fields: Record<string, unknown>, approval?: ConnectGrant) {
     const url = relayUrl(options, kind, approval);
     try { this.#ws = new WebSocket(url); } catch { throw new Error('Cannot open host transport'); }
     const ws = this.#ws;
@@ -79,8 +79,8 @@ export class BrowserHostRuntime {
     return this.#approvals.ask(request, hello => new BrowserChannel(this.#options, 'control', hello));
   }
   async connectApproved(choice: ApprovedHostConnect): Promise<HostByteStream> {
-    const { selector, token, target } = this.#approvals.take(choice);
-    const control = new BrowserChannel(this.#options, 'control', { request_id: crypto.randomUUID(), ...selector }, token);
+    const { selector, approval, target } = this.#approvals.take(choice);
+    const control = new BrowserChannel(this.#options, 'control', { request_id: crypto.randomUUID(), ...selector }, approval);
     let stream: BrowserChannel | undefined;
     const close = () => { control.close(); stream?.close(); };
     try {

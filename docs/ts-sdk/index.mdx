@@ -229,8 +229,11 @@ key and service connection. Don't provision runtime credentials in an owner UI.
 
 **Wire authentication:** ordinary ACP WebSocket dials already use `?token=`
 for their client credential. On `/ws/hosts/control`, **only the approved
-connect claim** uses `?token=`, carrying the one-use owner approval. The runtime
-key and proof still travel separately in the first JSON frame on ask, claim,
+connect claim** uses `?token=`, carrying the one-use owner approval. Before
+returning an approved receipt, the SDK checks the native publisher's compact
+HS256 grant shape (at most 1,024 characters), the requested port, and expiry.
+It checks expiry again before dialing. Only the publisher verifies the signature.
+The runtime key and proof still travel separately in the first JSON frame on ask, claim,
 and stream dials. The SDK returns neither the approval JWT nor the dial URL;
 redact the query from proxy logs and network captures. The desktop iframe's
 `/_jwt_auth?jwt=…` bootstrap is unrelated and cannot authorize a host port.

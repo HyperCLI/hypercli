@@ -6,7 +6,7 @@ import { createConnection, createServer, type Socket } from 'node:net';
 import { CleanupError, prepare, type HostResource } from './hosts/operation.js';
 import { bridge, Channel, Control, HostUnavailableError, port, sendBytes, text, type RelayOptions } from './hosts/wire.js';
 
-import { ConnectApprovals, type ApprovedHostConnect, type HostConnectRequest, type RuntimeOptions } from './hosts/interactive.js';
+import { ConnectApprovals, type ConnectGrant, type ApprovedHostConnect, type HostConnectRequest, type RuntimeOptions } from './hosts/interactive.js';
 export type { ApprovedHostConnect, HostConnectChoice, HostConnectRequest } from './hosts/interactive.js';
 export { HostUnavailableError };
 export type { HostResource, RelayOptions };
@@ -182,13 +182,13 @@ export class HostRuntime {
     if (!options.proof) throw new Error('Missing runtime proof');
     this.#options = { ...options, baseUrl: String(options.baseUrl) };
   }
-  private socket(channel: 'streams' | 'control', fields: Record<string, unknown>, approval?: string) {
+  private socket(channel: 'streams' | 'control', fields: Record<string, unknown>, approval?: ConnectGrant) {
     return new Channel(this.#options, channel, { role: 'runtime', proof: this.#options.proof, ...fields }, approval);
   }
   requestConnect(request: HostConnectRequest) {
     return this.#approvals.ask(request, hello => this.socket('control', hello));
   }
-  private async claim(selector: Record<string, unknown>, approval?: string) {
+  private async claim(selector: Record<string, unknown>, approval?: ConnectGrant) {
     const channel = this.socket('control', { request_id: randomUUID(), ...selector }, approval);
     try {
       const frame = await channel.event(5000);
@@ -204,10 +204,10 @@ export class HostRuntime {
   }
   async connectApproved(choice: ApprovedHostConnect, localPort?: number): Promise<HostForward> {
     const local = localPort === undefined ? 0 : port(localPort);
-    const { target, selector, token } = this.#approvals.take(choice);
-    return this.forward(target, local, selector, token);
+    const { target, selector, approval } = this.#approvals.take(choice);
+    return this.forward(target, local, selector, approval);
   }
-  private async forward(target: number, local: number, selector: Record<string, unknown>, approval?: string): Promise<HostForward> {
+  private async forward(target: number, local: number, selector: Record<string, unknown>, approval?: ConnectGrant): Promise<HostForward> {
     const { channel, op } = await this.claim(selector, approval);
     const clients = new Map<string, Socket>();
     const legs = new Set<Channel>();

@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import type { Socket } from 'node:net';
 import WebSocket from 'ws';
 
-import { HostUnavailableError, controlMessage, relayUrl, type RelayOptions } from './interactive.js';
+import { HostUnavailableError, controlMessage, relayUrl, type ConnectGrant, type RelayOptions } from './interactive.js';
 export { HostUnavailableError, port, type RelayOptions } from './interactive.js';
 type Hello = Record<string, unknown>;
 type Frame = { data: Buffer; binary: boolean };
@@ -16,7 +16,7 @@ export class Channel {
   private error?: Error;
   readonly closed: Promise<void>;
 
-  constructor(options: RelayOptions, channel: 'control' | 'streams', hello: Hello, approval?: string) {
+  constructor(options: RelayOptions, channel: 'control' | 'streams', hello: Hello, approval?: ConnectGrant) {
     const url = relayUrl(options, channel, approval);
     this.ws = new WebSocket(url, { maxPayload: 65536, handshakeTimeout: 5000, perMessageDeflate: false });
     this.closed = new Promise(resolve => this.ws.once('close', (code) => {
