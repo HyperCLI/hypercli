@@ -3,8 +3,8 @@ name: hypercli-host
 description: >
   Request owner-approved access to an exact host port or one-shot command from
   an agent, and publish or consume host resources with `hyper host`. Use for
-  `materialize_artifact` plus `host_request`, runtime `host_connect` and
-  `host_exec`, and the existing CLI host workflows. Host access starts
+  `host_request` with runtime `host_connect` and `host_exec`, and the existing
+  CLI host workflows. Hyper-ACP publishes the request card automatically. Host access starts
   disconnected; requesting it is optional.
 commands:
   - hyper host --help
@@ -71,16 +71,20 @@ for component ownership. The Agents API serves host WebSockets through
 
 ## Agent-originated requests
 
-Discover the local `hypercli-agents` MCP tools. For an agent-originated request,
-first call ordinary `materialize_artifact` to publish an inert v1 request card,
-then call `host_request` for the same operation. Use the exact product
-`targetSessionId`, a fresh `requestId`, the same host handle, and identical
-operation values at both calls. Never guess a session or reuse a request ID for
-a different operation.
+Discover the local `hypercli-agents` MCP tools. Use the current invocation's exact
+`HYPER_SESSION_ID` when supplied. Given an exact source reference, call
+`get_chat({"source":"<exact-source>"})` to resolve the product session; if neither
+is available, ask instead of selecting the latest chat. Call `host_request` with
+that product `targetSessionId`, a fresh `requestId`, the host handle, and exact operation.
+Hyper-ACP constructs and publishes the matching inert v1 request card itself through
+that session's existing native binding, then sends the owner request. Never call
+`materialize_artifact` for a host request, guess a session, or reuse a request ID
+for a different operation.
 
 The card's `data` has exactly this host-request meaning:
 
 - `data.type` is `"hypercli.host-request"`.
+- `data.requestId` is exactly the request's `requestId`; Hyper-ACP inserts it.
 - `data.host.handle` is the requested host handle.
 - `data.operation` is the SDK `Resource` wire shape: either
   `{kind:"connect",port}` or
@@ -93,24 +97,7 @@ a grant, a connection, a process launch, or evidence that the owner saw it.
 
 ### Connect example
 
-Call `materialize_artifact` first:
-
-```json
-{
-  "targetSessionId": "<session-id>",
-  "requestId": "<request-id>",
-  "artifact": {
-    "v": 1,
-    "data": {
-      "type": "hypercli.host-request",
-      "host": { "handle": "mbp" },
-      "operation": { "kind": "connect", "port": 5173 }
-    }
-  }
-}
-```
-
-Then call `host_request` with the same session, request ID, host, and operation:
+Call `host_request` with the exact session, request ID, host, and operation:
 
 ```json
 {
@@ -134,31 +121,8 @@ that the host destination answered.
 
 ### Exec example
 
-Call `materialize_artifact` first. The `argv` array below is literal; it is not
-a shell command line:
-
-```json
-{
-  "targetSessionId": "<session-id>",
-  "requestId": "<request-id>",
-  "artifact": {
-    "v": 1,
-    "data": {
-      "type": "hypercli.host-request",
-      "host": { "handle": "mbp" },
-      "operation": {
-        "kind": "exec",
-        "argv": ["/usr/bin/git", "status", "--short"],
-        "cwd": "/Users/owner/project",
-        "timeout": 30,
-        "piped_stdin": false
-      }
-    }
-  }
-}
-```
-
-Then call `host_request` with the same session, request ID, host, and operation:
+Call `host_request` with the exact session, request ID, host, and operation. The
+`argv` array below is literal; it is not a shell command line:
 
 ```json
 {

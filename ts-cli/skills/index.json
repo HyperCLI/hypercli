@@ -92,7 +92,7 @@
     },
     {
       "name": "hypercli-host",
-      "description": "Request owner-approved access to an exact host port or one-shot command from an agent, and publish or consume host resources with `hyper host`. Use for `materialize_artifact` plus `host_request`, runtime `host_connect` and `host_exec`, and the existing CLI host workflows. Host access starts disconnected; requesting it is optional.",
+      "description": "Request owner-approved access to an exact host port or one-shot command from an agent, and publish or consume host resources with `hyper host`. Use for `host_request` with runtime `host_connect` and `host_exec`, and the existing CLI host workflows. Hyper-ACP publishes the request card automatically. Host access starts disconnected; requesting it is optional.",
       "commands": [
         "hyper host --help",
         "hyper host publish <host> <agent-id> connect <port>",

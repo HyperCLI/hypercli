@@ -99,7 +99,7 @@ describe('product artifact polls', () => {
       ...baseRevision,
       artifact: {
         v: 1, title: 'Host connect request',
-        data: { type: 'hypercli.host-request', host: { handle: 'mbp' }, operation: { kind: 'connect', port: 9222 } },
+        data: { type: 'hypercli.host-request', requestId: 'request-observer', host: { handle: 'mbp' }, operation: { kind: 'connect', port: 9222 } },
       },
     };
     expect(artifactRevisionFromSessionEvent(artifactEvent(revision))).toEqual(revision);
@@ -571,7 +571,7 @@ describe('session observer loopback', () => {
     const stop = new AbortController();
     const revision = {
       sessionId: 's', artifactId: 'artifact-observer', rev: 1, uri: 'https://example.test/revision', provenance: [],
-      artifact: { v: 1, data: { type: 'hypercli.host-request', host: { handle: 'mbp' }, operation: { kind: 'connect', port: 9222 } } },
+      artifact: { v: 1, data: { type: 'hypercli.host-request', requestId: 'request-observer', host: { handle: 'mbp' }, operation: { kind: 'connect', port: 9222 } } },
     };
     const observed: unknown[] = [];
     wss.on('connection', ws => {

@@ -65,9 +65,11 @@ its original ID, never a fresh ID. A successful revision link means the
 artifact was retained, not that anyone saw it. Don't repeat the card in prose.
 
 Use the exact current DM's product session ID: `HYPER_SESSION_ID` from the
-invocation when supplied, or another explicitly supplied exact ID. Never guess,
-select the latest chat, or substitute a native session ID. `requestId` is fresh
-for a genuinely new publication and stable only for an identical retry.
+invocation when supplied, or another explicitly supplied exact ID. Given an exact
+source reference, call `get_chat({"source":"<exact-source>"})` to resolve it; if
+neither is available, ask. Never guess, select the latest chat, or substitute a
+native session ID. `requestId` is fresh for a genuinely new publication and stable
+only for an identical retry.
 
 ### Data presentations
 
@@ -176,11 +178,12 @@ automatically issues an agent prompt. Expiry is not an implicit “no,” dismis
 or grant. Reloading history and displaying a retained receipt do not resubmit a
 publication or a human choice.
 
-Keep host access on the `hypercli-host` flow: publish one evidence-only
-`hypercli.host-request` artifact without `interaction`, then call `host_request`
-with the same exact session, request ID, host, and operation. The owner's host
-choice comes from `host_request`, not an authored reply. Approval or status
-updates and history reloads require no second `materialize_artifact` call.
+Keep host access on the `hypercli-host` flow: call `host_request` with the exact
+session, request ID, host, and operation. Hyper-ACP constructs and publishes the
+matching `hypercli.host-request` card without `interaction`; agents never call
+`materialize_artifact` for it. The owner's host choice comes from `host_request`,
+not an authored reply. Approval, status updates, and history reloads need no card
+publication call.
 
 Resolve a user-supplied name with bounded reads:
 
