@@ -1,5 +1,5 @@
 import { getApiKey, getAgentsWsUrl } from '@hypercli.com/sdk';
-import { HostPublisher, HostRuntime, type HostResource } from '@hypercli.com/sdk/hosts';
+import { HostPublisher, HostRuntime, listHosts, type HostResource } from '@hypercli.com/sdk/hosts';
 import { parseCommandArgs } from '../core/argv.js';
 import { UsageError } from '../core/errors.js';
 import { collectExecStdin } from '../core/exec-stdin.js';
@@ -9,6 +9,7 @@ import type { CommandContext } from '../core/types.js';
 export const name = 'host';
 export const summary = 'Publish a host resource or consume it from an authorized agent.';
 export const usage = [
+  'hyper host ls',
   'hyper host publish <host> <agent-id> connect <port>',
   'hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]',
   'hyper host connect <host> <port> [local-port]',
@@ -45,6 +46,20 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
   }
   const [action, target, ...rest] = positionals;
   const invalid = () => new UsageError(usage.join('\n'));
+  if (action === 'ls') {
+    if (positionals.length !== 1 || split >= 0 || values.stdin !== undefined || values.cwd !== undefined || values.timeout !== undefined) throw invalid();
+    const runtimeKey = process.env.HYPER_AGENTS_API_KEY;
+    const proof = process.env.HYPER_HOST_RUNTIME_PROOF;
+    if ((runtimeKey || proof) && !(runtimeKey && proof)) throw new Error('Incomplete hosted runtime credentials');
+    const bearer = runtimeKey || getApiKey();
+    if (!bearer) throw new Error('Host discovery requires authentication');
+    const baseUrl = new URL(runtimeKey && process.env.HYPER_ACP_WS_URL || getAgentsWsUrl());
+    baseUrl.search = '';
+    baseUrl.hash = '';
+    const hosts = await listHosts({ baseUrl, bearer, proof });
+    ctx.output.result({ hosts }, hosts.map(h => `${h.handle}\t${h.accepts_requests === null ? 'unknown' : h.accepts_requests ? 'accepting requests' : 'publish only'}`).join('\n') || 'No online devices');
+    return;
+  }
   if (!target) throw invalid();
   if (action === 'publish') {
     const [agent, kind, value] = rest;

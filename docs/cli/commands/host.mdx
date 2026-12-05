@@ -7,6 +7,13 @@ description: Give one hosted agent access to a service or literal command on you
 Publishing is approval for one named agent. Keep that foreground process
 running. Both sides connect outbound; you do not open an inbound firewall port.
 
+Run `hyper host ls` (or call `host_list` on the hosted agent's local MCP server)
+to list online publishers for the authenticated owner. `--json` returns `hosts`
+with `handle` and `accepts_requests`: `true` accepts approval cards, `false`
+serves existing publications only, and `null` means an older publisher did
+not advertise that capability. An empty list means no devices are online;
+listing does not approve any operation.
+
 ## Connect to a local service
 
 With a service already listening on the owner machine's loopback port `5173`:

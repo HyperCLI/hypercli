@@ -227,7 +227,8 @@ impl HostPublisher {
         name: &str,
         event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
     ) -> Result<Self> {
-        Self::register_backend(base, bearer, name, event_sink, None).await
+        let accepts = event_sink.is_some();
+        Self::register_backend(base, bearer, name, event_sink, None, accepts).await
     }
 
     /// Register the same owner control connection, executing approved operations only in
@@ -239,7 +240,18 @@ impl HostPublisher {
         event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
         helper: PathBuf,
     ) -> Result<Self> {
-        Self::register_backend(base, bearer, name, event_sink, Some(helper)).await
+        let accepts = event_sink.is_some();
+        Self::register_backend(base, bearer, name, event_sink, Some(helper), accepts).await
+    }
+
+    pub async fn register_publish_only_with_helper(
+        base: Url,
+        bearer: SecretString,
+        name: &str,
+        events: mpsc::UnboundedSender<HostPublisherEvent>,
+        helper: PathBuf,
+    ) -> Result<Self> {
+        Self::register_backend(base, bearer, name, Some(events), Some(helper), false).await
     }
 
     async fn register_backend(
@@ -248,6 +260,7 @@ impl HostPublisher {
         name: &str,
         event_sink: Option<mpsc::UnboundedSender<HostPublisherEvent>>,
         helper: Option<PathBuf>,
+        accepts_requests: bool,
     ) -> Result<Self> {
         let mut identity = Identity {
             base,
@@ -255,7 +268,12 @@ impl HostPublisher {
             role: "host",
             proof: "".into(),
         };
-        let mut control = identity.socket("control", json!({"name":name})).await?;
+        let mut control = identity
+            .socket(
+                "control",
+                json!({"name":name,"accepts_requests":accepts_requests}),
+            )
+            .await?;
         let frame = timeout(HANDSHAKE, event(&mut control))
             .await
             .map_err(failed)??;
@@ -919,7 +937,31 @@ async fn run_process(
 /// Runtime identity: no ambient owner key fallback.
 #[derive(Clone)]
 pub struct HostRuntime(Identity);
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub struct HostPresence {
+    pub handle: String,
+    pub accepts_requests: Option<bool>,
+}
 impl HostRuntime {
+    pub async fn list_hosts(&self) -> Result<Vec<HostPresence>> {
+        let mut ws = self.0.socket("control", json!({"type":"list"})).await?;
+        let frame = timeout(HANDSHAKE, event(&mut ws)).await.map_err(failed)??;
+        if frame["type"] != "hosts" {
+            return Err(failed("unexpected host list reply"));
+        }
+        if let Some(hosts) = frame.get("hosts") {
+            return Ok(serde_json::from_value(hosts.clone())?);
+        }
+        let names: Vec<String> = serde_json::from_value(frame["names"].clone())?;
+        Ok(names
+            .into_iter()
+            .map(|handle| HostPresence {
+                handle,
+                accepts_requests: None,
+            })
+            .collect())
+    }
     pub fn new(base: Url, bearer: SecretString, proof: SecretString) -> Self {
         Self(Identity {
             base,

@@ -63,11 +63,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let agent = Uuid::parse_str(agent)?;
     let resource = operation(rest)?;
     let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let owner = HostPublisher::register_with_helper(
+    let owner = HostPublisher::register_publish_only_with_helper(
         hypercli_sdk::discover_agents_ws_url()?,
         hypercli_sdk::discover_client_config()?.api_key,
         host,
-        Some(events),
+        events,
         std::env::current_exe()?,
     )
     .await?;

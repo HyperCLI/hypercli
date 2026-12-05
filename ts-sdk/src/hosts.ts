@@ -55,7 +55,7 @@ export class HostPublisher {
   }
   static async register(options: RelayOptions & { host: string }): Promise<HostPublisher> {
     const config = { ...options, baseUrl: String(options.baseUrl) };
-    const channel = new Channel(config, 'control', { role: 'host', name: config.host });
+    const channel = new Channel(config, 'control', { role: 'host', name: config.host, accepts_requests: false });
     try {
       const hello = await channel.event(5000);
       if (hello.type !== 'advertised') throw new Error('Host not registered');
@@ -154,6 +154,23 @@ export class HostPublisher {
     this.control.channel.close();
     await this.cleanup;
   }
+}
+
+export async function listHosts(options: RelayOptions & { proof?: string }): Promise<{handle: string; accepts_requests: boolean | null}[]> {
+  const identity = options.proof === undefined ? { role: 'host' } : { role: 'runtime', proof: options.proof };
+  const channel = new Channel(options, 'control', { ...identity, type: 'list' });
+  try {
+    const frame = await channel.event(5000);
+    if (frame.type !== 'hosts') throw new Error('Invalid host list response');
+    if (Array.isArray(frame.hosts)) return frame.hosts.map(row => {
+      if (!row || typeof row.handle !== 'string' || (row.accepts_requests !== null && typeof row.accepts_requests !== 'boolean')) {
+        throw new Error('Invalid host presence');
+      }
+      return { handle: row.handle, accepts_requests: row.accepts_requests };
+    });
+    if (!Array.isArray(frame.names)) throw new Error('Missing host list');
+    return frame.names.map(name => ({ handle: text(name), accepts_requests: null }));
+  } finally { channel.close(); }
 }
 
 export class HostRuntime {
