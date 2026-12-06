@@ -355,7 +355,7 @@ describe('product artifact polls', () => {
     expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/s/artifacts/${artifactId}/resolutions`, request);
   });
 
-  it('posts exact multi-select IDs and returns the authored-order receipt on the same exact route', async () => {
+  it('posts exact multi-select IDs and returns the noncanonical POST receipt unmodified for app confirmation', async () => {
     const sessionId = 'session/odd id?#%';
     const artifactPathId = 'artifact/odd id?#%';
     const request: ArtifactResolutionRequest = { v: 1, rev: 1, requestId: 'multi/21', intent: 'choose', optionIds: ['next', 'status'] };
@@ -374,7 +374,7 @@ describe('product artifact polls', () => {
     const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'human-token'));
 
     const resolved = await api.resolveArtifact(sessionId, artifactPathId, request);
-    expect(resolved.receipt?.optionIds).toEqual(['status', 'next']);
+    expect(resolved.receipt?.optionIds).toEqual(['next', 'status']);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://example.test/agents/sessions/session%2Fodd%20id%3F%23%25/artifacts/artifact%2Fodd%20id%3F%23%25/resolutions',
       expect.objectContaining({ method: 'POST', body: JSON.stringify(request) }),

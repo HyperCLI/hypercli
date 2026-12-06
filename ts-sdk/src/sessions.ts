@@ -914,10 +914,11 @@ export class SessionsAPI {
   async resolveArtifact(sessionId: string, artifactId: string, request: ArtifactResolutionRequest): Promise<ArtifactRevision> {
     if (!this.http.post) throw new Error('Artifact resolution requires a writable HTTP client');
     const body = checkedArtifactResolution(request);
-    const revision = await this.http.post<ArtifactRevision>(
+    // A resolution response is evidence for the caller's exact confirmation.
+    // Never canonicalize, strip, or otherwise rewrite the POST DTO here.
+    return this.http.post<ArtifactRevision>(
       `/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/resolutions`, body,
     );
-    return artifactRevisionFromWire(revision);
   }
 
   /** Resolve a tool's final text line only against this authenticated client's own API. */
