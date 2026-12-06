@@ -688,7 +688,11 @@ describe('generated authoring catalog', () => {
     }
     expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.integration-picker'].example)).toBeInstanceOf(IntegrationPickerArtifact);
     expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.scope-picker'].example)).toBeInstanceOf(ScopePickerArtifact);
-    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.credential-request'].example)).toBeInstanceOf(CredentialHandoffArtifact);
+    const credentialExample = ARTIFACT_AUTHORING_CATALOG.types['hypercli.credential-request'].example;
+    expect(Artifact.fromJSON(credentialExample)).toBeInstanceOf(CredentialHandoffArtifact);
+    expect(credentialExample?.interaction).toEqual({
+      kind: 'reply', options: [{ id: 'handoff', label: 'Use protected handoff' }],
+    });
     expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.devops-recipe'].example)).toBeInstanceOf(DevOpsRecipeArtifact);
     expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.finance-recipe'].example)).toBeInstanceOf(FinanceRecipeArtifact);
     expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.table'].example)).toBeInstanceOf(TableArtifact);

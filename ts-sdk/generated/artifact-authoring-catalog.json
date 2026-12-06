@@ -3603,6 +3603,15 @@
             "cannot[0] example"
           ],
           "handoffUrl": "https://example.test/resource"
+        },
+        "interaction": {
+          "kind": "reply",
+          "options": [
+            {
+              "id": "handoff",
+              "label": "Use protected handoff"
+            }
+          ]
         }
       }
     },

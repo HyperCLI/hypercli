@@ -1561,6 +1561,11 @@ function registerModel(Model: RegisteredConstructor, modelSchema: ObjectSchema):
   const fromData = (data: Record<string, unknown>, options: ArtifactEnvelopeOptions = {}) => new Model(data as never, options as never);
   const hostOwned = modelSchema.hostOwned === true;
   const exampleData = EXAMPLE_OVERRIDES[Model.dataType] ?? modelSchema.example ?? exampleValue(modelSchema, Model.dataType) as Record<string, unknown>;
+  // Protected-handoff examples demonstrate the real product's ordinary Not now
+  // dismissal. The labeled handoff is never a hidden choose/reply authority.
+  const exampleOptions: ArtifactEnvelopeOptions = Model.dataType === 'hypercli.credential-request'
+    ? { interaction: new ReplyInteraction([{ id: 'handoff', label: 'Use protected handoff' }]) }
+    : {};
   const inputSchema = schemaToJsonSchema(modelSchema);
   const schema = {
     ...inputSchema,
@@ -1571,7 +1576,7 @@ function registerModel(Model: RegisteredConstructor, modelSchema: ObjectSchema):
     dataType: Model.dataType,
     schema,
     authoring: hostOwned ? 'host_request' as const : 'direct' as const,
-    ...(!hostOwned ? { example: fromData(exampleData).toJSON() } : {}),
+    ...(!hostOwned ? { example: fromData(exampleData, exampleOptions).toJSON() } : {}),
     ...(hostOwned ? { note: 'Hyper-ACP constructs this card inside host_request; agents never materialize it directly.' } : {}),
     fromData,
   });
