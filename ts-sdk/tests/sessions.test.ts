@@ -136,7 +136,7 @@ describe('product artifact polls', () => {
     ]) expect(artifactRevisionFromSessionEvent(artifactEvent(revision))).toBeNull();
   });
 
-  it('reads reply interaction and host state without discarding future fields', async () => {
+  it('reads a closed reply interaction without discarding other display and host fields', async () => {
     const wire = {
       ...baseRevision,
       artifact: {
@@ -144,10 +144,9 @@ describe('product artifact polls', () => {
         interaction: {
           kind: 'reply',
           options: [
-            { id: 'exclude', label: 'Exclude overdue invoices', futureOption: { retained: true } },
+            { id: 'exclude', label: 'Exclude overdue invoices' },
             { id: 'half', label: 'Assume 50% collected' },
           ],
-          futureInteraction: 'retained',
         },
         futureDisplay: ['retained'],
       },
@@ -167,11 +166,69 @@ describe('product artifact polls', () => {
     expect(revision.expiresAt).toBe(wire.expiresAt);
   });
 
+  it('reads closed multi-select and projects its receipt in authored order without discarding other fields', async () => {
+    const wire = {
+      ...baseRevision,
+      artifact: {
+        ...baseRevision.artifact,
+        interaction: {
+          kind: 'multi-select',
+          options: [{ id: 'status', label: 'Current status' }, { id: 'risks', label: 'Open risks' }, { id: 'next', label: 'Next steps' }],
+        },
+        futureDisplay: ['retained'],
+      },
+      decision: 'answered',
+      receipt: { requestId: 'multi-1', optionIds: ['next', 'status'], actorId: 'user-7', resolvedAt: 'now', futureReceipt: true },
+      futureHostState: { retained: true },
+    };
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(wire) });
+
+    const revision = await api.artifactRevision('s', artifactId, 1);
+    expect(revision.artifact).toEqual(wire.artifact);
+    expect(revision.receipt?.optionIds).toEqual(['status', 'next']);
+    expect(revision.receipt).toHaveProperty('futureReceipt', true);
+    expect(revision).toHaveProperty('futureHostState', wire.futureHostState);
+    expect(artifactRevisionFromSessionEvent(artifactEvent(wire))?.receipt?.optionIds).toEqual(['status', 'next']);
+  });
+
+  it('reads closed text interactions and durable text receipts', async () => {
+    const wire = {
+      ...baseRevision,
+      artifact: {
+        ...baseRevision.artifact,
+        interaction: { kind: 'text', label: 'Anything else?', maxLength: 240, placeholder: 'Add context' },
+      },
+      decision: 'answered',
+      receipt: { requestId: 'text-1', text: 'Trimmed note', actorId: 'user-7', resolvedAt: 'now' },
+    };
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(wire) });
+    expect(await api.artifactRevision('s', artifactId, 1)).toEqual(wire);
+    expect(artifactRevisionFromSessionEvent(artifactEvent(wire))).toEqual(wire);
+  });
+
   it.each([
     { interaction: { kind: 'vote', options: [{ id: 'half', label: 'Assume 50% collected' }] } },
     { interaction: { kind: 'reply', options: [] } },
     { interaction: { kind: 'reply', options: [{ id: 'half', label: 'One' }, { id: 'half', label: 'Two' }] } },
     { interaction: { kind: 'reply', options: [{ id: 'half', label: '   ' }] } },
+    { interaction: { kind: 'multi-select', options: [] } },
+    { interaction: { kind: 'multi-select', options: [{ id: 'same', label: 'One' }, { id: 'same', label: 'Two' }] } },
+    { interaction: { kind: 'multi-select', options: [{ id: ' ', label: 'Blank' }] } },
+    { interaction: { kind: 'text', label: ' ' } },
+    { interaction: { kind: 'text', label: 'Note', maxLength: 0 } },
+    { interaction: { kind: 'text', label: 'Note', maxLength: 241 } },
+    { interaction: { kind: 'text', label: 'Note', maxLength: undefined } },
+    { interaction: { kind: 'text', label: 'Note', placeholder: undefined } },
+    { interaction: { kind: 'reply', options: [{ id: 'half', label: 'One' }], futureField: true } },
+    { interaction: { kind: 'reply', options: [{ id: 'half', label: 'One', futureOption: true }] } },
+    { interaction: { kind: 'reply', options: [{ id: ' ', label: 'Blank ID' }] } },
+    { interaction: { kind: 'reply', options: [{ id: '\ud800', label: 'Invalid Unicode' }] } },
+    { interaction: { kind: 'multi-select', options: [{ id: 'status', label: 'Status' }], grant: true } },
+    { interaction: { kind: 'multi-select', options: [{ id: 'status', label: 'Status', token: true }] } },
+    { interaction: { kind: 'multi-select', options: [{ id: 'status', label: '\ud800' }] } },
+    { interaction: { kind: 'text', label: 'Note', callback: 'native' } },
+    { interaction: { kind: 'text', label: 'Note', futureField: true } },
+    { interaction: { kind: 'text', label: '\ud800' } },
     { v: 2, interaction: { kind: 'reply', options: [{ id: 'half', label: 'Assume 50% collected' }] } },
   ])('withholds unsupported interaction controls without rejecting the read: %j', async patch => {
     const wire = {
@@ -280,6 +337,77 @@ describe('product artifact polls', () => {
     );
   });
 
+  it('preserves a 128-code-point request ID and an exact nonblank single option ID', async () => {
+    const request: ArtifactResolutionRequest = {
+      v: 1, rev: 1, requestId: '😀'.repeat(128), intent: 'choose', optionId: '  offered  ',
+    };
+    const wire = {
+      ...baseRevision,
+      artifact: { v: 1 as const, data: {}, interaction: { kind: 'reply' as const, options: [{ id: '  offered  ', label: 'Offered' }] } },
+      decision: 'answered' as const,
+      receipt: { requestId: request.requestId, optionId: request.optionId, actorId: 'user-7', resolvedAt: 'now' },
+    };
+    const post = vi.fn().mockResolvedValue(wire);
+    const api = new SessionsAPI({ get: vi.fn(), post });
+
+    expect([...request.requestId]).toHaveLength(128);
+    expect(await api.resolveArtifact('s', artifactId, request)).toEqual(wire);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/s/artifacts/${artifactId}/resolutions`, request);
+  });
+
+  it('posts exact multi-select IDs and returns the authored-order receipt on the same exact route', async () => {
+    const sessionId = 'session/odd id?#%';
+    const artifactPathId = 'artifact/odd id?#%';
+    const request: ArtifactResolutionRequest = { v: 1, rev: 1, requestId: 'multi/21', intent: 'choose', optionIds: ['next', 'status'] };
+    const wire = {
+      sessionId, artifactId: artifactPathId, rev: 1,
+      uri: 'https://example.test/revisions/1',
+      artifact: {
+        v: 1, data: {},
+        interaction: { kind: 'multi-select', options: [{ id: 'status', label: 'Status' }, { id: 'risks', label: 'Risks' }, { id: 'next', label: 'Next' }] },
+      },
+      provenance: [], decision: 'answered',
+      receipt: { requestId: request.requestId, optionIds: ['next', 'status'], actorId: 'user-7', resolvedAt: 'now' },
+    };
+    const fetch = vi.fn(async () => new Response(JSON.stringify(wire)));
+    vi.stubGlobal('fetch', fetch);
+    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'human-token'));
+
+    const resolved = await api.resolveArtifact(sessionId, artifactPathId, request);
+    expect(resolved.receipt?.optionIds).toEqual(['status', 'next']);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://example.test/agents/sessions/session%2Fodd%20id%3F%23%25/artifacts/artifact%2Fodd%20id%3F%23%25/resolutions',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(request) }),
+    );
+    expect(resolved.receipt).not.toHaveProperty('optionId');
+    expect(resolved.receipt).not.toHaveProperty('text');
+  });
+
+  it('trims a text answer, supports 240 Unicode code points, and sends no choice fields', async () => {
+    const text = `  ${'😀'.repeat(240)}  `;
+    const trimmed = text.trim();
+    const request: ArtifactResolutionRequest = { v: 1, rev: 1, requestId: 'text/21', intent: 'answer', text };
+    const wire = {
+      sessionId: 's', artifactId, rev: 1, uri: 'https://example.test/revisions/1',
+      artifact: { v: 1, data: {}, interaction: { kind: 'text', label: 'Anything else?', maxLength: 240 } },
+      provenance: [], decision: 'answered',
+      receipt: { requestId: request.requestId, text: trimmed, actorId: 'user-7', resolvedAt: 'now' },
+    };
+    const fetch = vi.fn(async () => new Response(JSON.stringify(wire)));
+    vi.stubGlobal('fetch', fetch);
+    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'human-token'));
+
+    expect(await api.resolveArtifact('s', artifactId, request)).toEqual(wire);
+    expect([...trimmed]).toHaveLength(240);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://example.test/agents/sessions/s/artifacts/${artifactId}/resolutions`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ ...request, text: trimmed }) }),
+    );
+    const body = JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string);
+    expect(body).not.toHaveProperty('optionId');
+    expect(body).not.toHaveProperty('optionIds');
+  });
+
   it.each([400, 401, 403, 404, 409, 410])('propagates resolution HTTP %s errors', async status => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ detail: 'Resolution refused' }), { status }));
     vi.stubGlobal('fetch', fetch);
@@ -307,7 +435,43 @@ describe('product artifact polls', () => {
       { ...choose, rev: 0 },
       { ...choose, rev: 1.5 },
       { ...choose, requestId: '' },
+      { ...choose, requestId: '   ' },
+      { ...choose, requestId: '😀'.repeat(129) },
+      { ...choose, requestId: '\ud800' },
+      { ...choose, optionId: ' ' },
+      { ...choose, optionId: '\ud800' },
       { ...choose, intent: 'approve' },
+    ];
+
+    for (const body of malformed) {
+      await expect(api.resolveArtifact('s', artifactId, body as never)).rejects.toThrow('Invalid artifact resolution');
+    }
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed multi-select and text answers before posting', async () => {
+    const post = vi.fn();
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    const choose = { v: 1, rev: 1, requestId: 'multi-1', intent: 'choose' };
+    const answer = { v: 1, rev: 1, requestId: 'text-1', intent: 'answer' };
+    const dismiss = { v: 1, rev: 1, requestId: 'dismiss-1', intent: 'dismiss' };
+    const malformed = [
+      { ...choose, optionIds: [] },
+      { ...choose, optionIds: ['same', 'same'] },
+      { ...choose, optionIds: [' '] },
+      { ...choose, optionIds: ['valid', 1] },
+      { ...choose, optionIds: ['\ud800'] },
+      { ...choose, optionId: 'one', optionIds: ['two'] },
+      { ...choose, optionIds: ['one'], text: 'not-a-choice' },
+      { ...choose, optionIds: ['one'], optionId: undefined },
+      { ...answer, text: '   ' },
+      { ...answer, text: '😀'.repeat(241) },
+      { ...answer, text: '\ud800' },
+      { ...answer, text: 'ok', optionId: undefined },
+      { ...answer, text: 'ok', optionIds: ['one'] },
+      { ...dismiss, optionIds: undefined },
+      { ...dismiss, text: undefined },
+      { ...dismiss, optionId: 'one' },
     ];
 
     for (const body of malformed) {

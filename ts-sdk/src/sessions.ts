@@ -11,6 +11,7 @@ import { defaultAgentsWsUrl } from './agent-urls.js';
 import { subscribeSession } from './session-subscription.js';
 import type { SessionSnapshot } from './acp.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
+import { isSupportedArtifactInteraction, type ArtifactInteractionDictionary } from './artifacts.js';
 
 /** Stored standard setup for one platform session's agent leg. */
 export interface AcpSessionSetup {
@@ -775,59 +776,66 @@ export interface ArtifactRevision {
     v: 1;
     data: Record<string, unknown>;
     title?: string;
-    /** Authored replies only; host-owned reviews never reuse this object. */
-    interaction?: {
-      kind: 'reply';
-      options: { id: string; label: string }[];
-    };
+    /** Supported authored replies only; host-owned reviews never reuse this object. */
+    interaction?: ArtifactInteractionDictionary;
   };
   provenance: unknown[];
-  /** Current host state, absent on evidence-only artifacts. Only pending replies are answerable. */
+  /** Current host state, absent on evidence-only artifacts. Only pending interactions are answerable. */
   decision?: 'pending' | 'answered' | 'dismissed' | 'expired';
   expiresAt?: string;
   /** Host-attributed durable outcome; absent while a question is pending. */
   receipt?: {
     requestId: string;
     optionId?: string;
+    /** Multi-select receipts use canonical authored option order. */
+    optionIds?: string[];
+    /** Durable authored text answer. */
+    text?: string;
     actorId: string;
     resolvedAt: string;
   };
 }
 
-/** Closed product-resolution input. The server still verifies that a chosen ID is offered. */
-export interface ArtifactResolutionRequest {
+interface ArtifactResolutionBase {
   v: 1;
   /** Displayed immutable snapshot revision. */
   rev: number;
   /** Stable idempotency key; retry an uncertain submission with the same complete body. */
   requestId: string;
-  intent: 'choose' | 'dismiss';
-  /** Required and nonempty for choose; forbidden for dismiss. */
-  optionId?: string;
 }
+
+/** Closed product-resolution input. The server verifies every offered value and owns keyed comparisons. */
+export type ArtifactResolutionRequest = ArtifactResolutionBase & (
+  | { intent: 'choose'; optionId: string; optionIds?: never; text?: never }
+  | { intent: 'choose'; optionId?: never; /** Use MultiSelectInteraction.canonicalOptionIds for the normal authored-order path. */ optionIds: string[]; text?: never }
+  | { intent: 'answer'; text: string; optionId?: never; optionIds?: never }
+  | { intent: 'dismiss'; optionId?: never; optionIds?: never; text?: never }
+);
 
 function artifactRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Read future display fields, but expose controls only for the closed reply shape we understand. */
-function supportedReplyInteraction(value: unknown): boolean {
-  if (!artifactRecord(value) || value.kind !== 'reply' || !Array.isArray(value.options) ||
-      value.options.length < 1 || value.options.length > 8) return false;
-  const ids = new Set<string>();
-  for (const option of value.options) {
-    if (!artifactRecord(option) || typeof option.id !== 'string' || option.id.length === 0 || ids.has(option.id) ||
-        typeof option.label !== 'string' || option.label.trim().length === 0) return false;
-    ids.add(option.id);
-  }
-  return true;
+/** Preserve a valid multi-select receipt in authored option order without rejecting other reads. */
+function canonicalMultiSelectReceipt(value: ArtifactRevision): ArtifactRevision {
+  const interaction = value.artifact.interaction;
+  const receipt = value.receipt;
+  if (interaction?.kind !== 'multi-select' || !receipt || !Array.isArray(receipt.optionIds)) return value;
+  const ids = receipt.optionIds;
+  const order = new Map(interaction.options.map((option, index) => [option.id, index]));
+  if (ids.some(id => typeof id !== 'string' || !order.has(id)) || new Set(ids).size !== ids.length) return value;
+  const optionIds = [...ids].sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
+  if (optionIds.every((id, index) => id === ids[index])) return value;
+  return { ...value, receipt: { ...receipt, optionIds } };
 }
 
 function artifactRevisionFromWire(value: unknown): ArtifactRevision {
   if (!artifactRecord(value)) return value as ArtifactRevision;
   const artifact = value.artifact;
-  if (!artifactRecord(artifact) || !Object.hasOwn(artifact, 'interaction') ||
-      (artifact.v === 1 && supportedReplyInteraction(artifact.interaction))) return value as unknown as ArtifactRevision;
+  if (!artifactRecord(artifact) || !Object.hasOwn(artifact, 'interaction')) return value as unknown as ArtifactRevision;
+  if (artifact.v === 1 && isSupportedArtifactInteraction(artifact.interaction)) {
+    return canonicalMultiSelectReceipt(value as unknown as ArtifactRevision);
+  }
   const { interaction: _unsupported, ...display } = artifact;
   return { ...value, artifact: display } as unknown as ArtifactRevision;
 }
@@ -855,22 +863,43 @@ export function artifactRevisionFromSessionEvent(event: SessionMessageEvent): Ar
   return revision;
 }
 
+function validResolutionUnicode(value: string): boolean {
+  return [...value].every(character => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 0xd800 || code > 0xdfff;
+  });
+}
+
 function checkedArtifactResolution(request: ArtifactResolutionRequest): ArtifactResolutionRequest {
   const invalid = () => new TypeError('Invalid artifact resolution');
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
-      Object.keys(request).some(key => !['v', 'rev', 'requestId', 'intent', 'optionId'].includes(key)) ||
+      Object.keys(request).some(key => !['v', 'rev', 'requestId', 'intent', 'optionId', 'optionIds', 'text'].includes(key)) ||
       request.v !== 1 || !Number.isSafeInteger(request.rev) || request.rev < 1 ||
-      typeof request.requestId !== 'string' || request.requestId.length === 0) throw invalid();
-  if (request.intent === 'choose') {
-    if (typeof request.optionId !== 'string' || request.optionId.length === 0) throw invalid();
-  } else if (request.intent !== 'dismiss' || Object.hasOwn(request, 'optionId')) throw invalid();
-  return {
-    v: 1,
-    rev: request.rev,
-    requestId: request.requestId,
-    intent: request.intent,
-    ...(request.intent === 'choose' ? { optionId: request.optionId } : {}),
-  };
+      typeof request.requestId !== 'string' || request.requestId.trim().length === 0 ||
+      [...request.requestId].length > 128 || !validResolutionUnicode(request.requestId)) throw invalid();
+  const base = { v: 1 as const, rev: request.rev, requestId: request.requestId };
+  const present = (key: 'optionId' | 'optionIds' | 'text') => Object.hasOwn(request, key);
+  if (request.intent === 'dismiss') {
+    if (present('optionId') || present('optionIds') || present('text')) throw invalid();
+    return { ...base, intent: 'dismiss' };
+  }
+  if (request.intent === 'answer') {
+    if (present('optionId') || present('optionIds') || typeof request.text !== 'string') throw invalid();
+    const text = request.text.trim();
+    if (!text || [...text].length > 240 || !validResolutionUnicode(text)) throw invalid();
+    return { ...base, intent: 'answer', text };
+  }
+  if (request.intent !== 'choose' || present('text') || present('optionId') === present('optionIds')) throw invalid();
+  if (present('optionId')) {
+    if (typeof request.optionId !== 'string' || request.optionId.trim().length === 0 ||
+        !validResolutionUnicode(request.optionId)) throw invalid();
+    return { ...base, intent: 'choose', optionId: request.optionId };
+  }
+  if (!Array.isArray(request.optionIds) || request.optionIds.length === 0 ||
+      request.optionIds.some(id => typeof id !== 'string' || id.trim().length === 0 || !validResolutionUnicode(id)) ||
+      new Set(request.optionIds).size !== request.optionIds.length) throw invalid();
+  // Preserve the exact request array; Backend owns option membership and canonical receipt ordering.
+  return { ...base, intent: 'choose', optionIds: [...request.optionIds] };
 }
 
 export class SessionsAPI {
