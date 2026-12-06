@@ -5,6 +5,12 @@
  * or viewer state. Display scope/capability fields are inert prose, never authority.
  * Backend and Hyper-ACP remain publication and resolution authorities.
  */
+import { escapeHtml, htmlDocument, htmlList, htmlScenarioChart, htmlSection, htmlTable } from './html-preview.js';
+export {
+  assertInertHtml, escapeHtml, htmlActions, htmlDocument, htmlList, htmlMetric, htmlScenarioChart, htmlSection, htmlTable,
+  HTML_PREVIEW_MAX_ACTIONS, HTML_PREVIEW_MAX_BYTES, HTML_PREVIEW_MAX_DEPTH, HTML_PREVIEW_MAX_NODES,
+} from './html-preview.js';
+export type { HtmlPreviewInteraction, HtmlPreviewOption } from './html-preview.js';
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type ArtifactData = Readonly<Record<string, unknown>>;
@@ -329,6 +335,13 @@ export class Artifact {
       ...(this.interaction !== undefined ? { interaction: this.interaction.toJSON() } : {}),
     };
   }
+
+  /** Inert semantic HTML projection, separate from publication and interaction. */
+  htmlPreview(): string {
+    return htmlDocument({
+      body: htmlSection({ title: 'Data', body: `<pre>${escapeHtml(JSON.stringify(this.data, null, 2))}</pre>` }),
+    });
+  }
 }
 
 function rejectInteraction(options: ArtifactTitleOptions | undefined): void {
@@ -440,6 +453,12 @@ export class TableArtifact extends Artifact {
 
   constructor(data: TableArtifactInput, options: ArtifactEnvelopeOptions = {}) {
     super(tableData(data), options);
+  }
+
+  htmlPreview(): string {
+    return htmlDocument({
+      body: htmlTable({ columns: this.columns, rows: this.rows, caption: this.title }),
+    });
   }
 
   get columns(): readonly TableColumn[] { return this.data.columns as readonly TableColumn[]; }
@@ -740,6 +759,12 @@ const ACTIVITY_PROGRESS = model({
 export class ActivityProgressArtifact extends CatalogArtifact<ActivityProgressArtifactInput> {
   static readonly dataType = 'hypercli.activity-progress' as const;
   constructor(data: ActivityProgressArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ActivityProgressArtifact.dataType, data, options, ACTIVITY_PROGRESS); }
+
+  htmlPreview(): string {
+    return htmlDocument({
+      body: htmlList(this.data.steps.map(step => `${step.label} — ${step.state}${step.detail ? ` · ${step.detail}` : ''}`), true),
+    });
+  }
 }
 
 export interface RecoveryArtifactInput {
@@ -864,6 +889,14 @@ const SCENARIO_CHART = model({
 export class ScenarioChartArtifact extends CatalogArtifact<ScenarioChartArtifactInput> {
   static readonly dataType = 'hypercli.scenario-chart' as const;
   constructor(data: ScenarioChartArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ScenarioChartArtifact.dataType, data, options, SCENARIO_CHART); }
+
+  htmlPreview(): string {
+    const chart = htmlScenarioChart({
+      scenarios: this.data.scenarios, xLabel: this.data.xLabel, yLabel: this.data.yLabel, caveat: this.data.caveat,
+    });
+    const assumptions = htmlSection({ title: 'Assumptions', body: htmlList(this.data.assumptions) });
+    return htmlDocument({ body: chart + assumptions });
+  }
 }
 
 export interface ComparisonChange { readonly label: string; readonly before: unknown; readonly after: unknown }
@@ -908,6 +941,12 @@ const DOCUMENT_PREVIEW = model({ documentId: S, name: S, previewFacts: array(FAC
 export class DocumentPreviewArtifact extends CatalogArtifact<DocumentPreviewArtifactInput> {
   static readonly dataType = 'hypercli.document-preview' as const;
   constructor(data: DocumentPreviewArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(DocumentPreviewArtifact.dataType, data, options, DOCUMENT_PREVIEW); }
+
+  htmlPreview(): string {
+    return htmlDocument({
+      body: htmlSection({ title: 'Preview', body: `<pre>${escapeHtml(this.data.content)}</pre>` }),
+    });
+  }
 }
 
 export interface ChecklistArtifactInput { readonly tasks: readonly ChecklistItem[]; readonly updatedBy?: string; readonly updatedAt?: string }

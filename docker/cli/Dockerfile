@@ -6,6 +6,7 @@
 #                               (esbuild; ts-sdk inlined)
 #   /opt/hypercli/bin/worker.js — forked Linux host publisher exec worker
 #   /opt/hypercli/lib/cli-skills — JSON used only for explicit export/install
+#   /opt/hypercli/sdk         — importable @hypercli.com/sdk + production deps
 
 ARG NODE_IMAGE=docker.io/library/node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
 
@@ -41,6 +42,13 @@ RUN --mount=type=cache,target=/root/.npm \
     cp /opt/hypercli/ts-cli/skills/*.json /bundle/opt/hypercli/lib/cli-skills/ && \
     node /bundle/opt/hypercli/bin/hyper --help >/dev/null
 
+# Ship the real package entry points and only their production dependencies.
+# The CLI bundle alone is not resolvable as @hypercli.com/sdk by agent code.
+RUN npm --prefix /opt/hypercli/ts-sdk prune --omit=dev && \
+    mkdir -p /bundle/opt/hypercli/sdk && \
+    cp /opt/hypercli/ts-sdk/package.json /opt/hypercli/ts-sdk/package-lock.json /opt/hypercli/ts-sdk/README.md /bundle/opt/hypercli/sdk/ && \
+    cp -a /opt/hypercli/ts-sdk/dist /opt/hypercli/ts-sdk/runtime /opt/hypercli/ts-sdk/generated /opt/hypercli/ts-sdk/node_modules /bundle/opt/hypercli/sdk/
+
 # Exercise the shipped single-file layout, not the unbundled builder CLI.
 RUN --network=none node --input-type=module -e '\
     import assert from "node:assert/strict"; \
@@ -56,6 +64,21 @@ RUN --network=none node --input-type=module -e '\
       assert.equal(readFileSync(`/verify-skills/${name}/SKILL.md`, "utf8"), body); \
       assert.doesNotMatch(body.replace(/\\\r?\n/g, " "), /\bhyper[^`\n]*[ \t]--(?:dev|prod)\b/, `${name}: public commands must use HYPER_API_BASE or HyperCLI config`); \
     }'
+
+# Resolve the package by name from a clean offline workspace and construct a
+# semantic preview without changing the exact publication envelope.
+RUN --network=none mkdir -p /verify-sdk/node_modules/@hypercli.com && \
+    ln -s /bundle/opt/hypercli/sdk /verify-sdk/node_modules/@hypercli.com/sdk && \
+    cd /verify-sdk && \
+    node --input-type=module -e '\
+    import assert from "node:assert/strict"; \
+    import { Artifact, ReplyInteraction, ScenarioChartArtifact, assertInertHtml, htmlActions } from "@hypercli.com/sdk"; \
+    const chart = new ScenarioChartArtifact({ scenarios: [{ id: "offline", label: "Offline", points: [{ x: "A", y: 4 }, { x: "B", y: -2 }] }], xLabel: "Step", yLabel: "Value", assumptions: ["Synthetic"], caveat: "Offline probe" }); \
+    assert.match(assertInertHtml(chart.htmlPreview()), /<svg/); \
+    assert.equal(Object.hasOwn(chart.toJSON(), "htmlPreview"), false); \
+    assert.match(htmlActions(new ReplyInteraction([{ id: "yes", label: "Yes" }])), /data-action="reply"/); \
+    class ThirdParty extends Artifact { htmlPreview() { return "<section><h2>Third party</h2></section>"; } } \
+    assert.equal(new ThirdParty({ type: "third-party.offline" }).htmlPreview(), "<section><h2>Third party</h2></section>");'
 
 FROM scratch AS toolchain
 COPY --from=builder /bundle/opt/hypercli /opt/hypercli

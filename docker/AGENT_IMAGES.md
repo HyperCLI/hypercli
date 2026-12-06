@@ -113,6 +113,12 @@ The base image carries the bundled HyperCLI toolchain:
 
 The toolchain image builds from the checked-out public source and packages
 CLI JSON for explicit skill export/install in `/opt/hypercli/lib/cli-skills`.
+It also ships the importable TypeScript SDK and its production dependencies in
+`/opt/hypercli/sdk`. Agent code running in `/home/node` resolves
+`@hypercli.com/sdk` through `/home/node/node_modules/@hypercli.com/sdk`, a
+symlink to that immutable package. Both toolchain and base builds run offline
+bare-import and artifact `htmlPreview()` construction probes; the single-file
+CLI bundle alone is not the agent authoring package.
 The source checkout is not retained in the runtime image.
 The TypeScript CLI owns the `hyper` name on `PATH`; every
 agent image layered on the base (OpenClaw, Hermes, ACP/coding providers)

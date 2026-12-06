@@ -156,6 +156,56 @@ A failed typed parse never becomes a partially trusted renderer. Session reads
 apply the same interaction gate: unsupported interaction shapes are withheld
 from controls while other display fields remain readable.
 
+#### Portable semantic HTML previews
+
+Every `Artifact` subclass inherits `htmlPreview()`. It returns an inert semantic
+HTML/SVG projection and never changes the exact publication envelope. There is
+no HTML artifact class or additional `data.type`.
+
+```typescript
+import {
+  ScenarioChartArtifact,
+  assertInertHtml,
+  htmlActions,
+} from '@hypercli.com/sdk';
+
+const chart = new ScenarioChartArtifact({
+  scenarios: [{ id: 'base', label: 'Base', points: [{ x: 'Jan', y: 8 }] }],
+  xLabel: 'Month', yLabel: 'Runway', assumptions: ['Stable burn'], caveat: 'Not a prediction',
+});
+const html = assertInertHtml(chart.htmlPreview());
+const envelope = chart.toJSON(); // still exactly {v:1,data}; publish this, not html
+const replyMarkup = htmlActions(new ReplyInteraction([{ id: 'yes', label: 'Yes' }]));
+```
+
+`htmlDocument`, `htmlSection`, `htmlMetric`, `htmlTable`, `htmlList`, and
+`htmlScenarioChart` compose semantic content; `escapeHtml` preserves literals.
+`TableArtifact`, `ActivityProgressArtifact`, `ScenarioChartArtifact`, and
+`DocumentPreviewArtifact` override the safe generic projection. A third-party
+subclass may override it for its own preview consumer or share-sheet export;
+third-party code never executes in the app and HTML is not a publication field.
+
+There is deliberately no `htmlCard()` helper. The app owns card chrome,
+inline/fullscreen behavior, internal scrolling, iframe sandboxing, and light/dark
+CSS. `htmlDocument({title})` adds only an optional standalone-export header;
+app projections omit it to avoid duplicating the app card title. Existing
+specialized renderers and generic literal fields/replies remain supported;
+generic and unknown future models expose the HTML projection through exact
+Open revision inspection.
+
+`assertInertHtml` enforces a 256 KiB byte cap, depth 32, 4096 elements, 64
+actions, and one text-answer control. It rejects scripts, event attributes,
+inline CSS, forms, navigation, external/resource URLs, active SVG, malformed
+markup, invalid Unicode, and browser-ambiguous attributes. `htmlActions()` emits
+only fixed reply/multi-select/text/dismiss markup. The app validates its exact
+opaque frame/channel and the offered interaction before using the ordinary
+exact-revision resolution path.
+
+Agent base images install this package and its production dependencies at
+`/opt/hypercli/sdk` and link `/home/node/node_modules/@hypercli.com/sdk` to it,
+so ordinary `import ... from '@hypercli.com/sdk'` works from the agent workspace
+without network access.
+
 #### B06 app-local link derivation
 
 `deriveLinkArtifact(value, observed?)` derives one inert website/image/video/PDF
