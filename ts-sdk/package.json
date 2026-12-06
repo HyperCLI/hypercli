@@ -71,15 +71,19 @@
     "./http": {
       "import": "./dist/http.js",
       "types": "./dist/http.d.ts"
-    }
+    },
+    "./artifact-authoring-catalog.json": "./generated/artifact-authoring-catalog.json"
   },
   "files": [
     "dist",
-    "runtime"
+    "runtime",
+    "generated"
   ],
   "scripts": {
     "build": "tsc",
-    "prepack": "npm run clean && npm run build",
+    "catalog": "npm run build && node scripts/generate-artifact-catalog.mjs",
+    "catalog:check": "npm run build && node scripts/generate-artifact-catalog.mjs --check",
+    "prepack": "npm run clean && npm run build && node scripts/generate-artifact-catalog.mjs --check",
     "watch": "tsc --watch",
     "clean": "rm -rf dist",
     "lint": "eslint .",

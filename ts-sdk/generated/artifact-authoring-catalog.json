@@ -1,0 +1,5042 @@
+{
+  "schemaVersion": 1,
+  "envelope": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "v",
+      "data"
+    ],
+    "properties": {
+      "v": {
+        "const": 1
+      },
+      "title": {
+        "type": "string"
+      },
+      "data": {
+        "type": "object"
+      },
+      "interaction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "reply"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 8,
+                "x-unique-key": "id"
+              }
+            },
+            "required": [
+              "kind",
+              "options"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "multi-select"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 8,
+                "x-unique-key": "id"
+              }
+            },
+            "required": [
+              "kind",
+              "options"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "text"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "maxLength": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 240
+              },
+              "placeholder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "label"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "interactions": {
+    "reply": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "reply"
+            ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "x-unique-key": "id"
+          }
+        },
+        "required": [
+          "kind",
+          "options"
+        ]
+      },
+      "example": {
+        "kind": "reply",
+        "options": [
+          {
+            "id": "include",
+            "label": "Yes, include it"
+          }
+        ]
+      },
+      "artifactExample": {
+        "v": 1,
+        "data": {
+          "Purpose": "Launch update"
+        },
+        "interaction": {
+          "kind": "reply",
+          "options": [
+            {
+              "id": "include",
+              "label": "Yes, include it"
+            }
+          ]
+        }
+      }
+    },
+    "multi-select": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "multi-select"
+            ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "x-unique-key": "id"
+          }
+        },
+        "required": [
+          "kind",
+          "options"
+        ]
+      },
+      "example": {
+        "kind": "multi-select",
+        "options": [
+          {
+            "id": "status",
+            "label": "Current status"
+          },
+          {
+            "id": "risks",
+            "label": "Open risks"
+          },
+          {
+            "id": "next",
+            "label": "Next steps"
+          }
+        ]
+      },
+      "artifactExample": {
+        "v": 1,
+        "data": {
+          "Purpose": "Launch update"
+        },
+        "interaction": {
+          "kind": "multi-select",
+          "options": [
+            {
+              "id": "status",
+              "label": "Current status"
+            },
+            {
+              "id": "risks",
+              "label": "Open risks"
+            },
+            {
+              "id": "next",
+              "label": "Next steps"
+            }
+          ]
+        }
+      }
+    },
+    "text": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "text"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "maxLength": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240
+          },
+          "placeholder": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ]
+      },
+      "example": {
+        "kind": "text",
+        "label": "Anything else Atlas should know?",
+        "maxLength": 240,
+        "placeholder": "Add context"
+      },
+      "artifactExample": {
+        "v": 1,
+        "data": {
+          "Purpose": "Launch update"
+        },
+        "interaction": {
+          "kind": "text",
+          "label": "Anything else Atlas should know?",
+          "maxLength": 240,
+          "placeholder": "Add context"
+        }
+      }
+    }
+  },
+  "types": {
+    "hypercli.host-request": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.host-request"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "host": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              }
+            },
+            "required": [
+              "handle"
+            ]
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "connect"
+                    ]
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  }
+                },
+                "required": [
+                  "kind",
+                  "port"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "exec"
+                    ]
+                  },
+                  "argv": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 256
+                  },
+                  "cwd": {
+                    "type": "string"
+                  },
+                  "timeout": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
+                  },
+                  "piped_stdin": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "argv"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "requestId",
+          "host",
+          "operation"
+        ]
+      },
+      "authoring": "host_request",
+      "note": "Hyper-ACP constructs this card inside host_request; agents never materialize it directly."
+    },
+    "hypercli.connection-request": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.connection-request"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "cannot": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "can",
+          "cannot"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.connection-request",
+          "provider": "provider example",
+          "can": [
+            "can[0] example"
+          ],
+          "cannot": [
+            "cannot[0] example"
+          ]
+        }
+      }
+    },
+    "hypercli.table": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "type": {
+            "const": "hypercli.table"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "key",
+                "label"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "x-unique-key": "key"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          }
+        },
+        "required": [
+          "type",
+          "columns",
+          "rows"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.table",
+          "columns": [
+            {
+              "key": "key example",
+              "label": "label example"
+            }
+          ],
+          "rows": []
+        }
+      }
+    },
+    "hypercli.excerpt": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "type": {
+            "const": "hypercli.excerpt"
+          },
+          "text": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "plain",
+              "code",
+              "diff"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.excerpt",
+          "text": ""
+        }
+      }
+    },
+    "hypercli.link": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "type": {
+            "const": "hypercli.link"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "url"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.link",
+          "url": "https://example.test/resource"
+        }
+      }
+    },
+    "hypercli.assumptions": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.assumptions"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {},
+                "certainty": {
+                  "enum": [
+                    "actual",
+                    "estimated",
+                    "user-supplied"
+                  ]
+                },
+                "source": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://",
+                      "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                    },
+                    "publisher": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "x-nonblank": true
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "retrievedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ]
+                },
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "name",
+                "value",
+                "certainty"
+              ]
+            },
+            "minItems": 1
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                },
+                "publisher": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "x-unique-key": "id"
+          }
+        },
+        "required": [
+          "type",
+          "values"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.assumptions",
+          "values": [
+            {
+              "name": "name example",
+              "value": null,
+              "certainty": "actual"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.activity-progress": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.activity-progress"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "state": {
+                  "enum": [
+                    "pending",
+                    "active",
+                    "complete",
+                    "failed"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "state"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "result": {}
+        },
+        "required": [
+          "type",
+          "steps"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.activity-progress",
+          "steps": [
+            {
+              "label": "label example",
+              "state": "pending"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.recovery": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.recovery"
+          },
+          "failure": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "retainedFacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recoveryLabels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "cacheCutoff": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "handoffUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          }
+        },
+        "required": [
+          "type",
+          "failure",
+          "retainedFacts",
+          "recoveryLabels"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.recovery",
+          "failure": "failure example",
+          "retainedFacts": [],
+          "recoveryLabels": [
+            "recoveryLabels[0] example"
+          ]
+        }
+      }
+    },
+    "hypercli.scoped-draft-permission": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.scoped-draft-permission"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "repository": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "branch": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "draftCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "oneTimeScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "exclusions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "noWriteAlternative": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "repository",
+          "branch",
+          "draftCount",
+          "oneTimeScope",
+          "exclusions",
+          "noWriteAlternative"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.scoped-draft-permission",
+          "reason": "reason example",
+          "repository": "repository example",
+          "branch": "branch example",
+          "draftCount": 1,
+          "oneTimeScope": {},
+          "exclusions": [],
+          "noWriteAlternative": "noWriteAlternative example"
+        }
+      }
+    },
+    "hypercli.action-approval": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.action-approval"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "content": {
+            "type": "string"
+          },
+          "timing": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "sideEffects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "type",
+          "action",
+          "count",
+          "recipients",
+          "content",
+          "timing",
+          "sideEffects"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.action-approval",
+          "action": "action example",
+          "count": 1,
+          "recipients": [],
+          "content": "",
+          "timing": "timing example",
+          "sideEffects": [
+            "sideEffects[0] example"
+          ]
+        }
+      }
+    },
+    "hypercli.recurring-action-approval": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.recurring-action-approval"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "cadence": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "timeZone": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "perRunScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "nextRun": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "never": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "oneTimeAlternative": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "pauseRevokeGuidance": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "action",
+          "cadence",
+          "timeZone",
+          "perRunScope",
+          "never",
+          "oneTimeAlternative",
+          "pauseRevokeGuidance"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.recurring-action-approval",
+          "action": "action example",
+          "cadence": "cadence example",
+          "timeZone": "timeZone example",
+          "perRunScope": {},
+          "never": [
+            "never[0] example"
+          ],
+          "oneTimeAlternative": "oneTimeAlternative example",
+          "pauseRevokeGuidance": "pauseRevokeGuidance example"
+        }
+      }
+    },
+    "hypercli.completion-receipt": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.completion-receipt"
+          },
+          "object": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "result": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "status": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "pending",
+                    "unknown"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "status"
+              ]
+            }
+          },
+          "nonEffects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "scopeUsed": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "inspectionLinks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                }
+              },
+              "required": [
+                "label",
+                "url"
+              ]
+            }
+          },
+          "permissionUsed": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "object",
+          "result",
+          "checks",
+          "nonEffects",
+          "inspectionLinks"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.completion-receipt",
+          "object": "object example",
+          "result": "result example",
+          "checks": [],
+          "nonEffects": [
+            "nonEffects[0] example"
+          ],
+          "inspectionLinks": []
+        }
+      }
+    },
+    "hypercli.findings-summary": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.findings-summary"
+          },
+          "finding": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "supportingFacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            },
+            "minItems": 1
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                },
+                "publisher": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type",
+          "finding",
+          "supportingFacts",
+          "sources"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.findings-summary",
+          "finding": "finding example",
+          "supportingFacts": [
+            {
+              "label": "label example",
+              "value": null
+            }
+          ],
+          "sources": [
+            {
+              "label": "label example"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.scenario-chart": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.scenario-chart"
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "x": {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "pattern": "\\S",
+                            "x-nonblank": true
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ]
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "displayLabel": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "valueLabel": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "points"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "xLabel": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "yLabel": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "caveat": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "selectedEndpoint": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "scenarioId": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "pointIndex": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "render": {
+                "enum": [
+                  "label",
+                  "value",
+                  "label-and-value"
+                ]
+              }
+            },
+            "required": [
+              "scenarioId",
+              "pointIndex",
+              "render"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "scenarios",
+          "xLabel",
+          "yLabel",
+          "assumptions",
+          "caveat"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.scenario-chart",
+          "scenarios": [
+            {
+              "id": "id example",
+              "label": "label example",
+              "points": [
+                {
+                  "x": "x example",
+                  "y": 0
+                }
+              ]
+            }
+          ],
+          "xLabel": "xLabel example",
+          "yLabel": "yLabel example",
+          "assumptions": [],
+          "caveat": "caveat example"
+        }
+      }
+    },
+    "hypercli.before-after-comparison": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.before-after-comparison"
+          },
+          "current": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "proposed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "estimatedImpact": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "before": {},
+                "after": {}
+              },
+              "required": [
+                "label",
+                "before",
+                "after"
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "type",
+          "current",
+          "proposed",
+          "estimatedImpact",
+          "changes"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.before-after-comparison",
+          "current": [],
+          "proposed": [],
+          "estimatedImpact": [],
+          "changes": [
+            {
+              "label": "label example",
+              "before": null,
+              "after": null
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.research": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.research"
+          },
+          "synthesis": {
+            "type": "string"
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "citationIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "x-nonblank": true
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "text",
+                "citationIds"
+              ]
+            },
+            "minItems": 1
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                },
+                "publisher": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          }
+        },
+        "required": [
+          "type",
+          "synthesis",
+          "claims",
+          "sources"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.research",
+          "synthesis": "Synthesis",
+          "claims": [
+            {
+              "text": "Claim",
+              "citationIds": [
+                "source-1"
+              ]
+            }
+          ],
+          "sources": [
+            {
+              "id": "source-1",
+              "label": "Source",
+              "description": "URL-less provenance"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.document-preview": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.document-preview"
+          },
+          "documentId": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "previewFacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "content": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "label": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^https://",
+                "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+              },
+              "publisher": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "description": {
+                "type": "string"
+              },
+              "retrievedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "label"
+            ]
+          },
+          "externalUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          }
+        },
+        "required": [
+          "type",
+          "name",
+          "content"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.document-preview",
+          "name": "name example",
+          "content": ""
+        }
+      }
+    },
+    "hypercli.checklist": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.checklist"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "checked": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "label",
+                "checked"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "updatedBy": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type",
+          "tasks"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.checklist",
+          "tasks": [
+            {
+              "label": "label example",
+              "checked": false
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.patch": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.patch"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "path",
+          "text"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.patch",
+          "path": "path example",
+          "text": ""
+        }
+      }
+    },
+    "hypercli.pull-request": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.pull-request"
+          },
+          "title": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "repository": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "sourceBranch": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "targetBranch": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "status": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "pending",
+                    "unknown"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "status"
+              ]
+            }
+          },
+          "reviewStatus": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "additions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deletions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "number",
+          "repository",
+          "sourceBranch",
+          "targetBranch",
+          "draft",
+          "checks",
+          "additions",
+          "deletions"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.pull-request",
+          "title": "title example",
+          "number": 1,
+          "repository": "repository example",
+          "sourceBranch": "sourceBranch example",
+          "targetBranch": "targetBranch example",
+          "draft": false,
+          "checks": [],
+          "additions": 0,
+          "deletions": 0
+        }
+      }
+    },
+    "hypercli.file-export": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.file-export"
+          },
+          "filename": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "mediaType": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "textFallback": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "filename",
+          "mediaType",
+          "url"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.file-export",
+          "filename": "filename example",
+          "mediaType": "mediaType example",
+          "url": "https://example.test/resource"
+        }
+      }
+    },
+    "hypercli.ci-investigation": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.ci-investigation"
+          },
+          "runId": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "runStatus": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "likelyCause": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "failedEvidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "format": {
+                  "enum": [
+                    "plain",
+                    "code",
+                    "diff"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "text"
+              ]
+            },
+            "minItems": 1
+          },
+          "context": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "proposedPatch": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ]
+          },
+          "reviewLinks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                }
+              },
+              "required": [
+                "label",
+                "url"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "runId",
+          "runStatus",
+          "likelyCause",
+          "failedEvidence",
+          "reviewLinks"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.ci-investigation",
+          "runId": "runId example",
+          "runStatus": "runStatus example",
+          "likelyCause": "likelyCause example",
+          "failedEvidence": [
+            {
+              "text": ""
+            }
+          ],
+          "reviewLinks": []
+        }
+      }
+    },
+    "hypercli.incident-timeline": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.incident-timeline"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "tone": {
+                  "enum": [
+                    "neutral",
+                    "alert",
+                    "good"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "minItems": 1
+          },
+          "mitigationResult": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "readiness": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "checked": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "label",
+                "checked"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "blockedGate": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "events",
+          "readiness"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.incident-timeline",
+          "events": [
+            {
+              "label": "label example"
+            }
+          ],
+          "readiness": [
+            {
+              "label": "label example",
+              "checked": false
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.cash-runway": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.cash-runway"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "cash": {
+            "type": "number"
+          },
+          "netBurn": {
+            "type": "number"
+          },
+          "netBurnRunwayMonths": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cashOnlyFloorMonths": {
+            "type": "number",
+            "minimum": 0
+          },
+          "calculation": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "excludedEvents": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                },
+                "publisher": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "x-unique-key": "id"
+          },
+          "averagingAssumptions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "runwayStatus": {
+            "enum": [
+              "finite",
+              "no-net-burn",
+              "unknown"
+            ]
+          },
+          "noNetBurnReason": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "currency",
+          "cash",
+          "netBurn",
+          "calculation"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.cash-runway",
+          "currency": "currency example",
+          "cash": 0,
+          "netBurn": 0,
+          "calculation": "calculation example"
+        }
+      }
+    },
+    "hypercli.receivables-draft": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.receivables-draft"
+          },
+          "invoices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "customer": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "currency": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "dueDate": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "status": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "id",
+                "customer",
+                "amount",
+                "currency"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "recipient": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "invoiceId": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "recipient",
+                "subject",
+                "body",
+                "invoiceId"
+              ]
+            },
+            "minItems": 1
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                },
+                "publisher": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "x-unique-key": "id"
+          }
+        },
+        "required": [
+          "type",
+          "invoices",
+          "drafts"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.receivables-draft",
+          "invoices": [
+            {
+              "id": "invoice-1",
+              "customer": "Customer",
+              "amount": 100,
+              "currency": "USD"
+            }
+          ],
+          "drafts": [
+            {
+              "recipient": "customer@example.test",
+              "subject": "Invoice",
+              "body": "Unsent body",
+              "invoiceId": "invoice-1"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.devops-recipe": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.devops-recipe"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "title": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "type",
+                "title"
+              ]
+            },
+            "minItems": 1
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "title": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "title"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "name",
+                "steps"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "steps"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.devops-recipe",
+          "steps": [
+            {
+              "type": "hypercli.connection-request",
+              "title": "hypercli.connection-request"
+            },
+            {
+              "type": "hypercli.findings-summary",
+              "title": "hypercli.findings-summary"
+            },
+            {
+              "type": "hypercli.ci-investigation",
+              "title": "hypercli.ci-investigation"
+            },
+            {
+              "type": "hypercli.scoped-draft-permission",
+              "title": "hypercli.scoped-draft-permission"
+            },
+            {
+              "type": "hypercli.pull-request",
+              "title": "hypercli.pull-request"
+            },
+            {
+              "type": "hypercli.completion-receipt",
+              "title": "hypercli.completion-receipt"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.finance-recipe": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.finance-recipe"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "title": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "type",
+                "title"
+              ]
+            },
+            "minItems": 1
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "title": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "title"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "name",
+                "steps"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "steps"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.finance-recipe",
+          "steps": [
+            {
+              "type": "hypercli.connection-request",
+              "title": "hypercli.connection-request"
+            },
+            {
+              "type": "hypercli.findings-summary",
+              "title": "hypercli.findings-summary"
+            },
+            {
+              "type": "hypercli.scenario-chart",
+              "title": "hypercli.scenario-chart"
+            },
+            {
+              "type": "hypercli.receivables-draft",
+              "title": "hypercli.receivables-draft"
+            },
+            {
+              "type": "hypercli.action-approval",
+              "title": "hypercli.action-approval"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.connection-sequence": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.connection-sequence"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "purpose": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "requester": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "exclusions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "handoffUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "manualUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "connectedIdentity": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "authorizer": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "receiptFacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "purpose",
+          "requester",
+          "resources",
+          "scope",
+          "exclusions"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.connection-sequence",
+          "provider": "provider example",
+          "purpose": "purpose example",
+          "requester": "requester example",
+          "resources": [
+            "resources[0] example"
+          ],
+          "scope": {},
+          "exclusions": []
+        }
+      }
+    },
+    "hypercli.integration-picker": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.integration-picker"
+          },
+          "goal": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "resources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "x-nonblank": true
+                  }
+                },
+                "handoffUrl": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "resources"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "publicLinks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                }
+              },
+              "required": [
+                "label",
+                "url"
+              ]
+            }
+          },
+          "uploadAlternative": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "goal",
+          "providers",
+          "publicLinks"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.integration-picker",
+          "goal": "goal example",
+          "providers": [
+            {
+              "id": "id example",
+              "label": "label example",
+              "resources": []
+            }
+          ],
+          "publicLinks": []
+        },
+        "interaction": {
+          "kind": "reply",
+          "options": [
+            {
+              "id": "id example",
+              "label": "label example"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.oauth-handoff": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.oauth-handoff"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "purpose": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "authorizationUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "originalTask": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "returnLabel": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "purpose",
+          "authorizationUrl",
+          "scope",
+          "originalTask"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.oauth-handoff",
+          "provider": "provider example",
+          "purpose": "purpose example",
+          "authorizationUrl": "https://example.test/resource",
+          "scope": {},
+          "originalTask": "originalTask example"
+        }
+      }
+    },
+    "hypercli.device-code-sign-in": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.device-code-sign-in"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "userCode": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "verificationUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "userCode",
+          "verificationUrl",
+          "scope"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.device-code-sign-in",
+          "provider": "provider example",
+          "userCode": "userCode example",
+          "verificationUrl": "https://example.test/resource",
+          "scope": {}
+        }
+      }
+    },
+    "hypercli.credential-request": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.credential-request"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "purpose": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "cannot": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "handoffUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "purpose",
+          "can",
+          "cannot",
+          "handoffUrl"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.credential-request",
+          "provider": "provider example",
+          "purpose": "purpose example",
+          "can": [
+            "can[0] example"
+          ],
+          "cannot": [
+            "cannot[0] example"
+          ],
+          "handoffUrl": "https://example.test/resource"
+        }
+      }
+    },
+    "hypercli.scope-picker": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.scope-picker"
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ]
+            }
+          },
+          "optional": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ]
+            }
+          },
+          "defaultSelectedIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "alwaysExcluded": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          }
+        },
+        "required": [
+          "type",
+          "required",
+          "optional",
+          "alwaysExcluded"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.scope-picker",
+          "required": [
+            {
+              "id": "read",
+              "label": "Read"
+            }
+          ],
+          "optional": [
+            {
+              "id": "comment",
+              "label": "Comment"
+            }
+          ],
+          "defaultSelectedIds": [
+            "comment"
+          ],
+          "alwaysExcluded": [
+            "Administration"
+          ]
+        },
+        "interaction": {
+          "kind": "multi-select",
+          "options": [
+            {
+              "id": "read",
+              "label": "Read"
+            },
+            {
+              "id": "comment",
+              "label": "Comment"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.secret-use-receipt": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.secret-use-receipt"
+          },
+          "authenticationLocation": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "credentialDisposition": {
+            "enum": [
+              "used",
+              "discarded",
+              "used-and-discarded"
+            ]
+          },
+          "allowed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "inspectionLinks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                }
+              },
+              "required": [
+                "label",
+                "url"
+              ]
+            }
+          },
+          "revocationGuidance": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "accountAlias": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "authenticationLocation",
+          "credentialDisposition",
+          "allowed",
+          "excluded",
+          "inspectionLinks"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.secret-use-receipt",
+          "authenticationLocation": "authenticationLocation example",
+          "credentialDisposition": "used",
+          "allowed": [
+            "allowed[0] example"
+          ],
+          "excluded": [],
+          "inspectionLinks": []
+        }
+      }
+    },
+    "hypercli.incremental-authorization": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.incremental-authorization"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "currentScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "additionalScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "currentScope",
+          "additionalScope"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.incremental-authorization",
+          "reason": "reason example",
+          "currentScope": {},
+          "additionalScope": {}
+        }
+      }
+    },
+    "hypercli.expired-connection": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.expired-connection"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "failure": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "retainedFacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                },
+                "publisher": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reconnectScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "failure",
+          "retainedFacts",
+          "attribution",
+          "reconnectScope"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.expired-connection",
+          "provider": "provider example",
+          "failure": "failure example",
+          "retainedFacts": [],
+          "attribution": [
+            {
+              "label": "label example"
+            }
+          ],
+          "reconnectScope": {}
+        }
+      }
+    },
+    "hypercli.revoke-connection": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.revoke-connection"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "identity": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "stoppedReads": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "retainedExcerpts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "format": {
+                  "enum": [
+                    "plain",
+                    "code",
+                    "diff"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "text"
+              ]
+            },
+            "minItems": 1
+          },
+          "providerSignOutUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "identity",
+          "resources",
+          "stoppedReads",
+          "retainedExcerpts"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.revoke-connection",
+          "provider": "provider example",
+          "identity": "identity example",
+          "resources": [
+            "resources[0] example"
+          ],
+          "stoppedReads": [
+            "stoppedReads[0] example"
+          ],
+          "retainedExcerpts": [
+            {
+              "text": ""
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.connection-health": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.connection-health"
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "resources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "identity": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "health": {
+                        "enum": [
+                          "healthy",
+                          "degraded",
+                          "expired",
+                          "disconnected",
+                          "unknown",
+                          "wrong-account"
+                        ]
+                      },
+                      "asOf": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "activeIdentity": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      },
+                      "requiredIdentity": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "x-nonblank": true
+                      }
+                    },
+                    "required": [
+                      "health"
+                    ]
+                  },
+                  "minItems": 1,
+                  "x-unique-key": "id"
+                }
+              },
+              "required": [
+                "label",
+                "resources"
+              ]
+            },
+            "minItems": 1,
+            "x-unique-key": "id"
+          },
+          "diagnosis": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "accounts"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.connection-health",
+          "accounts": [
+            {
+              "label": "label example",
+              "resources": [
+                {
+                  "health": "healthy"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.user-added": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.user-added"
+          },
+          "participant": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "displayName": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              }
+            },
+            "required": [
+              "displayName"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "room": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "composition": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "actor": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "consequence": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "participant",
+          "role",
+          "room"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.user-added",
+          "participant": {
+            "displayName": "displayName example"
+          },
+          "role": "role example",
+          "room": "room example"
+        }
+      }
+    },
+    "hypercli.agent-added": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.agent-added"
+          },
+          "agent": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "displayName": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              }
+            },
+            "required": [
+              "displayName"
+            ]
+          },
+          "event": {
+            "enum": [
+              "joined",
+              "removed"
+            ]
+          },
+          "room": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "role": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "providerGrants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          },
+          "removalScope": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "actor": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "consequence": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "agent",
+          "event",
+          "room",
+          "role",
+          "capabilities",
+          "providerGrants"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.agent-added",
+          "agent": {
+            "displayName": "displayName example"
+          },
+          "event": "joined",
+          "room": "room example",
+          "role": "role example",
+          "capabilities": [],
+          "providerGrants": []
+        }
+      }
+    },
+    "hypercli.approval-needed": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.approval-needed"
+          },
+          "requester": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "action": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "artifactId": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "artifactRev": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "type",
+          "requester",
+          "action",
+          "details"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.approval-needed",
+          "requester": "requester example",
+          "action": "action example",
+          "details": [
+            {
+              "label": "label example",
+              "value": null
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.access-granted": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.access-granted"
+          },
+          "grantor": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "grantee": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "subject": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "resource": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "grantedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "exclusions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            }
+          }
+        },
+        "required": [
+          "type",
+          "grantor",
+          "grantee",
+          "subject",
+          "resource",
+          "scope",
+          "exclusions"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.access-granted",
+          "grantor": "grantor example",
+          "grantee": "grantee example",
+          "subject": "subject example",
+          "resource": "resource example",
+          "scope": {},
+          "exclusions": []
+        }
+      }
+    },
+    "hypercli.connection-complete": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.connection-complete"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "identity": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-nonblank": true
+            },
+            "minItems": 1
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              }
+            }
+          },
+          "receiptFacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "value": {}
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            },
+            "minItems": 1
+          },
+          "continueLabel": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "resources",
+          "scope",
+          "receiptFacts"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.connection-complete",
+          "provider": "provider example",
+          "resources": [
+            "resources[0] example"
+          ],
+          "scope": {},
+          "receiptFacts": [
+            {
+              "label": "label example",
+              "value": null
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.website": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.website"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "description": {
+            "type": "string"
+          },
+          "textFallback": {
+            "type": "string"
+          },
+          "route": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "prefix": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "auth": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "prefix",
+              "auth"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "url"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.website",
+          "url": "https://example.test/resource"
+        }
+      }
+    },
+    "hypercli.image": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.image"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "alt": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mediaType": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "downloadUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "alt"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.image",
+          "url": "https://example.test/resource",
+          "alt": "alt example"
+        }
+      }
+    },
+    "hypercli.video": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.video"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "description": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "audio": {
+            "type": "boolean"
+          },
+          "durationSeconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "mediaType": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "captions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "language": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+                }
+              },
+              "required": [
+                "label",
+                "language",
+                "url"
+              ]
+            }
+          },
+          "posterUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "downloadUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "description"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.video",
+          "url": "https://example.test/resource",
+          "description": "description example"
+        }
+      }
+    },
+    "hypercli.pdf": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.pdf"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "textFallback": {
+            "type": "string"
+          },
+          "pageCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "downloadUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "x-url-policy": "credential-free-https-no-secret-transport-parameters"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "textFallback"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.pdf",
+          "url": "https://example.test/resource",
+          "textFallback": ""
+        }
+      }
+    }
+  }
+}

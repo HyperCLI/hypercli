@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
 import * as root from '../src/index.js';
 import * as browser from '../src/browser.js';
 import {
@@ -8,7 +9,9 @@ import {
   AgentAddedArtifact,
   ApprovalNeededArtifact,
   Artifact,
+  ARTIFACT_AUTHORING_CATALOG,
   ARTIFACT_REGISTRY,
+  artifactAuthoringCatalogJSON,
   AssumptionsArtifact,
   BeforeAfterComparisonArtifact,
   CashRunwayArtifact,
@@ -26,6 +29,7 @@ import {
   deriveLinkArtifactsFromText,
   DocumentPreviewArtifact,
   ExpiredConnectionArtifact,
+  ExcerptArtifact,
   FileExportArtifact,
   FinanceRecipeArtifact,
   FindingsSummaryArtifact,
@@ -35,6 +39,7 @@ import {
   InertInteraction,
   IntegrationPickerArtifact,
   IntegrationRequestArtifact,
+  LinkArtifact,
   MultiSelectInteraction,
   OAuthHandoffArtifact,
   parseArtifact,
@@ -64,7 +69,7 @@ const scope = { resources: ['owner/repo'], read: ['Read repository'], write: [],
 const source = { id: 'source-1', label: 'Source', publisher: 'Publisher', url: 'https://example.test/source', retrievedAt: at } as const;
 const link = { label: 'Open evidence', url: 'https://example.test/evidence' } as const;
 const excerpt = { text: 'Failure excerpt', format: 'code', path: 'display-only.log' } as const;
-const patch = { path: 'display-only.patch', text: '-old\n+new', added: 1, removed: 1, context: 2 } as const;
+const patch = { path: 'display-only.patch', text: '-old\n+new' } as const;
 const steps = (types: readonly string[]) => types.map(type => ({ type, title: `${type} title` }));
 
 type Model = { readonly dataType: string; readonly name: string; new (data: never, options?: never): Artifact };
@@ -102,7 +107,7 @@ const FIXTURES = [
   { type: 'hypercli.ci-investigation', model: CiInvestigationArtifact, input: { runId: 'run-1', runStatus: 'failed', likelyCause: 'Assertion', failedEvidence: [excerpt], proposedPatch: patch, reviewLinks: [link] } },
   { type: 'hypercli.incident-timeline', model: IncidentTimelineArtifact, input: { events: [{ at, label: 'Started', detail: 'Failed' }], mitigationResult: 'Mitigated', readiness: [{ id: 'verify', label: 'Verify', checked: false }], blockedGate: 'Verification pending' } },
   { type: 'hypercli.cash-runway', model: CashRunwayArtifact, input: { currency: 'USD', cash: 100, netBurn: 10, netBurnRunwayMonths: 10, cashOnlyFloorMonths: 8, calculation: '100 / 10 = 10', excludedEvents: ['One-time event'], sources: [source], averagingAssumptions: ['Three-month average'] } },
-  { type: 'hypercli.receivables-draft', model: ReceivablesDraftArtifact, input: { invoices: [{ id: 'invoice-1', customer: 'Customer', amount: 10, currency: 'USD', dueDate: 'Friday', status: 'Open', source }], drafts: [{ recipient: 'customer@example.test', subject: 'Invoice', body: 'Unsent body' }] } },
+  { type: 'hypercli.receivables-draft', model: ReceivablesDraftArtifact, input: { invoices: [{ id: 'invoice-1', customer: 'Customer', amount: 10, currency: 'USD', dueDate: 'Friday', status: 'Open', sourceId: 'source-1' }], drafts: [{ recipient: 'customer@example.test', subject: 'Invoice', body: 'Unsent body', invoiceId: 'invoice-1' }], sources: [source] } },
   { type: 'hypercli.devops-recipe', model: DevOpsRecipeArtifact, input: { steps: steps(['hypercli.connection-request', 'hypercli.findings-summary', 'hypercli.ci-investigation', 'hypercli.scoped-draft-permission', 'hypercli.pull-request', 'hypercli.completion-receipt']) } },
   { type: 'hypercli.finance-recipe', model: FinanceRecipeArtifact, input: { steps: steps(['hypercli.connection-request', 'hypercli.findings-summary', 'hypercli.scenario-chart', 'hypercli.receivables-draft', 'hypercli.action-approval']) } },
   { type: 'hypercli.connection-sequence', model: ConnectionSequenceArtifact, input: { provider: 'github', purpose: 'Read issues', requester: 'Atlas', resources: ['owner/repo'], scope, exclusions: ['Write'], handoffUrl: 'https://provider.example/authorize', manualUrl: 'https://example.test/manual' } },
@@ -110,7 +115,7 @@ const FIXTURES = [
   { type: 'hypercli.oauth-handoff', model: OAuthHandoffArtifact, input: { provider: 'github', purpose: 'Read issues', authorizationUrl: 'https://provider.example/authorize?client_id=safe', scope, originalTask: 'Read issues', returnLabel: 'Return to task' } },
   { type: 'hypercli.device-code-sign-in', model: DeviceCodeSignInArtifact, input: { provider: 'github', userCode: 'ABCD-EFGH', verificationUrl: 'https://provider.example/activate', scope, expiresAt: at } },
   { type: 'hypercli.credential-request', model: CredentialHandoffArtifact, input: { provider: 'agent', purpose: 'Authenticate once', can: ['Read public status'], cannot: ['Read credentials'], handoffUrl: 'https://broker.example/protected-handoff' } },
-  { type: 'hypercli.scope-picker', model: ScopePickerArtifact, input: { required: [{ id: 'read', label: 'Read' }], optional: [{ id: 'comment', label: 'Comment', description: 'Draft comments' }], defaultSelectedIds: ['read', 'comment'], alwaysExcluded: ['Administration'] } },
+  { type: 'hypercli.scope-picker', model: ScopePickerArtifact, input: { required: [{ id: 'read', label: 'Read' }], optional: [{ id: 'comment', label: 'Comment', description: 'Draft comments' }], defaultSelectedIds: ['comment'], alwaysExcluded: ['Administration'] } },
   { type: 'hypercli.secret-use-receipt', model: SecretUseReceiptArtifact, input: { authenticationLocation: 'Protected provider', credentialDisposition: 'used-and-discarded', allowed: ['Deploy once'], excluded: ['Read secret'], inspectionLinks: [link], revocationGuidance: 'Use the provider surface' } },
   { type: 'hypercli.incremental-authorization', model: IncrementalAuthorizationArtifact, input: { reason: 'Comment on one issue', currentScope: scope, additionalScope: { resources: ['owner/repo'], read: [], write: ['Comment on issue'], exclusions: ['Administration'] } } },
   { type: 'hypercli.expired-connection', model: ExpiredConnectionArtifact, input: { provider: 'github', failure: 'Expired', retainedFacts: [{ label: 'Prior', value: 'Cached' }], attribution: [source], asOf: at, reconnectScope: scope } },
@@ -156,7 +161,13 @@ describe('complete inventory registry and constructors', () => {
 
   it.each(FIXTURES.map(fixture => [fixture.type, fixture] as const))('constructs and strictly/tolerantly parses %s', (_type, fixture) => {
     const input = fixture.input;
-    const expected = { v: 1 as const, data: { type: fixture.type, ...input } };
+    const interaction = fixture.type === 'hypercli.integration-picker'
+      ? { kind: 'reply' as const, options: (input.providers as readonly { id: string; label: string }[]).map(({ id, label }) => ({ id, label })) }
+      : fixture.type === 'hypercli.scope-picker'
+        ? { kind: 'multi-select' as const, options: [...input.required as readonly { id: string; label: string }[],
+            ...input.optional as readonly { id: string; label: string }[]].map(({ id, label }) => ({ id, label })) }
+        : undefined;
+    const expected = { v: 1 as const, data: { type: fixture.type, ...input }, ...(interaction ? { interaction } : {}) };
     const authored = new fixture.model(input as never);
 
     expect(authored).toBeInstanceOf(fixture.model);
@@ -183,6 +194,17 @@ describe('complete inventory registry and constructors', () => {
     expect(Artifact.fromJSON(artifact.toJSON())).toBeInstanceOf(ConnectionRequestArtifact);
     expect(Artifact.fromJSON(artifact.toJSON())).not.toBeInstanceOf(IntegrationRequestArtifact);
     expect(ARTIFACT_REGISTRY['hypercli.connection-request'].dataType).toBe(IntegrationRequestArtifact.dataType);
+  });
+
+  it('derives integration replies from provider IDs and rejects mismatched hand-authored options', () => {
+    const input = fixtureFor(IntegrationPickerArtifact).input;
+    const picker = new IntegrationPickerArtifact(input as never);
+    expect(picker.interaction).toBeInstanceOf(ReplyInteraction);
+    expect(picker.interaction?.toJSON()).toEqual({
+      kind: 'reply', options: [{ id: 'github', label: 'GitHub' }],
+    });
+    expect(() => new IntegrationPickerArtifact({ ...input, interaction: new ReplyInteraction([{ id: 'other', label: 'Other' }]) } as never)).toThrow(TypeError);
+    expect(() => new IntegrationPickerArtifact({ ...input, interaction: new MultiSelectInteraction([{ id: 'github', label: 'GitHub' }]) } as never)).toThrow(TypeError);
   });
 
   it('derives checklist completion without serializing local view state', () => {
@@ -449,12 +471,16 @@ describe('closed contract cross-field validation', () => {
     expect(() => new AssumptionsArtifact({ ...input, values: [{ ...values[0], source: sources[0] }] } as never)).toThrow(TypeError);
   });
 
-  it('requires unique scope capabilities and defaults that cover every required capability', () => {
+  it('derives scope options and accepts only unique optional defaults, with required IDs handled centrally', () => {
     const input = fixtureFor(ScopePickerArtifact).input;
+    const picker = new ScopePickerArtifact(input as never);
+    expect(picker.interaction).toBeInstanceOf(MultiSelectInteraction);
+    expect(picker.defaultOptionIds()).toEqual(['read', 'comment']);
+    expect(() => new ScopePickerArtifact({ ...input, interaction: new MultiSelectInteraction([{ id: 'other', label: 'Other' }]) } as never)).toThrow(TypeError);
     for (const invalid of [
-      { ...input, defaultSelectedIds: ['comment'] },
-      { ...input, defaultSelectedIds: ['read', 'read'] },
-      { ...input, defaultSelectedIds: ['read', 'unknown'] },
+      { ...input, defaultSelectedIds: ['read'] },
+      { ...input, defaultSelectedIds: ['comment', 'comment'] },
+      { ...input, defaultSelectedIds: ['unknown'] },
       { ...input, optional: [{ id: 'read', label: 'Duplicate required ID' }] },
     ]) expect(() => new ScopePickerArtifact(invalid as never)).toThrow(TypeError);
   });
@@ -475,6 +501,227 @@ describe('closed contract cross-field validation', () => {
     expect(fallback.constructor).toBe(Artifact);
     expect(fallback).not.toBeInstanceOf(WebsiteArtifact);
     expect(fallback.toJSON()).toEqual(wire);
+  });
+});
+
+describe('direct native authoring remediation', () => {
+  it('allows arbitrary nested J values without a deep keyword blacklist', () => {
+    const value = { selected: 'local', session: { id: 'inert' }, grant: ['display'], cwd: '/literal' };
+    const artifact = new AssumptionsArtifact({ values: [{ name: 'Nested', value, certainty: 'actual' }] });
+    expect(artifact.toJSON().data).toMatchObject({ values: [{ name: 'Nested', value, certainty: 'actual' }] });
+    expect(Artifact.fromJSON(artifact.toJSON()).toJSON()).toEqual(artifact.toJSON());
+    expect(parseArtifact(artifact.toJSON())?.toJSON()).toEqual(artifact.toJSON());
+  });
+
+  it('uses calendar-aware RFC 3339 validation for real dates, times, and offsets', () => {
+    const input = fixtureFor(RecoveryArtifact).input;
+    for (const invalid of [
+      '2023-02-29T00:00:00Z', '2023-02-30T00:00:00Z', '2024-02-30T00:00:00Z',
+      '2024-01-01T24:00:00Z', '2024-01-01T00:60:00Z', '2024-01-01T00:00:00+24:00',
+      '2024-01-01T00:00:00-24:00', '2024-01-01T00:00:00+01:60',
+    ]) expect(() => new RecoveryArtifact({ ...input, asOf: invalid } as never)).toThrow(TypeError);
+    for (const valid of ['2024-02-29T23:59:59Z', '2024-02-29T00:00:00+01:30', '2024-01-01T00:00:00-03:00']) {
+      expect(new RecoveryArtifact({ ...input, asOf: valid } as never).toJSON().data).toHaveProperty('asOf', valid);
+    }
+  });
+
+  it('requires only patch path/text and document name/content, without invented IDs or arithmetic', () => {
+    expect(new PatchArtifact(patch).toJSON().data).toEqual({ type: 'hypercli.patch', ...patch });
+    expect(() => new PatchArtifact({ ...patch, added: 1 } as never)).toThrow(TypeError);
+    const document = new DocumentPreviewArtifact({ name: 'Plan', content: '' });
+    expect(document.toJSON().data).toEqual({ type: 'hypercli.document-preview', name: 'Plan', content: '' });
+    expect(document.toJSON().data).not.toHaveProperty('documentId');
+    expect(document.toJSON().data).not.toHaveProperty('previewFacts');
+  });
+
+  it('allows task IDs to be omitted while preserving stable authored array order', () => {
+    const checklist = new ChecklistArtifact({ tasks: [{ label: 'First', checked: false }, { label: 'Second', checked: true }] });
+    expect(checklist.toJSON().data.tasks).toEqual([{ label: 'First', checked: false }, { label: 'Second', checked: true }]);
+    const incident = new IncidentTimelineArtifact({
+      events: [{ at, label: 'Recovered', tone: 'good' }], readiness: [{ label: 'Verify', checked: false }],
+    });
+    expect(incident.toJSON().data).toMatchObject({ events: [{ at, label: 'Recovered', tone: 'good' }], readiness: [{ label: 'Verify', checked: false }] });
+    expect(() => new IncidentTimelineArtifact({ events: [{ at, label: 'Bad', tone: 'urgent' }], readiness: [] } as never)).toThrow(TypeError);
+  });
+
+  it('preserves sparse display scopes without manufacturing empty arrays', () => {
+    const artifact = new IncrementalAuthorizationArtifact({
+      reason: 'Comment', currentScope: {}, additionalScope: { write: ['Comment'] },
+    });
+    expect(artifact.toJSON().data).toMatchObject({ currentScope: {}, additionalScope: { write: ['Comment'] } });
+    expect(artifact.toJSON().data.currentScope).not.toHaveProperty('resources');
+    expect(artifact.toJSON().data.additionalScope).not.toHaveProperty('read');
+  });
+
+  it('does not require unobserved timestamps or opaque IDs', () => {
+    const recovery = new RecoveryArtifact({ failure: 'Offline', retainedFacts: [], recoveryLabels: ['Keep cached'] });
+    expect(recovery.toJSON().data).not.toHaveProperty('asOf');
+    const user = new UserAddedArtifact({ participant: { displayName: 'Penny' }, role: 'Member', room: 'Launch' });
+    expect(user.toJSON().data).not.toHaveProperty('at');
+    expect(user.toJSON().data.participant).not.toHaveProperty('id');
+    const granted = new AccessGrantedArtifact({ grantor: 'Owner', grantee: 'Atlas', subject: 'Repository', resource: 'repo', scope: {}, exclusions: [] });
+    expect(granted.toJSON().data).not.toHaveProperty('grantedAt');
+  });
+
+  it('supports URL-less provenance without manufacturing IDs or links', () => {
+    const source = { label: 'Operator note', description: 'Observed locally' };
+    const artifact = new FindingsSummaryArtifact({ finding: 'Finding', supportingFacts: [{ label: 'Count', value: 1 }], sources: [source] });
+    expect(artifact.toJSON().data.sources).toEqual([source]);
+    expect(artifact.toJSON().data.sources[0]).not.toHaveProperty('url');
+    expect(artifact.toJSON().data.sources[0]).not.toHaveProperty('id');
+  });
+
+  it('represents positive, zero, and negative burn without fake runway values', () => {
+    const base = { currency: 'USD', cash: 100, netBurn: 10, calculation: 'Literal inputs' };
+    expect(new CashRunwayArtifact(base).toJSON().data).toMatchObject(base);
+    for (const netBurn of [0, -5]) {
+      const artifact = new CashRunwayArtifact({ ...base, netBurn, runwayStatus: 'no-net-burn', noNetBurnReason: 'No ongoing burn' });
+      expect(artifact.toJSON().data).toMatchObject({ netBurn, runwayStatus: 'no-net-burn' });
+      expect(artifact.toJSON().data).not.toHaveProperty('netBurnRunwayMonths');
+      expect(artifact.toJSON().data).not.toHaveProperty('cashOnlyFloorMonths');
+      expect(artifact.toJSON().data).not.toHaveProperty('sources');
+      expect(artifact.toJSON().data).not.toHaveProperty('averagingAssumptions');
+    }
+    expect(() => new CashRunwayArtifact({ ...base, netBurn: 0, netBurnRunwayMonths: 0 } as never)).toThrow(TypeError);
+    expect(() => new CashRunwayArtifact({ ...base, runwayStatus: 'no-net-burn' } as never)).toThrow(TypeError);
+  });
+
+  it('supports point labels and validates the selected scenario endpoint without creating an answer', () => {
+    const input = fixtureFor(ScenarioChartArtifact).input;
+    const artifact = new ScenarioChartArtifact({
+      ...input,
+      scenarios: [{ id: 'base', label: 'Base', points: [{ x: 'Jan', y: 8, displayLabel: 'January', valueLabel: '8 months' }] }],
+      selectedEndpoint: { scenarioId: 'base', pointIndex: 0, render: 'label-and-value' },
+    });
+    expect(artifact.toJSON().data).toHaveProperty('selectedEndpoint.render', 'label-and-value');
+    expect(() => new ScenarioChartArtifact({ ...input, selectedEndpoint: { scenarioId: 'missing', pointIndex: 0, render: 'label' } } as never)).toThrow(TypeError);
+    expect(() => new ScenarioChartArtifact({ ...input, selectedEndpoint: { scenarioId: 'base', pointIndex: 99, render: 'value' } } as never)).toThrow(TypeError);
+  });
+
+  it('accepts CI context and linked receivables drafts with repeated central source references', () => {
+    const ci = new CiInvestigationArtifact({ ...fixtureFor(CiInvestigationArtifact).input, context: [{ label: 'Attempt', value: 1 }] } as never);
+    expect(ci.toJSON().data).toHaveProperty('context[0].label', 'Attempt');
+    const receivables = new ReceivablesDraftArtifact({
+      invoices: [
+        { id: 'invoice-1', customer: 'One', amount: 10, currency: 'USD', sourceId: 'source-1' },
+        { id: 'invoice-2', customer: 'Two', amount: 20, currency: 'USD', sourceId: 'source-1' },
+      ],
+      drafts: [{ recipient: 'customer@example.test', subject: 'Invoice', body: 'Unsent', invoiceId: 'invoice-2' }],
+      sources: [source],
+    });
+    expect(receivables.toJSON().data).toHaveProperty('drafts[0].invoiceId', 'invoice-2');
+    expect(() => new ReceivablesDraftArtifact({
+      invoices: [{ id: 'invoice-1', customer: 'One', amount: 10, currency: 'USD' }],
+      drafts: [{ recipient: 'customer@example.test', subject: 'Invoice', body: 'Unsent', invoiceId: 'missing' }],
+    } as never)).toThrow(TypeError);
+    expect(() => new ReceivablesDraftArtifact({
+      invoices: [{ id: 'invoice-1', customer: 'One', amount: 10, currency: 'USD', sourceId: 'missing' }],
+      drafts: [{ recipient: 'customer@example.test', subject: 'Invoice', body: 'Unsent', invoiceId: 'invoice-1' }],
+    } as never)).toThrow(TypeError);
+  });
+
+  it('keeps recipe descriptions, presentation roles, and named alternatives inert and ordered', () => {
+    const input = fixtureFor(DevOpsRecipeArtifact).input;
+    const artifact = new DevOpsRecipeArtifact({
+      ...input,
+      alternatives: [{ name: 'Inspection only', steps: [{ type: 'hypercli.findings-summary', title: 'Findings', description: 'Read only', role: 'presentation' }] }],
+    });
+    expect(artifact.toJSON().data).toHaveProperty('alternatives[0].name', 'Inspection only');
+    expect(() => new DevOpsRecipeArtifact({
+      ...input, alternatives: [{ name: 'Invalid', steps: [{ type: 'hypercli.image', title: 'Image' }] }],
+    } as never)).toThrow(TypeError);
+  });
+
+  it('supports closed rich metadata and connection/activity attribution without implying authority', () => {
+    expect(new ImageArtifact({ url: 'https://example.test/image.png', alt: 'Image', sizeBytes: 0, mediaType: 'image/png' }).toJSON().data).toMatchObject({ sizeBytes: 0, mediaType: 'image/png' });
+    expect(new VideoArtifact({ url: 'https://example.test/video.mp4', description: 'Video', sizeBytes: 0 }).toJSON().data).toHaveProperty('sizeBytes', 0);
+    expect(new PdfArtifact({ url: 'https://example.test/file.pdf', textFallback: '', sizeBytes: 0 }).toJSON().data).toHaveProperty('sizeBytes', 0);
+    expect(() => new ImageArtifact({ url: 'https://example.test/image.png', alt: 'Image', sizeBytes: -1 } as never)).toThrow(TypeError);
+
+    expect(new ConnectionSequenceArtifact({ ...fixtureFor(ConnectionSequenceArtifact).input,
+      connectedIdentity: 'Agent assertion', authorizer: 'Attributed authorizer', receiptFacts: [{ label: 'Scope', value: 'Read' }] } as never).toJSON().data)
+      .toHaveProperty('connectedIdentity', 'Agent assertion');
+    expect(new SecretUseReceiptArtifact({ ...fixtureFor(SecretUseReceiptArtifact).input, accountAlias: 'Work account' } as never).toJSON().data)
+      .toHaveProperty('accountAlias', 'Work account');
+    expect(new ConnectionHealthArtifact({ accounts: [{ id: 'account', label: 'Account', resources: [{ id: 'repo', health: 'wrong-account', activeIdentity: 'current', requiredIdentity: 'required' }] }] }).toJSON().data)
+      .toHaveProperty('accounts[0].resources[0].health', 'wrong-account');
+    expect(new UserAddedArtifact({ ...fixtureFor(UserAddedArtifact).input, actor: 'Owner', consequence: 'Can read room' } as never).toJSON().data)
+      .toHaveProperty('actor', 'Owner');
+    expect(new AgentAddedArtifact({ ...fixtureFor(AgentAddedArtifact).input, actor: 'Owner', consequence: 'Provider access unchanged' } as never).toJSON().data)
+      .toHaveProperty('consequence', 'Provider access unchanged');
+  });
+
+  it('requires approval artifactId and artifactRev together or neither', () => {
+    const input = { requester: 'Atlas', action: 'Review', details: [{ label: 'Detail', value: 'Exact' }] };
+    expect(new ApprovalNeededArtifact(input).toJSON().data).not.toHaveProperty('artifactId');
+    expect(new ApprovalNeededArtifact({ ...input, artifactId: 'artifact-1', artifactRev: 1 }).toJSON().data).toMatchObject({ artifactId: 'artifact-1', artifactRev: 1 });
+    expect(() => new ApprovalNeededArtifact({ ...input, artifactId: 'artifact-1' })).toThrow(TypeError);
+    expect(() => new ApprovalNeededArtifact({ ...input, artifactRev: 1 })).toThrow(TypeError);
+  });
+});
+
+describe('generated authoring catalog', () => {
+  it('exposes exact JSON Schema and a constructor-validated full v1 example for every type', () => {
+    expect(Object.keys(ARTIFACT_AUTHORING_CATALOG.types).sort()).toEqual(Object.keys(ARTIFACT_REGISTRY).sort());
+    for (const [type, entry] of Object.entries(ARTIFACT_AUTHORING_CATALOG.types)) {
+      const registration = ARTIFACT_REGISTRY[type];
+      expect(entry.schema).toEqual(registration.schema);
+      if (type === 'hypercli.host-request') {
+        expect(entry.authoring).toBe('host_request');
+        expect(entry).not.toHaveProperty('example');
+        expect(entry.note).toContain('host_request');
+        continue;
+      }
+      expect(entry.authoring).toBe('direct');
+      expect(entry.example).toBeDefined();
+      const parsed = Artifact.fromJSON(entry.example);
+      expect(parsed.toJSON()).toEqual(entry.example);
+      expect(parsed.toJSON().data.type).toBe(type);
+    }
+  });
+
+  it('contains full reply, multi-select, text, picker, scope, credential, recipe, and existing-data examples', () => {
+    for (const kind of ['reply', 'multi-select', 'text']) {
+      const entry = ARTIFACT_AUTHORING_CATALOG.interactions[kind];
+      expect(entry.artifactExample.interaction).toMatchObject({ kind });
+      expect(Artifact.fromJSON(entry.artifactExample).toJSON()).toEqual(entry.artifactExample);
+    }
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.integration-picker'].example)).toBeInstanceOf(IntegrationPickerArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.scope-picker'].example)).toBeInstanceOf(ScopePickerArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.credential-request'].example)).toBeInstanceOf(CredentialHandoffArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.devops-recipe'].example)).toBeInstanceOf(DevOpsRecipeArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.finance-recipe'].example)).toBeInstanceOf(FinanceRecipeArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.table'].example)).toBeInstanceOf(TableArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.excerpt'].example)).toBeInstanceOf(ExcerptArtifact);
+    expect(Artifact.fromJSON(ARTIFACT_AUTHORING_CATALOG.types['hypercli.link'].example)).toBeInstanceOf(LinkArtifact);
+  });
+
+  const canonicalSpec = new URL('../../../docs/ARTIFACTS-SPEC.md', import.meta.url);
+  // Canonical docs live in the parent mono checkout, not standalone HyperCLI CI.
+  it.runIf(existsSync(canonicalSpec))('validates the canonical documentation JSON artifact and interaction examples', () => {
+    const spec = readFileSync(canonicalSpec, 'utf8');
+    const kinds = new Set<string>();
+    let publications = 0;
+    for (const match of spec.matchAll(/```json\s*([\s\S]*?)```/g)) {
+      const example = JSON.parse(match[1]) as Record<string, unknown>;
+      if (example.artifact && typeof example.artifact === 'object') {
+        const artifact = Artifact.fromJSON(example.artifact);
+        expect(artifact.toJSON()).toEqual(example.artifact);
+        publications++;
+      }
+      if (typeof example.kind === 'string' && ['reply', 'multi-select', 'text'].includes(example.kind)) {
+        const artifact = Artifact.fromJSON({ v: 1, data: {}, interaction: example });
+        expect(artifact.interaction?.toJSON()).toEqual(example);
+        kinds.add(example.kind);
+      }
+    }
+    expect(publications).toBeGreaterThan(0);
+    expect(kinds).toEqual(new Set(['reply', 'multi-select', 'text']));
+  });
+
+  it('matches the committed generated JSON exactly', () => {
+    const generated = JSON.parse(readFileSync(new URL('../generated/artifact-authoring-catalog.json', import.meta.url), 'utf8'));
+    expect(generated).toEqual(JSON.parse(artifactAuthoringCatalogJSON()));
   });
 });
 

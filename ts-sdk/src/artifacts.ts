@@ -81,10 +81,6 @@ function nonblank(value: unknown, detail: string): string {
   return value;
 }
 
-function optionalString(data: Record<string, unknown>, key: string): void {
-  if (data[key] !== undefined && typeof data[key] !== 'string') invalid(`${key} must be a string`);
-}
-
 function numberField(data: Record<string, unknown>, key: string, integer = false, minimum?: number): number {
   const value = data[key];
   if (typeof value !== 'number' || !Number.isFinite(value) || (integer && !Number.isInteger(value)) ||
@@ -92,16 +88,7 @@ function numberField(data: Record<string, unknown>, key: string, integer = false
   return value;
 }
 
-function stringArray(value: unknown, detail: string, nonempty = false): readonly string[] {
-  if (!Array.isArray(value) || (nonempty && value.length === 0) ||
-      value.some(item => typeof item !== 'string' || item.trim().length === 0)) invalid(detail);
-  for (const item of value as string[]) validUnicode(item, detail);
-  return value as readonly string[];
-}
 
-function stringArrayField(data: Record<string, unknown>, key: string, nonempty = false): readonly string[] {
-  return stringArray(data[key], `${key} must contain ${nonempty ? 'one or more' : 'only'} nonblank strings`, nonempty);
-}
 
 /** Clone JSON exactly, rejecting values JSON.stringify would silently change. */
 function copyJson(value: unknown, depth: number, freeze: boolean): unknown {
@@ -367,32 +354,8 @@ export interface HostRequestArtifactInput {
 }
 
 function hostRequestData(input: HostRequestArtifactInput): Record<string, unknown> {
-  const data = record(input, 'host-request data must be an object');
-  const requestId = nonblank(data.requestId, 'host-request requestId must be nonblank');
-  if ([...requestId].length > 128) invalid('host-request requestId exceeds 128 characters');
-  const host = closed(data.host, ['handle'], 'host-request host contains only handle');
-  nonblank(host.handle, 'host-request host.handle must be nonblank');
-  const operation = record(data.operation, 'host-request operation must be an object');
-  if (operation.kind === 'connect') {
-    closed(operation, ['kind', 'port'], 'connect operation contains only kind and port');
-    if (!Number.isInteger(operation.port) || (operation.port as number) < 1 || (operation.port as number) > 65535) {
-      invalid('connect port must be an integer from 1 to 65535');
-    }
-  } else if (operation.kind === 'exec') {
-    closed(operation, ['kind', 'argv', 'cwd', 'timeout', 'piped_stdin'], 'exec operation has unknown fields');
-    if (!Array.isArray(operation.argv) || operation.argv.length < 1 || operation.argv.length > 256 ||
-        typeof operation.argv[0] !== 'string' || operation.argv[0].length === 0 ||
-        operation.argv.some(argument => typeof argument !== 'string' || argument.includes('\0'))) {
-      invalid('exec argv must contain one to 256 literal strings with a nonempty executable');
-    }
-    if (operation.cwd !== undefined && typeof operation.cwd !== 'string') invalid('exec cwd must be a string');
-    if (operation.timeout !== undefined &&
-        (!Number.isInteger(operation.timeout) || (operation.timeout as number) < 1 || (operation.timeout as number) > 300)) {
-      invalid('exec timeout must be an integer from 1 to 300');
-    }
-    if (operation.piped_stdin !== undefined && typeof operation.piped_stdin !== 'boolean') invalid('exec piped_stdin must be a boolean');
-  } else invalid('host-request operation kind must be connect or exec');
-  return typedData('hypercli.host-request', data, ['requestId', 'host', 'operation']);
+  validateSchema(input, HOST_MODEL, 'hypercli.host-request');
+  return typedData('hypercli.host-request', input);
 }
 
 /** Inert publication data for the separate live host_request authority flow. */
@@ -417,11 +380,8 @@ export interface ConnectionRequestArtifactInput {
 }
 
 function connectionRequestData(input: ConnectionRequestArtifactInput): Record<string, unknown> {
-  const data = record(input, 'connection-request data must be an object');
-  nonblank(data.provider, 'connection-request provider must be nonblank');
-  for (const key of ['can', 'cannot'] as const) stringArrayField(data, key, true);
-  optionalString(data, 'reason');
-  return typedData('hypercli.connection-request', data, ['provider', 'can', 'cannot', 'reason']);
+  validateSchema(input, CONNECTION_MODEL, 'hypercli.connection-request');
+  return typedData('hypercli.connection-request', input);
 }
 
 /** Existing connect-an-app data; its scope prose grants no access. */
@@ -471,20 +431,8 @@ export interface TableArtifactInput {
 }
 
 function tableData(input: TableArtifactInput): Record<string, unknown> {
-  const data = record(input, 'table data must be an object');
-  if (!Array.isArray(data.columns) || data.columns.length < 1 || data.columns.length > 8 || !Array.isArray(data.rows)) {
-    invalid('table requires one to eight columns and an array of rows');
-  }
-  const keys = new Set<string>();
-  for (const value of data.columns) {
-    const column = closed(value, ['key', 'label'], 'table columns contain only key and label');
-    const key = nonblank(column.key, 'table column keys must be nonblank strings');
-    nonblank(column.label, 'table column labels must be nonblank strings');
-    if (keys.has(key)) invalid('table column keys must be unique');
-    keys.add(key);
-  }
-  if (data.rows.some(row => !isRecord(row))) invalid('table rows must be objects');
-  return typedData('hypercli.table', data);
+  validateSchema(input, TABLE_MODEL, 'hypercli.table');
+  return typedData('hypercli.table', input);
 }
 
 export class TableArtifact extends Artifact {
@@ -508,13 +456,8 @@ export interface ExcerptArtifactInput {
 }
 
 function excerptData(input: ExcerptArtifactInput): Record<string, unknown> {
-  const data = record(input, 'excerpt data must be an object');
-  if (typeof data.text !== 'string') invalid('excerpt text must be a string');
-  if (data.format !== undefined && data.format !== 'plain' && data.format !== 'code' && data.format !== 'diff') {
-    invalid('excerpt format must be plain, code, or diff');
-  }
-  if (data.path !== undefined) nonblank(data.path, 'excerpt path must be a nonblank string');
-  return typedData('hypercli.excerpt', data);
+  validateSchema(input, EXCERPT_MODEL, 'hypercli.excerpt');
+  return typedData('hypercli.excerpt', input);
 }
 
 export class ExcerptArtifact extends Artifact {
@@ -536,10 +479,8 @@ export interface LinkArtifactInput {
 }
 
 function linkData(input: LinkArtifactInput): Record<string, unknown> {
-  const data = record(input, 'link data must be an object');
-  httpsUrl(data.url, 'link url must be a credential-free absolute HTTPS URL');
-  optionalString(data, 'description');
-  return typedData('hypercli.link', data);
+  validateSchema(input, LINK_MODEL, 'hypercli.link');
+  return typedData('hypercli.link', input);
 }
 
 /** An inert HTTPS reference. Construction and serialization perform no I/O. */
@@ -557,37 +498,40 @@ export class LinkArtifact extends Artifact {
 /* Closed inventory schemas and shared inert evidence structures. */
 export interface ArtifactFact { readonly label: string; readonly value: unknown }
 export interface SourceLink {
-  readonly id: string;
+  readonly id?: string;
   readonly label: string;
-  readonly url: string;
+  readonly url?: string;
   readonly publisher?: string;
   readonly description?: string;
   readonly retrievedAt?: string;
 }
 export interface ArtifactLink { readonly label: string; readonly url: string }
-/** Display-only access descriptions, never grants or raw OAuth scope mappings. */
+/** Sparse display-only access descriptions; omitted arrays stay omitted on the wire. */
 export interface DisplayScope {
-  readonly resources: readonly string[];
-  readonly read: readonly string[];
-  readonly write: readonly string[];
-  readonly exclusions: readonly string[];
+  readonly resources?: readonly string[];
+  readonly read?: readonly string[];
+  readonly write?: readonly string[];
+  readonly exclusions?: readonly string[];
 }
 export interface CheckEntry { readonly label: string; readonly status: 'passed' | 'failed' | 'pending' | 'unknown'; readonly detail?: string }
-export interface ChecklistItem { readonly id: string; readonly label: string; readonly checked: boolean }
+export interface ChecklistItem { readonly id?: string; readonly label: string; readonly checked: boolean }
 export interface ExcerptData { readonly text: string; readonly format?: 'plain' | 'code' | 'diff'; readonly path?: string }
-export interface PatchSummary { readonly path: string; readonly text: string; readonly added: number; readonly removed: number; readonly context: number }
+/** Patch counts are presentation-derived; authors supply only display path and literal text. */
+export interface PatchSummary { readonly path: string; readonly text: string }
 export interface DraftCommunication { readonly recipient: string; readonly subject: string; readonly body: string }
 export interface ProviderChoice { readonly id: string; readonly label: string; readonly description?: string; readonly resources: readonly string[]; readonly handoffUrl?: string }
 export interface ScopeCapability { readonly id: string; readonly label: string; readonly description?: string }
-export interface RecipeStep { readonly type: string; readonly title: string }
+export interface RecipeStep { readonly type: string; readonly title: string; readonly description?: string; readonly role?: string }
+export interface RecipeAlternative { readonly name: string; readonly steps: readonly RecipeStep[] }
 
 type Schema =
   | { readonly kind: 'json' | 'boolean' | 'time' | 'url' }
+  | { readonly kind: 'dictionary'; readonly value: Schema }
   | { readonly kind: 'string'; readonly nonblank?: boolean }
   | { readonly kind: 'number'; readonly integer?: boolean; readonly minimum?: number; readonly maximum?: number }
   | { readonly kind: 'literal'; readonly values: readonly unknown[] }
   | { readonly kind: 'union'; readonly options: readonly Schema[] }
-  | { readonly kind: 'array'; readonly item: Schema; readonly nonempty?: boolean; readonly uniqueKey?: string }
+  | { readonly kind: 'array'; readonly item: Schema; readonly nonempty?: boolean; readonly uniqueKey?: string; readonly maxItems?: number }
   | ObjectSchema;
 
 interface ObjectSchema {
@@ -595,6 +539,12 @@ interface ObjectSchema {
   readonly fields: Readonly<Record<string, Schema>>;
   readonly optional?: readonly string[];
   readonly validate?: (data: Record<string, unknown>) => void;
+  /** Existing table/excerpt/link models alone retain additional inert display facts. */
+  readonly open?: boolean;
+  /** Hyper-ACP owns direct construction through host_request; no direct example is emitted. */
+  readonly hostOwned?: boolean;
+  /** Schema-local override for cross-linked or exact-sequence examples. */
+  readonly example?: Record<string, unknown>;
 }
 
 const J: Schema = { kind: 'json' };
@@ -607,33 +557,76 @@ const integer = (minimum = 0, maximum?: number): Schema => ({ kind: 'number', in
 const number = (minimum?: number): Schema => ({ kind: 'number', minimum });
 const literal = (...values: readonly unknown[]): Schema => ({ kind: 'literal', values });
 const union = (...options: readonly Schema[]): Schema => ({ kind: 'union', options });
-const array = (item: Schema, nonempty = false, uniqueKey?: string): Schema => ({ kind: 'array', item, nonempty, uniqueKey });
-const object = (fields: Readonly<Record<string, Schema>>, optional: readonly string[] = []): ObjectSchema => ({ kind: 'object', fields, optional });
-const model = (fields: Readonly<Record<string, Schema>>, optional: readonly string[] = [], validate?: ObjectSchema['validate']): ObjectSchema =>
-  ({ kind: 'object', fields, optional, validate });
+const array = (item: Schema, nonempty = false, uniqueKey?: string, maxItems?: number): Schema =>
+  ({ kind: 'array', item, nonempty, uniqueKey, maxItems });
+type SchemaMetadata = Pick<ObjectSchema, 'open' | 'hostOwned' | 'example'>;
+const object = (fields: Readonly<Record<string, Schema>>, optional: readonly string[] = [], metadata: SchemaMetadata = {}): ObjectSchema =>
+  ({ kind: 'object', fields, optional, ...metadata });
+const model = (fields: Readonly<Record<string, Schema>>, optional: readonly string[] = [], validate?: ObjectSchema['validate'], metadata: SchemaMetadata = {}): ObjectSchema =>
+  ({ kind: 'object', fields, optional, validate, ...metadata });
 
 const FACT = object({ label: S, value: J });
 const LINK = object({ label: S, url: SAFE_URL });
 const SOURCE = object({ id: S, label: S, url: SAFE_URL, publisher: S, description: TEXT, retrievedAt: TIME },
-  ['publisher', 'description', 'retrievedAt']);
-const SCOPE = object({ resources: array(S), read: array(S), write: array(S), exclusions: array(S) });
+  ['id', 'url', 'publisher', 'description', 'retrievedAt']);
+const SCOPE = object({ resources: array(S), read: array(S), write: array(S), exclusions: array(S) },
+  ['resources', 'read', 'write', 'exclusions']);
 const CHECK = object({ label: S, status: literal('passed', 'failed', 'pending', 'unknown'), detail: TEXT }, ['detail']);
-const TASK = object({ id: S, label: S, checked: BOOLEAN });
+const TASK = object({ id: S, label: S, checked: BOOLEAN }, ['id']);
 const EXCERPT = object({ text: TEXT, format: literal('plain', 'code', 'diff'), path: S }, ['format', 'path']);
-const PATCH = object({ path: S, text: TEXT, added: integer(), removed: integer(), context: integer() });
-const DRAFT = object({ recipient: S, subject: TEXT, body: TEXT });
+const PATCH = object({ path: S, text: TEXT });
 const PROVIDER_CHOICE = object({ id: S, label: S, description: TEXT, resources: array(S), handoffUrl: SAFE_URL },
   ['description', 'handoffUrl']);
 const SCOPE_CAPABILITY = object({ id: S, label: S, description: TEXT }, ['description']);
+const RECIPE_STEP = object({ type: S, title: S, description: TEXT, role: S }, ['description', 'role']);
+const RECIPE_ALTERNATIVE = object({ name: S, steps: array(RECIPE_STEP, true) });
+
+const HOST_MODEL = model({
+  requestId: S,
+  host: object({ handle: S }),
+  operation: union(
+    object({ kind: literal('connect'), port: integer(1, 65535) }),
+    object({ kind: literal('exec'), argv: array(TEXT, true, undefined, 256), cwd: TEXT,
+      timeout: integer(1, 300), piped_stdin: BOOLEAN }, ['cwd', 'timeout', 'piped_stdin']),
+  ),
+}, [], data => {
+  if ([...data.requestId as string].length > 128) invalid('host requestId exceeds 128 code points');
+  const operation = data.operation as HostRequestOperation;
+  if (operation.kind === 'exec' && (operation.argv[0].length === 0 || operation.argv.some(argument => argument.includes('\0')))) {
+    invalid('host exec requires a nonempty executable and NUL-free arguments');
+  }
+}, { hostOwned: true });
+const CONNECTION_MODEL = model({ provider: S, can: array(S, true), cannot: array(S, true), reason: TEXT }, ['reason']);
+const TABLE_MODEL = model({
+  columns: array(object({ key: S, label: S }), true, 'key', 8),
+  rows: array({ kind: 'dictionary', value: J }),
+}, [], undefined, { open: true });
+const EXCERPT_MODEL = model({ text: TEXT, format: literal('plain', 'code', 'diff'), path: S }, ['format', 'path'], undefined, { open: true });
+const LINK_MODEL = model({ url: SAFE_URL, description: TEXT }, ['description'], undefined, { open: true });
 
 function validateTime(value: unknown, path: string): void {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
-      !Number.isFinite(Date.parse(value))) invalid(`${path} must be an RFC 3339 timestamp`);
+  if (typeof value !== 'string') invalid(`${path} must be an RFC 3339 timestamp`);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!match) invalid(`${path} must be an RFC 3339 timestamp`);
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, offsetHourText, offsetMinuteText] = match;
+  const year = Number(yearText), month = Number(monthText), day = Number(dayText);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const validTime = Number(hourText) <= 23 && Number(minuteText) <= 59 && Number(secondText) <= 59;
+  const validOffset = offsetHourText === undefined || Number(offsetHourText) <= 23 && Number(offsetMinuteText) <= 59;
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1] || !validTime || !validOffset) {
+    invalid(`${path} must be a calendar-valid RFC 3339 timestamp`);
+  }
 }
 
 function validateSchema(value: unknown, schema: Schema, path: string): void {
   switch (schema.kind) {
     case 'json': return;
+    case 'dictionary': {
+      const input = record(value, `${path} must be an object`);
+      for (const [key, item] of Object.entries(input)) validateSchema(item, schema.value, `${path}.${key}`);
+      return;
+    }
     case 'string':
       if (typeof value !== 'string' || (schema.nonblank && value.trim().length === 0)) invalid(`${path} must be ${schema.nonblank ? 'nonblank' : 'a'} string`);
       return;
@@ -663,14 +656,17 @@ function validateSchema(value: unknown, schema: Schema, path: string): void {
       }
       return invalid(`${path} does not match any allowed shape`);
     case 'array': {
-      if (!Array.isArray(value) || (schema.nonempty && value.length === 0)) invalid(`${path} must be ${schema.nonempty ? 'a nonempty' : 'an'} array`);
+      if (!Array.isArray(value) || (schema.nonempty && value.length === 0) ||
+          (schema.maxItems !== undefined && value.length > schema.maxItems)) invalid(`${path} has an invalid item count`);
       const unique = new Set<unknown>();
       value.forEach((item, index) => {
         validateSchema(item, schema.item, `${path}[${index}]`);
         if (schema.uniqueKey) {
           const key = (item as Record<string, unknown>)[schema.uniqueKey];
-          if (unique.has(key)) invalid(`${path} ${schema.uniqueKey} values must be unique`);
-          unique.add(key);
+          if (key !== undefined) {
+            if (unique.has(key)) invalid(`${path} ${schema.uniqueKey} values must be unique`);
+            unique.add(key);
+          }
         }
       });
       return;
@@ -678,7 +674,7 @@ function validateSchema(value: unknown, schema: Schema, path: string): void {
     case 'object': {
       const input = record(value, `${path} must be an object`);
       const fields = Object.keys(schema.fields);
-      closed(input, fields, `${path} has unknown fields`);
+      if (!schema.open) closed(input, fields, `${path} has unknown fields`);
       for (const key of fields) {
         if (!Object.hasOwn(input, key)) {
           if (!schema.optional?.includes(key)) invalid(`${path}.${key} is required`);
@@ -692,40 +688,23 @@ function validateSchema(value: unknown, schema: Schema, path: string): void {
   }
 }
 
-const NON_INERT_KEYS = new Set([
-  'secret', 'secrets', 'secretvalue', 'password', 'passwords', 'token', 'tokens', 'accesstoken', 'refreshtoken', 'authtoken',
-  'credential', 'credentials', 'credentialvalue', 'credentialform', 'formvalues', 'grant', 'grants', 'grantid', 'granttoken',
-  'session', 'sessionid', 'sessionref', 'sessionreference', 'localpath', 'localpaths', 'cwd',
-  'callback', 'callbacks', 'callbackurl', 'handler', 'handlerid', 'transport', 'transportstate',
-  'viewstate', 'viewerstate', 'selected', 'selection', 'currentpage', 'zoom', 'autoplay', 'isplaying', 'expanded',
-  'activetab', 'vault', 'vaultid', 'devicecode',
-]);
-
-function assertInertCatalogKeys(value: unknown): void {
-  if (Array.isArray(value)) {
-    for (const item of value) assertInertCatalogKeys(item);
-    return;
-  }
-  if (!isRecord(value)) return;
-  for (const [key, item] of Object.entries(value)) {
-    const normalized = key.replace(/[-_]/g, '').toLowerCase();
-    if (NON_INERT_KEYS.has(normalized) || /^on[A-Z]/.test(key)) invalid(`${key} is not inert catalog content`);
-    assertInertCatalogKeys(item);
-  }
-}
-
 abstract class CatalogArtifact<T extends object> extends Artifact {
   declare readonly data: ArtifactData & Readonly<T>;
 
   constructor(type: string, input: T, options: ArtifactEnvelopeOptions, schema: ObjectSchema) {
     const data = record(input, `${type} data must be an object`);
-    assertInertCatalogKeys(data);
     validateSchema(data, schema, type);
     super(typedData(type, data), options);
   }
 }
 
-export interface Assumption { readonly name: string; readonly value: unknown; readonly certainty: 'actual' | 'estimated' | 'user-supplied'; readonly source?: SourceLink }
+export interface Assumption {
+  readonly name: string;
+  readonly value: unknown;
+  readonly certainty: 'actual' | 'estimated' | 'user-supplied';
+  readonly source?: SourceLink;
+  readonly sourceId?: string;
+}
 export interface AssumptionsArtifactInput {
   readonly values: readonly Assumption[];
   readonly asOf?: string;
@@ -733,22 +712,29 @@ export interface AssumptionsArtifactInput {
   readonly sources?: readonly SourceLink[];
 }
 const ASSUMPTIONS = model({
-  values: array(object({ name: S, value: J, certainty: literal('actual', 'estimated', 'user-supplied'), source: SOURCE }, ['source']), true),
+  values: array(object({ name: S, value: J, certainty: literal('actual', 'estimated', 'user-supplied'), source: SOURCE, sourceId: S },
+    ['source', 'sourceId']), true),
   asOf: TIME, scope: SCOPE, sources: array(SOURCE, false, 'id'),
 }, ['asOf', 'scope', 'sources'], data => {
   const values = data.values as readonly Assumption[];
-  const sources = [...((data.sources as readonly SourceLink[] | undefined) ?? []), ...values.flatMap(value => value.source ? [value.source] : [])];
-  if (new Set(sources.map(source => source.id)).size !== sources.length) invalid('source IDs must be unique within assumptions');
+  const central = (data.sources as readonly SourceLink[] | undefined) ?? [];
+  const sources = [...central, ...values.flatMap(value => value.source ? [value.source] : [])].filter(source => source.id !== undefined);
+  if (new Set(sources.map(source => source.id)).size !== sources.length) invalid('source definition IDs must be unique within assumptions');
+  const centralIds = new Set(central.map(source => source.id).filter(id => id !== undefined));
+  for (const value of values) {
+    if (value.source !== undefined && value.sourceId !== undefined) invalid('assumption source and sourceId are mutually exclusive');
+    if (value.sourceId !== undefined && !centralIds.has(value.sourceId)) invalid('assumption sourceId must name a central source');
+  }
 });
 export class AssumptionsArtifact extends CatalogArtifact<AssumptionsArtifactInput> {
   static readonly dataType = 'hypercli.assumptions' as const;
   constructor(data: AssumptionsArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(AssumptionsArtifact.dataType, data, options, ASSUMPTIONS); }
 }
 
-export interface ActivityStep { readonly id: string; readonly label: string; readonly state: 'pending' | 'active' | 'complete' | 'failed'; readonly detail?: string }
+export interface ActivityStep { readonly id?: string; readonly label: string; readonly state: 'pending' | 'active' | 'complete' | 'failed'; readonly detail?: string }
 export interface ActivityProgressArtifactInput { readonly steps: readonly ActivityStep[]; readonly result?: unknown }
 const ACTIVITY_PROGRESS = model({
-  steps: array(object({ id: S, label: S, state: literal('pending', 'active', 'complete', 'failed'), detail: TEXT }, ['detail']), true, 'id'),
+  steps: array(object({ id: S, label: S, state: literal('pending', 'active', 'complete', 'failed'), detail: TEXT }, ['id', 'detail']), true, 'id'),
   result: J,
 }, ['result']);
 export class ActivityProgressArtifact extends CatalogArtifact<ActivityProgressArtifactInput> {
@@ -759,13 +745,13 @@ export class ActivityProgressArtifact extends CatalogArtifact<ActivityProgressAr
 export interface RecoveryArtifactInput {
   readonly failure: string;
   readonly retainedFacts: readonly ArtifactFact[];
-  readonly asOf: string;
+  readonly asOf?: string;
   readonly recoveryLabels: readonly string[];
   readonly cacheCutoff?: string;
   readonly handoffUrl?: string;
 }
 const RECOVERY = model({ failure: S, retainedFacts: array(FACT), asOf: TIME, recoveryLabels: array(S, true), cacheCutoff: TIME, handoffUrl: SAFE_URL },
-  ['cacheCutoff', 'handoffUrl']);
+  ['asOf', 'cacheCutoff', 'handoffUrl']);
 export class RecoveryArtifact extends CatalogArtifact<RecoveryArtifactInput> {
   static readonly dataType = 'hypercli.recovery' as const;
   constructor(data: RecoveryArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(RecoveryArtifact.dataType, data, options, RECOVERY); }
@@ -848,18 +834,32 @@ export class FindingsSummaryArtifact extends CatalogArtifact<FindingsSummaryArti
   constructor(data: FindingsSummaryArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(FindingsSummaryArtifact.dataType, data, options, FINDINGS_SUMMARY); }
 }
 
-export interface ChartPoint { readonly x: string | number; readonly y: number }
+export interface ChartPoint { readonly x: string | number; readonly y: number; readonly displayLabel?: string; readonly valueLabel?: string }
 export interface ChartScenario { readonly id: string; readonly label: string; readonly points: readonly ChartPoint[] }
+export interface SelectedChartEndpoint {
+  readonly scenarioId: string;
+  readonly pointIndex: number;
+  readonly render: 'label' | 'value' | 'label-and-value';
+}
 export interface ScenarioChartArtifactInput {
   readonly scenarios: readonly ChartScenario[];
   readonly xLabel: string;
   readonly yLabel: string;
   readonly assumptions: readonly string[];
   readonly caveat: string;
+  /** Presentation-only endpoint disclosure, never a product answer or recalculation. */
+  readonly selectedEndpoint?: SelectedChartEndpoint;
 }
 const SCENARIO_CHART = model({
-  scenarios: array(object({ id: S, label: S, points: array(object({ x: union(S, number()), y: number() }), true) }), true, 'id'),
+  scenarios: array(object({ id: S, label: S,
+    points: array(object({ x: union(S, number()), y: number(), displayLabel: S, valueLabel: S }, ['displayLabel', 'valueLabel']), true) }), true, 'id'),
   xLabel: S, yLabel: S, assumptions: array(S), caveat: S,
+  selectedEndpoint: object({ scenarioId: S, pointIndex: integer(), render: literal('label', 'value', 'label-and-value') }),
+}, ['selectedEndpoint'], data => {
+  if (!data.selectedEndpoint) return;
+  const selected = data.selectedEndpoint as SelectedChartEndpoint;
+  const scenario = (data.scenarios as readonly ChartScenario[]).find(candidate => candidate.id === selected.scenarioId);
+  if (!scenario || selected.pointIndex >= scenario.points.length) invalid('selectedEndpoint must name an offered scenario and point');
 });
 export class ScenarioChartArtifact extends CatalogArtifact<ScenarioChartArtifactInput> {
   static readonly dataType = 'hypercli.scenario-chart' as const;
@@ -883,7 +883,9 @@ export class BeforeAfterComparisonArtifact extends CatalogArtifact<BeforeAfterCo
 export interface ResearchClaim { readonly text: string; readonly citationIds: readonly string[] }
 export interface ResearchArtifactInput { readonly synthesis: string; readonly claims: readonly ResearchClaim[]; readonly sources: readonly SourceLink[] }
 const RESEARCH = model({ synthesis: TEXT, claims: array(object({ text: S, citationIds: array(S, true) }), true), sources: array(SOURCE, true, 'id') }, [], data => {
-  const sourceIds = new Set((data.sources as readonly SourceLink[]).map(source => source.id));
+  const sources = data.sources as readonly SourceLink[];
+  if (sources.some(source => source.id === undefined)) invalid('research sources require IDs for citations');
+  const sourceIds = new Set(sources.map(source => source.id));
   for (const claim of data.claims as readonly ResearchClaim[]) {
     if (claim.citationIds.some(id => !sourceIds.has(id))) invalid('claim citationIds must name offered sources');
   }
@@ -894,15 +896,15 @@ export class ResearchArtifact extends CatalogArtifact<ResearchArtifactInput> {
 }
 
 export interface DocumentPreviewArtifactInput {
-  readonly documentId: string;
+  readonly documentId?: string;
   readonly name: string;
-  readonly previewFacts: readonly ArtifactFact[];
+  readonly previewFacts?: readonly ArtifactFact[];
   readonly content: string;
   readonly source?: SourceLink;
   readonly externalUrl?: string;
 }
 const DOCUMENT_PREVIEW = model({ documentId: S, name: S, previewFacts: array(FACT), content: TEXT, source: SOURCE, externalUrl: SAFE_URL },
-  ['source', 'externalUrl']);
+  ['documentId', 'previewFacts', 'source', 'externalUrl']);
 export class DocumentPreviewArtifact extends CatalogArtifact<DocumentPreviewArtifactInput> {
   static readonly dataType = 'hypercli.document-preview' as const;
   constructor(data: DocumentPreviewArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(DocumentPreviewArtifact.dataType, data, options, DOCUMENT_PREVIEW); }
@@ -962,24 +964,25 @@ export interface CiInvestigationArtifactInput {
   readonly runStatus: string;
   readonly likelyCause: string;
   readonly failedEvidence: readonly ExcerptData[];
+  readonly context?: readonly ArtifactFact[];
   readonly proposedPatch?: PatchSummary;
   readonly reviewLinks: readonly ArtifactLink[];
 }
 const CI_INVESTIGATION = model({ runId: S, runStatus: S, likelyCause: S, failedEvidence: array(EXCERPT, true),
-  proposedPatch: PATCH, reviewLinks: array(LINK) }, ['proposedPatch']);
+  context: array(FACT), proposedPatch: PATCH, reviewLinks: array(LINK) }, ['context', 'proposedPatch']);
 export class CiInvestigationArtifact extends CatalogArtifact<CiInvestigationArtifactInput> {
   static readonly dataType = 'hypercli.ci-investigation' as const;
   constructor(data: CiInvestigationArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(CiInvestigationArtifact.dataType, data, options, CI_INVESTIGATION); }
 }
 
-export interface TimelineEvent { readonly at: string; readonly label: string; readonly detail?: string }
+export interface TimelineEvent { readonly at?: string; readonly label: string; readonly detail?: string; readonly tone?: 'neutral' | 'alert' | 'good' }
 export interface IncidentTimelineArtifactInput {
   readonly events: readonly TimelineEvent[];
   readonly mitigationResult?: string;
   readonly readiness: readonly ChecklistItem[];
   readonly blockedGate?: string;
 }
-const INCIDENT_TIMELINE = model({ events: array(object({ at: TIME, label: S, detail: TEXT }, ['detail']), true),
+const INCIDENT_TIMELINE = model({ events: array(object({ at: TIME, label: S, detail: TEXT, tone: literal('neutral', 'alert', 'good') }, ['at', 'detail', 'tone']), true),
   mitigationResult: S, readiness: array(TASK, true, 'id'), blockedGate: S }, ['mitigationResult', 'blockedGate']);
 export class IncidentTimelineArtifact extends CatalogArtifact<IncidentTimelineArtifactInput> {
   static readonly dataType = 'hypercli.incident-timeline' as const;
@@ -990,15 +993,25 @@ export interface CashRunwayArtifactInput {
   readonly currency: string;
   readonly cash: number;
   readonly netBurn: number;
-  readonly netBurnRunwayMonths: number;
-  readonly cashOnlyFloorMonths: number;
+  readonly netBurnRunwayMonths?: number;
+  readonly cashOnlyFloorMonths?: number;
   readonly calculation: string;
-  readonly excludedEvents: readonly string[];
-  readonly sources: readonly SourceLink[];
-  readonly averagingAssumptions: readonly string[];
+  readonly excludedEvents?: readonly string[];
+  readonly sources?: readonly SourceLink[];
+  readonly averagingAssumptions?: readonly string[];
+  readonly runwayStatus?: 'finite' | 'no-net-burn' | 'unknown';
+  readonly noNetBurnReason?: string;
 }
 const CASH_RUNWAY = model({ currency: S, cash: number(), netBurn: number(), netBurnRunwayMonths: number(0), cashOnlyFloorMonths: number(0),
-  calculation: S, excludedEvents: array(S), sources: array(SOURCE, true, 'id'), averagingAssumptions: array(S, true) });
+  calculation: S, excludedEvents: array(S), sources: array(SOURCE, false, 'id'), averagingAssumptions: array(S),
+  runwayStatus: literal('finite', 'no-net-burn', 'unknown'), noNetBurnReason: S },
+['netBurnRunwayMonths', 'cashOnlyFloorMonths', 'excludedEvents', 'sources', 'averagingAssumptions', 'runwayStatus', 'noNetBurnReason'], data => {
+  const netBurn = data.netBurn as number;
+  if (netBurn <= 0) {
+    if (data.netBurnRunwayMonths !== undefined || data.cashOnlyFloorMonths !== undefined) invalid('nonpositive burn has no finite runway fields');
+    if (data.runwayStatus !== undefined && data.runwayStatus !== 'no-net-burn') invalid('nonpositive burn requires no-net-burn status when stated');
+  } else if (data.runwayStatus === 'no-net-burn') invalid('positive burn cannot claim no-net-burn status');
+});
 export class CashRunwayArtifact extends CatalogArtifact<CashRunwayArtifactInput> {
   static readonly dataType = 'hypercli.cash-runway' as const;
   constructor(data: CashRunwayArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(CashRunwayArtifact.dataType, data, options, CASH_RUNWAY); }
@@ -1011,16 +1024,29 @@ export interface InvoiceEntry {
   readonly currency: string;
   readonly dueDate?: string;
   readonly status?: string;
-  readonly source?: SourceLink;
+  readonly sourceId?: string;
 }
-export interface ReceivablesDraftArtifactInput { readonly invoices: readonly InvoiceEntry[]; readonly drafts: readonly DraftCommunication[] }
+export interface ReceivablesDraft extends DraftCommunication { readonly invoiceId: string }
+export interface ReceivablesDraftArtifactInput {
+  readonly invoices: readonly InvoiceEntry[];
+  readonly drafts: readonly ReceivablesDraft[];
+  readonly sources?: readonly SourceLink[];
+}
+const RECEIVABLES_DRAFT_ENTRY = object({ recipient: S, subject: TEXT, body: TEXT, invoiceId: S });
 const RECEIVABLES_DRAFT = model({
-  invoices: array(object({ id: S, customer: S, amount: number(), currency: S, dueDate: S, status: S, source: SOURCE },
-    ['dueDate', 'status', 'source']), true, 'id'),
-  drafts: array(DRAFT, true),
-}, [], data => {
-  const sources = (data.invoices as readonly InvoiceEntry[]).flatMap(invoice => invoice.source ? [invoice.source] : []);
-  if (new Set(sources.map(source => source.id)).size !== sources.length) invalid('source IDs must be unique within receivables');
+  invoices: array(object({ id: S, customer: S, amount: number(), currency: S, dueDate: S, status: S, sourceId: S },
+    ['dueDate', 'status', 'sourceId']), true, 'id'),
+  drafts: array(RECEIVABLES_DRAFT_ENTRY, true),
+  sources: array(SOURCE, false, 'id'),
+}, ['sources'], data => {
+  const invoiceIds = new Set((data.invoices as readonly InvoiceEntry[]).map(invoice => invoice.id));
+  for (const draft of data.drafts as readonly ReceivablesDraft[]) {
+    if (!invoiceIds.has(draft.invoiceId)) invalid('draft invoiceId must name an offered invoice');
+  }
+  const sourceIds = new Set(((data.sources as readonly SourceLink[] | undefined) ?? []).map(source => source.id).filter(id => id !== undefined));
+  for (const invoice of data.invoices as readonly InvoiceEntry[]) {
+    if (invoice.sourceId !== undefined && !sourceIds.has(invoice.sourceId)) invalid('invoice sourceId must name a central source');
+  }
 });
 export class ReceivablesDraftArtifact extends CatalogArtifact<ReceivablesDraftArtifactInput> {
   static readonly dataType = 'hypercli.receivables-draft' as const;
@@ -1032,21 +1058,26 @@ const recipeSequence = (sequence: readonly string[]) => (data: Record<string, un
   if (steps.length !== sequence.length || steps.some((step, index) => step.type !== sequence[index])) {
     invalid(`recipe steps must follow exactly: ${sequence.join(' -> ')}`);
   }
+  const alternatives = data.alternatives as readonly RecipeAlternative[] | undefined;
+  if (!alternatives) return;
+  if (new Set(alternatives.map(alternative => alternative.name)).size !== alternatives.length) invalid('recipe alternative names must be unique');
+  for (const alternative of alternatives) {
+    if (alternative.steps.some(step => !sequence.includes(step.type))) invalid('recipe alternatives may reference only known recipe steps');
+  }
 };
-export interface DevOpsRecipeArtifactInput { readonly steps: readonly RecipeStep[] }
-const DEVOPS_RECIPE = model({ steps: array(object({ type: S, title: S }), true) }, [], recipeSequence([
-  'hypercli.connection-request', 'hypercli.findings-summary', 'hypercli.ci-investigation',
-  'hypercli.scoped-draft-permission', 'hypercli.pull-request', 'hypercli.completion-receipt',
-]));
+const DEVOPS_SEQUENCE = ['hypercli.connection-request', 'hypercli.findings-summary', 'hypercli.ci-investigation',
+  'hypercli.scoped-draft-permission', 'hypercli.pull-request', 'hypercli.completion-receipt'] as const;
+export interface DevOpsRecipeArtifactInput { readonly steps: readonly RecipeStep[]; readonly alternatives?: readonly RecipeAlternative[] }
+const DEVOPS_RECIPE = model({ steps: array(RECIPE_STEP, true), alternatives: array(RECIPE_ALTERNATIVE) }, ['alternatives'], recipeSequence(DEVOPS_SEQUENCE));
 export class DevOpsRecipeArtifact extends CatalogArtifact<DevOpsRecipeArtifactInput> {
   static readonly dataType = 'hypercli.devops-recipe' as const;
   constructor(data: DevOpsRecipeArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(DevOpsRecipeArtifact.dataType, data, options, DEVOPS_RECIPE); }
 }
 
-export interface FinanceRecipeArtifactInput { readonly steps: readonly RecipeStep[] }
-const FINANCE_RECIPE = model({ steps: array(object({ type: S, title: S }), true) }, [], recipeSequence([
-  'hypercli.connection-request', 'hypercli.findings-summary', 'hypercli.scenario-chart', 'hypercli.receivables-draft', 'hypercli.action-approval',
-]));
+const FINANCE_SEQUENCE = ['hypercli.connection-request', 'hypercli.findings-summary', 'hypercli.scenario-chart',
+  'hypercli.receivables-draft', 'hypercli.action-approval'] as const;
+export interface FinanceRecipeArtifactInput { readonly steps: readonly RecipeStep[]; readonly alternatives?: readonly RecipeAlternative[] }
+const FINANCE_RECIPE = model({ steps: array(RECIPE_STEP, true), alternatives: array(RECIPE_ALTERNATIVE) }, ['alternatives'], recipeSequence(FINANCE_SEQUENCE));
 export class FinanceRecipeArtifact extends CatalogArtifact<FinanceRecipeArtifactInput> {
   static readonly dataType = 'hypercli.finance-recipe' as const;
   constructor(data: FinanceRecipeArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(FinanceRecipeArtifact.dataType, data, options, FINANCE_RECIPE); }
@@ -1061,9 +1092,14 @@ export interface ConnectionSequenceArtifactInput {
   readonly exclusions: readonly string[];
   readonly handoffUrl?: string;
   readonly manualUrl?: string;
+  /** Agent-authored assertions only; never live integration state. */
+  readonly connectedIdentity?: string;
+  readonly authorizer?: string;
+  readonly receiptFacts?: readonly ArtifactFact[];
 }
 const CONNECTION_SEQUENCE = model({ provider: S, purpose: S, requester: S, resources: array(S, true), scope: SCOPE,
-  exclusions: array(S), handoffUrl: SAFE_URL, manualUrl: SAFE_URL }, ['handoffUrl', 'manualUrl']);
+  exclusions: array(S), handoffUrl: SAFE_URL, manualUrl: SAFE_URL, connectedIdentity: S, authorizer: S, receiptFacts: array(FACT) },
+['handoffUrl', 'manualUrl', 'connectedIdentity', 'authorizer', 'receiptFacts']);
 export class ConnectionSequenceArtifact extends CatalogArtifact<ConnectionSequenceArtifactInput> {
   static readonly dataType = 'hypercli.connection-sequence' as const;
   constructor(data: ConnectionSequenceArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ConnectionSequenceArtifact.dataType, data, options, CONNECTION_SEQUENCE); }
@@ -1077,9 +1113,27 @@ export interface IntegrationPickerArtifactInput {
 }
 const INTEGRATION_PICKER = model({ goal: S, providers: array(PROVIDER_CHOICE, true, 'id'), publicLinks: array(LINK), uploadAlternative: S },
   ['uploadAlternative']);
+function integrationPickerOptions(input: IntegrationPickerArtifactInput, options: ArtifactEnvelopeOptions): ArtifactEnvelopeOptions {
+  const data = record(input, 'integration-picker data must be an object');
+  if (!Array.isArray(data.providers)) invalid('integration-picker providers must be an array');
+  const derived = new ReplyInteraction(data.providers.map(input => {
+    const provider = record(input, 'provider choice must be an object');
+    return { id: nonblank(provider.id, 'provider ID must be nonblank'), label: nonblank(provider.label, 'provider label must be nonblank') };
+  }));
+  if (options.interaction === undefined) return { ...options, interaction: derived };
+  if (!(options.interaction instanceof ReplyInteraction)) invalid('integration-picker interaction must be ReplyInteraction');
+  const supplied = options.interaction.options;
+  if (supplied.length !== derived.options.length || supplied.some((option, index) =>
+    option.id !== derived.options[index].id || option.label !== derived.options[index].label)) {
+    invalid('integration-picker reply options must exactly match provider IDs and labels');
+  }
+  return options;
+}
 export class IntegrationPickerArtifact extends CatalogArtifact<IntegrationPickerArtifactInput> {
   static readonly dataType = 'hypercli.integration-picker' as const;
-  constructor(data: IntegrationPickerArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(IntegrationPickerArtifact.dataType, data, options, INTEGRATION_PICKER); }
+  constructor(data: IntegrationPickerArtifactInput, options: ArtifactEnvelopeOptions = {}) {
+    super(IntegrationPickerArtifact.dataType, data, integrationPickerOptions(data, options), INTEGRATION_PICKER);
+  }
 }
 
 export interface OAuthHandoffArtifactInput {
@@ -1126,23 +1180,53 @@ export class CredentialHandoffArtifact extends CatalogArtifact<CredentialHandoff
 export interface ScopePickerArtifactInput {
   readonly required: readonly ScopeCapability[];
   readonly optional: readonly ScopeCapability[];
-  readonly defaultSelectedIds: readonly string[];
+  /** Only optional capability IDs; required IDs are included centrally, never duplicated here. */
+  readonly defaultSelectedIds?: readonly string[];
   readonly alwaysExcluded: readonly string[];
 }
-const SCOPE_PICKER = model({ required: array(SCOPE_CAPABILITY), optional: array(SCOPE_CAPABILITY), defaultSelectedIds: array(S), alwaysExcluded: array(S) }, [], data => {
-  const required = data.required as readonly ScopeCapability[];
-  const optional = data.optional as readonly ScopeCapability[];
-  const ids = [...required, ...optional].map(capability => capability.id);
-  if (ids.length === 0 || new Set(ids).size !== ids.length) invalid('scope capabilities must be nonempty and unique across required and optional');
-  const offered = new Set(ids);
-  const defaults = data.defaultSelectedIds as readonly string[];
-  if (new Set(defaults).size !== defaults.length || defaults.some(id => !offered.has(id)) || required.some(capability => !defaults.includes(capability.id))) {
-    invalid('defaultSelectedIds must be unique, offered, and include every required capability');
+const SCOPE_PICKER = model({ required: array(SCOPE_CAPABILITY), optional: array(SCOPE_CAPABILITY), defaultSelectedIds: array(S), alwaysExcluded: array(S) },
+  ['defaultSelectedIds'], data => {
+    const required = data.required as readonly ScopeCapability[];
+    const optional = data.optional as readonly ScopeCapability[];
+    const ids = [...required, ...optional].map(capability => capability.id);
+    if (ids.length === 0 || new Set(ids).size !== ids.length) invalid('scope capabilities must be nonempty and unique across required and optional');
+    const optionalIds = new Set(optional.map(capability => capability.id));
+    const defaults = (data.defaultSelectedIds as readonly string[] | undefined) ?? [];
+    if (new Set(defaults).size !== defaults.length || defaults.some(id => !optionalIds.has(id))) {
+      invalid('defaultSelectedIds must be unique and name only offered optional capabilities');
+    }
+  });
+function scopePickerOptions(input: ScopePickerArtifactInput, options: ArtifactEnvelopeOptions): ArtifactEnvelopeOptions {
+  const data = record(input, 'scope-picker data must be an object');
+  if (!Array.isArray(data.required) || !Array.isArray(data.optional)) invalid('scope-picker capabilities must be arrays');
+  const derived = new MultiSelectInteraction([...data.required, ...data.optional].map(input => {
+    const capability = record(input, 'scope capability must be an object');
+    return { id: nonblank(capability.id, 'capability ID must be nonblank'), label: nonblank(capability.label, 'capability label must be nonblank') };
+  }));
+  if (options.interaction === undefined) return { ...options, interaction: derived };
+  if (!(options.interaction instanceof MultiSelectInteraction)) invalid('scope-picker interaction must be MultiSelectInteraction');
+  const supplied = options.interaction.options;
+  if (supplied.length !== derived.options.length || supplied.some((option, index) =>
+    option.id !== derived.options[index].id || option.label !== derived.options[index].label)) {
+    invalid('scope-picker multi-select options must exactly match capability IDs and labels');
   }
-});
+  return options;
+}
 export class ScopePickerArtifact extends CatalogArtifact<ScopePickerArtifactInput> {
   static readonly dataType = 'hypercli.scope-picker' as const;
-  constructor(data: ScopePickerArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ScopePickerArtifact.dataType, data, options, SCOPE_PICKER); }
+  constructor(data: ScopePickerArtifactInput, options: ArtifactEnvelopeOptions = {}) {
+    super(ScopePickerArtifact.dataType, data, scopePickerOptions(data, options), SCOPE_PICKER);
+  }
+
+  /** Required IDs plus optional defaults in authored interaction order. */
+  defaultOptionIds(): string[] {
+    const selected = [
+      ...this.data.required.map(capability => capability.id),
+      ...(this.data.defaultSelectedIds ?? []),
+    ];
+    if (selected.length === 0) return [];
+    return (this.interaction as MultiSelectInteraction).canonicalOptionIds(selected);
+  }
 }
 
 export interface SecretUseReceiptArtifactInput {
@@ -1152,9 +1236,11 @@ export interface SecretUseReceiptArtifactInput {
   readonly excluded: readonly string[];
   readonly inspectionLinks: readonly ArtifactLink[];
   readonly revocationGuidance?: string;
+  readonly accountAlias?: string;
 }
 const SECRET_USE_RECEIPT = model({ authenticationLocation: S, credentialDisposition: literal('used', 'discarded', 'used-and-discarded'),
-  allowed: array(S, true), excluded: array(S), inspectionLinks: array(LINK), revocationGuidance: S }, ['revocationGuidance']);
+  allowed: array(S, true), excluded: array(S), inspectionLinks: array(LINK), revocationGuidance: S, accountAlias: S },
+['revocationGuidance', 'accountAlias']);
 export class SecretUseReceiptArtifact extends CatalogArtifact<SecretUseReceiptArtifactInput> {
   static readonly dataType = 'hypercli.secret-use-receipt' as const;
   constructor(data: SecretUseReceiptArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(SecretUseReceiptArtifact.dataType, data, options, SECRET_USE_RECEIPT); }
@@ -1172,11 +1258,11 @@ export interface ExpiredConnectionArtifactInput {
   readonly failure: string;
   readonly retainedFacts: readonly ArtifactFact[];
   readonly attribution: readonly SourceLink[];
-  readonly asOf: string;
+  readonly asOf?: string;
   readonly reconnectScope: DisplayScope;
 }
 const EXPIRED_CONNECTION = model({ provider: S, failure: S, retainedFacts: array(FACT), attribution: array(SOURCE, true, 'id'),
-  asOf: TIME, reconnectScope: SCOPE });
+  asOf: TIME, reconnectScope: SCOPE }, ['asOf']);
 export class ExpiredConnectionArtifact extends CatalogArtifact<ExpiredConnectionArtifactInput> {
   static readonly dataType = 'hypercli.expired-connection' as const;
   constructor(data: ExpiredConnectionArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ExpiredConnectionArtifact.dataType, data, options, EXPIRED_CONNECTION); }
@@ -1198,30 +1284,36 @@ export class RevokeConnectionArtifact extends CatalogArtifact<RevokeConnectionAr
 }
 
 export interface ConnectionResourceHealth {
-  readonly id: string;
+  readonly id?: string;
   readonly identity?: string;
-  readonly health: 'healthy' | 'degraded' | 'expired' | 'disconnected' | 'unknown';
+  readonly health: 'healthy' | 'degraded' | 'expired' | 'disconnected' | 'unknown' | 'wrong-account';
   readonly asOf?: string;
+  readonly activeIdentity?: string;
+  readonly requiredIdentity?: string;
 }
-export interface ConnectionAccountHealth { readonly id: string; readonly label: string; readonly workspace?: string; readonly resources: readonly ConnectionResourceHealth[] }
+export interface ConnectionAccountHealth { readonly id?: string; readonly label: string; readonly workspace?: string; readonly resources: readonly ConnectionResourceHealth[] }
 export interface ConnectionHealthArtifactInput { readonly accounts: readonly ConnectionAccountHealth[]; readonly diagnosis?: string }
 const CONNECTION_HEALTH = model({ accounts: array(object({ id: S, label: S, workspace: S,
-  resources: array(object({ id: S, identity: S, health: literal('healthy', 'degraded', 'expired', 'disconnected', 'unknown'), asOf: TIME },
-    ['identity', 'asOf']), true, 'id') }, ['workspace']), true, 'id'), diagnosis: S }, ['diagnosis']);
+  resources: array(object({ id: S, identity: S, health: literal('healthy', 'degraded', 'expired', 'disconnected', 'unknown', 'wrong-account'),
+    asOf: TIME, activeIdentity: S, requiredIdentity: S }, ['id', 'identity', 'asOf', 'activeIdentity', 'requiredIdentity']), true, 'id') },
+  ['id', 'workspace']), true, 'id'), diagnosis: S }, ['diagnosis']);
 export class ConnectionHealthArtifact extends CatalogArtifact<ConnectionHealthArtifactInput> {
   static readonly dataType = 'hypercli.connection-health' as const;
   constructor(data: ConnectionHealthArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ConnectionHealthArtifact.dataType, data, options, CONNECTION_HEALTH); }
 }
 
-export interface ParticipantDisplay { readonly id: string; readonly displayName: string }
+export interface ParticipantDisplay { readonly id?: string; readonly displayName: string }
 export interface UserAddedArtifactInput {
   readonly participant: ParticipantDisplay;
   readonly role: string;
   readonly room: string;
-  readonly at: string;
+  readonly at?: string;
   readonly composition?: string;
+  readonly actor?: string;
+  readonly consequence?: string;
 }
-const USER_ADDED = model({ participant: object({ id: S, displayName: S }), role: S, room: S, at: TIME, composition: S }, ['composition']);
+const USER_ADDED = model({ participant: object({ id: S, displayName: S }, ['id']), role: S, room: S, at: TIME,
+  composition: S, actor: S, consequence: S }, ['at', 'composition', 'actor', 'consequence']);
 export class UserAddedArtifact extends CatalogArtifact<UserAddedArtifactInput> {
   static readonly dataType = 'hypercli.user-added' as const;
   constructor(data: UserAddedArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(UserAddedArtifact.dataType, data, options, USER_ADDED); }
@@ -1232,13 +1324,16 @@ export interface AgentAddedArtifactInput {
   readonly event: 'joined' | 'removed';
   readonly room: string;
   readonly role: string;
-  readonly at: string;
+  readonly at?: string;
   readonly capabilities: readonly string[];
   readonly providerGrants: readonly string[];
   readonly removalScope?: string;
+  readonly actor?: string;
+  readonly consequence?: string;
 }
-const AGENT_ADDED = model({ agent: object({ id: S, displayName: S }), event: literal('joined', 'removed'), room: S, role: S, at: TIME,
-  capabilities: array(S), providerGrants: array(S), removalScope: S }, ['removalScope']);
+const AGENT_ADDED = model({ agent: object({ id: S, displayName: S }, ['id']), event: literal('joined', 'removed'), room: S, role: S, at: TIME,
+  capabilities: array(S), providerGrants: array(S), removalScope: S, actor: S, consequence: S },
+['at', 'removalScope', 'actor', 'consequence']);
 export class AgentAddedArtifact extends CatalogArtifact<AgentAddedArtifactInput> {
   static readonly dataType = 'hypercli.agent-added' as const;
   constructor(data: AgentAddedArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(AgentAddedArtifact.dataType, data, options, AGENT_ADDED); }
@@ -1253,7 +1348,9 @@ export interface ApprovalNeededArtifactInput {
   readonly details: readonly ArtifactFact[];
 }
 const APPROVAL_NEEDED = model({ requester: S, action: S, artifactId: S, artifactRev: integer(1), expiresAt: TIME, details: array(FACT, true) },
-  ['artifactId', 'artifactRev', 'expiresAt']);
+  ['artifactId', 'artifactRev', 'expiresAt'], data => {
+    if (Object.hasOwn(data, 'artifactId') !== Object.hasOwn(data, 'artifactRev')) invalid('approval artifactId and artifactRev require both or neither');
+  });
 export class ApprovalNeededArtifact extends CatalogArtifact<ApprovalNeededArtifactInput> {
   static readonly dataType = 'hypercli.approval-needed' as const;
   constructor(data: ApprovalNeededArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ApprovalNeededArtifact.dataType, data, options, APPROVAL_NEEDED); }
@@ -1265,12 +1362,12 @@ export interface AccessGrantedArtifactInput {
   readonly subject: string;
   readonly resource: string;
   readonly scope: DisplayScope;
-  readonly grantedAt: string;
+  readonly grantedAt?: string;
   readonly expiresAt?: string;
   readonly exclusions: readonly string[];
 }
 const ACCESS_GRANTED = model({ grantor: S, grantee: S, subject: S, resource: S, scope: SCOPE, grantedAt: TIME,
-  expiresAt: TIME, exclusions: array(S) }, ['expiresAt']);
+  expiresAt: TIME, exclusions: array(S) }, ['grantedAt', 'expiresAt']);
 /** Attributed display activity only; no grant ID, credential, or mutation capability. */
 export class AccessGrantedArtifact extends CatalogArtifact<AccessGrantedArtifactInput> {
   static readonly dataType = 'hypercli.access-granted' as const;
@@ -1279,14 +1376,14 @@ export class AccessGrantedArtifact extends CatalogArtifact<AccessGrantedArtifact
 
 export interface ConnectionCompleteArtifactInput {
   readonly provider: string;
-  readonly identity: string;
+  readonly identity?: string;
   readonly resources: readonly string[];
   readonly scope: DisplayScope;
   readonly receiptFacts: readonly ArtifactFact[];
   readonly continueLabel?: string;
 }
 const CONNECTION_COMPLETE = model({ provider: S, identity: S, resources: array(S, true), scope: SCOPE,
-  receiptFacts: array(FACT, true), continueLabel: S }, ['continueLabel']);
+  receiptFacts: array(FACT, true), continueLabel: S }, ['identity', 'continueLabel']);
 export class ConnectionCompleteArtifact extends CatalogArtifact<ConnectionCompleteArtifactInput> {
   static readonly dataType = 'hypercli.connection-complete' as const;
   constructor(data: ConnectionCompleteArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ConnectionCompleteArtifact.dataType, data, options, CONNECTION_COMPLETE); }
@@ -1301,8 +1398,17 @@ export class WebsiteArtifact extends CatalogArtifact<WebsiteArtifactInput> {
   constructor(data: WebsiteArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(WebsiteArtifact.dataType, data, options, WEBSITE); }
 }
 
-export interface ImageArtifactInput { readonly url: string; readonly alt: string; readonly width?: number; readonly height?: number; readonly downloadUrl?: string }
-const IMAGE = model({ url: SAFE_URL, alt: S, width: integer(1), height: integer(1), downloadUrl: SAFE_URL }, ['width', 'height', 'downloadUrl']);
+export interface ImageArtifactInput {
+  readonly url: string;
+  readonly alt: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly sizeBytes?: number;
+  readonly mediaType?: string;
+  readonly downloadUrl?: string;
+}
+const IMAGE = model({ url: SAFE_URL, alt: S, width: integer(1), height: integer(1), sizeBytes: integer(), mediaType: S, downloadUrl: SAFE_URL },
+  ['width', 'height', 'sizeBytes', 'mediaType', 'downloadUrl']);
 export class ImageArtifact extends CatalogArtifact<ImageArtifactInput> {
   static readonly dataType = 'hypercli.image' as const;
   constructor(data: ImageArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(ImageArtifact.dataType, data, options, IMAGE); }
@@ -1319,25 +1425,37 @@ export interface VideoArtifactInput {
   readonly captions?: readonly VideoCaption[];
   readonly posterUrl?: string;
   readonly downloadUrl?: string;
+  readonly sizeBytes?: number;
 }
 const VIDEO = model({ url: SAFE_URL, description: S, audio: BOOLEAN, durationSeconds: number(0), mediaType: S,
-  captions: array(object({ label: S, language: S, url: SAFE_URL })), posterUrl: SAFE_URL, downloadUrl: SAFE_URL },
-['audio', 'durationSeconds', 'mediaType', 'captions', 'posterUrl', 'downloadUrl']);
+  captions: array(object({ label: S, language: S, url: SAFE_URL })), posterUrl: SAFE_URL, downloadUrl: SAFE_URL, sizeBytes: integer() },
+['audio', 'durationSeconds', 'mediaType', 'captions', 'posterUrl', 'downloadUrl', 'sizeBytes']);
 export class VideoArtifact extends CatalogArtifact<VideoArtifactInput> {
   static readonly dataType = 'hypercli.video' as const;
   constructor(data: VideoArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(VideoArtifact.dataType, data, options, VIDEO); }
 }
 
-export interface PdfArtifactInput { readonly url: string; readonly textFallback: string; readonly pageCount?: number; readonly downloadUrl?: string }
-const PDF = model({ url: SAFE_URL, textFallback: TEXT, pageCount: integer(1), downloadUrl: SAFE_URL }, ['pageCount', 'downloadUrl']);
+export interface PdfArtifactInput {
+  readonly url: string;
+  readonly textFallback: string;
+  readonly pageCount?: number;
+  readonly downloadUrl?: string;
+  readonly sizeBytes?: number;
+}
+const PDF = model({ url: SAFE_URL, textFallback: TEXT, pageCount: integer(1), downloadUrl: SAFE_URL, sizeBytes: integer() },
+  ['pageCount', 'downloadUrl', 'sizeBytes']);
 export class PdfArtifact extends CatalogArtifact<PdfArtifactInput> {
   static readonly dataType = 'hypercli.pdf' as const;
   constructor(data: PdfArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(PdfArtifact.dataType, data, options, PDF); }
 }
 
-/** Canonical data.type constructor registry. IntegrationRequest shares connection-request and is not registered twice. */
+/** Canonical registry entries carry exact JSON Schema and constructor-validated full v1 examples. */
 export interface ArtifactTypeRegistration {
   readonly dataType: string;
+  readonly schema: Readonly<Record<string, unknown>>;
+  readonly authoring: 'direct' | 'host_request';
+  readonly example?: ArtifactDictionary;
+  readonly note?: string;
   readonly fromData: (data: Record<string, unknown>, options?: ArtifactEnvelopeOptions) => Artifact;
 }
 
@@ -1346,26 +1464,186 @@ type RegisteredConstructor = {
   new (data: never, options?: never): Artifact;
 };
 
-const REGISTERED_CONSTRUCTORS = [
-  HostRequestArtifact, ConnectionRequestArtifact, TableArtifact, ExcerptArtifact, LinkArtifact,
-  AssumptionsArtifact, ActivityProgressArtifact, RecoveryArtifact, ScopedDraftPermissionArtifact,
-  ActionApprovalArtifact, RecurringActionApprovalArtifact, CompletionReceiptArtifact, FindingsSummaryArtifact,
-  ScenarioChartArtifact, BeforeAfterComparisonArtifact, ResearchArtifact, DocumentPreviewArtifact,
-  ChecklistArtifact, PatchArtifact, PullRequestArtifact, FileExportArtifact, CiInvestigationArtifact,
-  IncidentTimelineArtifact, CashRunwayArtifact, ReceivablesDraftArtifact, DevOpsRecipeArtifact, FinanceRecipeArtifact,
-  ConnectionSequenceArtifact, IntegrationPickerArtifact, OAuthHandoffArtifact, DeviceCodeSignInArtifact,
-  CredentialHandoffArtifact, ScopePickerArtifact, SecretUseReceiptArtifact, IncrementalAuthorizationArtifact,
-  ExpiredConnectionArtifact, RevokeConnectionArtifact, ConnectionHealthArtifact, UserAddedArtifact,
-  AgentAddedArtifact, ApprovalNeededArtifact, AccessGrantedArtifact, ConnectionCompleteArtifact,
-  WebsiteArtifact, ImageArtifact, VideoArtifact, PdfArtifact,
-] as unknown as readonly RegisteredConstructor[];
+const REGISTERED_MODELS = [
+  [HostRequestArtifact, HOST_MODEL], [ConnectionRequestArtifact, CONNECTION_MODEL], [TableArtifact, TABLE_MODEL],
+  [ExcerptArtifact, EXCERPT_MODEL], [LinkArtifact, LINK_MODEL],
+  [AssumptionsArtifact, ASSUMPTIONS], [ActivityProgressArtifact, ACTIVITY_PROGRESS], [RecoveryArtifact, RECOVERY],
+  [ScopedDraftPermissionArtifact, SCOPED_DRAFT_PERMISSION], [ActionApprovalArtifact, ACTION_APPROVAL],
+  [RecurringActionApprovalArtifact, RECURRING_ACTION_APPROVAL], [CompletionReceiptArtifact, COMPLETION_RECEIPT],
+  [FindingsSummaryArtifact, FINDINGS_SUMMARY], [ScenarioChartArtifact, SCENARIO_CHART],
+  [BeforeAfterComparisonArtifact, BEFORE_AFTER_COMPARISON], [ResearchArtifact, RESEARCH], [DocumentPreviewArtifact, DOCUMENT_PREVIEW],
+  [ChecklistArtifact, CHECKLIST], [PatchArtifact, PATCH], [PullRequestArtifact, PULL_REQUEST], [FileExportArtifact, FILE_EXPORT],
+  [CiInvestigationArtifact, CI_INVESTIGATION], [IncidentTimelineArtifact, INCIDENT_TIMELINE], [CashRunwayArtifact, CASH_RUNWAY],
+  [ReceivablesDraftArtifact, RECEIVABLES_DRAFT], [DevOpsRecipeArtifact, DEVOPS_RECIPE], [FinanceRecipeArtifact, FINANCE_RECIPE],
+  [ConnectionSequenceArtifact, CONNECTION_SEQUENCE], [IntegrationPickerArtifact, INTEGRATION_PICKER],
+  [OAuthHandoffArtifact, OAUTH_HANDOFF], [DeviceCodeSignInArtifact, DEVICE_CODE_SIGN_IN],
+  [CredentialHandoffArtifact, CREDENTIAL_HANDOFF], [ScopePickerArtifact, SCOPE_PICKER], [SecretUseReceiptArtifact, SECRET_USE_RECEIPT],
+  [IncrementalAuthorizationArtifact, INCREMENTAL_AUTHORIZATION], [ExpiredConnectionArtifact, EXPIRED_CONNECTION],
+  [RevokeConnectionArtifact, REVOKE_CONNECTION], [ConnectionHealthArtifact, CONNECTION_HEALTH], [UserAddedArtifact, USER_ADDED],
+  [AgentAddedArtifact, AGENT_ADDED], [ApprovalNeededArtifact, APPROVAL_NEEDED], [AccessGrantedArtifact, ACCESS_GRANTED],
+  [ConnectionCompleteArtifact, CONNECTION_COMPLETE], [WebsiteArtifact, WEBSITE], [ImageArtifact, IMAGE],
+  [VideoArtifact, VIDEO], [PdfArtifact, PDF],
+] as unknown as readonly (readonly [RegisteredConstructor, ObjectSchema])[];
+
+const EXAMPLE_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
+  'hypercli.research': {
+    synthesis: 'Synthesis',
+    claims: [{ text: 'Claim', citationIds: ['source-1'] }],
+    sources: [{ id: 'source-1', label: 'Source', description: 'URL-less provenance' }],
+  },
+  'hypercli.receivables-draft': {
+    invoices: [{ id: 'invoice-1', customer: 'Customer', amount: 100, currency: 'USD' }],
+    drafts: [{ recipient: 'customer@example.test', subject: 'Invoice', body: 'Unsent body', invoiceId: 'invoice-1' }],
+  },
+  'hypercli.scope-picker': {
+    required: [{ id: 'read', label: 'Read' }],
+    optional: [{ id: 'comment', label: 'Comment' }],
+    defaultSelectedIds: ['comment'],
+    alwaysExcluded: ['Administration'],
+  },
+  'hypercli.devops-recipe': { steps: DEVOPS_SEQUENCE.map(type => ({ type, title: type })) },
+  'hypercli.finance-recipe': { steps: FINANCE_SEQUENCE.map(type => ({ type, title: type })) },
+};
+
+function schemaToJsonSchema(schema: Schema): Record<string, unknown> {
+  switch (schema.kind) {
+    case 'json': return {};
+    case 'dictionary': return { type: 'object', additionalProperties: schemaToJsonSchema(schema.value) };
+    case 'string': return { type: 'string', ...(schema.nonblank ? { pattern: '\\S', 'x-nonblank': true } : {}) };
+    case 'boolean': return { type: 'boolean' };
+    case 'time': return { type: 'string', format: 'date-time' };
+    case 'url': return {
+      type: 'string', format: 'uri', pattern: '^https://', 'x-url-policy': 'credential-free-https-no-secret-transport-parameters',
+    };
+    case 'number': return {
+      type: schema.integer ? 'integer' : 'number',
+      ...(schema.minimum !== undefined ? { minimum: schema.minimum } : {}),
+      ...(schema.maximum !== undefined ? { maximum: schema.maximum } : {}),
+    };
+    case 'literal': return { enum: [...schema.values] };
+    case 'union': return { oneOf: schema.options.map(schemaToJsonSchema) };
+    case 'array': return {
+      type: 'array', items: schemaToJsonSchema(schema.item),
+      ...(schema.nonempty ? { minItems: 1 } : {}),
+      ...(schema.maxItems !== undefined ? { maxItems: schema.maxItems } : {}),
+      ...(schema.uniqueKey ? { 'x-unique-key': schema.uniqueKey } : {}),
+    };
+    case 'object': {
+      const required = Object.keys(schema.fields).filter(key => !schema.optional?.includes(key));
+      return {
+        type: 'object',
+        additionalProperties: schema.open === true,
+        properties: Object.fromEntries(Object.entries(schema.fields).map(([key, value]) => [key, schemaToJsonSchema(value)])),
+        ...(required.length > 0 ? { required } : {}),
+      };
+    }
+  }
+}
+
+function exampleValue(schema: Schema, path: string): unknown {
+  switch (schema.kind) {
+    case 'json': return null;
+    case 'dictionary': return {};
+    case 'string': return schema.nonblank ? `${path.split('.').pop() || 'value'} example` : '';
+    case 'boolean': return false;
+    case 'time': return '2026-01-01T00:00:00Z';
+    case 'url': return 'https://example.test/resource';
+    case 'number': return schema.minimum ?? 0;
+    case 'literal': return schema.values[0];
+    case 'union': return exampleValue(schema.options[0], path);
+    case 'array': return schema.nonempty ? [exampleValue(schema.item, `${path}[0]`)] : [];
+    case 'object': return Object.fromEntries(Object.entries(schema.fields).flatMap(([key, value]) =>
+      schema.optional?.includes(key) ? [] : [[key, exampleValue(value, `${path}.${key}`)]]));
+  }
+}
+
+function registerModel(Model: RegisteredConstructor, modelSchema: ObjectSchema): ArtifactTypeRegistration {
+  const fromData = (data: Record<string, unknown>, options: ArtifactEnvelopeOptions = {}) => new Model(data as never, options as never);
+  const hostOwned = modelSchema.hostOwned === true;
+  const exampleData = EXAMPLE_OVERRIDES[Model.dataType] ?? modelSchema.example ?? exampleValue(modelSchema, Model.dataType) as Record<string, unknown>;
+  const inputSchema = schemaToJsonSchema(modelSchema);
+  const schema = {
+    ...inputSchema,
+    properties: { type: { const: Model.dataType }, ...(inputSchema.properties as Record<string, unknown> | undefined) },
+    required: ['type', ...((inputSchema.required as string[] | undefined) ?? [])],
+  };
+  return Object.freeze({
+    dataType: Model.dataType,
+    schema,
+    authoring: hostOwned ? 'host_request' as const : 'direct' as const,
+    ...(!hostOwned ? { example: fromData(exampleData).toJSON() } : {}),
+    ...(hostOwned ? { note: 'Hyper-ACP constructs this card inside host_request; agents never materialize it directly.' } : {}),
+    fromData,
+  });
+}
 
 export const ARTIFACT_REGISTRY: Readonly<Record<string, ArtifactTypeRegistration>> = Object.freeze(Object.fromEntries(
-  REGISTERED_CONSTRUCTORS.map(Model => [Model.dataType, Object.freeze({
-    dataType: Model.dataType,
-    fromData: (data: Record<string, unknown>, options: ArtifactEnvelopeOptions = {}) => new Model(data as never, options as never),
-  })]),
+  REGISTERED_MODELS.map(([Model, schema]) => [Model.dataType, registerModel(Model, schema)]),
 ));
+
+const INTERACTION_OPTIONS = object({ id: S, label: S });
+const INTERACTION_SCHEMAS = {
+  reply: object({ kind: literal('reply'), options: array(INTERACTION_OPTIONS, true, 'id', 8) }),
+  'multi-select': object({ kind: literal('multi-select'), options: array(INTERACTION_OPTIONS, true, 'id', 8) }),
+  text: object({ kind: literal('text'), label: S, maxLength: integer(1, 240), placeholder: TEXT }, ['maxLength', 'placeholder']),
+};
+
+const INTERACTION_EXAMPLES = {
+  reply: new ReplyInteraction([{ id: 'include', label: 'Yes, include it' }]),
+  'multi-select': new MultiSelectInteraction([
+    { id: 'status', label: 'Current status' }, { id: 'risks', label: 'Open risks' }, { id: 'next', label: 'Next steps' },
+  ]),
+  text: new TextInteraction({ label: 'Anything else Atlas should know?', maxLength: 240, placeholder: 'Add context' }),
+};
+
+export interface ArtifactCatalogInteraction {
+  readonly schema: Record<string, unknown>;
+  readonly example: ArtifactInteractionDictionary;
+  readonly artifactExample: ArtifactDictionary;
+}
+export interface ArtifactCatalogType {
+  readonly schema: Readonly<Record<string, unknown>>;
+  readonly authoring: 'direct' | 'host_request';
+  readonly example?: ArtifactDictionary;
+  readonly note?: string;
+}
+export interface ArtifactAuthoringCatalog {
+  readonly schemaVersion: 1;
+  readonly envelope: Record<string, unknown>;
+  readonly interactions: Readonly<Record<string, ArtifactCatalogInteraction>>;
+  readonly types: Readonly<Record<string, ArtifactCatalogType>>;
+}
+
+/** One dependency-free source for native-agent guidance and Hyper-ACP validation. */
+export const ARTIFACT_AUTHORING_CATALOG: ArtifactAuthoringCatalog = Object.freeze({
+  schemaVersion: 1,
+  envelope: {
+    type: 'object', additionalProperties: false, required: ['v', 'data'],
+    properties: {
+      v: { const: 1 }, title: { type: 'string' }, data: { type: 'object' },
+      interaction: { oneOf: Object.values(INTERACTION_SCHEMAS).map(schemaToJsonSchema) },
+    },
+  },
+  interactions: Object.fromEntries(Object.entries(INTERACTION_SCHEMAS).map(([kind, schema]) => {
+    const interaction = INTERACTION_EXAMPLES[kind as keyof typeof INTERACTION_EXAMPLES];
+    return [kind, {
+      schema: schemaToJsonSchema(schema),
+      example: interaction.toJSON(),
+      artifactExample: new Artifact({ Purpose: 'Launch update' }, { interaction }).toJSON(),
+    }];
+  })),
+  types: Object.fromEntries(Object.entries(ARTIFACT_REGISTRY).map(([type, registration]) => [type, {
+    schema: registration.schema,
+    authoring: registration.authoring,
+    ...(registration.example ? { example: registration.example } : {}),
+    ...(registration.note ? { note: registration.note } : {}),
+  }])),
+});
+
+/** Stable pretty JSON used by the SDK package, generated catalog file, and ACP parity checks. */
+export function artifactAuthoringCatalogJSON(): string {
+  return `${JSON.stringify(ARTIFACT_AUTHORING_CATALOG, null, 2)}\n`;
+}
 
 function strictInteraction(value: unknown): ArtifactInteraction {
   const input = record(value, 'interaction must be an object');
