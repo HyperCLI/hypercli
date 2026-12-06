@@ -107,6 +107,19 @@ interface Waiter {
   reject: (error: Error) => void;
 }
 
+interface OpenAttempt {
+  promise: Promise<void>;
+  reject: (error: Error) => void;
+  socket: WebSocket | NodeWebSocket | null;
+  settled: boolean;
+  closed: boolean;
+  closeCalled: boolean;
+  opened: boolean;
+  messages: unknown[];
+  waiter: Waiter | null;
+  closeError: Error | null;
+}
+
 type NodeWebSocketConstructor = typeof NodeWebSocket;
 
 async function loadNodeWebSocket(): Promise<NodeWebSocketConstructor> {
@@ -122,9 +135,9 @@ export class VoiceSession {
   private readonly credential: string;
   private readonly timeoutMs: number;
   private ws: WebSocket | NodeWebSocket | null = null;
-  private messages: unknown[] = [];
-  private waiter: Waiter | null = null;
-  private closeError: Error | null = null;
+  private opening: OpenAttempt | null = null;
+  private failedOpen: OpenAttempt | null = null;
+  private permanentlyClosed = false;
 
   constructor(options: VoiceSessionOptions) {
     this.wsUrl = options.wsUrl.replace(/\/+$/, '');
@@ -133,23 +146,91 @@ export class VoiceSession {
   }
 
   async open(): Promise<this> {
-    if (this.ws) return this;
-    const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
+    if (this.ws && this.opening?.opened) return this;
+    if (this.permanentlyClosed) {
+      throw new VoiceStreamError('closed', 'session closed while opening');
+    }
+    if (this.opening && !this.opening.closed) {
+      const attempt = this.opening;
+      await attempt.promise;
+      if (attempt.closed || this.permanentlyClosed || this.ws !== attempt.socket) {
+        throw new VoiceStreamError('closed', 'session closed while opening');
+      }
+      return this;
+    }
 
-    await new Promise<void>((resolve, reject) => {
-      if (useBrowserSocket) {
+    let resolveOpen!: () => void;
+    let rejectOpen!: (error: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      resolveOpen = resolve;
+      rejectOpen = reject;
+    });
+    const attempt: OpenAttempt = {
+      promise, reject: rejectOpen, socket: null, settled: false, closed: false, closeCalled: false, opened: false,
+      messages: [], waiter: null, closeError: null,
+    };
+    this.opening = attempt;
+    this.failedOpen = null;
+    void this.connect(attempt, resolveOpen).catch((error: unknown) => {
+      this.failOpen(attempt, error instanceof Error ? error : new Error(String(error)));
+    });
+
+    await promise;
+    if (attempt.closed || this.permanentlyClosed || !this.ws) {
+      throw new VoiceStreamError('closed', 'session closed while opening');
+    }
+    this.state = 'idle';
+    return this;
+  }
+
+  private async connect(attempt: OpenAttempt, resolveOpen: () => void): Promise<void> {
+    const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
+    const current = (ws: WebSocket | NodeWebSocket) =>
+      !attempt.closed && !this.permanentlyClosed && this.opening === attempt && this.ws === ws;
+    const attach = (ws: WebSocket | NodeWebSocket): boolean => {
+      attempt.socket = ws;
+      if (attempt.closed || this.permanentlyClosed || this.opening !== attempt) {
+        this.closeAttemptSocket(attempt);
+        return false;
+      }
+      this.ws = ws;
+      return true;
+    };
+
+    if (useBrowserSocket) {
+      let ws: WebSocket;
+      try {
         // Browsers cannot set WS headers — credential rides the token query param.
         const url = `${this.wsUrl}/voice?token=${encodeURIComponent(this.credential)}`;
-        const ws = new WebSocket(url);
+        ws = new WebSocket(url);
         ws.binaryType = 'arraybuffer';
-        this.ws = ws;
-        ws.onopen = () => resolve();
-        ws.onmessage = (event: { data?: unknown }) => this.enqueue(event.data ?? '');
-        ws.onerror = () => reject(new Error('voice WS connection failed'));
-        ws.onclose = (event: { code?: number; reason?: string }) =>
-          this.handleClose(event.code ?? 1006, String(event.reason ?? ''));
-        return;
+      } catch (error) {
+        throw error;
       }
+      ws.onopen = () => {
+        if (!current(ws)) { this.closeAttemptSocket(attempt); return; }
+        attempt.opened = true;
+        attempt.settled = true;
+        resolveOpen();
+      };
+      ws.onmessage = (event: { data?: unknown }) => {
+        if (current(ws)) this.enqueue(attempt, event.data ?? '');
+      };
+      ws.onerror = () => {
+        if (current(ws) && !attempt.opened) this.failOpen(attempt, new Error('voice WS connection failed'));
+      };
+      ws.onclose = (event: { code?: number; reason?: string }) => {
+        // A retired attempt keeps its own close event for any outstanding reader.
+        if (this.opening !== attempt && this.failedOpen !== attempt) return;
+        if (attempt.socket !== ws || (!attempt.opened && !current(ws) && this.failedOpen !== attempt)) return;
+        if (!attempt.opened) {
+          this.failOpen(attempt, new Error('voice WS connection failed'));
+          return;
+        }
+        this.handleClose(attempt, event.code ?? 1000, String(event.reason ?? ''));
+      };
+      attach(ws);
+    } else {
       loadNodeWebSocket()
         .then((NodeSocket) => {
           // Send the credential as both ?token= and an Authorization: Bearer
@@ -157,26 +238,51 @@ export class VoiceSession {
           const ws = new NodeSocket(`${this.wsUrl}/voice?token=${encodeURIComponent(this.credential)}`, {
             headers: { Authorization: `Bearer ${this.credential}` },
           });
-          this.ws = ws;
-          ws.on('open', () => resolve());
-          ws.on('message', (data: NodeWebSocket.RawData, isBinary: boolean) =>
-            this.enqueue(isBinary ? data : textFromRaw(data)));
-          ws.on('error', (error: Error) => reject(error));
-          ws.on('close', (code: number, reason: Buffer) =>
-            this.handleClose(code ?? 1006, reason?.toString() ?? ''));
+          ws.on('open', () => {
+            if (!current(ws)) { this.closeAttemptSocket(attempt); return; }
+            attempt.opened = true;
+            attempt.settled = true;
+            resolveOpen();
+          });
+          ws.on('message', (data: NodeWebSocket.RawData, isBinary: boolean) => {
+            if (current(ws)) this.enqueue(attempt, isBinary ? data : textFromRaw(data));
+          });
+          ws.on('error', (error: Error) => {
+            if (current(ws) && !attempt.opened) this.failOpen(attempt, error);
+          });
+          ws.on('close', (code: number, reason: Buffer) => {
+            if (this.opening !== attempt && this.failedOpen !== attempt) return;
+            if (attempt.socket !== ws || (!attempt.opened && !current(ws) && this.failedOpen !== attempt)) return;
+            if (!attempt.opened) {
+              this.failOpen(attempt, new Error('voice WS connection failed'));
+              return;
+            }
+            this.handleClose(attempt, code ?? 1000, reason?.toString() ?? '');
+          });
+          attach(ws);
         })
-        .catch(() => reject(new Error('WebSocket is not available in this environment')));
-    });
-
-    this.state = 'idle';
-    return this;
+        .catch(() => {
+          if (!attempt.closed) this.failOpen(attempt, new Error('WebSocket is not available in this environment'));
+        });
+    }
   }
 
   close(): void {
+    this.state = 'closed';
     const ws = this.ws;
     this.ws = null;
-    this.state = 'closed';
-    if (ws) {
+    const attempt = this.opening ?? this.failedOpen;
+    if (attempt) {
+      if (!attempt.opened && !attempt.settled) {
+        this.permanentlyClosed = true;
+        attempt.settled = true;
+        attempt.reject(new VoiceStreamError('closed', 'session closed while opening'));
+      }
+      attempt.closed = true;
+      this.settleAttemptClose(attempt, 1000, 'connection closed');
+      this.closeAttemptSocket(attempt);
+    }
+    if (ws && ws !== attempt?.socket) {
       try {
         ws.close();
       } catch {
@@ -185,8 +291,40 @@ export class VoiceSession {
     }
   }
 
+  private closeAttemptSocket(attempt: OpenAttempt): void {
+    if (attempt.closeCalled || !attempt.socket) return;
+    attempt.closeCalled = true;
+    try {
+      attempt.socket.close();
+    } catch {
+      // already closed
+    }
+  }
+
+  private failOpen(attempt: OpenAttempt, error: Error): void {
+    attempt.settled = true;
+    attempt.reject(error);
+    this.retireFailedOpen(attempt);
+  }
+
+  private retireFailedOpen(attempt: OpenAttempt): void {
+    attempt.closed = true;
+    if (this.opening === attempt) this.opening = null;
+    if (this.ws === attempt.socket) this.ws = null;
+    this.failedOpen = attempt;
+  }
+
+  private settleAttemptClose(attempt: OpenAttempt, code: number, reason: string): void {
+    attempt.closeError = new Error(`voice WS closed (${code}): ${reason || 'connection closed'}`);
+    if (attempt.waiter) {
+      const waiter = attempt.waiter;
+      attempt.waiter = null;
+      waiter.reject(attempt.closeError);
+    }
+  }
+
   async cancel(requestId: string): Promise<void> {
-    this.send({ type: 'cancel', request_id: requestId });
+    this.send(this.opening, { type: 'cancel', request_id: requestId });
   }
 
   /** Speak text in a voice cloned from reference audio. */
@@ -208,12 +346,13 @@ export class VoiceSession {
     body: Record<string, unknown>,
     options: { format?: string; chunks?: boolean; requestId?: string; streamMode?: 'incremental_pcm' },
   ): AsyncGenerator<VoiceChunkEvent, void, undefined> {
-    if (!this.ws || this.state === 'closed') {
+    if (!this.ws || this.state === 'closed' || !this.opening?.opened) {
       throw new Error("Session is not connected; call open() first");
     }
     if (this.state !== 'idle') {
       throw new Error(`Session is ${this.state}; one request at a time`);
     }
+    const attempt = this.opening;
 
     const format = options.format ?? 'pcm';
     const streamMode = options.streamMode
@@ -223,7 +362,7 @@ export class VoiceSession {
     this.state = 'rendering';
     let finished = false;
     try {
-      this.send({
+      this.send(attempt, {
         type: 'speak',
         request_id: requestId,
         op,
@@ -245,7 +384,7 @@ export class VoiceSession {
         if (remaining <= 0) {
           throw new VoiceStreamError('timeout', `voice stream timed out after ${this.timeoutMs}ms`);
         }
-        const raw = await this.nextMessage(remaining);
+        const raw = await this.nextMessage(attempt, remaining);
         if (typeof raw !== 'string' && !isTextBuffer(raw)) {
           throw new VoiceStreamError('protocol', 'Unexpected binary frame without audio header');
         }
@@ -275,7 +414,7 @@ export class VoiceSession {
             if (seq !== expectedSeq) {
               throw new VoiceStreamError('protocol', `Unexpected audio sequence: expected ${expectedSeq}, got ${seq}`);
             }
-            const audio = await this.readAudioPayload(message, deadline);
+            const audio = await this.readAudioPayload(attempt, message, deadline);
             const total = incremental && message.total == null ? null : Number(message.total ?? 1);
             const final = Boolean(message.final);
             if (total !== null && (!Number.isSafeInteger(total) || total < 1 || seq >= total)) {
@@ -319,48 +458,48 @@ export class VoiceSession {
         }
       }
     } catch (error) {
-      if (!finished && this.ws) {
+      if (!finished && this.opening === attempt && !attempt.closed) {
         // Protocol/transport failures may leave us between a header and payload.
         // Preserve the original error, but never reuse an ambiguous stream.
-        try { await this.cancel(requestId); } catch { /* socket may be gone */ }
+        try { this.send(attempt, { type: 'cancel', request_id: requestId }); } catch { /* socket may be gone */ }
         this.close();
       }
       throw error;
     } finally {
-      if (!finished && this.ws) {
+      if (!finished && this.opening === attempt && !attempt.closed) {
         // Iterator return is at a yield boundary. Retain ownership until the
         // server settles cancellation, including any already-sent audio pairs.
         try {
-          await this.cancel(requestId);
-          await this.drainCancelledRequest(requestId, deadline);
+          this.send(attempt, { type: 'cancel', request_id: requestId });
+          await this.drainCancelledRequest(attempt, requestId, deadline);
         } catch (error) {
-          this.close();
+          if (this.opening === attempt && !attempt.closed) this.close();
           throw error;
         }
       }
-      this.state = this.ws ? 'idle' : 'closed';
+      if (this.opening === attempt) this.state = this.ws === attempt.socket && !attempt.closed ? 'idle' : 'closed';
     }
   }
 
-  private async readAudioPayload(message: Record<string, unknown>, deadline: number): Promise<Uint8Array> {
+  private async readAudioPayload(attempt: OpenAttempt, message: Record<string, unknown>, deadline: number): Promise<Uint8Array> {
     const expected = Number(message.bytes ?? -1);
     if (!Number.isSafeInteger(expected) || expected < 0) {
       throw new VoiceStreamError('protocol', 'Audio header has invalid byte length');
     }
-    const audio = bytesFromRaw(await this.nextMessage(Math.max(0, deadline - Date.now())));
+    const audio = bytesFromRaw(await this.nextMessage(attempt, Math.max(0, deadline - Date.now())));
     if (audio.length !== expected) {
       throw new VoiceStreamError('protocol', `Audio payload length mismatch: expected ${expected}, got ${audio.length}`);
     }
     return audio;
   }
 
-  private async drainCancelledRequest(requestId: string, deadline: number): Promise<void> {
+  private async drainCancelledRequest(attempt: OpenAttempt, requestId: string, deadline: number): Promise<void> {
     while (true) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         throw new VoiceStreamError('timeout', `voice stream timed out after ${this.timeoutMs}ms`);
       }
-      const raw = await this.nextMessage(remaining);
+      const raw = await this.nextMessage(attempt, remaining);
       let message: Record<string, unknown>;
       try {
         if (typeof raw !== 'string' && !isTextBuffer(raw)) throw new Error();
@@ -369,7 +508,7 @@ export class VoiceSession {
         throw new VoiceStreamError('protocol', 'Expected JSON control frame during cancellation');
       }
       if (message.type === 'audio') {
-        await this.readAudioPayload(message, deadline);
+        await this.readAudioPayload(attempt, message, deadline);
       } else if ((!message.request_id || message.request_id === requestId)
         && (message.type === 'error' || message.type === 'done')) {
         return;
@@ -377,48 +516,47 @@ export class VoiceSession {
     }
   }
 
-  private send(message: Record<string, unknown>): void {
-    if (!this.ws) {
+  private send(attempt: OpenAttempt | null, message: Record<string, unknown>): void {
+    if (!attempt?.opened || attempt.closed || this.opening !== attempt || this.ws !== attempt.socket || !attempt.socket) {
       throw new Error('Session is not connected');
     }
-    this.ws.send(JSON.stringify(message));
+    attempt.socket.send(JSON.stringify(message));
   }
 
-  private enqueue(raw: unknown): void {
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
+  private enqueue(attempt: OpenAttempt, raw: unknown): void {
+    if (attempt.waiter) {
+      const waiter = attempt.waiter;
+      attempt.waiter = null;
       waiter.resolve(raw);
       return;
     }
-    this.messages.push(raw);
+    attempt.messages.push(raw);
   }
 
-  private handleClose(code: number, reason: string): void {
-    this.ws = null;
-    this.state = 'closed';
-    this.closeError = new Error(`voice WS closed (${code}): ${reason || 'connection closed'}`);
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter.reject(this.closeError);
+  private handleClose(attempt: OpenAttempt, code: number, reason: string): void {
+    if (this.opening === attempt) {
+      this.opening = null;
+      this.ws = null;
+      this.state = 'closed';
     }
+    attempt.closed = true;
+    this.settleAttemptClose(attempt, code, reason);
   }
 
-  private nextMessage(timeoutMs: number): Promise<unknown> {
-    const queued = this.messages.shift();
+  private nextMessage(attempt: OpenAttempt, timeoutMs: number): Promise<unknown> {
+    const queued = attempt.messages.shift();
     if (queued !== undefined) {
       return Promise.resolve(queued);
     }
-    if (!this.ws) {
-      return Promise.reject(this.closeError ?? new Error('Session is not connected'));
+    if (attempt.closed || !attempt.opened) {
+      return Promise.reject(attempt.closeError ?? new Error('Session is not connected'));
     }
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.waiter = null;
+        attempt.waiter = null;
         reject(new VoiceStreamError('timeout', `no message within ${Math.round(timeoutMs)}ms`));
       }, timeoutMs);
-      this.waiter = {
+      attempt.waiter = {
         resolve: (value) => {
           clearTimeout(timer);
           resolve(value);

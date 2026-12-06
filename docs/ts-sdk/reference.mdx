@@ -88,6 +88,14 @@ API host. Streaming methods connect to `/ws/voice` on the derived agents
 WebSocket base. Streaming audio is delivered as ordered `audio` JSON headers,
 each followed immediately by one binary payload frame.
 
+`VoiceSession.open()` does not retry automatically. After a connector construction
+or pre-open connection failure, a later explicit `open()` makes one fresh attempt;
+callers already sharing the failed attempt receive its original error. Closing a
+session while it is opening remains terminal. Closing an established session
+immediately rejects that stream's pending read with the closed-connection error.
+Each stream's cancellation is sent only on its originating connector, so a later
+explicitly opened replacement is unaffected by the old connector's late callbacks.
+
 ## `agent`
 
 Major methods:
