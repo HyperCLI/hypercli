@@ -135,6 +135,34 @@ describe('VoiceSession', () => {
     expect(session.state).toBe('closed');
   });
 
+  it('reports an established browser close without a code as abnormal', async () => {
+    const socket = {
+      binaryType: '',
+      onopen: null as null | (() => void),
+      onclose: null as null | ((event: { reason: string }) => void),
+      send: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.stubGlobal('localStorage', {});
+    vi.stubGlobal('WebSocket', class {
+      constructor() { return socket; }
+    });
+    const session = new VoiceSession({ wsUrl: 'ws://offline.invalid', credential: 'offline' });
+    try {
+      const opening = session.open();
+      socket.onopen!();
+      await opening;
+      const reading = session.speakClone({ text: 'test', refAudio: new Uint8Array([1]) }).next();
+      await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce());
+      socket.onclose!({ reason: 'transport lost' });
+      await expect(reading).rejects.toThrow('voice WS closed (1006): transport lost');
+      expect(session.state).toBe('closed');
+    } finally {
+      session.close();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { cleanup: false, path: 'directly' },
     { cleanup: true, path: 'after cleanup close' },

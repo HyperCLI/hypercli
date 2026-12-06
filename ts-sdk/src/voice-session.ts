@@ -198,15 +198,10 @@ export class VoiceSession {
     };
 
     if (useBrowserSocket) {
-      let ws: WebSocket;
-      try {
-        // Browsers cannot set WS headers — credential rides the token query param.
-        const url = `${this.wsUrl}/voice?token=${encodeURIComponent(this.credential)}`;
-        ws = new WebSocket(url);
-        ws.binaryType = 'arraybuffer';
-      } catch (error) {
-        throw error;
-      }
+      // Browsers cannot set WS headers — credential rides the token query param.
+      const url = `${this.wsUrl}/voice?token=${encodeURIComponent(this.credential)}`;
+      const ws = new WebSocket(url);
+      ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
         if (!current(ws)) { this.closeAttemptSocket(attempt); return; }
         attempt.opened = true;
@@ -227,7 +222,7 @@ export class VoiceSession {
           this.failOpen(attempt, new Error('voice WS connection failed'));
           return;
         }
-        this.handleClose(attempt, event.code ?? 1000, String(event.reason ?? ''));
+        this.handleClose(attempt, event.code ?? 1006, String(event.reason ?? ''));
       };
       attach(ws);
     } else {
@@ -257,7 +252,7 @@ export class VoiceSession {
               this.failOpen(attempt, new Error('voice WS connection failed'));
               return;
             }
-            this.handleClose(attempt, code ?? 1000, reason?.toString() ?? '');
+            this.handleClose(attempt, code ?? 1006, reason?.toString() ?? '');
           });
           attach(ws);
         })
