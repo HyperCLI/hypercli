@@ -1312,7 +1312,8 @@ export interface VideoCaption { readonly label: string; readonly language: strin
 export interface VideoArtifactInput {
   readonly url: string;
   readonly description: string;
-  readonly audio: boolean;
+  /** Absence means unknown; false means explicitly no audio, true means known audio. */
+  readonly audio?: boolean;
   readonly durationSeconds?: number;
   readonly mediaType?: string;
   readonly captions?: readonly VideoCaption[];
@@ -1321,7 +1322,7 @@ export interface VideoArtifactInput {
 }
 const VIDEO = model({ url: SAFE_URL, description: S, audio: BOOLEAN, durationSeconds: number(0), mediaType: S,
   captions: array(object({ label: S, language: S, url: SAFE_URL })), posterUrl: SAFE_URL, downloadUrl: SAFE_URL },
-['durationSeconds', 'mediaType', 'captions', 'posterUrl', 'downloadUrl']);
+['audio', 'durationSeconds', 'mediaType', 'captions', 'posterUrl', 'downloadUrl']);
 export class VideoArtifact extends CatalogArtifact<VideoArtifactInput> {
   static readonly dataType = 'hypercli.video' as const;
   constructor(data: VideoArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(VideoArtifact.dataType, data, options, VIDEO); }
@@ -1474,4 +1475,116 @@ export function parseArtifactData(value: unknown): Artifact | null {
   } catch {
     return null;
   }
+}
+
+/* B06 link derivation is an adapter, not a wire subtype or artifact authority. */
+export type DerivedLinkArtifact = WebsiteArtifact | ImageArtifact | VideoArtifact | PdfArtifact;
+
+export interface ObservedLinkMetadata {
+  /** Already-observed response content type, used only for non-obvious hypercli.app links. */
+  readonly contentType?: string;
+  /** Explicit known audio hint. Absence remains unknown and is never serialized as no-audio. */
+  readonly audio?: boolean;
+}
+
+export type LinkDerivation =
+  | { readonly status: 'ready'; readonly url: string; readonly artifact: DerivedLinkArtifact }
+  | { readonly status: 'website-needs-content-type'; readonly url: string; readonly artifact: WebsiteArtifact };
+
+export interface LinkTextDerivationOptions {
+  /** Exact authored URL or canonical URL.href keys; metadata is never requested by the SDK. */
+  readonly observations?: Readonly<Record<string, ObservedLinkMetadata>>;
+}
+
+const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif)$/i;
+const VIDEO_PATH = /\.(?:mp4|webm|mov)$/i;
+const PDF_PATH = /\.pdf$/i;
+const CONTENT_TYPE: Readonly<Record<string, 'image' | 'video' | 'pdf' | 'website'>> = Object.freeze({
+  'image/png': 'image', 'image/jpeg': 'image', 'image/gif': 'image', 'image/webp': 'image', 'image/avif': 'image',
+  'video/mp4': 'video', 'video/webm': 'video', 'video/quicktime': 'video',
+  'application/pdf': 'pdf', 'text/html': 'website', 'application/xhtml+xml': 'website',
+});
+
+function trimLinkPunctuation(value: string): string {
+  let result = value.replace(/[.,;:!?]+$/g, '');
+  for (const [closing, opening] of [[')', '('], [']', '['], ['}', '{']] as const) {
+    while (result.endsWith(closing) && [...result].filter(character => character === closing).length >
+        [...result].filter(character => character === opening).length) result = result.slice(0, -1);
+  }
+  return result;
+}
+
+function observationFor(options: LinkTextDerivationOptions, authored: string, canonical: string): ObservedLinkMetadata {
+  const observations = options.observations;
+  if (!observations) return {};
+  if (Object.hasOwn(observations, authored) && isRecord(observations[authored])) return observations[authored] as ObservedLinkMetadata;
+  if (Object.hasOwn(observations, canonical) && isRecord(observations[canonical])) return observations[canonical] as ObservedLinkMetadata;
+  return {};
+}
+
+/** Derive one inert preview model from a safe link, without network or artifact identity manufacture. */
+export function deriveLinkArtifact(value: string, observed: ObservedLinkMetadata = {}): LinkDerivation | null {
+  let url: URL;
+  try {
+    httpsUrl(value, 'derived link must be credential-free and token-free HTTPS');
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const path = url.pathname;
+  const kind = IMAGE_PATH.test(path) ? 'image' : VIDEO_PATH.test(path) ? 'video' : PDF_PATH.test(path) ? 'pdf' : undefined;
+  const hypercliHost = url.hostname === 'hypercli.app' || url.hostname.endsWith('.hypercli.app');
+  if (!kind && !hypercliHost) return null;
+  // Only non-obvious hypercli.app links may use already-observed content metadata.
+  const contentType = !kind && hypercliHost && typeof observed.contentType === 'string'
+    ? observed.contentType.split(';', 1)[0].trim().toLowerCase() : '';
+  const effectiveKind = kind ?? (contentType && Object.hasOwn(CONTENT_TYPE, contentType) ? CONTENT_TYPE[contentType] : undefined);
+  if (!effectiveKind && hypercliHost && !contentType) {
+    return {
+      status: 'website-needs-content-type', url: value,
+      artifact: new WebsiteArtifact({ url: value, textFallback: value }),
+    };
+  }
+  if (!effectiveKind) return null;
+  if (effectiveKind === 'website') {
+    return { status: 'ready', url: value, artifact: new WebsiteArtifact({ url: value, textFallback: value }) };
+  }
+  if (effectiveKind === 'image') {
+    return { status: 'ready', url: value, artifact: new ImageArtifact({ url: value, alt: `Image link: ${value}` }) };
+  }
+  if (effectiveKind === 'pdf') {
+    // Empty literal fallback honestly means no extracted PDF text was observed.
+    return { status: 'ready', url: value, artifact: new PdfArtifact({ url: value, textFallback: '' }) };
+  }
+  return {
+    status: 'ready', url: value,
+    artifact: new VideoArtifact({
+      url: value,
+      description: `Video link: ${value}`,
+      ...(typeof observed.audio === 'boolean' ? { audio: observed.audio } : {}),
+    }),
+  };
+}
+
+/** Parse at most four safe unique links in first-observed order, preserving the first authored spelling. */
+export function deriveLinkArtifactsFromText(text: string, options: LinkTextDerivationOptions = {}): LinkDerivation[] {
+  if (typeof text !== 'string') return [];
+  const results: LinkDerivation[] = [];
+  const seen = new Set<string>();
+  const matcher = /https:\/\/[^\s<>"']+/gi;
+  for (const match of text.matchAll(matcher)) {
+    const authored = trimLinkPunctuation(match[0]);
+    let canonical: string;
+    try {
+      canonical = new URL(authored).href;
+    } catch {
+      continue;
+    }
+    if (seen.has(canonical)) continue;
+    seen.add(canonical);
+    const result = deriveLinkArtifact(authored, observationFor(options, authored, canonical));
+    if (result) results.push(result);
+    if (results.length === 4) break;
+  }
+  return results;
 }

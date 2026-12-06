@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as root from '../src/index.js';
 import * as browser from '../src/browser.js';
 import {
@@ -22,6 +22,8 @@ import {
   CredentialHandoffArtifact,
   DeviceCodeSignInArtifact,
   DevOpsRecipeArtifact,
+  deriveLinkArtifact,
+  deriveLinkArtifactsFromText,
   DocumentPreviewArtifact,
   ExpiredConnectionArtifact,
   FileExportArtifact,
@@ -375,10 +377,9 @@ describe('credential and rich-media safety', () => {
     });
   });
 
-  it('requires Video audio/description and validates optional duration, mediaType, captions, poster, and download', () => {
+  it('requires Video description, preserves optional audio, and validates duration, mediaType, captions, poster, and download', () => {
     const base = { url: 'https://example.test/video.mp4', description: 'Description', audio: false };
     const invalid = [
-      { url: base.url, description: base.description },
       { url: base.url, audio: false },
       { ...base, audio: 'no' },
       { ...base, durationSeconds: -1 },
@@ -390,6 +391,8 @@ describe('credential and rich-media safety', () => {
       { ...base, downloadUrl: 'https://example.test/video?token=secret' },
     ];
     for (const input of invalid) expect(() => new VideoArtifact(input as never)).toThrow(TypeError);
+    const unknownAudio = new VideoArtifact({ url: base.url, description: base.description });
+    expect(unknownAudio.toJSON().data).not.toHaveProperty('audio');
     expect(new VideoArtifact({ ...base, durationSeconds: 0, mediaType: 'video/mp4' }).toJSON().data).toMatchObject({ durationSeconds: 0, mediaType: 'video/mp4' });
   });
 
@@ -472,5 +475,128 @@ describe('closed contract cross-field validation', () => {
     expect(fallback.constructor).toBe(Artifact);
     expect(fallback).not.toBeInstanceOf(WebsiteArtifact);
     expect(fallback.toJSON()).toEqual(wire);
+  });
+});
+
+describe('B06 pure link derivation', () => {
+  it.each(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'])('derives an immediate image for .%s without inventing dimensions', extension => {
+    const url = `https://cdn.example.test/image.${extension.toUpperCase()}?download=1`;
+    const result = deriveLinkArtifact(url);
+    expect(result?.status).toBe('ready');
+    expect(result?.artifact).toBeInstanceOf(ImageArtifact);
+    expect(result?.artifact.toJSON().data).toMatchObject({ type: 'hypercli.image', url });
+    expect(result?.artifact.toJSON().data).not.toHaveProperty('width');
+    expect(result?.artifact.toJSON().data).not.toHaveProperty('height');
+  });
+
+  it.each(['mp4', 'webm', 'mov'])('derives .%s with unknown audio and preserves an explicit false hint', extension => {
+    const url = `https://cdn.example.test/movie.${extension}`;
+    const unknown = deriveLinkArtifact(url);
+    expect(unknown?.status).toBe('ready');
+    expect(unknown?.artifact).toBeInstanceOf(VideoArtifact);
+    expect(unknown?.artifact.toJSON().data).toMatchObject({ type: 'hypercli.video', url });
+    expect(unknown?.artifact.toJSON().data).not.toHaveProperty('audio');
+    expect(unknown?.artifact.toJSON().data).not.toHaveProperty('durationSeconds');
+    expect(unknown?.artifact.toJSON().data).not.toHaveProperty('mediaType');
+
+    const noAudio = deriveLinkArtifact(url, { audio: false });
+    expect(noAudio?.artifact.toJSON().data).toMatchObject({ type: 'hypercli.video', url, audio: false });
+    const knownAudio = deriveLinkArtifact(url, { audio: true });
+    expect(knownAudio?.artifact.toJSON().data).toMatchObject({ type: 'hypercli.video', url, audio: true });
+  });
+
+  it('derives PDF with an honest empty text fallback and no page count', () => {
+    const result = deriveLinkArtifact('https://cdn.example.test/report.PDF');
+    expect(result?.status).toBe('ready');
+    expect(result?.artifact).toBeInstanceOf(PdfArtifact);
+    expect(result?.artifact.toJSON().data).toMatchObject({ type: 'hypercli.pdf', textFallback: '' });
+    expect(result?.artifact.toJSON().data).not.toHaveProperty('pageCount');
+  });
+
+  it('distinguishes a hypercli.app website awaiting observed content type from a ready website', () => {
+    const url = 'https://agent.hypercli.app/non-obvious';
+    const pending = deriveLinkArtifact(url);
+    expect(pending).toMatchObject({ status: 'website-needs-content-type' });
+    expect(pending?.artifact).toBeInstanceOf(WebsiteArtifact);
+    expect(pending?.artifact.toJSON().data).toMatchObject({ type: 'hypercli.website', url, textFallback: url });
+
+    const ready = deriveLinkArtifact(url, { contentType: 'text/html; charset=utf-8' });
+    expect(ready).toMatchObject({ status: 'ready' });
+    expect(ready?.artifact).toBeInstanceOf(WebsiteArtifact);
+  });
+
+  it('uses observed content type only for non-obvious hypercli.app links', () => {
+    const url = 'https://agent.hypercli.app/download';
+    for (const [contentType, model] of [
+      ['image/png', ImageArtifact],
+      ['application/pdf', PdfArtifact],
+      ['video/webm', VideoArtifact],
+    ] as const) {
+      const result = deriveLinkArtifact(url, { contentType, ...(model === VideoArtifact ? { audio: true } : {}) });
+      expect(result?.status).toBe('ready');
+      expect(result?.artifact).toBeInstanceOf(model);
+    }
+    expect(deriveLinkArtifact(url, { contentType: 'text/plain' })).toBeNull();
+    expect(deriveLinkArtifact('https://example.test/download', { contentType: 'image/png' })).toBeNull();
+    expect(deriveLinkArtifact('https://example.test/unknown')).toBeNull();
+  });
+
+  it('bounds, dedupes, and orders reply-text derivations while preserving the first authored URL', () => {
+    const image = 'https://cdn.example.test/first.png';
+    const website = 'https://agent.hypercli.app/page';
+    const pdf = 'https://cdn.example.test/report.pdf';
+    const video = 'https://cdn.example.test/movie.mp4';
+    const text = [
+      `[first](${image}).`,
+      'HTTPS://CDN.EXAMPLE.TEST/first.png',
+      'https://example.test/no-preview',
+      website,
+      pdf,
+      video,
+      'https://cdn.example.test/fifth.gif',
+    ].join(' ');
+    const results = deriveLinkArtifactsFromText(text, { observations: { [video]: { audio: false } } });
+
+    expect(results).toHaveLength(4);
+    expect(results.map(result => result.artifact.toJSON().data.type)).toEqual([
+      'hypercli.image', 'hypercli.website', 'hypercli.pdf', 'hypercli.video',
+    ]);
+    expect(results[0].artifact.toJSON().data.url).toBe(image);
+    expect(results[1].status).toBe('website-needs-content-type');
+    expect(results.some(result => result.artifact.toJSON().data.url === 'https://cdn.example.test/fifth.gif')).toBe(false);
+  });
+
+  it('rejects insecure, credentialed, token-bearing, and unknown links without artifacts', () => {
+    const rejected = [
+      'http://cdn.example.test/image.png',
+      'javascript:alert(1)',
+      'https://user:password@cdn.example.test/image.png',
+      'https://cdn.example.test/image.png?jwt=placeholder',
+      'https://cdn.example.test/image.png#proof=placeholder',
+      'https://cdn.example.test/movie.mp4?api_key=placeholder',
+    ];
+    for (const url of rejected) expect(deriveLinkArtifact(url, { audio: true })).toBeNull();
+    expect(deriveLinkArtifactsFromText(rejected.join(' '), {
+      observations: { 'https://cdn.example.test/movie.mp4?api_key=placeholder': { audio: true } },
+    })).toEqual([]);
+  });
+
+  it('performs no fetch and manufactures no artifact identity, revision, session, decision, or receipt', () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const results = deriveLinkArtifactsFromText('https://cdn.example.test/image.png https://agent.hypercli.app/page');
+      expect(fetch).not.toHaveBeenCalled();
+      for (const result of results) {
+        const dictionary = result.artifact.toJSON() as unknown as Record<string, unknown>;
+        expect(Object.keys(dictionary).sort()).toEqual(['data', 'v']);
+        for (const key of ['artifactId', 'rev', 'uri', 'sessionId', 'sessionRef', 'decision', 'receipt']) {
+          expect(dictionary).not.toHaveProperty(key);
+          expect(dictionary.data).not.toHaveProperty(key);
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
