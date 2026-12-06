@@ -483,8 +483,9 @@ Authentication remains runtime-specific:
 | Goose | SDK status discovery and noninteractive logout are unsupported |
 | Kimi Code | Native login; SDK status discovery and noninteractive logout are unsupported |
 
-OpenCode and Goose images default to HyperCLI's Anthropic-native
-`default-anthropic` route (currently `kimi-k3-anthropic`). Kimi Code keeps
+OpenCode boots on `hypercli/default`, whose V2 `modelID` selects the
+Anthropic-native `default-anthropic` route (currently
+`glm53-flash-anthropic`). Goose defaults to `default-anthropic` directly. Kimi Code keeps
 Moonshot's upstream service and
 login flow. Login sessions use an agent-bound shell WebSocket and never put an
 API key on the command line; runtime credentials persist under `/home/node`.

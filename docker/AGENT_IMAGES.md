@@ -199,11 +199,11 @@ For agent runtimes and tool-calling workloads, prefer `-anthropic` aliases.
 They use the Anthropic Messages route and are the expected surface for the best
 tool-calling behavior.
 
-OpenCode boots with `default-anthropic`, and its seeded config includes
-both route families: `default`, `coding`, `kimi-k3`, and the matching
-`-anthropic` aliases. Keep the `-anthropic` aliases as the
-default path for hosted coding work; the non-suffixed names remain available
-for OpenCode flows that expect the OpenAI-compatible model names.
+OpenCode boots with `hypercli/default`. Its native V2 seed exposes only
+`default` and `coding`; their `modelID` values select `default-anthropic` and
+`coding-anthropic`, so both use Anthropic Messages. The gateway retains its
+explicit protocol and compatibility aliases for other clients, but OpenCode
+does not seed an OpenAI provider or duplicate those rows in its selector.
 
 Hyper-ACP composes the full session `mcpServers` list host-side from launch
 environment: the local `hypercli-agents` server with the runtime credential

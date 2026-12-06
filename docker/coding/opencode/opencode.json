@@ -1,124 +1,58 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "provider": {
+  "providers": {
     "hypercli": {
-      "npm": "@ai-sdk/anthropic",
+      "package": "@opencode/ai/providers/anthropic",
       "name": "HyperCLI",
-      "options": {
+      "settings": {
         "baseURL": "{env:HYPER_API_BASE}/v1",
         "apiKey": "{env:HYPER_RUNTIME_API_KEY}"
       },
       "models": {
         "default": {
           "name": "default",
-          "limit": {
-            "context": 262144,
-            "output": 65536
-          },
-          "modalities": {
+          "modelID": "default-anthropic",
+          "settings": { "effort": "max" },
+          "variants": [
+            { "id": "Max", "settings": { "effort": "max" } },
+            { "id": "High", "settings": { "effort": "high" } },
+            { "id": "Low", "settings": { "effort": "low" } }
+          ],
+          "capabilities": {
+            "tools": true,
             "input": ["text", "image"],
             "output": ["text"]
-          }
-        },
-        "default-anthropic": {
-          "name": "default-anthropic",
-          "reasoning": true,
-          "options": { "effort": "max" },
-          "variants": {
-            "low": { "disabled": true },
-            "medium": { "disabled": true },
-            "high": { "disabled": true },
-            "xhigh": { "disabled": true },
-            "max": { "disabled": true },
-            "Max": { "effort": "max" },
-            "High": { "effort": "high" },
-            "Low": { "effort": "low" }
           },
           "limit": {
             "context": 1048576,
             "output": 65536
-          },
-          "modalities": {
-            "input": ["text", "image"],
-            "output": ["text"]
           }
         },
         "coding": {
           "name": "coding",
-          "limit": {
-            "context": 262144,
-            "output": 65536
-          },
-          "modalities": {
+          "modelID": "coding-anthropic",
+          "settings": { "effort": "max" },
+          "variants": [
+            { "id": "Max", "settings": { "effort": "max" } },
+            { "id": "High", "settings": { "effort": "high" } },
+            { "id": "Low", "settings": { "effort": "low" } }
+          ],
+          "capabilities": {
+            "tools": true,
             "input": ["text", "image"],
             "output": ["text"]
-          }
-        },
-        "coding-anthropic": {
-          "name": "coding-anthropic",
-          "reasoning": true,
-          "options": { "effort": "max" },
-          "variants": {
-            "low": { "disabled": true },
-            "medium": { "disabled": true },
-            "high": { "disabled": true },
-            "xhigh": { "disabled": true },
-            "max": { "disabled": true },
-            "Max": { "effort": "max" },
-            "High": { "effort": "high" },
-            "Low": { "effort": "low" }
           },
           "limit": {
             "context": 262144,
             "output": 65536
-          },
-          "modalities": {
-            "input": ["text", "image"],
-            "output": ["text"]
-          }
-        },
-        "kimi-k3": {
-          "name": "kimi-k3",
-          "limit": {
-            "context": 262144,
-            "output": 65536
-          },
-          "modalities": {
-            "input": ["text", "image"],
-            "output": ["text"]
-          }
-        },
-        "kimi-k3-anthropic": {
-          "name": "kimi-k3-anthropic",
-          "reasoning": true,
-          "options": { "effort": "max" },
-          "variants": {
-            "low": { "disabled": true },
-            "medium": { "disabled": true },
-            "high": { "disabled": true },
-            "xhigh": { "disabled": true },
-            "max": { "disabled": true },
-            "Max": { "effort": "max" },
-            "High": { "effort": "high" },
-            "Low": { "effort": "low" }
-          },
-          "limit": {
-            "context": 262144,
-            "output": 65536
-          },
-          "modalities": {
-            "input": ["text", "image"],
-            "output": ["text"]
           }
         }
       }
     }
   },
-  "model": "hypercli/default-anthropic",
-  "permission": {
-    "skill": {
-      "*": "allow"
-    },
-    "webfetch": "allow"
-  }
+  "model": "hypercli/default",
+  "permissions": [
+    { "action": "skill", "resource": "*", "effect": "allow" },
+    { "action": "webfetch", "resource": "*", "effect": "allow" }
+  ]
 }

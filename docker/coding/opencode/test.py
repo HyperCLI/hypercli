@@ -40,16 +40,28 @@ assert "[<target>]" in login_help
 assert "--method" in login_help
 list_result = run(image, ["opencode", "auth", "list"])
 assert "No authenticated integrations" in list_result.stdout + list_result.stderr
-assert_models(
+native = assert_models(
     image,
     agent_command="/opt/hypercli/bin/opencode",
     agent_args="acp",
 )
+model_control = next(
+    option for option in native["session"]["configOptions"]
+    if option.get("category") == "model"
+)
+assert model_control["currentValue"] == "hypercli/default"
+native_choices = [
+    choice["value"]
+    for entry in model_control["options"]
+    for choice in entry.get("options", [entry])
+    if choice["value"].startswith("hypercli/")
+]
+assert set(native_choices) == {"hypercli/default", "hypercli/coding"}
 
-# The gateway deliberately routes default-anthropic to 1M GLM Flash,
-# while the other image aliases route to 256k Kimi. Check the actual COPY
-# and first-boot seed path, not just the source JSON. These native limits
-# drive context accounting/compaction before a request reaches the gateway.
+# Default routes to 1M GLM Flash; coding routes to 256k Kimi. Check the actual
+# COPY and first-boot seed path, not just the source JSON. V2 modelID maps both
+# friendly names to Anthropic Messages aliases; no OpenAI provider is seeded.
+# These limits drive native context accounting/compaction before inference.
 run(
     image,
     ["python3", "-c", """
@@ -60,25 +72,28 @@ from pathlib import Path
 baked = json.loads(Path('/opt/hypercli/share/runtime/opencode.json').read_text())
 seeded = json.loads((Path(os.environ['OPENCODE_CONFIG_DIR']) / 'opencode.json').read_text())
 assert seeded == baked
-assert seeded['model'] == 'hypercli/default-anthropic'
-models = seeded['provider']['hypercli']['models']
-expected_context = {
-    'default': 262144,
-    'default-anthropic': 1048576,
-    'coding': 262144,
-    'coding-anthropic': 262144,
-    'kimi-k3': 262144,
-    'kimi-k3-anthropic': 262144,
+assert seeded['model'] == 'hypercli/default'
+provider = seeded['providers']['hypercli']
+assert provider['package'] == '@opencode/ai/providers/anthropic'
+models = provider['models']
+expected = {
+    'default': (1048576, 'default-anthropic'),
+    'coding': (262144, 'coding-anthropic'),
 }
-assert set(models) == set(expected_context)
-for alias, context in expected_context.items():
+assert set(models) == set(expected)
+for alias, (context, upstream) in expected.items():
+    assert models[alias]['modelID'] == upstream, alias
     assert models[alias]['limit'] == {'context': context, 'output': 65536}, alias
+    assert 'package' not in models[alias], alias
+    assert models[alias]['capabilities'] == {
+        'tools': True, 'input': ['text', 'image'], 'output': ['text'],
+    }, alias
 """],
 )
 assert_user_config_preserved(
     image,
     relative_path=".config/opencode/opencode.json",
-    generated_contains="hypercli/default-anthropic",
+    generated_contains="hypercli/default",
     user_content=json.dumps({
         "userManaged": True,
         "agent": {"personal": {"mode": "primary", "permission": {"*": "ask"}}},

@@ -173,10 +173,11 @@ The OpenCode image installs the pinned V2 `@opencode/cli` npm package. Its ACP
 initialize response advertises standard terminal authentication when the client
 supports it. Existing supported V1 configuration remains compatible.
 
-The image-owned OpenCode config seed supplies native context accounting:
-`default-anthropic` routes to GLM Flash with a 1,048,576-token context; `default`,
-`coding`, `coding-anthropic`, `kimi-k3`, and `kimi-k3-anthropic` route to Kimi
-with a 262,144-token context. This split follows the gateway's
+The image-owned native V2 OpenCode config seed exposes only `default` and
+`coding`. Their `modelID` values select `default-anthropic` and
+`coding-anthropic` through Anthropic Messages; no OpenAI provider is seeded.
+`default` targets GLM Flash with a 1,048,576-token context, while `coding`
+targets Kimi with a 262,144-token context. This follows the gateway's
 `model_group_aliases` and serving `context_length`/`--max-model-len` in the
 private mono's `pulumi/pulumi-agents-k8s/gpus.yaml`. The seed retains a
 65,536-token output budget. Update the seed and image contract test together

@@ -46,23 +46,25 @@ fallback and derive the inference URL from `HYPER_API_BASE`.
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "hypercli/coding-anthropic",
-  "provider": {
+  "model": "hypercli/coding",
+  "providers": {
     "hypercli": {
-      "npm": "@ai-sdk/anthropic",
+      "package": "@opencode/ai/providers/anthropic",
       "name": "HyperCLI",
-      "options": {
+      "settings": {
         "baseURL": "https://api.hypercli.com/v1",
         "apiKey": "{env:HYPER_API_KEY}"
       },
       "models": {
-        "coding-anthropic": {
-          "name": "coding-anthropic",
+        "coding": {
+          "name": "coding",
+          "modelID": "coding-anthropic",
           "limit": {
             "context": 262144,
             "output": 65536
           },
-          "modalities": {
+          "capabilities": {
+            "tools": true,
             "input": ["text", "image"],
             "output": ["text"]
           }
@@ -73,11 +75,12 @@ fallback and derive the inference URL from `HYPER_API_BASE`.
 }
 ```
 
-Then select the model with `hypercli/coding-anthropic` in OpenCode.
-OpenCode uses `{env:NAME}` for environment variable interpolation in provider
-options. `coding-anthropic` is a stable routing alias for the current coding
-model on the Anthropic Messages route. `default-anthropic` can select a different model. Use the [model catalog](/inference/models) to check availability. OpenCode defaults custom-provider models to text-only input; the `modalities` block is what enables pasting images into
-the TUI for vision-capable models like Kimi K3 (`input` includes `image`).
+Select `hypercli/coding` in OpenCode. Its V2 `modelID` sends
+`coding-anthropic` through Anthropic Messages; the selector does not need to
+expose the protocol suffix. OpenCode uses `{env:NAME}` for environment variable
+interpolation in provider settings. Use the [model catalog](/inference/models)
+to check availability. The `capabilities.input` block enables image input for
+vision-capable models such as Kimi K3.
 
 ## OpenClaw
 
