@@ -223,8 +223,8 @@ if (choice.choice === 'approved') {
 ```
 
 The desktop owner webview has a different role: it reviews requests via its
-native sharing commands (`mac_sharing_requests`, `mac_sharing_allow_once`,
-`mac_sharing_decline`, `mac_sharing_stop`). The native host owns the signing
+native sharing commands (`host_sharing_requests`, `host_sharing_allow_once`,
+`host_sharing_decline`, `host_sharing_stop`). The native host owns the signing
 key and service connection. Don't provision runtime credentials in an owner UI.
 
 **Wire authentication:** ordinary ACP WebSocket dials already use `?token=`
