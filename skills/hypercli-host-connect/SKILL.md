@@ -36,14 +36,23 @@ If approval is declined or the forward cannot bind, report which step failed.
 Do not open a public port, change browser proxy settings, or substitute a
 different host or service. For a one-shot command use `hypercli-host-exec`.
 
-## Example: an owner-provided Chrome debugging port
+## Browser and Chrome debugging endpoints
 
-Use `hypercli-host` to select the request target before asking the owner for a
-handle. Use the invocation's `HYPER_SESSION_ID` or call `get_chat` with an exact
-source reference to obtain the actual product DM session ID; never use the latest
-chat or the participant's internal session ID. If the owner
-already has a dedicated browser listening on loopback `9223`, request only
-`connect` to `9223`. No OS, browser executable, or exec approval is needed.
-Verify `/json/version` at the **returned agent-local address** and look for the
-browser version and debugger endpoint before passing that origin to
-`cdp-web-browsing`. Leave the managed desktop's `9222` instance alone.
+An ordinary port forward is not browser-share approval and never registers browser
+tools. Ports such as `9222` or `9223` are neither identity nor consent. Do not
+substitute a hand-written Node/CDP client for an explicitly available browser
+MCP integration.
+
+Current Chrome's user-enabled, normal-profile automation intentionally rejects
+`/json/*`, including `/json/version`, with an empty 404. That is expected approval
+mode behavior, not evidence that Chrome or the relay is broken. Do not restart
+Chrome, add remote-debugging flags, use a disposable profile, or request an exec
+merely to diagnose that expected 404. A compatible integration connects through
+the approved forward's direct `/devtools/browser` WebSocket while preserving the
+upgrade and path; Chrome's per-connection approval still applies. If no such
+browser integration is available, report **relay ready; browser MCP unavailable**
+and stop instead of running manual probes.
+
+A dedicated browser with ordinary CDP discovery can use a known health route when
+its configured protocol supports it. Report only the observed result and never
+infer one Chrome mode from another.
