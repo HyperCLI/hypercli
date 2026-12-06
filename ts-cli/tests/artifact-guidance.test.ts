@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
-const skill = read('skills/hypercli-agents/SKILL.md');
+const skill = read('skills/generate-artifact/SKILL.md');
 const readme = read('ts-sdk/README.md');
-const generated = JSON.parse(read('ts-cli/skills/hypercli-agents.json')) as { markdown: string };
+const generated = JSON.parse(read('ts-cli/skills/generate-artifact.json')) as { markdown: string };
 const source = read('ts-sdk/src/artifacts.ts');
 
 const registeredTypes = [...source.matchAll(/static readonly dataType = '([^']+)'/g)].map(match => match[1]);

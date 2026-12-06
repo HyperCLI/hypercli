@@ -12,6 +12,7 @@ import { run } from '../src/commands/skills';
 
 const ALL_NAMES = [
   'hypercli',
+  'generate-artifact',
   'hypercli-account',
   'hypercli-agents',
   'hypercli-auth',

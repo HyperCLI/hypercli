@@ -19,6 +19,7 @@ const ID_A = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 
 const ALL_NAMES = [
   'hypercli',
+  'generate-artifact',
   'hypercli-account',
   'hypercli-agents',
   'hypercli-auth',

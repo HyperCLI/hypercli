@@ -22,8 +22,10 @@ Use the bundled `hyper` command. Run `hyper --help` and
 For credential resolution or coding-harness login, load the `hypercli-auth`
 skill. For identity and entitlements load `hypercli-account`. For media
 generation load `hypercli-flows`. For files, workspaces, or memory import
-load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For
-managed runtimes load `hypercli-agents`. For owner-approved host connections
+load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For managed
+runtimes load `hypercli-agents`. For every evidence, visualization, rich-media,
+or interactive DM artifact, load `generate-artifact` and use its complete SDK
+model inventory and construction path. For owner-approved host connections
 load `hypercli-host-connect`; for one-shot host commands load `hypercli-host-exec`.
 Both use `hypercli-host` for the owner approval flow. For voice synthesis and
 transcription load `hypercli-voice`.

@@ -13,6 +13,13 @@
       ]
     },
     {
+      "name": "generate-artifact",
+      "description": "Publish a typed evidence, chart, table, document, rich-media, or interactive reply artifact in a hosted HyperCLI DM, then check the durable answer. Use for requests to create, visualize, show, ask, resend, or inspect an artifact and its receipt. Do not use it for host approval, native permission, credential collection, or an external action; those remain on their owning surfaces.",
+      "commands": [
+        "hyper skills generate-artifact"
+      ]
+    },
+    {
       "name": "hypercli-account",
       "description": "Inspect the active HyperCLI identity, capabilities, and entitlements with hyper me, discover live personas with hyper persona list and get, resolve effective persona and owner context through the hypercli-agents MCP server, manage account profile and Agent metadata with hyper user and hyper soul, write the local product API key with hyper configure, and check billing balance, API keys, and wallet with hyper billing, hyper keys, and hyper wallet. Use for who-am-I, capability, entitlement, profile, and balance questions; hypercli-auth owns credential precedence and auth failure diagnosis, and grant-code redemption belongs to hypercli-agents.",
       "commands": [
