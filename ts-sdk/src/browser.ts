@@ -10,6 +10,7 @@ import { UserAPI } from './user.js';
 import { VoiceAPI } from './voice.js';
 import { WorkspacesAPI } from './workspaces.js';
 import { SessionsAPI } from './sessions.js';
+export * from './artifacts.js';
 export * from './sessions.js';
 export * from './chat-integrations.js';
 export { buildAdditionalMcpEnv, buildSessionMcpServers } from './mcp.js';
