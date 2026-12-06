@@ -34,4 +34,43 @@ If you are minting narrowed keys, inference routes resolve the requested model f
 
 Aliases such as `kimi-k3-anthropic`, `default`, and `coding-anthropic` still resolve back to the same canonical model for auth.
 
+## Decision model
+
+HyperCLI uses **`decision`** as the public model name for structured decisions.
+It routes to [Vela 3 Mini](https://huggingface.co/vllm-sr/vela3-mini) and powers
+the hosted MCP tool [`decide`](/mcp-server/index#available-tools). Use it when
+you want a label and probabilities rather than a chat response. It can choose
+from text or image evidence; choosing an action does not execute it.
+
+For example, to classify a build, send the evidence and your allowed labels to
+`POST /v1/systemone`:
+
+```bash
+curl https://api.agents.hypercli.com/v1/systemone \
+  -H "Authorization: Bearer $HYPER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "decision",
+    "state": "Two tests are still running.",
+    "questions": {
+      "release": {
+        "type": "choice",
+        "instructions": "Is the build ready to release?",
+        "criteria": {"ready": "All tests passed", "wait": "Tests are pending or failed"}
+      }
+    }
+  }'
+```
+
+Read `answers.release.choice` for the label and `answers.release.probabilities`
+for the probability of each label. For a yes/no probability or an ordered
+score, the same endpoint accepts `noul` and `score` questions. See the
+[structured decisions API](https://docs.vllm.ai/en/latest/models/structured_decisions_models/)
+for their request shapes.
+
+For image choices through MCP, pass `image_file_id` to `decide` with a
+caller-owned PNG, JPEG, or WebP. Native bounding boxes require a different
+model, [Vela 3 Fast Vision](https://huggingface.co/vllm-sr/vela3-fast-vision),
+on a deployment that serves it.
+
 See [Inference Overview](/inference/index) and [Agent Integrations](/agents/integrations).

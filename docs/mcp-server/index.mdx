@@ -65,6 +65,9 @@ for the connected server's authoritative names, descriptions, and input schemas:
 |------|-------------|
 | `balance` | Check your account balance |
 | `me` | Read account context |
+| `decide` | Choose a label from text or an owned image; returns per-label probabilities |
+| `decide_yes_no`, `decide_score` | Estimate a yes probability or score evidence against ordered levels |
+| `decide_spans`, `decide_box` | Extract labeled text spans or locate an approximate image region on supported deployments |
 | `render_catalog` | Discover published families, templates and writable inputs |
 | `render_submit` | Submit `{family, template, inputs}` |
 | `flow_get_render` | Get an owned render result |
@@ -73,6 +76,9 @@ for the connected server's authoritative names, descriptions, and input schemas:
 | `hyper_user` | Read canonical account profile Markdown (read-only) |
 | `hyper_soul` | Read canonical Agent soul, with optional explicit `agent_id` (read-only) |
 | `hyper_role` | Read canonical Agent role identifier, with optional explicit `agent_id` (read-only) |
+
+The [Models page](/inference/models#decision-model) explains which model powers
+`decide` and shows the equivalent inference API call.
 
 ## Example Usage
 
