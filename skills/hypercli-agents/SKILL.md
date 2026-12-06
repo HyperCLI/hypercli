@@ -71,85 +71,201 @@ neither is available, ask. Never guess, select the latest chat, or substitute a
 native session ID. `requestId` is fresh for a genuinely new publication and stable
 only for an identical retry.
 
-### Data presentations
+### Artifact catalog and data construction
 
-The closed `{v:1,title?,data,interaction?}` envelope is unchanged. The following
-`data.type` values are ordinary app presentation conventions inside the intended
-arbitrary `data` object, not private ACP fields or a schema bypass. Put each
-example below in `artifact.data` and omit `interaction` for evidence:
+The closed `{v:1,title?,data,interaction?}` envelope is unchanged. `data.type`
+selects one of **47 canonical presentations**; it is not a private ACP field or
+schema bypass. Omit `interaction` for evidence. Use plain prose instead when a
+simple explanation needs no durable structure. Unknown or malformed types remain
+literal readable data, never partially trusted rich controls.
 
-A table needs one to eight columns with unique nonblank `key` strings, nonblank
-`label` strings, and an array of row objects. Other top-level fields remain
-labeled facts:
+The tables below are the complete registry. Constructor data excludes `type`;
+when calling `materialize_artifact` directly, add the listed `type` inside
+`artifact.data`. Notation: `S` is a nonblank valid-Unicode string, `s` is any
+string, `J` is any JSON value, `n` is a finite number, `i` is an integer, `T` is
+RFC 3339, and `U` is an absolute credential-free HTTPS URL with no secret- or
+transport-bearing query/fragment. `X[]` is an ordered array, `X[]+` is nonempty,
+`?` marks an optional field, and `/` separates alternatives. New models and
+every nested object are closed to the listed fields. Existing
+table/excerpt/link models additionally allow inert top-level display facts.
+
+Shared shapes: `Fact={label:S,value:J}`; `Link={label:S,url:U}`;
+`Source={id:S,label:S,url:U,publisher?:S,description?:s,retrievedAt?:T}`;
+`Scope={resources:S[],read:S[],write:S[],exclusions:S[]}` (display prose, never
+a grant or raw OAuth mapping);
+`Check={label:S,status:"passed"/"failed"/"pending"/"unknown",detail?:s}`;
+`Task={id:S,label:S,checked:boolean}`;
+`Excerpt={text:s,format?:"plain"/"code"/"diff",path?:S}` (path is display-only);
+`Patch={path:S,text:s,added:i≥0,removed:i≥0,context:i≥0}`;
+`Draft={recipient:S,subject:s,body:s}` (always unsent here);
+`Provider={id:S,label:S,description?:s,resources:S[],handoffUrl?:U}`; and
+`Capability={id:S,label:S,description?:s}`. IDs are unique where the shape uses
+them as keys; source citations must name offered sources.
+
+#### Existing and core (25 types)
+
+| SDK model | Exact `data.type` and constructor data |
+| --- | --- |
+| `HostRequestArtifact` | `hypercli.host-request`: `{requestId:S,host:{handle:S},operation:{kind:"connect",port:i(1..65535)} or {kind:"exec",argv:string[],cwd?:s,timeout?:i(1..300),piped_stdin?:boolean}}`. `requestId` ≤128 code points; `argv` has 1–256 NUL-free literal strings with nonempty executable. Evidence-only; **Hyper-ACP alone constructs it for `host_request`**. |
+| `ConnectionRequestArtifact` / `IntegrationRequestArtifact` | `hypercli.connection-request`: `{provider:S,can:S[]+,cannot:S[]+,reason?:s}`. Integration authoring takes `{provider,purpose:S,can,cannot}` and emits `reason:purpose`; there is no `hypercli.integration-request` wire alias. Evidence-only; scope prose grants nothing. |
+| `TableArtifact` | `hypercli.table`: `{columns:{key:S,label:S}[1..8],rows:object[]}` with unique column keys. Literal/missing cells stay distinct. |
+| `ExcerptArtifact` | `hypercli.excerpt`: `Excerpt`; text is literal, never HTML/Markdown or a file read. |
+| `LinkArtifact` | `hypercli.link`: `{url:U,description?:s}`. Rendering never fetches or auto-opens it. |
+| `AssumptionsArtifact` | `hypercli.assumptions`: `{values:{name:S,value:J,certainty:"actual"/"estimated"/"user-supplied",source?:Source}[]+,asOf?:T,scope?:Scope,sources?:Source[]}`. Read-only. |
+| `ActivityProgressArtifact` | `hypercli.activity-progress`: `{steps:{id:S,label:S,state:"pending"/"active"/"complete"/"failed",detail?:s}[]+,result?:J}`. Immutable activity snapshot, not a spinner, live thinking, or cancellation surface. |
+| `RecoveryArtifact` | `hypercli.recovery`: `{failure:S,retainedFacts:Fact[],asOf:T,recoveryLabels:S[]+,cacheCutoff?:T,handoffUrl?:U}`. Labels do not reconnect or refresh. |
+| `ScopedDraftPermissionArtifact` | `hypercli.scoped-draft-permission`: `{reason:S,repository:S,branch:S,draftCount:i≥1,oneTimeScope:Scope,exclusions:S[],noWriteAlternative:S}`. An Allow answer grants nothing. |
+| `ActionApprovalArtifact` | `hypercli.action-approval`: `{action:S,count:i≥1,recipients:S[],content:s,timing:S,sideEffects:S[]+}`. Approval/Keep unsent are answers, not send or publish authority. |
+| `RecurringActionApprovalArtifact` | `hypercli.recurring-action-approval`: `{action:S,cadence:S,timeZone:S,perRunScope:Scope,nextRun?:T,never:S[]+,oneTimeAlternative:S,pauseRevokeGuidance:S}`. No schedule, pause, or revocation is created. |
+| `CompletionReceiptArtifact` | `hypercli.completion-receipt`: `{object:S,result:S,checks:Check[],nonEffects:S[]+,scopeUsed?:Scope,inspectionLinks:Link[],permissionUsed?:S}`. Authored display evidence, not a host resolution receipt. |
+| `FindingsSummaryArtifact` | `hypercli.findings-summary`: `{finding:S,supportingFacts:Fact[]+,sources:Source[]+,scope?:Scope,asOf?:T}`. |
+| `ScenarioChartArtifact` | `hypercli.scenario-chart`: `{scenarios:{id:S,label:S,points:{x:S/n,y:n}[]+}[]+,xLabel:S,yLabel:S,assumptions:S[],caveat:S}`. Scenario IDs are unique; selection/recalculation is not an external effect or prediction. |
+| `BeforeAfterComparisonArtifact` | `hypercli.before-after-comparison`: `{current:Fact[],proposed:Fact[],estimatedImpact:Fact[],changes:{label:S,before:J,after:J}[]+}`. Proposed is not applied. |
+| `ResearchArtifact` | `hypercli.research`: `{synthesis:s,claims:{text:S,citationIds:S[]+}[]+,sources:Source[]+}`. Every citation names a source; links open only deliberately. |
+| `DocumentPreviewArtifact` | `hypercli.document-preview`: `{documentId:S,name:S,previewFacts:Fact[],content:s,source?:Source,externalUrl?:U}`. Open/close reveals supplied immutable content; no backend Page is invented. |
+| `ChecklistArtifact` | `hypercli.checklist`: `{tasks:Task[]+,updatedBy?:S,updatedAt?:T}`. Completion is derived; local edits cannot rewrite the revision. |
+| `PatchArtifact` | `hypercli.patch`: `Patch`. Preview/copy only; never applies a patch. |
+| `PullRequestArtifact` | `hypercli.pull-request`: `{title:S,number:i≥1,repository:S,sourceBranch:S,targetBranch:S,draft:boolean,url?:U,checks:Check[],reviewStatus?:S,additions:i≥0,deletions:i≥0,scope?:Scope}`. Merge/review stays separate. |
+| `FileExportArtifact` | `hypercli.file-export`: `{filename:S,mediaType:S,url:U,sizeBytes?:i≥0,textFallback?:s}`. No local path or inline bytes; preview/download support and failure are explicit. |
+| `CiInvestigationArtifact` | `hypercli.ci-investigation`: `{runId:S,runStatus:S,likelyCause:S,failedEvidence:Excerpt[]+,proposedPatch?:Patch,reviewLinks:Link[]}`. Links neither rerun CI nor apply patches. |
+| `IncidentTimelineArtifact` | `hypercli.incident-timeline`: `{events:{at:T,label:S,detail?:s}[]+,mitigationResult?:S,readiness:Task[]+,blockedGate?:S}`. Event order is canonical; presentation cannot clear a gate. |
+| `CashRunwayArtifact` | `hypercli.cash-runway`: `{currency:S,cash:n,netBurn:n,netBurnRunwayMonths:n≥0,cashOnlyFloorMonths:n≥0,calculation:S,excludedEvents:S[],sources:Source[]+,averagingAssumptions:S[]+}`. Literal arithmetic only, never money movement. |
+| `ReceivablesDraftArtifact` | `hypercli.receivables-draft`: `{invoices:{id:S,customer:S,amount:n,currency:S,dueDate?:S,status?:S,source?:Source}[]+,drafts:Draft[]+}`. Invoice evidence and drafts are read-only/unsent without a separate real send surface. |
+
+#### Connections and attributed activity (16 types)
+
+| SDK model | Exact `data.type` and constructor data |
+| --- | --- |
+| `ConnectionSequenceArtifact` | `hypercli.connection-sequence`: `{provider:S,purpose:S,requester:S,resources:S[]+,scope:Scope,exclusions:S[],handoffUrl?:U,manualUrl?:U}`. Request → Authorize → Connected requires real integration state. |
+| `IntegrationPickerArtifact` | `hypercli.integration-picker`: `{goal:S,providers:Provider[]+,publicLinks:Link[],uploadAlternative?:S}`. Continue/Choose another does not connect. |
+| `OAuthHandoffArtifact` | `hypercli.oauth-handoff`: `{provider:S,purpose:S,authorizationUrl:U,scope:Scope,originalTask:S,returnLabel?:S}`. Only the provider/broker owns authorization and return; no automatic retry or combined grant. |
+| `DeviceCodeSignInArtifact` | `hypercli.device-code-sign-in`: `{provider:S,userCode:S,verificationUrl:U,scope:Scope,expiresAt?:T}`. Only the safe user code, never a device secret; reset cannot regenerate it. |
+| `CredentialHandoffArtifact` | `hypercli.credential-request`: exactly `{provider:S,purpose:S,can:S[]+,cannot:S[]+,handoffUrl:U}`. External protected handoff only; no secret, session, vault, callback, or in-chat credential form. |
+| `ScopePickerArtifact` | `hypercli.scope-picker`: `{required:Capability[],optional:Capability[],defaultSelectedIds:S[],alwaysExcluded:S[]}`. Capabilities are nonempty and IDs unique; defaults are unique, offered, and include every required ID. Local selection is not authorization. |
+| `SecretUseReceiptArtifact` | `hypercli.secret-use-receipt`: `{authenticationLocation:S,credentialDisposition:"used"/"discarded"/"used-and-discarded",allowed:S[]+,excluded:S[],inspectionLinks:Link[],revocationGuidance?:S}`. Secret-free evidence only. |
+| `IncrementalAuthorizationArtifact` | `hypercli.incremental-authorization`: `{reason:S,currentScope:Scope,additionalScope:Scope}`. Allow/Keep current are replies; declining never revokes an existing grant. |
+| `ExpiredConnectionArtifact` | `hypercli.expired-connection`: `{provider:S,failure:S,retainedFacts:Fact[],attribution:Source[]+,asOf:T,reconnectScope:Scope}`. Reconnect/Keep cached cannot mutate the connection. |
+| `RevokeConnectionArtifact` | `hypercli.revoke-connection`: `{provider:S,identity:S,resources:S[]+,stoppedReads:S[]+,retainedExcerpts:Excerpt[]+,providerSignOutUrl?:U}`. No revocation, deletion, or provider sign-out is claimed. |
+| `ConnectionHealthArtifact` | `hypercli.connection-health`: `{accounts:{id:S,label:S,workspace?:S,resources:{id:S,identity?:S,health:"healthy"/"degraded"/"expired"/"disconnected"/"unknown",asOf?:T}[]+}[]+,diagnosis?:S}`. Account switching never merges workspaces. |
+| `UserAddedArtifact` | `hypercli.user-added`: `{participant:{id:S,displayName:S},role:S,room:S,at:T,composition?:S}`. Activity cannot enroll or invite anyone. |
+| `AgentAddedArtifact` | `hypercli.agent-added`: `{agent:{id:S,displayName:S},event:"joined"/"removed",room:S,role:S,at:T,capabilities:S[],providerGrants:S[],removalScope?:S}`. Membership is not a provider grant. |
+| `ApprovalNeededArtifact` | `hypercli.approval-needed`: `{requester:S,action:S,artifactId?:S,artifactRev?:i≥1,expiresAt?:T,details:Fact[]+}`. Details/Approve/terminal reply create no generic publish authority. |
+| `AccessGrantedArtifact` | `hypercli.access-granted`: `{grantor:S,grantee:S,subject:S,resource:S,scope:Scope,grantedAt:T,expiresAt?:T,exclusions:S[]}`. Attributed activity cannot mint grants or silently map roles. |
+| `ConnectionCompleteArtifact` | `hypercli.connection-complete`: `{provider:S,identity:S,resources:S[]+,scope:Scope,receiptFacts:Fact[]+,continueLabel?:S}`. Continue performs no provider effect or integration enablement. |
+
+#### Rich content (4 types)
+
+| SDK model | Exact `data.type` and constructor data |
+| --- | --- |
+| `WebsiteArtifact` | `hypercli.website`: `{url:U,description?:s,textFallback?:s,route?:{prefix:S,port?:i(1..65535),auth:boolean}}`. The initial URL is Home; route/auth are display metadata, never credential collection or authentication proof. |
+| `ImageArtifact` | `hypercli.image`: `{url:U,alt:S,width?:i≥1,height?:i≥1,downloadUrl?:U}`. Alt is the always-available fallback. |
+| `VideoArtifact` | `hypercli.video`: `{url:U,description:S,audio?:boolean,durationSeconds?:n≥0,mediaType?:S,captions?:{label:S,language:S,url:U}[],posterUrl?:U,downloadUrl?:U}`. No autoplay; `audio:false` explicitly means **No audio**, `audio:true` means known audio, and omission means unknown and is never guessed. Do not fetch or infer missing metadata. |
+| `PdfArtifact` | `hypercli.pdf`: `{url:U,textFallback:s,pageCount?:i≥1,downloadUrl?:U}`. The literal fallback needs no fetch; empty text means unavailable, not successful extraction. |
+
+All rich URLs are **inert until a deliberate app Load/Open action**. Construction,
+parsing, and card rendering do not fetch, attach credentials, download, or prove
+safety/ownership/availability. Local paths, `file:`, `data:`, `blob:`, inline
+bytes, cookies, authorization headers, secrets, grants, and tokenized URLs are
+invalid sources. Website embedding additionally requires deployment CSP for the
+exact origin and a sandboxed viewer; navigation/reset and media zoom/playback/page
+controls are local viewer state only. Failures retain the authored text/alt/
+description and exact-revision JSON plus honest external/download fallbacks.
+
+For `hypercli.credential-request`, the only live path is **Open protected
+handoff** to the protected external/brokered origin (or Not now). The broker owns
+collection, validation, disposal, cancellation, and any real result. Never put a
+password, API key, token, or other secret in artifact data, chat, component state,
+logs, screenshots, or receipts. Without a separately integrated non-sensitive
+broker result, do not claim Connected, Authenticated, Stored, Revoked, a vault,
+or a session.
+
+#### Ordered recipes (2 types)
+
+| SDK model | Exact `data.type` and required ordered `steps:{type:S,title:S}[]` |
+| --- | --- |
+| `DevOpsRecipeArtifact` | `hypercli.devops-recipe`: `hypercli.connection-request` → `hypercli.findings-summary` → `hypercli.ci-investigation` → `hypercli.scoped-draft-permission` → `hypercli.pull-request` → `hypercli.completion-receipt`. |
+| `FinanceRecipeArtifact` | `hypercli.finance-recipe`: `hypercli.connection-request` → `hypercli.findings-summary` → `hypercli.scenario-chart` → `hypercli.receivables-draft` → `hypercli.action-approval`. |
+
+Recipes are ordered composition fixtures of **independent artifacts**, not batch
+publication or execution. Publish, authorize, read, and resolve every referenced
+artifact separately under the ordinary contract. A recipe cannot skip a step,
+combine scopes, settle an interaction, mint a grant, or claim a receipt.
+
+Representative `artifact.data` values (all identifiers and facts are fictitious):
 
 ```json
 {
-  "type": "hypercli.table",
-  "columns": [
-    {"key": "invoice", "label": "Invoice"},
-    {"key": "amount", "label": "Amount"}
-  ],
-  "rows": [
-    {"invoice": "INV-001", "amount": "$2,400"},
-    {"invoice": "INV-002", "amount": "$1,800"}
-  ],
-  "Source": "Read-only fixture"
+  "type": "hypercli.findings-summary",
+  "finding": "Two checks need attention",
+  "supportingFacts": [{"label": "Failed checks", "value": 2}],
+  "sources": [{"id": "local-run", "label": "Local test output", "url": "https://example.test/evidence/run-1"}],
+  "asOf": "2026-12-06T12:00:00Z"
 }
 ```
-
-Cells preserve literal empty/zero/false/null/nested values; missing cells remain
-distinct. Empty rows show `No rows`. Tables show fifty rows initially and reveal
-more only on request.
-
-An excerpt requires string `text`, accepts `format:"plain"`, `"code"`, or
-`"diff"`, and may carry a nonblank display-only `path`:
 
 ```json
 {
-  "type": "hypercli.excerpt",
-  "text": "Assertion failed: expected ready\n  at example.test.ts:42",
-  "format": "code",
-  "path": "/display-only/example.test.ts",
-  "Source": "Test output"
+  "type": "hypercli.credential-request",
+  "provider": "Example provider",
+  "purpose": "Authenticate once in the protected broker",
+  "can": ["Authenticate in the external protected handoff"],
+  "cannot": ["Reveal credentials to the agent"],
+  "handoffUrl": "https://broker.example.test/protected-handoff"
 }
 ```
-
-The path is never read. Text is never interpreted as HTML or Markdown. Empty
-text shows `No content`; an invalid diff remains literal. Copy uses the app's
-ordinary success/failure feedback.
-
-A link requires a valid credential-free HTTPS `url` and accepts an optional
-string `description`:
 
 ```json
 {
-  "type": "hypercli.link",
-  "url": "https://product.example.test/evidence/1",
-  "description": "Agent-supplied source; not independently verified",
-  "Retrieved": "2026-12-05T12:00:00Z"
+  "type": "hypercli.image",
+  "url": "https://example.test/evidence/chart.png",
+  "alt": "Bar chart of two failed checks and eight passed checks",
+  "width": 1200,
+  "height": 800
 }
 ```
 
-Rendering never fetches, embeds, or opens the URL. Only the user's deliberate
-Open link action uses the app's external opener. HTTP, non-HTTPS schemes,
-malformed URLs, and URLs containing username/password remain inert literal
-fields. Unknown or malformed registered types also fall back to literal fields.
+```json
+{
+  "type": "hypercli.devops-recipe",
+  "steps": [
+    {"type": "hypercli.connection-request", "title": "Read-only connection"},
+    {"type": "hypercli.findings-summary", "title": "Repository findings"},
+    {"type": "hypercli.ci-investigation", "title": "CI diagnosis"},
+    {"type": "hypercli.scoped-draft-permission", "title": "Scoped draft request"},
+    {"type": "hypercli.pull-request", "title": "Draft pull request"},
+    {"type": "hypercli.completion-receipt", "title": "Authored completion evidence"}
+  ]
+}
+```
 
-These three presentations may carry the closed reply interaction below without
-changing its semantics. They do not support attachment references, rich media,
-website/PDF viewers, editing, charts, or external actions.
+### Three authored interaction kinds
 
-An authored reply uses the closed artifact shape
-`{v:1,title?:string,data:{...},interaction:{kind:"reply",options:[...]}}` with
-no other fields; `title` is optional and `data` is required. Supply one to eight
-options with literal, stable `id` and `label` strings; IDs must be unique and
-both values nonblank. They are offered values, never handlers, permissions, or
-instructions. For example:
+Interactions are orthogonal to `data.type`; quick replies use generic `Artifact`
+data and have no separate wire subtype. The envelope remains exactly
+`{v:1,title?:string,data:object,interaction?}`. Only these three closed shapes
+activate controls:
+
+| Kind | Exact interaction | Human resolution answer field |
+| --- | --- | --- |
+| `reply` | `{kind:"reply",options:{id:S,label:S}[1..8]}` | `intent:"choose",optionId:"<one exact offered ID>"` |
+| `multi-select` | `{kind:"multi-select",options:{id:S,label:S}[1..8]}` | `intent:"choose",optionIds:["<one or more distinct offered IDs>"]` |
+| `text` | `{kind:"text",label:S,maxLength?:i(1..240),placeholder?:s}` | `intent:"answer",text:"<trimmed nonempty answer>"` |
+
+Option IDs are unique; IDs and labels are literal and ordered, never callbacks,
+permissions, indexes, labels, substrings, or fuzzy matches. No option is selected
+by default. Multi-select emits IDs in authored option order (Backend also
+canonicalizes valid submitted sets into that order); an empty selection is
+invalid, not dismissal. Text uses ECMAScript `trim`, then must be nonempty and
+within the effective `maxLength` (default 240), counted in Unicode code points.
+A placeholder is presentation only and is never submitted.
+
+For example, publish a single-choice question with the exact bound session and a
+fresh publication key:
 
 ```json
 {
   "targetSessionId": "<exact-product-session-id>",
-  "requestId": "<fresh-request-id>",
+  "requestId": "<fresh-publication-request-id>",
   "artifact": {
     "v": 1,
     "title": "Do you like pizza?",
@@ -165,18 +281,51 @@ instructions. For example:
 }
 ```
 
-Successful question publication reports user input as pending and completes
-before any answer exists; it does not return a selection. The app may offer the
-first option as a composer suggestion, but never selects or submits it by
-default. An answer remains durable product artifact state; it never arrives as
-the user's next chat message and never starts a native turn. Never fabricate an
-answer or represent a reply, including one labeled “Approve,” as permission or
-a grant. Only a deliberate human choice in the app, through the product
-artifact-resolution path, can answer or dismiss the question; an agent must
-never resolve it for the human. Neither publication nor resolution
-automatically issues an agent prompt. Expiry is not an implicit “no,” dismissal,
-or grant. Reloading history and displaying a retained receipt do not resubmit a
-publication or a human choice.
+A human product resolution POST has the common closed fields
+`{v:1,rev:1,requestId,intent,...}` plus exactly the answer field above. A
+single-choice Yes therefore uses `optionId:"fuzzy_yes"`, never `"yes"` or the
+label. Dismissal is exactly `{v:1,rev:1,requestId,intent:"dismiss"}` with no
+`optionId`, `optionIds`, or `text`, even null. Resolution `requestId` is a
+separate valid-Unicode 1–128-code-point key; Backend derives the authenticated
+human owner, and only that owner may answer or dismiss. Agents never call the
+resolution endpoint or `SessionsAPI.resolveArtifact` for the human.
+
+Every question starts `pending` with a Backend-assigned five-minute `expiresAt`
+and reaches at most one terminal state: `answered`, `dismissed`, or `expired`.
+Answered receipts carry exactly the corresponding `optionId`, canonical
+`optionIds`, or trimmed `text`, plus `requestId`, `actorId`, and `resolvedAt`;
+dismissal omits the answer field, and expiry has no human receipt. Decisions and
+receipts never edit the immutable artifact or increment `rev`. Change answer,
+Reset, reload, restoration, another key, and stale pending projections cannot
+reopen or alter a terminal answer. Expiry is durable and lazy on an authorized
+current/revision read or late owner resolution, not a timer-driven turn.
+
+Resolution keys are scoped by session + artifact + authenticated actor. An
+identical accepted body/key replay returns the original receipt without another
+row; the same key with a different revision, intent, or complete canonical answer
+conflicts with `409`. A new key after answered/dismissed also gets `409`; a late
+new submission gets `410` (and may durably commit expiry). Other behavior is
+`403` for missing owner authority, non-disclosing `404` for absent/invisible
+artifacts, and `422` for malformed input or unknown options. An uncertain
+submission may be retried only with the identical complete body and key, never a
+fresh key or an automatic conflict resubmission.
+
+Successful question publication reports input pending and completes before an
+answer exists. To observe it, the publishing agent may call `wait_artifact` with
+exactly `targetSessionId`, `artifactId`, and `rev` from its publication receipt.
+Without `waitSeconds`, it performs one authorized revision read. With
+`waitSeconds` from 1 through 30, it rechecks until settled or the wait expires.
+A returned `pending` is only the last observed state—not dismissal, expiry,
+delivery, or proof anyone saw it. No listener needs to remain connected; the
+receipt survives the MCP call and runtime reconnects.
+
+Never fabricate an answer or treat labels such as Approve, Allow, Send, Publish,
+Run, Share, Notify, Remind, Deploy, Pay, or Revoke as authority or an external
+effect. Answers never create a synthetic user message/bubble, agent
+acknowledgment, native permission/elicitation response, prompt, turn, scheduled
+job, deployment, send/publication, or money movement. Publication success means
+only that revision 1 was retained. Reloading history and displaying a receipt
+do not resubmit anything.
 
 Keep host access on the `hypercli-host` flow: call `host_request` with the exact
 session, request ID, host, and operation. Hyper-ACP constructs and publishes the
