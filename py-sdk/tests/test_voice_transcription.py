@@ -49,6 +49,51 @@ async def test_transcribe_sends_binary_audio_and_yields_events():
 
 
 @pytest.mark.asyncio
+async def test_session_reuses_one_socket_for_ordered_delta_final_turns():
+    received = []
+    commits = 0
+
+    async def handler(ws):
+        nonlocal commits
+        await ws.send(json.dumps({"event": "ready"}))
+        async for raw in ws:
+            received.append(raw)
+            if isinstance(raw, str) and json.loads(raw).get("event") == "commit":
+                commits += 1
+                text = "hello" if commits == 1 else "hello world"
+                pieces = [("hel", "hel"), ("lo", "hello")] if commits == 1 else [("hello", "hello"), (" world", "hello world")]
+                for delta, cumulative in pieces:
+                    await ws.send(json.dumps({"event": "transcript.delta", "delta": delta, "text": cumulative}))
+                await ws.send(json.dumps({"event": "transcript.final", "text": text}))
+
+    server, url = await _start_server(handler)
+    try:
+        async with VoiceTranscriptionSession(url, "hyper_api_test") as session:
+            turns = []
+            for audio in (b"\x01", b"\x02"):
+                await session.send_audio(audio)
+                await session.commit()
+                turns.append([event async for event in session.events()])
+                assert session.state == "ready"
+
+        assert commits == 2
+        assert [[event["type"] for event in events] for events in turns] == [
+            ["transcript.delta", "transcript.delta", "transcript.final"],
+            ["transcript.delta", "transcript.delta", "transcript.final"],
+        ]
+        assert turns[0][0]["delta"] == "hel"
+        assert turns[0][0]["text"] == "hel"
+        assert turns[0][1]["delta"] == "lo"
+        assert turns[0][1]["text"] == "hello"
+        assert turns[1][1]["delta"] == " world"
+        assert turns[1][1]["text"] == "hello world"
+        assert received == [b"\x01", '{"event": "commit"}', b"\x02", '{"event": "commit"}']
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
 async def test_transcribe_sends_config_params_and_base64_audio():
     received = []
     request_query = {}

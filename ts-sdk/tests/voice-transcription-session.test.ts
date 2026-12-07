@@ -63,6 +63,86 @@ describe('VoiceTranscriptionSession', () => {
     expect(events[2]).toMatchObject({ text: 'hello world' });
   });
 
+  it('reuses one socket for ordered incremental/cumulative deltas and one final per turn', async () => {
+    let commits = 0;
+    await startServer((ws, raw) => {
+      if (raw.toString() !== '{"event":"commit"}') return;
+      const turn = ++commits;
+      const text = turn === 1 ? 'hello' : 'hello world';
+      const pieces = turn === 1 ? [['hel', 'hel'], ['lo', 'hello']] : [['hello', 'hello'], [' world', 'hello world']];
+      for (const [delta, cumulative] of pieces) {
+        ws.send(JSON.stringify({ event: 'transcript.delta', delta, text: cumulative }));
+      }
+      ws.send(JSON.stringify({ event: 'transcript.final', text }));
+    });
+
+    let connections = 0;
+    server.on('connection', () => { connections += 1; });
+    const session = new VoiceTranscriptionSession({ wsUrl: url, credential: 'hyper_api_test' });
+    await session.open();
+    const turns: Array<Array<Record<string, unknown>>> = [];
+    for (const audio of [new Uint8Array([1]), new Uint8Array([2])]) {
+      session.sendAudio(audio);
+      session.commit();
+      const events: Array<Record<string, unknown>> = [];
+      for await (const event of session.events()) events.push(event as Record<string, unknown>);
+      turns.push(events);
+      expect(session.state).toBe('ready');
+    }
+
+    expect(connections).toBe(1);
+    expect(commits).toBe(2);
+    expect(turns.map(events => events.map(event => event.type))).toEqual([
+      ['transcript.delta', 'transcript.delta', 'transcript.final'],
+      ['transcript.delta', 'transcript.delta', 'transcript.final'],
+    ]);
+    expect(turns[0][0]).toMatchObject({ delta: 'hel', text: 'hel' });
+    expect(turns[0][1]).toMatchObject({ delta: 'lo', text: 'hello' });
+    expect(turns[1][0]).toMatchObject({ delta: 'hello', text: 'hello' });
+    expect(turns[1][1]).toMatchObject({ delta: ' world', text: 'hello world' });
+    expect(received.map(raw => raw.toString())).toEqual([
+      Buffer.from([1]).toString(), '{"event":"commit"}',
+      Buffer.from([2]).toString(), '{"event":"commit"}',
+    ]);
+    session.close();
+  });
+
+  it('surfaces an aborted recognition as an error, never a successful final', async () => {
+    await startServer((ws, raw) => {
+      if (raw.toString() === '{"event":"commit"}') {
+        ws.send(JSON.stringify({ event: 'error', code: 'aborted', detail: 'recognition aborted' }));
+      }
+    });
+    const session = new VoiceTranscriptionSession({ wsUrl: url, credential: 'hyper_api_test' });
+    await session.open();
+    session.sendAudio(new Uint8Array([1]));
+    session.commit();
+    await expect((async () => {
+      for await (const _event of session.events()) { /* must not yield a final */ }
+    })()).rejects.toMatchObject({ code: 'aborted', detail: 'recognition aborted' });
+    session.close();
+  });
+
+  it('rejects a pending event read on close and times out a silent commit honestly', async () => {
+    await startServer(() => {});
+    const closing = new VoiceTranscriptionSession({ wsUrl: url, credential: 'hyper_api_test' });
+    await closing.open();
+    closing.sendAudio(new Uint8Array([1]));
+    closing.commit();
+    const pending = closing.events().next();
+    closing.close();
+    await expect(pending).rejects.toThrow(/closed|not connected/i);
+
+    const timingOut = new VoiceTranscriptionSession({ wsUrl: url, credential: 'hyper_api_test', timeoutMs: 20 });
+    await timingOut.open();
+    timingOut.sendAudio(new Uint8Array([2]));
+    timingOut.commit();
+    await expect((async () => {
+      for await (const _event of timingOut.events()) { /* no final arrives */ }
+    })()).rejects.toMatchObject({ code: 'timeout' });
+    timingOut.close();
+  });
+
   it('sends optional transcription config and base64 audio', async () => {
     await startServer((ws, raw) => {
       const message = JSON.parse(raw.toString()) as Record<string, unknown>;
