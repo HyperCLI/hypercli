@@ -135,16 +135,22 @@ export class VoiceAPI {
     });
   }
 
-  connectTranscription(options?: TranscriptionStartOptions & { timeoutMs?: number }): VoiceTranscriptionSession {
+  connectTranscription(options?: TranscriptionStartOptions & { timeoutMs?: number; protocol?: 1 | 2 }): VoiceTranscriptionSession {
     return new VoiceTranscriptionSession({
       wsUrl: getAgentsWsUrlFromProductBase(this.http.base),
       credential: this.http.credential,
       timeoutMs: options?.timeoutMs,
+      protocol: options?.protocol,
       language: options?.language,
       model: options?.model,
       responseFormat: options?.responseFormat,
       prompt: options?.prompt,
     });
+  }
+
+  /** Real-time microphone input. open() confirms PCM support before accepting audio. */
+  connectMicrophone(options?: TranscriptionStartOptions & { timeoutMs?: number }): VoiceTranscriptionSession {
+    return this.connectTranscription({ ...options, protocol: 2 });
   }
 
   async *transcribeStream(

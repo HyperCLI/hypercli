@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
+import { VoiceAPI } from '../src/voice.js';
+import { HTTPClient } from '../src/http.js';
 import { VoiceTranscriptionSession } from '../src/voice-transcription-session.js';
 
 describe('VoiceTranscriptionSession', () => {
@@ -92,5 +94,102 @@ describe('VoiceTranscriptionSession', () => {
     expect(params.get('prompt')).toBe('names');
     expect(JSON.parse(received[0].toString())).toEqual({ event: 'audio', audio: 'AQID' });
     expect(JSON.parse(received[1].toString())).toEqual({ event: 'commit' });
+  });
+});
+
+const ready = { event: 'ready', protocol: 2, formats: ['pcm_s16le'], results: 'post_commit' };
+
+describe('negotiated microphone', () => {
+  let server: WebSocketServer;
+  async function connect(onConnection: (socket: ServerSocket) => void, timeoutMs = 1000) {
+    server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise(resolve => server.once('listening', resolve));
+    server.on('connection', (ws, req) => {
+      const target = new URL(req.url!, 'http://localhost');
+      expect(target.pathname).toBe('/ws/voice/transcribe');
+      expect(target.searchParams.get('protocol')).toBe('2');
+      onConnection(ws);
+    });
+    const addr = server.address() as { port: number };
+    const api = new VoiceAPI(new HTTPClient(`http://127.0.0.1:${addr.port}`, 'test'));
+    return api.connectMicrophone({ timeoutMs });
+  }
+  afterEach(async () => {
+    for (const ws of server.clients) ws.terminate();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  it('refuses unconfirmed legacy ready without sending audio', async () => {
+    let frames = 0;
+    const session = await connect(ws => { ws.send('{"event":"ready"}'); ws.on('message', () => frames++); });
+    await expect(session.open()).rejects.toMatchObject({ code: 'unsupported_protocol' });
+    expect(session.state).toBe('closed');
+    expect(frames).toBe(0);
+  });
+  it('bounds binary writes by credit, isolates an abort and error, then commits a distinct turn', async () => {
+    const frames: Buffer[] = [];
+    let allowNext!: () => void;
+    let sawFrame!: () => void;
+    const firstFrame = new Promise<void>(resolve => { sawFrame = resolve; });
+    const session = await connect(ws => {
+      let id = '';
+      let bytes = 0;
+      const send = (event: string, fields: Record<string, unknown> = {}) => ws.send(JSON.stringify({ event, turn_id: id, ...fields }));
+      ws.send(JSON.stringify(ready));
+      ws.on('message', (raw, binary) => {
+        if (binary) {
+          const frame = Buffer.from(raw as Buffer); frames.push(frame); bytes += frame.length;
+          if (id === 'first' && bytes === 640) { allowNext = () => send('ack', { bytes, credit_bytes: 640 }); sawFrame(); }
+          else send('ack', { bytes, credit_bytes: 640 });
+          return;
+        }
+        const msg = JSON.parse(raw.toString());
+        if (msg.event === 'start') {
+          id = msg.turn_id; bytes = 0;
+          expect(msg).toEqual({ event: 'start', turn_id: id, format: 'pcm_s16le', sample_rate: 16000, channels: 1, frame_ms: 20 });
+          send('started', { credit_bytes: 640 });
+        } else if (msg.event === 'commit') {
+          expect(msg.total_samples).toBe(bytes / 2);
+          if (id === 'bad') { send('error', { code: 'stt_failed', detail: 'test' }); return; }
+          send('transcript.delta', { text: 'first words', delta: 'first words' });
+          if (id === 'last') {
+            send('transcript.final', { turn_id: 'first', text: 'stale' });
+            send('transcript.final', { text: 'last words' });
+          }
+        } else if (msg.event === 'abort') send('aborted');
+      });
+    });
+    await session.open();
+    await session.startTurn('first');
+    await session.sendPcmFrame(Buffer.alloc(640, 1));
+    await firstFrame;
+    let wrote = false;
+    const pending = session.sendPcmFrame(Buffer.from([3, 0])).then(() => { wrote = true; });
+    await new Promise(r => setTimeout(r, 15)); expect(wrote).toBe(false); expect(frames.length).toBe(1);
+    allowNext(); await pending;
+    await expect(session.sendPcmFrame(Buffer.alloc(640))).rejects.toThrow();
+    await session.commitTurn();
+    const events = session.events();
+    while ((await events.next()).value?.type !== 'transcript.delta') { /* Wait for actual generation. */ }
+    await session.abortTurn();
+    await expect(events.next()).rejects.toMatchObject({ code: 'aborted' });
+    await session.startTurn('bad'); await session.sendPcmFrame(Buffer.from([4, 0])); await session.commitTurn();
+    await expect((async () => { for await (const _ of session.events()) { /* drain */ } })()).rejects.toMatchObject({ code: 'stt_failed' });
+    await expect(session.startTurn('first')).rejects.toThrow('reused');
+    await session.startTurn('last');
+    await expect(session.sendPcmFrame(Buffer.alloc(640), 'bad')).rejects.toThrow('Stale');
+    await session.sendPcmFrame(Buffer.alloc(640, 2), 'last'); await session.commitTurn('last');
+    const finals = []; for await (const event of session.events()) if (event.type === 'transcript.final') finals.push(event.text);
+    expect(finals).toEqual(['last words']);
+    expect(frames).toEqual([Buffer.alloc(640, 1), Buffer.from([3, 0]), Buffer.from([4, 0]), Buffer.alloc(640, 2)]);
+    session.close();
+  });
+  it('retires the socket after a lost terminal instead of assigning the next turn a late final', async () => {
+    const session = await connect(ws => {
+      ws.send(JSON.stringify(ready));
+      ws.on('message', raw => { if (JSON.parse(raw.toString()).event === 'start') ws.send('{"event":"started","turn_id":"t","credit_bytes":640}'); });
+    }, 100);
+    await session.open(); await session.startTurn('t'); await session.commitTurn();
+    await expect(session.events().next()).rejects.toMatchObject({ code: 'timeout' });
+    expect(session.state).toBe('closed'); await expect(session.startTurn('new')).rejects.toThrow();
   });
 });

@@ -6,6 +6,7 @@
  */
 import type NodeWebSocket from 'ws';
 import { encodeBase64, VoiceStreamError } from './voice-session.js';
+import { PcmTranscriptionTurn } from './pcm-transcription-turn.js';
 
 export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 'committed';
 
@@ -16,6 +17,8 @@ export interface VoiceTranscriptionSessionOptions {
   credential: string;
   /** Per-request timeout in milliseconds (default 300 000). */
   timeoutMs?: number;
+  /** Explicitly negotiate binary mono S16LE/16 kHz. Default: legacy encoded media. */
+  protocol?: 1 | 2;
   language?: string;
   model?: string;
   responseFormat?: string;
@@ -78,13 +81,20 @@ export class VoiceTranscriptionSession {
   private readonly transcriptionOptions: TranscriptionStartOptions;
   private ws: WebSocket | NodeWebSocket | null = null;
   private messages: string[] = [];
+  private preReady: string[] = [];
   private waiter: Waiter | null = null;
   private closeError: Error | null = null;
+  private readonly protocol: 1 | 2;
+  private turn?: PcmTranscriptionTurn;
+  private readonly usedIds = new Set<string>();
+  private opening?: Promise<this>;
+  private generation = 0;
 
   constructor(options: VoiceTranscriptionSessionOptions) {
     this.wsUrl = options.wsUrl.replace(/\/+$/, '');
     this.credential = options.credential;
     this.timeoutMs = options.timeoutMs ?? 300_000;
+    this.protocol = options.protocol ?? 1;
     this.transcriptionOptions = {
       language: options.language,
       model: options.model,
@@ -93,47 +103,77 @@ export class VoiceTranscriptionSession {
     };
   }
 
-  async open(): Promise<this> {
+  open(): Promise<this> {
+    if (this.opening) return this.opening;
+    if (this.ws && this.state !== 'closed') return Promise.resolve(this);
+    const generation = ++this.generation;
+    const opening = this.connect(generation).finally(() => {
+      if (this.opening === opening) this.opening = undefined;
+    });
+    this.opening = opening;
+    return opening;
+  }
+
+  private async connect(generation: number): Promise<this> {
     if (this.ws) return this;
+    this.closeError = null;
+    this.messages = [];
+    this.preReady = [];
+    this.usedIds.clear();
+    this.turn = undefined;
     const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
 
-    await new Promise<void>((resolve, reject) => {
-      if (useBrowserSocket) {
-        const url = this.connectionUrl();
-        const ws = new WebSocket(url);
-        this.ws = ws;
-        ws.onopen = () => resolve();
-        ws.onmessage = (event: { data?: unknown }) => this.enqueue(String(event.data ?? ''));
-        ws.onerror = () => reject(new Error('voice transcription WS connection failed'));
-        ws.onclose = (event: { code?: number; reason?: string }) =>
-          this.handleClose(event.code ?? 1006, String(event.reason ?? ''));
-        return;
-      }
-      loadNodeWebSocket()
-        .then((NodeSocket) => {
-          const ws = new NodeSocket(this.connectionUrl(), {
-            headers: { Authorization: `Bearer ${this.credential}` },
-          });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        if (this.protocol === 2) timer = setTimeout(() => reject(new VoiceStreamError('timeout', 'PCM connection timed out')), this.timeoutMs);
+        if (useBrowserSocket) {
+          const url = this.connectionUrl();
+          const ws = new WebSocket(url);
           this.ws = ws;
-          ws.on('open', () => resolve());
-          ws.on('message', (data: NodeWebSocket.RawData) =>
-            this.enqueue(typeof data === 'string' ? data : data.toString()));
-          ws.on('error', (error: Error) => reject(error));
-          ws.on('close', (code: number, reason: Buffer) =>
-            this.handleClose(code ?? 1006, reason?.toString() ?? ''));
-        })
-        .catch(() => reject(new Error('WebSocket is not available in this environment')));
-    });
-
-    await this.waitForReady();
+          ws.onopen = () => resolve();
+          ws.onmessage = (event: { data?: unknown }) => { if (this.ws === ws) this.enqueue(String(event.data ?? '')); };
+          ws.onerror = () => reject(new Error('voice transcription WS connection failed'));
+          ws.onclose = (event: { code?: number; reason?: string }) =>
+            this.ws === ws && this.handleClose(event.code ?? 1006, String(event.reason ?? ''));
+          return;
+        }
+        loadNodeWebSocket()
+          .then((NodeSocket) => {
+            if (this.generation !== generation) throw new Error('Connection was closed');
+            const ws = new NodeSocket(this.connectionUrl(), {
+              headers: { Authorization: `Bearer ${this.credential}` },
+              ...(this.protocol === 2 && { maxPayload: 262144 }),
+            });
+            this.ws = ws;
+            ws.on('open', () => resolve());
+            ws.on('message', (data: NodeWebSocket.RawData) =>
+              this.ws === ws && this.enqueue(typeof data === 'string' ? data : data.toString()));
+            ws.on('error', (error: Error) => reject(error));
+            ws.on('close', (code: number, reason: Buffer) =>
+              this.ws === ws && this.handleClose(code ?? 1006, reason?.toString() ?? ''));
+          })
+          .catch(() => reject(new Error('WebSocket is not available in this environment')));
+      });
+      clearTimeout(timer);
+      if (this.generation !== generation) throw new Error('Connection was closed');
+      await this.waitForReady();
+      this.messages = this.preReady.concat(this.messages);
+      this.preReady = [];
+      if (this.generation !== generation) throw new Error('Connection was closed');
+    } catch (error) {
+      if (this.generation === generation) this.close();
+      throw error;
+    } finally { clearTimeout(timer); }
     this.state = 'ready';
     return this;
   }
 
   close(): void {
     const ws = this.ws;
-    this.ws = null;
-    this.state = 'closed';
+    this.generation++;
+    this.opening = undefined;
+    this.handleClose(1000, 'client closed');
     if (ws) {
       try {
         ws.close();
@@ -144,12 +184,14 @@ export class VoiceTranscriptionSession {
   }
 
   sendAudio(audio: Uint8Array | ArrayBuffer): void {
+    this.requireLegacy();
     if (!this.ws) throw new Error('Session is not connected');
     this.ws.send(bytesFromAudio(audio));
     this.state = 'streaming';
   }
 
   sendBase64Audio(audio: string | Uint8Array | ArrayBuffer): void {
+    this.requireLegacy();
     this.sendJson({
       event: 'audio',
       audio: typeof audio === 'string' ? audio : encodeBase64(audio),
@@ -158,38 +200,103 @@ export class VoiceTranscriptionSession {
   }
 
   commit(): void {
+    this.requireLegacy();
     this.sendJson({ event: 'commit' });
     this.state = 'committed';
   }
 
-  async *events(): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {
+  private requireLegacy(): void {
+    if (this.protocol === 2) throw new Error('Use startTurn/sendPcmFrame/commitTurn for protocol 2');
+    if (this.state === 'committed') throw new Error('Await the previous transcript or close the connection');
+  }
+
+  /** Starts one explicitly correlated PCM turn; IDs must be unique on this socket. */
+  async startTurn(turnId: string): Promise<void> {
+    if (this.protocol !== 2 || !this.ws || this.state !== 'ready' || (this.turn && this.turn.phase !== 'ended')) {
+      throw new Error('No ready protocol 2 session');
+    }
+    if (typeof turnId !== 'string' || !turnId || [...turnId].length > 128 || this.usedIds.has(turnId)) throw new Error('Invalid or reused turn ID');
+    if (this.usedIds.size >= 256) throw new Error('Reconnect before starting more PCM turns');
+    this.usedIds.add(turnId);
+    const turn = new PcmTranscriptionTurn(turnId, this.timeoutMs, error => this.failPcm(error));
+    this.turn = turn;
+    this.sendPcm({ event: 'start', turn_id: turnId, format: 'pcm_s16le', sample_rate: 16000, channels: 1, frame_ms: 20 });
+    await turn.started();
+    this.state = 'streaming';
+  }
+
+  private pcmTurn(expectedId?: string): PcmTranscriptionTurn {
+    if (!this.turn) throw new Error('Start a PCM turn first');
+    if (expectedId !== undefined && this.turn.id !== expectedId) throw new Error('Stale PCM turn');
+    return this.turn;
+  }
+
+  /** Await writes serially; a short, even-sized tail is valid only as the last frame. */
+  async sendPcmFrame(audio: Uint8Array | ArrayBuffer, turnId?: string): Promise<void> {
+    await this.pcmTurn(turnId).write(audio, bytes => this.sendPcm(bytes));
+  }
+
+  async commitTurn(turnId?: string): Promise<void> {
+    this.pcmTurn(turnId).commit(message => this.sendPcm(message));
+    this.state = 'committed';
+  }
+
+  async abortTurn(turnId?: string): Promise<void> {
+    await this.pcmTurn(turnId).abort(message => this.sendPcm(message));
+  }
+
+  private sendPcm(message: Record<string, unknown> | Uint8Array<ArrayBuffer>): void {
+    try {
+      if (!this.ws || this.ws.readyState !== 1) throw new Error('PCM socket is closed');
+      this.ws.send(message instanceof Uint8Array ? message : JSON.stringify(message));
+    } catch (error) { this.failPcm(error as Error); throw error; }
+  }
+
+  private failPcm(error: Error): void {
+    this.turn?.fail(error);
+    this.close();
+  }
+
+  events(turnId?: string): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {
+    if (this.protocol !== 2) return this.legacyEvents();
+    return this.pcmTurn(turnId).events();
+  }
+
+  private async *legacyEvents(): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {
     if (!this.ws || this.state === 'closed') {
       throw new Error("Session is not connected; call open() first");
     }
-    const deadline = Date.now() + this.timeoutMs;
-    while (true) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        throw new VoiceStreamError('timeout', `voice transcription stream timed out after ${this.timeoutMs}ms`);
+    const ws = this.ws;
+    let complete = false;
+    try {
+      const deadline = Date.now() + this.timeoutMs;
+      while (true) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          throw new VoiceStreamError('timeout', `voice transcription stream timed out after ${this.timeoutMs}ms`);
+        }
+        const message = this.parseMessage(await this.nextMessage(remaining));
+        if (!message) continue;
+        if (message.type === 'error') {
+          throw new VoiceStreamError(String(message.code ?? ''), String(message.detail ?? message.message ?? ''));
+        }
+        if (message.type === 'ack') {
+          yield message as unknown as VoiceTranscriptionAckEvent;
+          continue;
+        }
+        if (message.type === 'transcript.delta') {
+          yield { ...message, type: 'transcript.delta', text: String(message.text ?? ''), delta: String(message.delta ?? '') };
+          continue;
+        }
+        if (message.type === 'transcript.final') {
+          complete = true;
+          this.state = this.ws ? 'ready' : 'closed';
+          yield { ...message, type: 'transcript.final', text: String(message.text ?? '') };
+          return;
+        }
       }
-      const message = this.parseMessage(await this.nextMessage(remaining));
-      if (!message) continue;
-      if (message.type === 'error') {
-        throw new VoiceStreamError(String(message.code ?? ''), String(message.detail ?? message.message ?? ''));
-      }
-      if (message.type === 'ack') {
-        yield message as unknown as VoiceTranscriptionAckEvent;
-        continue;
-      }
-      if (message.type === 'transcript.delta') {
-        yield { ...message, type: 'transcript.delta', text: String(message.text ?? ''), delta: String(message.delta ?? '') };
-        continue;
-      }
-      if (message.type === 'transcript.final') {
-        yield { ...message, type: 'transcript.final', text: String(message.text ?? '') };
-        this.state = this.ws ? 'ready' : 'closed';
-        return;
-      }
+    } finally {
+      if (!complete && this.ws === ws) this.close(); // Untagged v1 replies cannot be safely reused.
     }
   }
 
@@ -214,6 +321,7 @@ export class VoiceTranscriptionSession {
 
   private connectionUrl(): string {
     const params = new URLSearchParams({ token: this.credential });
+    if (this.protocol === 2) params.set('protocol', '2');
     if (this.transcriptionOptions.language) params.set('language', this.transcriptionOptions.language);
     if (this.transcriptionOptions.model) params.set('model', this.transcriptionOptions.model);
     if (this.transcriptionOptions.responseFormat) params.set('response_format', this.transcriptionOptions.responseFormat);
@@ -230,11 +338,19 @@ export class VoiceTranscriptionSession {
       }
       const message = this.parseMessage(await this.nextMessage(remaining));
       if (!message) continue;
-      if (message.type === 'ready') return;
+      if (message.type === 'ready') {
+        if (this.protocol === 2 && (message.protocol !== 2 || !Array.isArray(message.formats) ||
+            !message.formats.includes('pcm_s16le') || message.results !== 'post_commit')) {
+          throw new VoiceStreamError('unsupported_protocol', 'Worker did not confirm PCM protocol 2');
+        }
+        return;
+      }
       if (message.type === 'error') {
         throw new VoiceStreamError(String(message.code ?? ''), String(message.detail ?? message.message ?? ''));
       }
-      this.messages.push(JSON.stringify(message));
+      if (this.protocol === 2) throw new VoiceStreamError('bad-frame', 'Expected protocol 2 ready');
+      // Queue pre-ready legacy messages separately to avoid reading the same one again.
+      this.preReady.push(JSON.stringify(message));
     }
   }
 
@@ -254,6 +370,21 @@ export class VoiceTranscriptionSession {
   }
 
   private enqueue(raw: string): void {
+    if (this.protocol === 2) {
+      if (raw.length > 262144) return this.failPcm(new VoiceStreamError('overflow', 'PCM event too large'));
+      if (this.state !== 'closed') {
+        const msg = this.parseMessage(raw);
+        if (!msg || typeof msg.turn_id !== 'string') {
+          return this.failPcm(new VoiceStreamError(String(msg?.code ?? 'bad-frame'), String(msg?.detail ?? 'Expected correlated PCM event')));
+        }
+        if (this.turn && msg.turn_id === this.turn.id) {
+          this.turn.receive(msg);
+          if (this.ws && this.turn.phase === 'ended') this.state = 'ready';
+        }
+        return;
+      }
+      if (this.messages.length >= 2) return this.failPcm(new VoiceStreamError('bad-frame', 'Unexpected events before ready'));
+    }
     if (this.waiter) {
       const waiter = this.waiter;
       this.waiter = null;
@@ -267,6 +398,7 @@ export class VoiceTranscriptionSession {
     this.ws = null;
     this.state = 'closed';
     this.closeError = new Error(`voice transcription WS closed (${code}): ${reason || 'connection closed'}`);
+    this.turn?.fail(this.closeError);
     if (this.waiter) {
       const waiter = this.waiter;
       this.waiter = null;

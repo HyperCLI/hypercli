@@ -94,6 +94,33 @@ const audio = await client.voice.clone({
 Synthesis requires reference audio. For transcription, use
 `client.voice.transcribe({ audio })` or `client.voice.connectTranscription()`.
 
+For microphone capture, use `client.voice.connectMicrophone()`. `open()` confirms
+the worker supports raw mono S16LE at 16 kHz. Send 20 ms frames (640 bytes);
+only the final frame may be shorter, and it must contain complete samples.
+Await each write for backpressure. No WAV header or base64 is needed.
+
+```typescript
+const mic = client.voice.connectMicrophone();
+await mic.open();
+try {
+  const id = crypto.randomUUID();
+  await mic.startTurn(id);
+  for await (const frame of pcmFrames) await mic.sendPcmFrame(frame, id);
+  await mic.commitTurn(id);
+  for await (const event of mic.events(id)) {
+    if (event.type === "transcript.final") console.log(event.text);
+  }
+} finally {
+  mic.close();
+}
+```
+
+Recognition starts at commit. A delta's `text` replaces the draft; the final
+is authoritative. To discard an active turn, `await mic.abortTurn(id)`.
+A confirmed final, turn error or abort permits a new ID on the same connection.
+On ambiguous timeout or disconnect, open a fresh connection; audio is never
+replayed or downgraded to encoded upload.
+
 The TypeScript SDK sends these requests through the derived agents API base.
 For `apiUrl: "https://api.hypercli.com"`, `client.voice.clone(...)` posts to
 `https://api.hypercli.com/agents/voice/clone`.

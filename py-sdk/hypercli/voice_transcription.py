@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 import websockets
 
 from .voice_stream import VoiceStreamError
+from ._pcm_transcription import PcmTurn
 
 
 class VoiceTranscriptionSession:
@@ -36,6 +37,7 @@ class VoiceTranscriptionSession:
         credential: str,
         *,
         timeout: float = 300.0,
+        protocol: int = 1,
         language: Optional[str] = None,
         model: Optional[str] = None,
         response_format: Optional[str] = None,
@@ -50,41 +52,177 @@ class VoiceTranscriptionSession:
             "response_format": response_format,
             "prompt": prompt,
         }
+        if protocol not in (1, 2):
+            raise ValueError("Unsupported transcription protocol")
+        self._protocol = protocol
+        self._turn: PcmTurn | None = None
+        self._used_ids: set[str] = set()
+        self._reader: asyncio.Task | None = None
+        self._open_lock = asyncio.Lock()
+        self._generation = 0
         self._ws = None
         self._pre_ready: list[dict[str, Any]] = []
         self.state = "closed"
 
     async def open(self) -> "VoiceTranscriptionSession":
-        if self._ws is not None:
-            return self
+        async with self._open_lock:
+            if self._ws is not None:
+                return self
+            return await self._connect()
+
+    async def _connect(self) -> "VoiceTranscriptionSession":
+        generation = self._generation
+        self._turn = None
+        self._used_ids.clear()
+        self._pre_ready.clear()
         query = {"token": self._credential}
+        if self._protocol == 2:
+            query["protocol"] = "2"
         query.update(
             {key: value for key, value in self._params.items() if value is not None}
         )
         url = f"{self._ws_url}/voice/transcribe?{urlencode(query)}"
-        self._ws = await websockets.connect(
+        ws = await websockets.connect(
             url,
             additional_headers={"Authorization": f"Bearer {self._credential}"},
             ping_interval=20,
             ping_timeout=20,
-            max_size=None,
+            max_size=262144 if self._protocol == 2 else None,
+            open_timeout=min(10, self._timeout),
         )
+        if generation != self._generation:
+            await ws.close()
+            raise VoiceStreamError("closed", "Connection was closed while opening")
+        self._ws = ws
         try:
             await self._wait_for_ready()
-        except Exception:
+            if generation != self._generation:
+                raise VoiceStreamError("closed", "Connection was closed while opening")
+        except BaseException:
             await self.close()
             raise
         self.state = "ready"
+        if self._protocol == 2:
+            self._reader = asyncio.create_task(self._read_pcm(ws))
         return self
 
     async def close(self) -> None:
+        ws = self._detach(VoiceStreamError("closed", "PCM connection closed"))
+        if ws is not None:
+            await ws.close()
+
+    def _detach(self, error: Exception):
+        self._generation += 1
         ws, self._ws = self._ws, None
         self.state = "closed"
+        if self._turn:
+            self._turn.fail(error)
+        reader, self._reader = self._reader, None
+        if reader and reader is not asyncio.current_task():
+            reader.cancel()
+        return ws
+
+    def _disconnect_pcm(self, error: Exception) -> None:
+        ws = self._detach(error)
         if ws is not None:
-            try:
-                await ws.close()
-            except Exception:
-                pass
+            asyncio.create_task(ws.close())
+
+    async def _read_pcm(self, ws) -> None:
+        try:
+            while self._ws is ws:
+                raw = await ws.recv()
+                msg = self._parse_message(raw) if isinstance(raw, str) else None
+                if not msg or not isinstance(msg.get("turn_id"), str):
+                    raise VoiceStreamError(str((msg or {}).get("code", "bad-frame")),
+                                           str((msg or {}).get("detail", "Expected correlated PCM event")))
+                turn = self._turn
+                if turn and msg["turn_id"] == turn.id:
+                    turn.receive(msg)
+                    if turn.phase == "ended":
+                        self.state = "ready"
+        except Exception as error:
+            if self._ws is ws:
+                self._disconnect_pcm(error)
+
+    async def _send_pcm(self, message: bytes | dict) -> None:
+        ws = self._ws
+        if ws is None:
+            raise VoiceStreamError("closed", "PCM socket is closed")
+        try:
+            await asyncio.wait_for(ws.send(message if isinstance(message, bytes) else json.dumps(message)), self._timeout)
+        except BaseException:
+            if self._ws is ws:
+                self._disconnect_pcm(VoiceStreamError("closed", "PCM send outcome unknown"))
+            raise
+
+    async def start_turn(self, turn_id: str) -> None:
+        """Wait for the peer to accept a fresh, unique PCM turn on this socket."""
+        if (self._protocol != 2 or self.state != "ready" or self._ws is None
+                or self._turn and self._turn.phase != "ended"):
+            raise RuntimeError("No ready protocol 2 session")
+        if not isinstance(turn_id, str) or not 0 < len(turn_id) <= 128 or turn_id in self._used_ids:
+            raise ValueError("Invalid or reused turn ID")
+        if len(self._used_ids) >= 256:
+            raise RuntimeError("Reconnect before starting more PCM turns")
+        self._used_ids.add(turn_id)
+        turn = self._turn = PcmTurn(turn_id, self._timeout, self._disconnect_pcm)
+        await self._send_pcm({"event": "start", "turn_id": turn_id, "format": "pcm_s16le", "sample_rate": 16000,
+                              "channels": 1, "frame_ms": 20})
+        try:
+            await turn.until(lambda: turn.phase != "starting")
+        except asyncio.CancelledError:
+            if self._turn is turn:
+                await self.close()
+            raise
+        if turn.phase != "recording":
+            raise RuntimeError("PCM turn did not start")
+        self.state = "streaming"
+
+    def _pcm_turn(self, expected_id: str | None) -> PcmTurn:
+        if not self._turn:
+            raise RuntimeError("Start a PCM turn first")
+        if expected_id is not None and self._turn.id != expected_id:
+            raise RuntimeError("Stale PCM turn")
+        return self._turn
+
+    async def send_pcm_frame(self, audio: bytes, turn_id: str | None = None) -> None:
+        """Await writes serially; an even-sized short tail can only be the last frame."""
+        await self._pcm_turn(turn_id).write(audio, self._send_pcm)
+
+    async def commit_turn(self, turn_id: str | None = None) -> None:
+        turn = self._pcm_turn(turn_id)
+        if turn.phase != "recording" or turn.writing:
+            raise RuntimeError("PCM turn is not ready to commit")
+        turn.phase = "committed"
+        self.state = "committed"
+        turn.timer = asyncio.get_running_loop().call_later(self._timeout, turn.timed_out)
+        await self._send_pcm({"event": "commit", "turn_id": turn.id, "total_samples": turn.sent // 2})
+
+    async def abort_turn(self, turn_id: str | None = None) -> None:
+        turn = self._pcm_turn(turn_id)
+        if turn.phase not in ("recording", "committed"):
+            raise RuntimeError("No abortable PCM turn")
+        turn.phase = "aborting"
+        turn.queue.clear()
+        turn.notify()
+        await self._send_pcm({"event": "abort", "turn_id": turn.id})
+        try:
+            await turn.until(lambda: turn.phase == "ended")
+        except VoiceStreamError as error:
+            if error.code == "aborted":
+                return
+            raise
+        except asyncio.CancelledError:
+            if self._turn is turn:
+                await self.close()
+            raise
+        raise RuntimeError("PCM turn finished before abort")
+
+    def _require_legacy(self) -> None:
+        if self._protocol == 2:
+            raise RuntimeError("Use start_turn/send_pcm_frame/commit_turn for protocol 2")
+        if self.state == "committed":
+            raise RuntimeError("Await the previous transcript or close the connection")
 
     async def __aenter__(self) -> "VoiceTranscriptionSession":
         return await self.open()
@@ -94,6 +232,7 @@ class VoiceTranscriptionSession:
 
     async def send_audio(self, audio: bytes) -> None:
         """Send one binary audio frame."""
+        self._require_legacy()
         if self._ws is None:
             raise RuntimeError("Session is not connected; call open() or use 'async with'")
         await self._ws.send(bytes(audio))
@@ -101,52 +240,67 @@ class VoiceTranscriptionSession:
 
     async def send_base64_audio(self, audio: str | bytes) -> None:
         """Send audio as a base64 JSON event; str input is sent as-is."""
+        self._require_legacy()
         encoded = audio if isinstance(audio, str) else base64.b64encode(bytes(audio)).decode()
         await self._send_json({"event": "audio", "audio": encoded})
         self.state = "streaming"
 
     async def commit(self) -> None:
         """Signal end of audio; the server finalizes the transcript."""
+        self._require_legacy()
         await self._send_json({"event": "commit"})
         self.state = "committed"
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
+    def events(self, turn_id: str | None = None) -> AsyncIterator[dict[str, Any]]:
+        if self._protocol != 2:
+            return self._legacy_events()
+        return self._pcm_turn(turn_id).events()
+
+    async def _legacy_events(self) -> AsyncIterator[dict[str, Any]]:
         """Yield transcript events until transcript.final or an error."""
         if self._ws is None or self.state == "closed":
             raise RuntimeError("Session is not connected; call open() or use 'async with'")
-        deadline = asyncio.get_running_loop().time() + self._timeout
-        while True:
-            if self._pre_ready:
-                message = self._pre_ready.pop(0)
-            else:
-                message = self._parse_message(await self._next_message(deadline))
-            if message is None:
-                continue
-            msg_type = message.get("type")
-            if msg_type == "error":
-                raise VoiceStreamError(
-                    str(message.get("code") or ""),
-                    str(message.get("detail") or message.get("message") or ""),
-                )
-            if msg_type == "ack":
-                yield message
-                continue
-            if msg_type == "transcript.delta":
-                yield {
-                    **message,
-                    "type": "transcript.delta",
-                    "text": str(message.get("text") or ""),
-                    "delta": str(message.get("delta") or ""),
-                }
-                continue
-            if msg_type == "transcript.final":
-                yield {
-                    **message,
-                    "type": "transcript.final",
-                    "text": str(message.get("text") or ""),
-                }
-                self.state = "ready" if self._ws is not None else "closed"
-                return
+        ws = self._ws
+        complete = False
+        try:
+            deadline = asyncio.get_running_loop().time() + self._timeout
+            while True:
+                if self._pre_ready:
+                    message = self._pre_ready.pop(0)
+                else:
+                    message = self._parse_message(await self._next_message(deadline))
+                if message is None:
+                    continue
+                msg_type = message.get("type")
+                if msg_type == "error":
+                    raise VoiceStreamError(
+                        str(message.get("code") or ""),
+                        str(message.get("detail") or message.get("message") or ""),
+                    )
+                if msg_type == "ack":
+                    yield message
+                    continue
+                if msg_type == "transcript.delta":
+                    yield {
+                        **message,
+                        "type": "transcript.delta",
+                        "text": str(message.get("text") or ""),
+                        "delta": str(message.get("delta") or ""),
+                    }
+                    continue
+                if msg_type == "transcript.final":
+                    complete = True
+                    self.state = "ready" if self._ws is not None else "closed"
+                    yield {
+                        **message,
+                        "type": "transcript.final",
+                        "text": str(message.get("text") or ""),
+                    }
+                    return
+        finally:
+            if not complete and self._ws is ws:
+                await self.close()  # No turn IDs in v1: discard the ambiguous connection.
+
 
     async def transcribe(
         self, audio: bytes | str, *, base64: bool = False
@@ -177,6 +331,9 @@ class VoiceTranscriptionSession:
             if message is None:
                 continue
             if message.get("type") == "ready":
+                if self._protocol == 2 and (message.get("protocol") != 2 or message.get("results") != "post_commit"
+                        or not isinstance(message.get("formats"), list) or "pcm_s16le" not in message["formats"]):
+                    raise VoiceStreamError("unsupported_protocol", "Worker did not confirm PCM protocol 2")
                 return
             if message.get("type") == "error":
                 raise VoiceStreamError(
@@ -185,6 +342,8 @@ class VoiceTranscriptionSession:
                 )
             # Parity with ts-sdk: messages arriving before ready are kept,
             # not dropped, so an early ack/delta is not lost.
+            if self._protocol == 2:
+                raise VoiceStreamError("bad-frame", "Expected protocol 2 ready")
             self._pre_ready.append(message)
 
     async def _next_message(self, deadline: float) -> str:

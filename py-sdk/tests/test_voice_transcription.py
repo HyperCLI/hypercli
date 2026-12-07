@@ -4,6 +4,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import websockets
 
+from types import SimpleNamespace
+
+from hypercli.voice import VoiceAPI
 from hypercli.voice_stream import VoiceStreamError
 from hypercli.voice_transcription import VoiceTranscriptionSession
 
@@ -126,3 +129,127 @@ async def test_events_requires_connection():
     session = VoiceTranscriptionSession("ws://127.0.0.1:1", "hyper_api_test")
     with pytest.raises(RuntimeError, match="not connected"):
         await session.events().__aiter__().__anext__()
+
+
+PCM_READY = {"event": "ready", "protocol": 2, "formats": ["pcm_s16le"], "results": "post_commit"}
+
+
+@pytest.mark.asyncio
+async def test_microphone_negotiation_is_required_before_audio():
+    seen = []
+
+    async def handler(ws):
+        query = parse_qs(urlsplit(ws.request.path).query)
+        assert query["protocol"] == ["2"]
+        await ws.send(json.dumps({"event": "ready"}))
+        async for message in ws:
+            seen.append(message)
+
+    server, url = await _start_server(handler)
+    async with server:
+        session = VoiceTranscriptionSession(url, "test", protocol=2)
+        with pytest.raises(VoiceStreamError, match="unsupported_protocol"):
+            await session.open()
+        assert session.state == "closed"
+        assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_microphone_credit_abort_error_and_success_on_same_socket():
+    import asyncio
+
+    received = []
+    entered = asyncio.Event()
+    permit = asyncio.Event()
+
+    async def handler(ws):
+        await ws.send(json.dumps(PCM_READY))
+        turn = ""
+        count = 0
+        async for raw in ws:
+            if isinstance(raw, bytes):
+                received.append(raw)
+                count += len(raw)
+                if turn == "first" and count == 640:
+                    entered.set()
+                    await permit.wait()
+                await ws.send(json.dumps({"event": "ack", "bytes": count, "credit_bytes": 640, "turn_id": turn}))
+                continue
+            msg = json.loads(raw)
+            if msg["event"] == "start":
+                turn = msg["turn_id"]
+                count = 0
+                assert msg == {"event": "start", "turn_id": turn, "format": "pcm_s16le",
+                               "sample_rate": 16000, "channels": 1, "frame_ms": 20}
+                await ws.send(json.dumps({"event": "started", "turn_id": turn, "credit_bytes": 640}))
+            elif msg["event"] == "abort":
+                await ws.send(json.dumps({"event": "aborted", "turn_id": turn}))
+            elif msg["event"] == "commit":
+                assert msg == {"event": "commit", "turn_id": turn, "total_samples": count // 2}
+                if turn == "bad":
+                    await ws.send(json.dumps({"event": "error", "code": "failed", "turn_id": turn}))
+                    continue
+                await ws.send(json.dumps({"event": "transcript.delta", "text": "words", "turn_id": turn}))
+                if turn == "last":
+                    for ident in ("first", turn):
+                        await ws.send(json.dumps({"event": "transcript.final", "text": ident, "turn_id": ident}))
+
+    server, url = await _start_server(handler)
+    api = VoiceAPI(SimpleNamespace(base_url=url.replace("ws:", "http:"), api_key="test"))
+    async with server, api.connect_microphone(timeout=1) as session:
+        await session.start_turn("first")
+        await session.send_pcm_frame(b"a" * 640)
+        await entered.wait()
+        pending = asyncio.create_task(session.send_pcm_frame(b"bc"))
+        await asyncio.sleep(.01)
+        assert not pending.done() and received == [b"a" * 640]
+        permit.set()
+        await pending
+        with pytest.raises(RuntimeError):
+            await session.send_pcm_frame(b"xy")
+        await session.commit_turn()
+        events = session.events()
+        async for event in events:
+            if event["type"] == "transcript.delta":
+                break
+        await session.abort_turn()
+        with pytest.raises(VoiceStreamError, match="aborted"):
+            await anext(events)
+        await session.start_turn("bad")
+        await session.send_pcm_frame(b"de")
+        await session.commit_turn()
+        with pytest.raises(VoiceStreamError, match="failed"):
+            _ = [e async for e in session.events()]
+        with pytest.raises(ValueError, match="reused"):
+            await session.start_turn("first")
+        await session.start_turn("last")
+        with pytest.raises(RuntimeError, match="Stale"):
+            await session.send_pcm_frame(b"old!", "bad")
+        await session.send_pcm_frame(b"f" * 640, "last")
+        await session.commit_turn()
+        assert [e["text"] async for e in session.events() if e["type"] == "transcript.final"] == ["last"]
+        assert received == [b"a" * 640, b"bc", b"de", b"f" * 640]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", [1, 2])
+async def test_unknown_terminal_retires_socket(protocol):
+    import asyncio
+
+    async def handler(ws):
+        await ws.send(json.dumps(PCM_READY if protocol == 2 else {"event": "ready"}))
+        if protocol == 2:
+            msg = json.loads(await ws.recv())
+            await ws.send(json.dumps({"event": "started", "turn_id": msg["turn_id"], "credit_bytes": 640}))
+        await ws.wait_closed()
+
+    server, url = await _start_server(handler)
+    async with server, VoiceTranscriptionSession(url, "test", protocol=protocol, timeout=.1) as session:
+        if protocol == 2:
+            await session.start_turn("t")
+            await session.commit_turn()
+        else:
+            await session.commit()
+        with pytest.raises((VoiceStreamError, asyncio.TimeoutError)):
+            _ = [e async for e in session.events()]
+        assert session.state == "closed"

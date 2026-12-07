@@ -9,6 +9,7 @@ import base64
 if TYPE_CHECKING:
     from .http import HTTPClient
     from .voice_stream import VoiceChunk, VoiceSession
+    from .voice_transcription import VoiceTranscriptionSession
 
 
 def _encode_reference_audio(ref_audio: bytes | str | Path) -> str:
@@ -80,6 +81,19 @@ class VoiceAPI:
             ws_url,
             self._http.api_key,
             timeout=_resolve_voice_timeout(timeout),
+        )
+
+    def connect_microphone(
+        self, *, timeout: float | None = None, language: str | None = None,
+        model: str | None = None, prompt: str | None = None,
+    ) -> "VoiceTranscriptionSession":
+        """Open with `async with` to negotiate binary mono S16LE/16 kHz microphone input."""
+        from .config import get_agents_ws_url_from_product_base
+        from .voice_transcription import VoiceTranscriptionSession
+
+        return VoiceTranscriptionSession(
+            get_agents_ws_url_from_product_base(self._http.base_url), self._http.api_key,
+            protocol=2, timeout=_resolve_voice_timeout(timeout), language=language, model=model, prompt=prompt,
         )
 
     async def clone_stream(

@@ -163,6 +163,29 @@ with open("hello.mp3", "wb") as f:
 Synthesis requires reference audio. For streaming transcription, import
 `VoiceTranscriptionSession` from `hypercli`.
 
+For microphone audio use `client.voice.connect_microphone()`: it negotiates
+mono 16 kHz S16LE before accepting any bytes. Await each 640-byte frame
+(20 ms); a final shorter frame must have an even, nonzero byte count.
+
+```python
+from uuid import uuid4
+
+async with client.voice.connect_microphone() as mic:
+    turn = str(uuid4())
+    await mic.start_turn(turn)
+    async for frame in pcm_frames:
+        await mic.send_pcm_frame(frame, turn)
+    await mic.commit_turn(turn)
+    async for event in mic.events(turn):
+        if event["type"] == "transcript.final":
+            print(event["text"])
+```
+
+Results arrive after commit. Use each delta's cumulative `text` for preview,
+and only the final as the result. `await mic.abort_turn(turn)` discards a turn.
+Start the next turn with a fresh ID after a confirmed terminal; a timeout
+without a terminal closes the connection rather than replaying audio.
+
 The Python SDK sends these requests through the derived agents API base. For
 `api_url="https://api.hypercli.com"`, `client.voice.clone(...)` posts to
 `https://api.hypercli.com/agents/voice/clone`.
