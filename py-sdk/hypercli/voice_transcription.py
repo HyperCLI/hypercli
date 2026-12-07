@@ -64,7 +64,22 @@ class TalkAssessment(_TalkPosition, _AssessmentResult):
     phase: Literal['started', 'finished', 'failed', 'superseded']
 
 
-TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment
+class _TerminalPosition(_TalkPosition):
+    type: Literal['talk.terminal']
+    event: Literal['talk.terminal']
+    messageId: str
+    committedSeq: int
+
+
+class TalkTerminalStopped(_TerminalPosition):
+    stopReason: str
+
+
+class TalkTerminalFailed(_TerminalPosition):
+    error: Literal['native_turn_failed']
+
+
+TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment | TalkTerminalStopped | TalkTerminalFailed
 
 
 class VoiceTranscriptionSession:
@@ -216,7 +231,8 @@ class VoiceTranscriptionSession:
         if self._role == 'observer' and self.state != 'closed' and msg.get('type') == 'error':
             error = VoiceStreamError(str(msg.get('code') or ''), str(msg.get('detail') or msg.get('message') or ''))
         elif msg.get('type') == 'talk.terminal':
-            return True  # Native-turn completion is not an ASR turn reply.
+            if self._role != 'publisher':
+                return True
         elif msg.get('type') not in ('talk.update', 'talk.outcome', 'talk.assessment'):
             return False
         msg['event'] = msg['type']
@@ -497,6 +513,6 @@ class VoiceTranscriptionSession:
             return None
         if message.get("type") is None and isinstance(message.get("event"), str):
             message["type"] = message["event"]
-        if message.get("detail") is None and isinstance(message.get("error"), str):
+        if message.get('type') != 'talk.terminal' and message.get("detail") is None and isinstance(message.get("error"), str):
             message["detail"] = message["error"]
         return message

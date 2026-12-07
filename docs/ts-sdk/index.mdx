@@ -132,6 +132,9 @@ An observer error before readiness rejects `open()`; to handle server errors aft
 readiness, pass a second callback to `onTalkEvent(callback, onError)`. In a
 `talk.update`, `segment` is a zero-based index and `segments` is the count at a
 boundary. Its corresponding `talk.outcome` uses the same `streamId` and `seq`.
+The original publisher can also receive `talk.terminal` with that same position.
+Match its `messageId` and `committedSeq` to the admitted outcome. `stopReason`
+reports native completion; `error: 'native_turn_failed'` reports failure.
 
 The TypeScript SDK sends these requests through the derived agents API base.
 For `apiUrl: "https://api.hypercli.com"`, `client.voice.clone(...)` posts to

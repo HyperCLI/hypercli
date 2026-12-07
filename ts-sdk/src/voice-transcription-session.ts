@@ -15,6 +15,8 @@ export type TalkEvent = { streamId: string; seq: number } & (
   | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string }
   | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[] }
   | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number }
+  | ({ type: 'talk.terminal'; event: 'talk.terminal'; messageId: string; committedSeq: number } &
+      ({ stopReason: string; error?: never } | { error: 'native_turn_failed'; stopReason?: never }))
 );
 
 export interface VoiceTranscriptionSessionOptions extends TranscriptionStartOptions {
@@ -63,8 +65,10 @@ export type VoiceTranscriptionEvent =
 
 type NodeWebSocketConstructor = typeof NodeWebSocket;
 
+type Message = Record<string, unknown> | null;
+
 interface Waiter {
-  resolve: (value: string) => void;
+  resolve: (value: Message) => void;
   reject: (error: Error) => void;
 }
 
@@ -88,8 +92,8 @@ export class VoiceTranscriptionSession {
   private readonly talkListeners = new Set<{ callback: (event: TalkEvent) => void; onError?: (error: VoiceStreamError) => void }>();
   private observerReady = false;
   private ws: WebSocket | NodeWebSocket | null = null;
-  private messages: string[] = [];
-  private preReady: string[] = [];
+  private messages: Message[] = [];
+  private preReady: Message[] = [];
   private waiter: Waiter | null = null;
   private closeError: Error | null = null;
   private readonly protocol: 1 | 2;
@@ -296,7 +300,7 @@ export class VoiceTranscriptionSession {
         if (remaining <= 0) {
           throw new VoiceStreamError('timeout', `voice transcription stream timed out after ${this.timeoutMs}ms`);
         }
-        const message = this.parseMessage(await this.nextMessage(remaining));
+        const message = await this.nextMessage(remaining);
         if (!message) continue;
         if (message.type === 'error') {
           throw new VoiceStreamError(String(message.code ?? ''), String(message.detail ?? message.message ?? ''));
@@ -376,7 +380,7 @@ export class VoiceTranscriptionSession {
       if (remaining <= 0) {
         throw new VoiceStreamError('timeout', `voice transcription stream timed out after ${this.timeoutMs}ms`);
       }
-      const message = this.parseMessage(await this.nextMessage(remaining));
+      const message = await this.nextMessage(remaining);
       if (!message) continue;
       if (this.transcriptionOptions.role === 'observer' && message.type === 'talk.ready') return;
       if (this.transcriptionOptions.role === 'observer' && message.type === 'ready') {
@@ -394,7 +398,7 @@ export class VoiceTranscriptionSession {
       }
       if (this.protocol === 2) throw new VoiceStreamError('bad-frame', 'Expected protocol 2 ready');
       // Queue pre-ready legacy messages separately to avoid reading the same one again.
-      this.preReady.push(JSON.stringify(message));
+      this.preReady.push(message);
     }
   }
 
@@ -404,7 +408,7 @@ export class VoiceTranscriptionSession {
       if (message.type === undefined && typeof message.event === 'string') {
         message.type = message.event;
       }
-      if (message.detail === undefined && typeof message.error === 'string') {
+      if (message.type !== 'talk.terminal' && message.detail === undefined && typeof message.error === 'string') {
         message.detail = message.error;
       }
       return message;
@@ -415,8 +419,8 @@ export class VoiceTranscriptionSession {
 
   private enqueue(raw: string): void {
     if (this.protocol === 2 && raw.length > 262144) return this.failPcm(new VoiceStreamError('overflow', 'PCM event too large'));
+    const msg = this.parseMessage(raw);
     if (this.transcriptionOptions.role) {
-      const msg = this.parseMessage(raw);
       if (this.transcriptionOptions.role === 'observer') {
         if (this.observerReady && msg?.type === 'error') {
           const error = new VoiceStreamError(String(msg.code ?? ''), String(msg.detail ?? msg.message ?? ''));
@@ -427,9 +431,8 @@ export class VoiceTranscriptionSession {
         }
         if (msg?.type === 'talk.ready') this.observerReady = true;
       }
-      // The publisher's native-turn completion is not an ASR turn reply.
-      if (msg?.type === 'talk.terminal') return;
-      if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome' || msg?.type === 'talk.assessment') {
+      if (msg?.type === 'talk.terminal' && this.transcriptionOptions.role !== 'publisher') return;
+      if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome' || msg?.type === 'talk.assessment' || msg?.type === 'talk.terminal') {
         const event = { ...msg, event: msg.type } as TalkEvent;
         for (const { callback } of this.talkListeners) {
           try { callback(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
@@ -440,7 +443,6 @@ export class VoiceTranscriptionSession {
     }
     if (this.protocol === 2) {
       if (this.state !== 'closed') {
-        const msg = this.parseMessage(raw);
         if (!msg || typeof msg.turn_id !== 'string') {
           return this.failPcm(new VoiceStreamError(String(msg?.code ?? 'bad-frame'), String(msg?.detail ?? 'Expected correlated PCM event')));
         }
@@ -455,10 +457,10 @@ export class VoiceTranscriptionSession {
     if (this.waiter) {
       const waiter = this.waiter;
       this.waiter = null;
-      waiter.resolve(raw);
+      waiter.resolve(msg);
       return;
     }
-    this.messages.push(raw);
+    this.messages.push(msg);
   }
 
   private handleClose(code: number, reason: string): void {
@@ -481,11 +483,11 @@ export class VoiceTranscriptionSession {
     }
   }
 
-  private nextMessage(timeoutMs: number): Promise<string> {
+  private nextMessage(timeoutMs: number): Promise<Message> {
     const queued = this.messages.shift();
     if (queued !== undefined) return Promise.resolve(queued);
     if (!this.ws) return Promise.reject(this.closeError ?? new Error('Session is not connected'));
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<Message>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiter = null;
         reject(new VoiceStreamError('timeout', `no message within ${Math.round(timeoutMs)}ms`));

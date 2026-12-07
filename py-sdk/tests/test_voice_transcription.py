@@ -53,14 +53,16 @@ async def test_transcribe_sends_binary_audio_and_yields_events():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('role', ['observer', 'publisher'])
-async def test_bound_role_talk_and_asr(role):
+@pytest.mark.parametrize('role,evidence', [('observer', {'stopReason': 'end_turn'}),
+    ('publisher', {'stopReason': 'end_turn'}), ('publisher', {'error': 'native_turn_failed'})])
+async def test_bound_role_talk_and_asr(role, evidence):
     writes = []
     peer = None
     update = dict(event='talk.update', streamId='stream', seq=1, action='final', segment=0, turn_id='t', text='hello')
     boundary = dict(event='talk.update', streamId='stream', seq=2, action='end', segments=1, through='t', recent=[])
     assessment = dict(event='talk.assessment', streamId='stream', seq=2, phase='started')
     outcome = dict(event='talk.outcome', streamId='stream', seq=2, route='regular_turn', messageId='m', committedSeq=1)
+    terminal = dict(event='talk.terminal', streamId='stream', seq=2, messageId='m', committedSeq=1, **evidence)
 
     async def handler(ws):
         nonlocal peer
@@ -75,6 +77,7 @@ async def test_bound_role_talk_and_asr(role):
             await ws.send(json.dumps(boundary))
             await ws.send(json.dumps(assessment))
             await ws.send(json.dumps(outcome))
+            await ws.send(json.dumps(terminal))  # Misbehaving peer: must not reach observer callback.
         else:
             await ws.send(json.dumps(dict(event='ready', protocol=2, formats=['pcm_s16le'], results='post_commit')))
         async for raw in ws:
@@ -89,6 +92,7 @@ async def test_bound_role_talk_and_asr(role):
                 await ws.send(json.dumps(boundary))
                 await ws.send(json.dumps(assessment))
                 await ws.send(json.dumps(outcome))
+                await ws.send(json.dumps(terminal))
 
     server, url = await _start_server(handler)
     session = VoiceTranscriptionSession(url, 'token', session_id='s&1', agent_id='a', role=role, timeout=1)
@@ -97,7 +101,7 @@ async def test_bound_role_talk_and_asr(role):
 
     def listen(msg):
         seen.append(msg)
-        if msg['type'] == 'talk.outcome':
+        if msg['type'] == ('talk.terminal' if role == 'publisher' else 'talk.outcome'):
             done.set()
 
     session.on_talk_event(listen)
@@ -117,7 +121,8 @@ async def test_bound_role_talk_and_asr(role):
         session.on_talk_event(lambda msg: None, disconnected.set_result)
         await peer.close()
         assert (await asyncio.wait_for(disconnected, 1)).code == 'closed'
-    assert seen == [dict(msg, type=msg['event']) for msg in (update, boundary, assessment, outcome)]
+    expected = [update, boundary, assessment, outcome] + ([terminal] if role == 'publisher' else [])
+    assert seen == [dict(msg, type=msg['event']) for msg in expected]
     if role == 'publisher':
         assert writes[-1] == dict(event='talk.control', action='end', through='t')
     else:

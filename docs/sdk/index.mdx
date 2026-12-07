@@ -197,6 +197,9 @@ An observer error before readiness raises from `open()`; to handle server errors
 after readiness, pass `on_error` to `on_talk_event`. In a `talk.update`, `segment`
 is a zero-based index and `segments` is the count at a boundary. Its corresponding
 `talk.outcome` uses the same `streamId` and `seq`.
+The original publisher can also receive `talk.terminal` with that same position.
+Match its `messageId` and `committedSeq` to the admitted outcome. `stopReason`
+reports native completion; `error: 'native_turn_failed'` reports failure.
 
 The Python SDK sends these requests through the derived agents API base. For
 `api_url="https://api.hypercli.com"`, `client.voice.clone(...)` posts to
