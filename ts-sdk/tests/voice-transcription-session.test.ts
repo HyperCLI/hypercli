@@ -208,6 +208,19 @@ describe('negotiated microphone', () => {
     expect(session.state).toBe('closed');
     expect(frames).toBe(0);
   });
+  it('notifies a ready publisher exactly once when an uncorrelated PCM frame fails the socket', async () => {
+    let peer!: ServerSocket;
+    const session = await connect(ws => { peer = ws; ws.send(JSON.stringify(ready)); }, 1000, 'publisher');
+    const errors: string[] = [];
+    session.onTalkEvent(() => {}, error => errors.push(error.code));
+    await session.open();
+    expect(session.state).toBe('ready');
+    const closed = new Promise<void>(resolve => peer.once('close', () => resolve()));
+    peer.send(JSON.stringify({ event: 'ack' })); // Missing the required turn_id.
+    await closed;
+    expect(session.state).toBe('closed');
+    expect(errors).toEqual(['closed']);
+  });
   it.each([
     ['publisher', { stopReason: 'end_turn' }], ['publisher', { error: 'native_turn_failed' }], ['observer', { stopReason: 'end_turn' }],
   ] as const)('separates talk frames from ASR for a bound %s (%j)', async (role, evidence) => {

@@ -275,10 +275,8 @@ export class VoiceTranscriptionSession {
   }
 
   private failPcm(error: Error): void {
-    const notify = this.transcriptionOptions.role && this.state !== 'closed';
     this.turn?.fail(error);
     this.close();
-    if (notify) this.notifyTalkDisconnect();
   }
 
   events(turnId?: string): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {
