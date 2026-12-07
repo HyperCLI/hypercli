@@ -14,13 +14,47 @@ Usage:
 import asyncio
 import base64
 import json
-from typing import Any, AsyncIterator, Callable, Literal, Optional
+from typing import Any, AsyncIterator, Callable, Literal, Optional, TypedDict, cast
 from urllib.parse import urlencode
 
 import websockets
 
 from .voice_stream import VoiceStreamError
 from ._pcm_transcription import PcmTurn
+
+
+class _TalkPosition(TypedDict):
+    streamId: str
+    seq: int
+
+
+class _UpdateFields(TypedDict, total=False):
+    segment: int
+    segments: int
+    text: str
+    turn_id: str
+    through: str | None
+    recent: list[str]
+
+
+class TalkUpdate(_TalkPosition, _UpdateFields):
+    type: Literal['talk.update']
+    event: Literal['talk.update']
+    action: str
+
+
+class _OutcomeFields(TypedDict, total=False):
+    messageId: str
+    committedSeq: int
+
+
+class TalkOutcome(_TalkPosition, _OutcomeFields):
+    type: Literal['talk.outcome']
+    event: Literal['talk.outcome']
+    route: str
+
+
+TalkEvent = TalkUpdate | TalkOutcome
 
 
 class VoiceTranscriptionSession:
@@ -37,7 +71,7 @@ class VoiceTranscriptionSession:
         credential: str,
         *,
         timeout: float = 300.0,
-        protocol: int = 1,
+        protocol: int | None = None,
         session_id: str | None = None,
         agent_id: str | None = None,
         role: Literal['publisher', 'observer'] | None = None,
@@ -54,8 +88,7 @@ class VoiceTranscriptionSession:
         ):
             raise ValueError('A talk binding requires session_id, agent_id and a publisher or observer role')
         self._role = role
-        self._talk_listeners: list[Callable[[dict[str, Any]], None]] = []
-        self._legacy_queue: asyncio.Queue | None = None
+        self._talk_listeners: list[tuple[Callable[[TalkEvent], None], Callable[[VoiceStreamError], None] | None]] = []
         self._params = {
             'session_id': session_id, 'agent_id': agent_id, 'role': role,
             "language": language,
@@ -63,6 +96,10 @@ class VoiceTranscriptionSession:
             "response_format": response_format,
             "prompt": prompt,
         }
+        if protocol is None:
+            protocol = 2 if role == 'publisher' else 1
+        if role == 'publisher' and protocol != 2:
+            raise ValueError('Talk publisher requires protocol 2')
         if protocol not in (1, 2):
             raise ValueError("Unsupported transcription protocol")
         self._protocol = protocol
@@ -114,8 +151,6 @@ class VoiceTranscriptionSession:
             raise
         self.state = "ready"
         if self._protocol == 2 or self._role:
-            if self._protocol == 1 and self._role == 'publisher':
-                self._legacy_queue = asyncio.Queue()
             self._reader = asyncio.create_task(self._read_stream(ws))
         return self
 
@@ -128,9 +163,6 @@ class VoiceTranscriptionSession:
         self._generation += 1
         ws, self._ws = self._ws, None
         self.state = "closed"
-        if self._legacy_queue is not None:
-            self._legacy_queue.put_nowait(error)
-            self._legacy_queue = None
         if self._turn:
             self._turn.fail(error)
         reader, self._reader = self._reader, None
@@ -143,13 +175,15 @@ class VoiceTranscriptionSession:
         if ws is not None:
             asyncio.create_task(ws.close())
 
-    def on_talk_event(self, callback: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+    def on_talk_event(self, callback: Callable[[TalkEvent], None],
+                      on_error: Callable[[VoiceStreamError], None] | None = None) -> Callable[[], None]:
         """Subscribe before open() to receive updates sent immediately after readiness."""
-        self._talk_listeners.append(callback)
+        entry = (callback, on_error)
+        self._talk_listeners.append(entry)
 
         def unsubscribe():
-            if callback in self._talk_listeners:
-                self._talk_listeners.remove(callback)
+            if entry in self._talk_listeners:
+                self._talk_listeners.remove(entry)
         return unsubscribe
 
     async def send_talk_control(self, action: str, through: str | None = None) -> None:
@@ -160,14 +194,24 @@ class VoiceTranscriptionSession:
         await self._send_json({'event': 'talk.control', 'action': action, 'through': through})
 
     def _dispatch_talk(self, msg: dict[str, Any] | None) -> bool:
-        if not self._role or not msg or msg.get('type') not in ('talk.update', 'talk.outcome'):
+        if not self._role or not msg:
+            return False
+        error = None
+        if self._role == 'observer' and self.state != 'closed' and msg.get('type') == 'error':
+            error = VoiceStreamError(str(msg.get('code') or ''), str(msg.get('detail') or msg.get('message') or ''))
+        elif msg.get('type') == 'talk.terminal':
+            return True  # Native-turn completion is not an ASR turn reply.
+        elif msg.get('type') not in ('talk.update', 'talk.outcome'):
             return False
         msg['event'] = msg['type']
-        for callback in tuple(self._talk_listeners):
+        for callback, on_error in tuple(self._talk_listeners):
             try:
-                callback(msg)
-            except Exception as error:
-                asyncio.get_running_loop().call_exception_handler({'message': 'on_talk_event listener failed', 'exception': error})
+                if error is None:
+                    callback(cast(TalkEvent, msg))
+                elif on_error:
+                    on_error(error)
+            except Exception as exc:
+                asyncio.get_running_loop().call_exception_handler({'message': 'on_talk_event listener failed', 'exception': exc})
         return True
 
     async def _read_stream(self, ws) -> None:
@@ -176,9 +220,6 @@ class VoiceTranscriptionSession:
                 raw = await ws.recv()
                 msg = self._parse_message(raw) if isinstance(raw, str) else None
                 if self._dispatch_talk(msg) or self._role == 'observer':
-                    continue
-                if self._legacy_queue is not None:
-                    self._legacy_queue.put_nowait(msg)
                     continue
                 if not msg or not isinstance(msg.get("turn_id"), str):
                     raise VoiceStreamError(str((msg or {}).get("code", "bad-frame")),
@@ -317,16 +358,11 @@ class VoiceTranscriptionSession:
             raise RuntimeError("Session is not connected; call open() or use 'async with'")
         ws = self._ws
         complete = False
-        queue = self._legacy_queue
         try:
             deadline = asyncio.get_running_loop().time() + self._timeout
             while True:
                 if self._pre_ready:
                     message = self._pre_ready.pop(0)
-                elif queue is not None:
-                    message = await asyncio.wait_for(queue.get(), deadline - asyncio.get_running_loop().time())
-                    if isinstance(message, Exception):
-                        raise message
                 else:
                     message = self._parse_message(await self._next_message(deadline))
                 if message is None:

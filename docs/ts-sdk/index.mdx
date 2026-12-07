@@ -128,6 +128,10 @@ returns an unsubscribe function. Use `mic.sendTalkControl(action, through)` to s
 `supersede`, `silence`, `end`, or `discard`; `through` is an optional turn ID. For a
 read-only connection, use `role: 'observer'`: `open()` waits for `talk.ready`, and
 the callback receives talk events without starting an audio turn.
+An observer error before readiness rejects `open()`; to handle server errors after
+readiness, pass a second callback to `onTalkEvent(callback, onError)`. In a
+`talk.update`, `segment` is a zero-based index and `segments` is the count at a
+boundary. Its corresponding `talk.outcome` uses the same `streamId` and `seq`.
 
 The TypeScript SDK sends these requests through the derived agents API base.
 For `apiUrl: "https://api.hypercli.com"`, `client.voice.clone(...)` posts to

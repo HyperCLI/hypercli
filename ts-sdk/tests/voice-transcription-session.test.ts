@@ -209,18 +209,19 @@ describe('negotiated microphone', () => {
     expect(frames).toBe(0);
   });
   it.each(['publisher', 'observer'] as const)('separates talk frames from ASR for a bound %s', async role => {
-    const update = { event: 'talk.update', streamId: 'stream', seq: 1, action: 'final', segment: 't', text: 'hey' };
-    const outcome = { event: 'talk.outcome', streamId: 'stream', seq: 2, route: 'send', messageId: 'm', committedSeq: 1 };
+    const update = { event: 'talk.update', streamId: 'stream', seq: 1, action: 'final', segment: 0, turn_id: 't', text: 'hey' };
+    const boundary = { event: 'talk.update', streamId: 'stream', seq: 2, action: 'end', segments: 1, recent: [], through: 't' };
+    const outcome = { event: 'talk.outcome', streamId: 'stream', seq: 2, route: 'regular_turn', messageId: 'm', committedSeq: 1 };
     const writes: unknown[] = [];
     const session = await connect(ws => {
       const send = (msg: unknown) => ws.send(JSON.stringify(msg));
       send(role === 'observer' ? { event: 'talk.ready' } : ready);
-      if (role === 'observer') { send(update); send(outcome); }
+      if (role === 'observer') { send(update); send(boundary); send(outcome); }
       ws.on('message', raw => {
         const msg = JSON.parse(raw.toString()); writes.push(msg);
-        if (msg.event === 'start') { send(update); send({ event: 'started', turn_id: 't', credit_bytes: 640 }); }
-        if (msg.event === 'commit') send({ event: 'transcript.final', turn_id: 't', text: 'hey' });
-        if (msg.event === 'talk.control') send(outcome);
+        if (msg.event === 'start') send({ event: 'started', turn_id: 't', credit_bytes: 640 });
+        if (msg.event === 'commit') { send(update); send({ event: 'transcript.final', turn_id: 't', text: 'hey' }); }
+        if (msg.event === 'talk.control') { send(boundary); send(outcome); }
       });
     }, 1000, role);
     const seen: unknown[] = [];
@@ -237,9 +238,26 @@ describe('negotiated microphone', () => {
       expect(() => session.sendTalkControl('end')).toThrow(/publisher/);
     }
     await done;
-    expect(seen).toEqual([{ ...update, type: update.event }, { ...outcome, type: outcome.event }]);
+    expect(seen).toEqual([update, boundary, outcome].map(msg => ({ ...msg, type: msg.event })));
     if (role === 'publisher') expect(writes.at(-1)).toEqual({ event: 'talk.control', action: 'end', through: 't' });
     else expect(writes).toEqual([]);
+    session.close();
+  });
+  it.each([true, false])('delivers observer errors on the correct side of readiness (ready=%s)', async ready => {
+    const session = await connect(ws => {
+      if (ready) ws.send('{"event":"talk.ready","role":"observer"}');
+      ws.send('{"type":"error","code":"502","detail":"Voice upstream unavailable"}');
+    }, 1000, 'observer');
+    const errors: Error[] = [];
+    session.onTalkEvent(() => {}, error => errors.push(error));
+    const expected = { code: '502', detail: 'Voice upstream unavailable' };
+    if (ready) {
+      await session.open();
+      await expect.poll(() => errors[0]).toMatchObject(expected);
+    } else {
+      await expect(session.open()).rejects.toMatchObject(expected);
+      expect(errors).toEqual([]);
+    }
     session.close();
   });
   it('bounds binary writes by credit, isolates an abort and error, then commits a distinct turn', async () => {

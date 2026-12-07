@@ -12,7 +12,7 @@ export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 
 
 export type TalkControlAction = 'supersede' | 'silence' | 'end' | 'discard';
 export type TalkEvent = { streamId: string; seq: number } & (
-  | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: unknown; text?: string; segments?: unknown[] }
+  | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[] }
   | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number }
 );
 
@@ -84,7 +84,8 @@ export class VoiceTranscriptionSession {
   private readonly credential: string;
   private readonly timeoutMs: number;
   private readonly transcriptionOptions: TranscriptionStartOptions;
-  private readonly talkListeners = new Set<(event: TalkEvent) => void>();
+  private readonly talkListeners = new Set<{ callback: (event: TalkEvent) => void; onError?: (error: VoiceStreamError) => void }>();
+  private observerReady = false;
   private ws: WebSocket | NodeWebSocket | null = null;
   private messages: string[] = [];
   private preReady: string[] = [];
@@ -100,7 +101,8 @@ export class VoiceTranscriptionSession {
     this.wsUrl = options.wsUrl.replace(/\/+$/, '');
     this.credential = options.credential;
     this.timeoutMs = options.timeoutMs ?? 300_000;
-    this.protocol = options.protocol ?? 1;
+    this.protocol = options.protocol ?? (options.role === 'publisher' ? 2 : 1);
+    if (options.role === 'publisher' && this.protocol !== 2) throw new Error('Talk publisher requires protocol 2');
     const { sessionId, agentId, role } = options;
     if ([sessionId, agentId, role].some(value => value !== undefined) &&
         (!sessionId || !agentId || (role !== 'publisher' && role !== 'observer'))) {
@@ -131,6 +133,7 @@ export class VoiceTranscriptionSession {
     this.closeError = null;
     this.messages = [];
     this.preReady = [];
+    this.observerReady = false;
     this.usedIds.clear();
     this.turn = undefined;
     const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
@@ -335,9 +338,10 @@ export class VoiceTranscriptionSession {
   }
 
   /** Subscribe before open() to receive updates sent immediately after readiness. */
-  onTalkEvent(callback: (event: TalkEvent) => void): () => void {
-    this.talkListeners.add(callback);
-    return () => this.talkListeners.delete(callback);
+  onTalkEvent(callback: (event: TalkEvent) => void, onError?: (error: VoiceStreamError) => void): () => void {
+    const listener = { callback, onError };
+    this.talkListeners.add(listener);
+    return () => this.talkListeners.delete(listener);
   }
 
   sendTalkControl(action: TalkControlAction, through?: string): void {
@@ -410,10 +414,22 @@ export class VoiceTranscriptionSession {
     if (this.protocol === 2 && raw.length > 262144) return this.failPcm(new VoiceStreamError('overflow', 'PCM event too large'));
     if (this.transcriptionOptions.role) {
       const msg = this.parseMessage(raw);
+      if (this.transcriptionOptions.role === 'observer') {
+        if (this.observerReady && msg?.type === 'error') {
+          const error = new VoiceStreamError(String(msg.code ?? ''), String(msg.detail ?? msg.message ?? ''));
+          for (const { onError } of this.talkListeners) {
+            try { onError?.(error); } catch (e) { console.error('onTalkEvent error listener threw', e); }
+          }
+          return;
+        }
+        if (msg?.type === 'talk.ready') this.observerReady = true;
+      }
+      // The publisher's native-turn completion is not an ASR turn reply.
+      if (msg?.type === 'talk.terminal') return;
       if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome') {
         const event = { ...msg, event: msg.type } as TalkEvent;
-        for (const listener of this.talkListeners) {
-          try { listener(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
+        for (const { callback } of this.talkListeners) {
+          try { callback(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
         }
         return;
       }

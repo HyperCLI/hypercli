@@ -193,6 +193,10 @@ unsubscribe function. Transcription events still arrive through `mic.events(turn
 Use `await mic.send_talk_control(action, through)` for `supersede`, `silence`, `end`,
 or `discard`; `through` is an optional turn ID. Use `role="observer"` to wait for
 `talk.ready` and receive talk events without starting an audio turn.
+An observer error before readiness raises from `open()`; to handle server errors
+after readiness, pass `on_error` to `on_talk_event`. In a `talk.update`, `segment`
+is a zero-based index and `segments` is the count at a boundary. Its corresponding
+`talk.outcome` uses the same `streamId` and `seq`.
 
 The Python SDK sends these requests through the derived agents API base. For
 `api_url="https://api.hypercli.com"`, `client.voice.clone(...)` posts to
