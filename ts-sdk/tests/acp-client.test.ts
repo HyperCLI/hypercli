@@ -233,6 +233,19 @@ it.each([
   expect(await client.newSession()).toMatchObject({ sessionId: 'session-1' });
 });
 
+it('binds a negotiated opening notice to exactly the following matching native chunk', async () => {
+  const f = await fixture(), client = await f.connect({ transport: 'proxy', openingChunks: true });
+  expect(f.urls[0].searchParams.get('opening_chunks')).toBe('1');
+  const received = vi.fn();
+  client.addUpdateListener(value => received(value, client.openingChunkFor(value)));
+  const notice = { type: 'sessionOpeningChunk', sessionId: 's', seq: 5, createdAt: '2026-01-01T00:00:00Z', sessionOpening: { attemptId: 'claim', claimSeq: 2 } };
+  const params = { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'identical' } } };
+  const native = { jsonrpc: '2.0', method: 'session/update', params };
+  for (const frame of [notice, native, native, { ...notice, sessionId: 'another' }, native]) f.peers[0].send(JSON.stringify(frame));
+  await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(3));
+  expect(received.mock.calls).toEqual([[params, notice], [params, undefined], [params, undefined]]);
+});
+
 it('routes DM artifact notifications to product history without emitting a native update', async () => {
   const f = await fixture(), client = await f.connect();
   const updates = vi.fn();

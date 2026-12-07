@@ -110,6 +110,8 @@ export interface CodingAgentAcpConnectOptions {
   sessionId?: string;
   /** Opt in to content-free product DM history notices on the proxy connection. */
   artifactNotices?: boolean;
+  /** Receive product ordering evidence for fresh DM introductions. */
+  openingChunks?: boolean;
   source?: string | null;
   onUpdate?: (notification: acp.SessionNotification) => void;
   onPermissionRequest?: PermissionHandler;
@@ -120,6 +122,10 @@ export interface CodingAgentAcpConnectOptions {
   onReconnect?: () => void | Promise<void>;
 }
 export interface CodingAgentAcpTarget { url: string; token: string }
+export interface SessionOpeningChunk {
+  type: 'sessionOpeningChunk'; sessionId: string; seq: number; createdAt: string;
+  sessionOpening: { attemptId: string; claimSeq: number };
+}
 /** Retained product publication, independent of native ACP. */
 export interface SessionSnapshot {
   type: 'sessionSnapshot';
@@ -146,6 +152,7 @@ export class CodingAgentAcpClient {
   private readonly connectedWaiters = new Set<Deferred>();
   private readonly pendingPrompts = new Set<{ sessionId: string; controller: AbortController }>();
   private readonly updateListeners = new Set<(notification: acp.SessionNotification) => void>();
+  private readonly openings = new WeakMap<acp.SessionNotification, SessionOpeningChunk>();
   private readonly attachmentListeners = new Set<(attachment: SessionAttachment) => void>();
   private readonly artifactListeners = new Set<(sessionId: string) => void>();
   private readonly snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
@@ -165,6 +172,7 @@ export class CodingAgentAcpClient {
   private constructor(target: CodingAgentAcpTarget, private readonly options: CodingAgentAcpConnectOptions) {
     const url = new URL(target.url);
     if (options.transport === 'proxy' && options.artifactNotices) url.searchParams.set('artifact_notices', '1');
+    if (options.transport === 'proxy' && options.openingChunks) url.searchParams.set('opening_chunks', '1');
     if (options.source !== undefined && options.source !== null) {
       if (options.transport === 'direct') throw new Error('source requires the ACP proxy transport');
       url.searchParams.set('source', options.source);
@@ -191,6 +199,10 @@ export class CodingAgentAcpClient {
   }
   addUpdateListener(listener: (notification: acp.SessionNotification) => void): () => void {
     this.updateListeners.add(listener); return () => { this.updateListeners.delete(listener); };
+  }
+  /** Product evidence for this exact delivered notification, including buffered listeners. */
+  openingChunkFor(notification: acp.SessionNotification): SessionOpeningChunk | undefined {
+    return this.openings.get(notification);
   }
   addAttachmentListener(listener: (attachment: SessionAttachment) => void): () => void {
     this.attachmentListeners.add(listener); return () => { this.attachmentListeners.delete(listener); };
@@ -457,12 +469,25 @@ export class CodingAgentAcpClient {
         WebSocket: TrackedSocket, cookieStore: this.cookieStore,
         headers: this.target.token ? { Authorization: `Bearer ${this.target.token}` } : undefined,
       });
+      let nextOpening: SessionOpeningChunk | undefined;
+      const receiveOpenings = this.options.transport === 'proxy' && this.options.openingChunks;
+      const openings = this.openings;
       const pending = app.connect({ ...stream,
         // Upstream's active-session router validates an exhaustive update union.
         // Forward notifications untouched; RPCs/callbacks remain SDK-owned.
         readable: stream.readable.pipeThrough(new globalThis.TransformStream({ transform(frame, controller) {
           if (heartbeatEnabled && frame && typeof frame === 'object'
               && Object.keys(frame).length === 1 && 'event' in frame && frame.event === 'pong') return;
+          const opening = nextOpening;
+          nextOpening = undefined;
+          if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'sessionOpeningChunk') {
+            const notice = frame as unknown as SessionOpeningChunk;
+            if (receiveOpenings && typeof notice.sessionId === 'string'
+                && typeof notice.createdAt === 'string' && typeof notice.sessionOpening?.attemptId === 'string'
+                && notice.sessionOpening.attemptId && Number.isSafeInteger(notice.sessionOpening.claimSeq)
+                && notice.sessionOpening.claimSeq > 0 && Number.isSafeInteger(notice.seq) && notice.seq > notice.sessionOpening.claimSeq) nextOpening = notice;
+            return;
+          }
           if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'sessionStartupError') {
             const failure = frame as unknown as { requestId?: unknown; error?: { code?: unknown; message?: unknown } };
             if ((typeof failure.requestId === 'string' || typeof failure.requestId === 'number')
@@ -494,7 +519,10 @@ export class CodingAgentAcpClient {
             return;
           }
           if (frame && typeof frame === 'object' && 'method' in frame && frame.method === 'session/update' && !('id' in frame)) {
-            sessionUpdate(frame.params as acp.SessionNotification);
+            const notification = frame.params as acp.SessionNotification;
+            if (opening && notification.sessionId === opening.sessionId && notification.update?.sessionUpdate === 'agent_message_chunk'
+                && notification.update.content.type === 'text') openings.set(notification, opening);
+            sessionUpdate(notification);
           } else controller.enqueue(frame);
         } })),
       });
