@@ -277,6 +277,31 @@ async def test_microphone_credit_abort_error_and_success_on_same_socket():
 
 
 @pytest.mark.asyncio
+async def test_microphone_rejects_final_after_abort_without_commit():
+    async def handler(ws):
+        await ws.send(json.dumps(PCM_READY))
+        async for raw in ws:
+            msg = json.loads(raw)
+            turn = msg["turn_id"]
+            if msg["event"] == "start":
+                await ws.send(json.dumps({"event": "started", "turn_id": turn, "credit_bytes": 640}))
+            elif msg["event"] == "abort":
+                await ws.send(json.dumps({"event": "transcript.final", "turn_id": turn, "text": "never committed"}))
+
+    server, url = await _start_server(handler)
+    async with server, VoiceTranscriptionSession(url, "test", protocol=2, timeout=1) as session:
+        await session.start_turn("recording")
+        events = session.events("recording")
+        with pytest.raises(VoiceStreamError) as abort_error:
+            await session.abort_turn("recording")
+        assert abort_error.value.code == "bad-frame"
+        with pytest.raises(VoiceStreamError) as stream_error:
+            await anext(events)
+        assert stream_error.value.code == "bad-frame"
+        assert session.state == "closed"
+
+
+@pytest.mark.asyncio
 async def test_microphone_final_winning_abort_preserves_socket():
     import asyncio
 

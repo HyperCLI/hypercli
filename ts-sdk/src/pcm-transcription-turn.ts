@@ -10,6 +10,7 @@ export class PcmTranscriptionTurn {
   phase: Phase = 'starting';
   private sent = 0;
   private acknowledged = 0;
+  private commitSent = false;
   private credit = 0;
   private shortFrame = false;
   private writing = false;
@@ -89,8 +90,7 @@ export class PcmTranscriptionTurn {
     }
     if (type !== 'transcript.delta' && type !== 'transcript.final') return invalid();
     if (this.phase === 'aborting' && type === 'transcript.delta') return;
-    const resultAllowed = this.phase === 'committed' || (this.phase === 'aborting' && type === 'transcript.final');
-    if (!resultAllowed) return invalid();
+    if (!this.commitSent) return invalid();
     if (typeof msg.text !== 'string' || (msg.delta !== undefined && typeof msg.delta !== 'string')) return invalid();
     if (this.queue.length >= 64) return this.disconnect(new VoiceStreamError('overflow', 'PCM result consumer fell behind'));
     this.queue.push({ ...msg, type, text: msg.text });
@@ -118,6 +118,7 @@ export class PcmTranscriptionTurn {
   commit(send: (message: Record<string, unknown>) => void): void {
     if (this.phase !== 'recording' || this.writing) throw new Error('PCM turn is not ready to commit');
     send({ event: 'commit', turn_id: this.id, total_samples: this.sent / 2 });
+    this.commitSent = true;
     this.phase = 'committed';
     this.terminalTimer = setTimeout(this.timeout, this.timeoutMs);
   }

@@ -263,6 +263,22 @@ describe('negotiated microphone', () => {
     expect(frames).toEqual([Buffer.alloc(640, 1), Buffer.from([3, 0]), Buffer.from([4, 0]), Buffer.alloc(640, 2)]);
     session.close();
   });
+  it('rejects a final after an abort when no commit was sent', async () => {
+    const session = await connect(ws => {
+      ws.send(JSON.stringify(ready));
+      ws.on('message', raw => {
+        const { event, turn_id } = JSON.parse(raw.toString());
+        if (event === 'start') ws.send(JSON.stringify({ event: 'started', turn_id, credit_bytes: 640 }));
+        if (event === 'abort') ws.send(JSON.stringify({ event: 'transcript.final', turn_id, text: 'never committed' }));
+      });
+    });
+    await session.open();
+    await session.startTurn('recording');
+    const events = session.events('recording');
+    await expect(session.abortTurn('recording')).rejects.toMatchObject({ code: 'bad-frame' });
+    await expect(events.next()).rejects.toMatchObject({ code: 'bad-frame' });
+    expect(session.state).toBe('closed');
+  });
   it('accepts a final that wins an abort and reuses the socket', async () => {
     let releaseFinal!: () => void;
     const finalGate = new Promise<void>(resolve => { releaseFinal = resolve; });

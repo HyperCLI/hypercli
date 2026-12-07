@@ -13,6 +13,7 @@ class PcmTurn:
         self.timeout = timeout
         self.disconnect = disconnect
         self.phase = "starting"
+        self.commit_sent = False
         self.sent = 0
         self.acknowledged = 0
         self.credit = 0
@@ -84,8 +85,7 @@ class PcmTurn:
             return
         if kind == "transcript.delta" and self.phase == "aborting":
             return
-        result_allowed = self.phase == "committed" or self.phase == "aborting" and kind == "transcript.final"
-        if (kind not in ("transcript.delta", "transcript.final") or not result_allowed
+        if (kind not in ("transcript.delta", "transcript.final") or not self.commit_sent
                 or not isinstance(msg.get("text"), str) or not isinstance(msg.get("delta", ""), str)):
             raise VoiceStreamError("bad-frame", "Unexpected PCM transcription event")
         if len(self.queue) >= 64:

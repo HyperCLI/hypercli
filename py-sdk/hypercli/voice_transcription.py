@@ -194,6 +194,7 @@ class VoiceTranscriptionSession:
         if turn.phase != "recording" or turn.writing:
             raise RuntimeError("PCM turn is not ready to commit")
         turn.phase = "committed"
+        turn.commit_sent = True
         self.state = "committed"
         turn.timer = asyncio.get_running_loop().call_later(self._timeout, turn.timed_out)
         await self._send_pcm({"event": "commit", "turn_id": turn.id, "total_samples": turn.sent // 2})
