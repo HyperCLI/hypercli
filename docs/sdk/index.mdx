@@ -188,7 +188,7 @@ without a terminal closes the connection rather than replaying audio.
 
 To bind a talk session, pass `session_id`, `agent_id`, and `role="publisher"` to
 `connect_microphone`. Before opening it, register a synchronous callback with
-`mic.on_talk_event(callback)` for `talk.update` and `talk.outcome`; it returns an
+`mic.on_talk_event(callback)` for `talk.update`, `talk.assessment` and `talk.outcome`; it returns an
 unsubscribe function. Transcription events still arrive through `mic.events(turn)`.
 Use `await mic.send_talk_control(action, through)` for `supersede`, `silence`, `end`,
 or `discard`; `through` is an optional turn ID. Use `role="observer"` to wait for

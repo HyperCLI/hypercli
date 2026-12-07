@@ -54,7 +54,17 @@ class TalkOutcome(_TalkPosition, _OutcomeFields):
     route: str
 
 
-TalkEvent = TalkUpdate | TalkOutcome
+class _AssessmentResult(TypedDict, total=False):
+    route: str
+
+
+class TalkAssessment(_TalkPosition, _AssessmentResult):
+    type: Literal['talk.assessment']
+    event: Literal['talk.assessment']
+    phase: Literal['started', 'finished', 'failed', 'superseded']
+
+
+TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment
 
 
 class VoiceTranscriptionSession:
@@ -174,6 +184,12 @@ class VoiceTranscriptionSession:
         ws = self._detach(error)
         if ws is not None:
             asyncio.create_task(ws.close())
+            for _, notify in tuple(self._talk_listeners):
+                if notify:
+                    try:
+                        notify(VoiceStreamError('closed', 'Talk connection closed'))
+                    except Exception as exc:
+                        asyncio.get_running_loop().call_exception_handler({'message': 'Talk disconnect listener failed', 'exception': exc})
 
     def on_talk_event(self, callback: Callable[[TalkEvent], None],
                       on_error: Callable[[VoiceStreamError], None] | None = None) -> Callable[[], None]:
@@ -201,7 +217,7 @@ class VoiceTranscriptionSession:
             error = VoiceStreamError(str(msg.get('code') or ''), str(msg.get('detail') or msg.get('message') or ''))
         elif msg.get('type') == 'talk.terminal':
             return True  # Native-turn completion is not an ASR turn reply.
-        elif msg.get('type') not in ('talk.update', 'talk.outcome'):
+        elif msg.get('type') not in ('talk.update', 'talk.outcome', 'talk.assessment'):
             return False
         msg['event'] = msg['type']
         for callback, on_error in tuple(self._talk_listeners):

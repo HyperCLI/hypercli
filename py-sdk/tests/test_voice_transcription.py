@@ -56,11 +56,15 @@ async def test_transcribe_sends_binary_audio_and_yields_events():
 @pytest.mark.parametrize('role', ['observer', 'publisher'])
 async def test_bound_role_talk_and_asr(role):
     writes = []
+    peer = None
     update = dict(event='talk.update', streamId='stream', seq=1, action='final', segment=0, turn_id='t', text='hello')
     boundary = dict(event='talk.update', streamId='stream', seq=2, action='end', segments=1, through='t', recent=[])
+    assessment = dict(event='talk.assessment', streamId='stream', seq=2, phase='started')
     outcome = dict(event='talk.outcome', streamId='stream', seq=2, route='regular_turn', messageId='m', committedSeq=1)
 
     async def handler(ws):
+        nonlocal peer
+        peer = ws
         params = dict(token=['token'], session_id=['s&1'], agent_id=['a'], role=[role])
         if role == 'publisher':
             params['protocol'] = ['2']
@@ -69,6 +73,7 @@ async def test_bound_role_talk_and_asr(role):
             await ws.send(json.dumps(dict(event='talk.ready')))
             await ws.send(json.dumps(update))
             await ws.send(json.dumps(boundary))
+            await ws.send(json.dumps(assessment))
             await ws.send(json.dumps(outcome))
         else:
             await ws.send(json.dumps(dict(event='ready', protocol=2, formats=['pcm_s16le'], results='post_commit')))
@@ -82,6 +87,7 @@ async def test_bound_role_talk_and_asr(role):
                 await ws.send(json.dumps(dict(event='transcript.final', turn_id='t', text='hello')))
             elif msg['event'] == 'talk.control':
                 await ws.send(json.dumps(boundary))
+                await ws.send(json.dumps(assessment))
                 await ws.send(json.dumps(outcome))
 
     server, url = await _start_server(handler)
@@ -107,7 +113,11 @@ async def test_bound_role_talk_and_asr(role):
             assert [e['text'] async for e in session.events() if e['type'] == 'transcript.final'] == ['hello']
             await session.send_talk_control('end', 't')
         await asyncio.wait_for(done.wait(), 1)
-    assert seen == [dict(msg, type=msg['event']) for msg in (update, boundary, outcome)]
+        disconnected = asyncio.get_running_loop().create_future()
+        session.on_talk_event(lambda msg: None, disconnected.set_result)
+        await peer.close()
+        assert (await asyncio.wait_for(disconnected, 1)).code == 'closed'
+    assert seen == [dict(msg, type=msg['event']) for msg in (update, boundary, assessment, outcome)]
     if role == 'publisher':
         assert writes[-1] == dict(event='talk.control', action='end', through='t')
     else:

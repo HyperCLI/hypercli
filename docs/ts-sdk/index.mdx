@@ -123,7 +123,7 @@ replayed or downgraded to encoded upload.
 
 To bind the microphone to a talk session, pass `{ sessionId, agentId, role: 'publisher' }`
 to `connectMicrophone`. Register `mic.onTalkEvent(callback)` before `open()` to receive
-`talk.update` and `talk.outcome` alongside the normal transcription events. The method
+`talk.update`, `talk.assessment` and `talk.outcome` alongside the normal transcription events. The method
 returns an unsubscribe function. Use `mic.sendTalkControl(action, through)` to send
 `supersede`, `silence`, `end`, or `discard`; `through` is an optional turn ID. For a
 read-only connection, use `role: 'observer'`: `open()` waits for `talk.ready`, and

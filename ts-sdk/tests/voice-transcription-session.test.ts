@@ -211,17 +211,18 @@ describe('negotiated microphone', () => {
   it.each(['publisher', 'observer'] as const)('separates talk frames from ASR for a bound %s', async role => {
     const update = { event: 'talk.update', streamId: 'stream', seq: 1, action: 'final', segment: 0, turn_id: 't', text: 'hey' };
     const boundary = { event: 'talk.update', streamId: 'stream', seq: 2, action: 'end', segments: 1, recent: [], through: 't' };
+    const assessment = { event: 'talk.assessment', streamId: 'stream', seq: 2, phase: 'started' };
     const outcome = { event: 'talk.outcome', streamId: 'stream', seq: 2, route: 'regular_turn', messageId: 'm', committedSeq: 1 };
     const writes: unknown[] = [];
     const session = await connect(ws => {
       const send = (msg: unknown) => ws.send(JSON.stringify(msg));
       send(role === 'observer' ? { event: 'talk.ready' } : ready);
-      if (role === 'observer') { send(update); send(boundary); send(outcome); }
+      if (role === 'observer') { send(update); send(boundary); send(assessment); send(outcome); }
       ws.on('message', raw => {
         const msg = JSON.parse(raw.toString()); writes.push(msg);
         if (msg.event === 'start') send({ event: 'started', turn_id: 't', credit_bytes: 640 });
         if (msg.event === 'commit') { send(update); send({ event: 'transcript.final', turn_id: 't', text: 'hey' }); }
-        if (msg.event === 'talk.control') { send(boundary); send(outcome); }
+        if (msg.event === 'talk.control') { send(boundary); send(assessment); send(outcome); }
       });
     }, 1000, role);
     const seen: unknown[] = [];
@@ -238,9 +239,12 @@ describe('negotiated microphone', () => {
       expect(() => session.sendTalkControl('end')).toThrow(/publisher/);
     }
     await done;
-    expect(seen).toEqual([update, boundary, outcome].map(msg => ({ ...msg, type: msg.event })));
+    expect(seen).toEqual([update, boundary, assessment, outcome].map(msg => ({ ...msg, type: msg.event })));
     if (role === 'publisher') expect(writes.at(-1)).toEqual({ event: 'talk.control', action: 'end', through: 't' });
     else expect(writes).toEqual([]);
+    const disconnected = new Promise(resolve => session.onTalkEvent(() => {}, resolve));
+    for (const ws of server.clients) ws.close();
+    await expect(disconnected).resolves.toMatchObject({code: 'closed'});
     session.close();
   });
   it.each([true, false])('delivers observer errors on the correct side of readiness (ready=%s)', async ready => {

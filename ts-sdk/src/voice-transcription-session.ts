@@ -12,6 +12,7 @@ export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 
 
 export type TalkControlAction = 'supersede' | 'silence' | 'end' | 'discard';
 export type TalkEvent = { streamId: string; seq: number } & (
+  | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string }
   | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[] }
   | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number }
 );
@@ -270,8 +271,10 @@ export class VoiceTranscriptionSession {
   }
 
   private failPcm(error: Error): void {
+    const notify = this.transcriptionOptions.role && this.state !== 'closed';
     this.turn?.fail(error);
     this.close();
+    if (notify) this.notifyTalkDisconnect();
   }
 
   events(turnId?: string): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {
@@ -426,7 +429,7 @@ export class VoiceTranscriptionSession {
       }
       // The publisher's native-turn completion is not an ASR turn reply.
       if (msg?.type === 'talk.terminal') return;
-      if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome') {
+      if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome' || msg?.type === 'talk.assessment') {
         const event = { ...msg, event: msg.type } as TalkEvent;
         for (const { callback } of this.talkListeners) {
           try { callback(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
@@ -459,14 +462,22 @@ export class VoiceTranscriptionSession {
   }
 
   private handleClose(code: number, reason: string): void {
+    const notify = this.transcriptionOptions.role && this.state !== 'closed';
     this.ws = null;
     this.state = 'closed';
     this.closeError = new Error(`voice transcription WS closed (${code}): ${reason || 'connection closed'}`);
     this.turn?.fail(this.closeError);
+    if (notify) this.notifyTalkDisconnect();
     if (this.waiter) {
       const waiter = this.waiter;
       this.waiter = null;
       waiter.reject(this.closeError);
+    }
+  }
+
+  private notifyTalkDisconnect(): void {
+    for (const { onError } of this.talkListeners) {
+      try { onError?.(new VoiceStreamError('closed', 'Talk connection closed')); } catch { /* isolate listeners */ }
     }
   }
 
