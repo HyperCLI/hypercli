@@ -61,49 +61,75 @@ artifact contents in a prose reply.
 ## Portable HTML previews
 
 The base `Artifact` class owns `htmlPreview()`. It is a URL-preview-style
-projection of the validated model, not another `data.type`, publication format,
-or interaction authority. Every subclass inherits a safe fallback, while
+projection, not another `data.type`, publication format, or interaction
+authority. Non-overriding subclasses inherit the generic implementation;
 `ScenarioChartArtifact`, `TableArtifact`, `ActivityProgressArtifact`, and
-`DocumentPreviewArtifact` provide specialized semantic previews. Calling the
-method never changes `toJSON()`.
+`DocumentPreviewArtifact` override it. Built-in implementations are inert and
+perform no I/O. Calling the method never changes `toJSON()`.
 
 ```ts
 import {
+  ReplyInteraction,
   ScenarioChartArtifact,
   assertInertHtml,
+  htmlActions,
+  htmlDocument,
+  htmlList,
+  htmlSection,
 } from "@hypercli.com/sdk";
 
+const chart = new ScenarioChartArtifact({
+  scenarios: [{ id: "base", label: "Base", points: [{ x: "A", y: 4 }, { x: "B", y: -2 }] }],
+  xLabel: "Step",
+  yLabel: "Value",
+  assumptions: ["Synthetic example"],
+  caveat: "Not a prediction",
+});
 const previewHtml = assertInertHtml(chart.htmlPreview());
 const publicationEnvelope = chart.toJSON(); // exact input to materialize_artifact
+
+const interaction = new ReplyInteraction([{ id: "yes", label: "Yes" }]);
+const directlyComposed = htmlDocument({
+  body: htmlSection({ title: "Decision", body: htmlList(["Exact evidence"]) }) +
+    htmlActions(interaction),
+});
 ```
 
 Use `htmlDocument`, `htmlSection`, `htmlMetric`, `htmlTable`, `htmlList`, and
-`htmlScenarioChart` for content and `escapeHtml` for literal values. There is no
-SDK card helper: app `RichArtifactShell` chrome owns the title, borders,
-inline/fullscreen behavior, light/dark themes, and bounded iframe. The optional
-`htmlDocument({title})` header is for standalone export, not a second app card
-title. Existing dedicated renderers and generic literal fields/replies remain
-in place; generic and unknown future models expose the safe HTML projection
-through exact Open revision inspection.
+`htmlScenarioChart` for content and `escapeHtml` for literal values.
+`htmlDocument({ title?, subtitle?, body })` requires `body`; omit both header
+fields in app projections. There is no SDK card helper: app `RichArtifactShell`
+owns the title, borders, inline/fullscreen behavior, light/dark themes, and one
+bounded iframe that remains mounted while the shell changes layout. Existing
+dedicated renderers and generic literal fields/replies remain in place; generic
+and unknown future models expose the generic HTML projection through exact Open
+revision inspection.
 
-Previews are limited to 256 KiB, depth 32, 4096 elements, 64 actions, and one
-text-answer control. Scripts, external resources, inline CSS, event handlers,
-forms, navigation, custom JavaScript, malformed markup, and URL-bearing resource
-attributes are rejected. Do not put layout or theme CSS in the preview.
+`assertInertHtml` returns the original string or throws `TypeError`; it does not
+sanitize markup. The agent-supplied fragment is limited to 256 KiB, depth 32,
+4096 elements, 64 actions, and one text-answer control. Scripts, external
+resources, inline CSS, event handlers, forms, navigation, custom JavaScript,
+malformed markup, and URL-bearing resource attributes are rejected before the
+app adds fixed client-owned CSS and its exact-URL bridge. Do not put layout or
+theme CSS in the preview.
 
-Content and clickable actions stay separate. `htmlActions(interaction)` composes
-only fixed reply/multi-select/text/dismiss markup from the validated envelope
-interaction. The app checks its exact opaque frame, channel, closed message
-shape, interaction kind, and offered option IDs before calling the existing
+Content and clickable actions stay separate. `htmlActions(interaction,
+dismissLabel = "Dismiss")` requires an already validated interaction value object
+and always appends dismissal. It validates resulting markup, not option/text
+semantics. **No production `htmlPreview()` calls `htmlActions()`, and publication
+never transmits HTML.** Ordinary published questions use the existing outer-card
+controls. Fixed iframe actions apply only when directly composed HTML is supplied
+to `HtmlArtifactView`; `directlyComposed` above is not a publication channel. The
+app then checks its exact opaque frame, channel, closed message shape,
+interaction kind, and offered option IDs before calling the existing
 exact-revision resolution flow. Never encode a callback, command, grant, hidden
 permission, navigation, or arbitrary script in preview markup.
 
-A third-party subclass may override `htmlPreview()` for its own consumer or
-future share-sheet export without changing publication or executing code in the
-app. In the agent base image, import the shipped package normally from
-`/home/node` as `@hypercli.com/sdk`; the package and production dependencies are
-installed at `/opt/hypercli/sdk`. The offline image probes verify construction,
-HTML projection, and the unchanged envelope.
+A third-party override is arbitrary consumer code; app deserialization never
+reconstructs or invokes it. In the agent base image, import the shipped package
+normally from `/home/node` as `@hypercli.com/sdk`; the package and production
+dependencies are installed at `/opt/hypercli/sdk`. The offline image probes
+verify construction, HTML projection, and the unchanged envelope.
 
 ## Complete SDK model inventory
 

@@ -13,7 +13,38 @@ The main agent-related namespaces in the TS SDK are:
 
 `client.agent` covers account metadata.
 `client.deployments` covers live runtime containers.
-`client.sessions` covers session history and explicit rooms.
+`client.sessions` covers session history, explicit rooms, exact artifact revision
+reads, and human artifact resolutions.
+
+## Artifact Reads And Replies
+
+Read one immutable revision, inspect a textual artifact reference, or answer the
+exact pending revision through `client.sessions`:
+
+```ts
+const revision = await client.sessions.artifactRevision(sessionId, artifactId, 1);
+const referenced = await client.sessions.readArtifactReference(
+  sessionId,
+  revision.uri, // exact URI on the final text line
+);
+
+// Example only: this revision is a pending reply with exact offered option "keep".
+if (revision.decision === "pending") {
+  await client.sessions.resolveArtifact(sessionId, artifactId, {
+    v: 1,
+    rev: revision.rev,
+    requestId: "resolve-evidence-1",
+    intent: "choose",
+    optionId: "keep",
+  });
+}
+```
+
+`artifactRevisionFromSessionEvent(event)`, exported from the root SDK, narrows a
+committed product session event to its exact artifact revision. A successful
+resolution creates a terminal durable receipt, not a synthetic turn or user
+bubble. See [Artifacts and semantic HTML previews](/ts-sdk/artifacts) for typed
+construction, publication, preview, and complete interaction examples.
 
 ## Rooms
 

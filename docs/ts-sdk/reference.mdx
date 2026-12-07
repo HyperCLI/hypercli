@@ -32,6 +32,27 @@ environment `HYPER_AGENTS_API_KEY` only as the final credential fallback.
 - `voice`
 - `agent`
 - `deployments`
+- `sessions`
+
+## Artifacts And Semantic HTML Previews
+
+The root entry exports `Artifact`, `ReplyInteraction`, `MultiSelectInteraction`,
+`TextInteraction`, `parseArtifact`, `parseArtifactData`, `ARTIFACT_REGISTRY`,
+`ARTIFACT_AUTHORING_CATALOG`, and semantic helpers including `htmlDocument`,
+`htmlSection`, `htmlMetric`, `htmlTable`, `htmlList`, `htmlScenarioChart`,
+`htmlActions`, and `assertInertHtml`.
+
+`client.sessions` owns exact artifact revision reads and human resolutions:
+
+- `artifactRevision(sessionId, artifactId, rev)`
+- `resolveArtifact(sessionId, artifactId, request)`
+- `readArtifactReference(sessionId, text)`
+
+Use root-exported `artifactRevisionFromSessionEvent(event)` to narrow a committed
+product session event to its exact artifact revision. These APIs preserve the
+published envelope and durable receipt; previews never become another authority.
+See [Artifacts and semantic HTML previews](/ts-sdk/artifacts) for construction,
+catalog, security, and complete examples.
 
 ## `keys`
 

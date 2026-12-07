@@ -49,6 +49,25 @@ Use your client's remote HTTP MCP setup and configure the endpoint and bearer
 header above. Client-specific configuration files and remote-server support
 vary; a stdio-only client cannot consume an HTTP URL as an executable command.
 
+## Artifact Tools In Hosted Agents
+
+The local bearer-protected `hypercli-agents` listener, not the public product
+endpoint, owns hosted-agent artifact publication and waiting. Discover current
+availability with `tools/list`; do not infer these tools from the public catalog:
+
+- `materialize_artifact` publishes one exact `{v:1,data,title?,interaction?}`
+  envelope to the exact product session and returns immutable revision 1.
+- `wait_artifact` reads or waits for that exact artifact revision and durable
+  reply. Without `waitSeconds` it performs one authorized read; a bounded wait
+  uses 1–30 seconds.
+- `resources/read` exposes `hypercli://artifacts/authoring-catalog` through
+  Hyper-ACP, with each direct-authoring model's JSON Schema and a validated full
+  example.
+
+See [Artifacts and semantic HTML previews](/ts-sdk/artifacts) for constructors
+and examples, and the canonical [`generate-artifact` skill](https://github.com/HyperCLI/hypercli/blob/main/skills/generate-artifact/SKILL.md)
+for exact session binding, request IDs, retries, and receipt handling.
+
 ## Available Tools
 
 Use product `hyper_skills` with no arguments to list authorized skills, or with

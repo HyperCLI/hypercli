@@ -151,6 +151,7 @@
               "ts-sdk/personas",
               "ts-sdk/workflows",
               "ts-sdk/workspaces",
+              "ts-sdk/artifacts",
               "ts-sdk/reference"
             ]
           },

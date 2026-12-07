@@ -158,48 +158,68 @@ from controls while other display fields remain readable.
 
 #### Portable semantic HTML previews
 
-Every `Artifact` subclass inherits `htmlPreview()`. It returns an inert semantic
-HTML/SVG projection and never changes the exact publication envelope. There is
-no HTML artifact class or additional `data.type`.
+Every artifact exposes `htmlPreview()`. Non-overriding subclasses inherit the
+generic implementation; `TableArtifact`, `ActivityProgressArtifact`,
+`ScenarioChartArtifact`, and `DocumentPreviewArtifact` override it. Built-in
+implementations return inert semantic HTML/SVG, perform no I/O, and never change
+the exact publication envelope. There is no HTML artifact class or additional
+`data.type`.
 
 ```typescript
 import {
+  ReplyInteraction,
   ScenarioChartArtifact,
   assertInertHtml,
   htmlActions,
+  htmlDocument,
+  htmlSection,
 } from '@hypercli.com/sdk';
 
 const chart = new ScenarioChartArtifact({
-  scenarios: [{ id: 'base', label: 'Base', points: [{ x: 'Jan', y: 8 }] }],
+  scenarios: [{ id: 'base', label: 'Base', points: [{ x: 'Jan', y: 8 }, { x: 'Feb', y: -2 }] }],
   xLabel: 'Month', yLabel: 'Runway', assumptions: ['Stable burn'], caveat: 'Not a prediction',
 });
 const html = assertInertHtml(chart.htmlPreview());
 const envelope = chart.toJSON(); // still exactly {v:1,data}; publish this, not html
-const replyMarkup = htmlActions(new ReplyInteraction([{ id: 'yes', label: 'Yes' }]));
+
+const interaction = new ReplyInteraction([{ id: 'yes', label: 'Yes' }]);
+const directlyComposed = htmlDocument({
+  body: htmlSection({ title: 'Decision', body: html }) + htmlActions(interaction),
+});
 ```
 
 `htmlDocument`, `htmlSection`, `htmlMetric`, `htmlTable`, `htmlList`, and
 `htmlScenarioChart` compose semantic content; `escapeHtml` preserves literals.
-`TableArtifact`, `ActivityProgressArtifact`, `ScenarioChartArtifact`, and
-`DocumentPreviewArtifact` override the safe generic projection. A third-party
-subclass may override it for its own preview consumer or share-sheet export;
-third-party code never executes in the app and HTML is not a publication field.
+`htmlDocument({ title?, subtitle?, body })` requires `body`; its optional header
+is for standalone export. App projections omit both `title` and `subtitle` to
+avoid duplicating the app card title. There is deliberately no `htmlCard()`
+helper. One bounded iframe remains mounted while the app shell switches between
+inline and expanded modal layouts.
 
-There is deliberately no `htmlCard()` helper. The app owns card chrome,
-inline/fullscreen behavior, internal scrolling, iframe sandboxing, and light/dark
-CSS. `htmlDocument({title})` adds only an optional standalone-export header;
-app projections omit it to avoid duplicating the app card title. Existing
+A third-party override is arbitrary consumer code, not a built-in inertness
+guarantee. App deserialization never reconstructs or invokes it. Existing
 specialized renderers and generic literal fields/replies remain supported;
-generic and unknown future models expose the HTML projection through exact
-Open revision inspection.
+generic and unknown future models expose the generic HTML projection through
+exact Open revision inspection.
 
-`assertInertHtml` enforces a 256 KiB byte cap, depth 32, 4096 elements, 64
-actions, and one text-answer control. It rejects scripts, event attributes,
-inline CSS, forms, navigation, external/resource URLs, active SVG, malformed
-markup, invalid Unicode, and browser-ambiguous attributes. `htmlActions()` emits
-only fixed reply/multi-select/text/dismiss markup. The app validates its exact
-opaque frame/channel and the offered interaction before using the ordinary
-exact-revision resolution path.
+`assertInertHtml` returns the original string or throws `TypeError`; it does not
+sanitize markup. The agent-supplied fragment has a 256 KiB byte cap, depth 32,
+4096 elements, 64 actions, and one text-answer control, exported as
+`HTML_PREVIEW_MAX_BYTES`, `HTML_PREVIEW_MAX_DEPTH`, `HTML_PREVIEW_MAX_NODES`, and
+`HTML_PREVIEW_MAX_ACTIONS`. Scripts, event attributes, inline CSS, forms,
+navigation, external/resource URLs, active SVG, malformed markup, invalid
+Unicode, and browser-ambiguous attributes are rejected before the app adds its
+fixed client-owned CSS and exact-URL bridge.
+
+`htmlActions(interaction, dismissLabel = 'Dismiss')` requires an already
+validated interaction value object and always appends dismissal. It validates
+the resulting markup, not the interaction's option/text semantics. **No
+production `htmlPreview()` calls `htmlActions()`, and publication never transmits
+HTML.** Ordinary published questions use the existing outer-card controls. Fixed
+iframe actions work only when directly composed HTML is supplied to
+`HtmlArtifactView`; `directlyComposed` above does not create a publication
+channel. The app then checks its exact opaque frame/channel and offered
+interaction before using the ordinary exact-revision resolution path.
 
 Agent base images install this package and its production dependencies at
 `/opt/hypercli/sdk` and link `/home/node/node_modules/@hypercli.com/sdk` to it,

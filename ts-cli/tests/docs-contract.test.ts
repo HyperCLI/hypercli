@@ -93,6 +93,55 @@ describe('TS CLI documentation and generated skill contract', () => {
     expect(read('docs/cli/commands/memory.mdx')).toContain('hyper memory search');
   });
 
+  it('publishes the artifact model and semantic HTML preview reference with working navigation', () => {
+    const page = read('docs/ts-sdk/artifacts.mdx');
+    for (const contract of [
+      'title: Artifacts',
+      'artifact.toJSON()',
+      'artifact.htmlPreview()',
+      'new TableArtifact(',
+      'new ScenarioChartArtifact(',
+      'new MultiSelectInteraction(',
+      'new TextInteraction(',
+      'htmlDocument(',
+      'htmlSection(',
+      'htmlMetric(',
+      'htmlTable(',
+      'htmlActions(',
+      'assertInertHtml(',
+      'class PartnerPreview extends Artifact',
+      'ARTIFACT_AUTHORING_CATALOG',
+      '47 canonical `data.type` values',
+      '48 public',
+      'Open\nrevision',
+      '/opt/hypercli/sdk',
+    ]) expect(page, `artifact reference missing ${contract}`).toContain(contract);
+    expect(page).toContain('htmlDocument({ title?, subtitle?, body })');
+    expect(page).toContain('htmlActions(interaction, dismissLabel = "Dismiss")');
+    expect(page).toContain('publication never transmits HTML');
+    expect(page).toContain('outer-card reply/multi-select/text/dismiss controls');
+    expect(page).toContain('returns the original string or throws `TypeError`');
+    expect(page).toContain('UTF-8 preview-fragment size');
+    expect(page).toContain('{ x: "February", y: -2 }');
+    expect(page).toContain('assertInertHtml(progress.htmlPreview())');
+    expect(page).toContain('assertInertHtml(documentPreview.htmlPreview())');
+    expect(page).not.toContain('class HtmlArtifact');
+    expect(page).not.toContain('htmlCard() {');
+    expect(page).toContain('does **not** install third-party code in the app');
+    expect(JSON.stringify(JSON.parse(read('docs/docs.json')))).toContain('"ts-sdk/artifacts"');
+    for (const path of [
+      'docs/ts-sdk/index.mdx',
+      'docs/ts-sdk/reference.mdx',
+      'docs/ts-sdk/agents.mdx',
+      'docs/mcp-server/index.mdx',
+      'docs/cli/skills.mdx',
+      'docs/agents/api.mdx',
+    ]) expect(read(path), path).toContain('/ts-sdk/artifacts');
+    expect(read('docs/mcp-server/index.mdx')).toContain('materialize_artifact');
+    expect(read('docs/mcp-server/index.mdx')).toContain('wait_artifact');
+    expect(read('docs/agents/api.mdx')).toContain('not currently represented in the vendored public OpenAPI');
+  });
+
   it('owns only the supported SDKs and TypeScript CLI release', () => {
     const ownership = JSON.parse(read('version-ownership.json'));
     expect(ownership.manifests['py-cli/pyproject.toml']).toBeUndefined();

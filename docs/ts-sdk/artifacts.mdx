@@ -1,0 +1,382 @@
+---
+title: Artifacts
+description: Construct typed artifacts, generate inert HTML/SVG previews, and preserve exact publication and human-reply authority with the TypeScript SDK.
+---
+
+## Overview
+
+The TypeScript SDK exposes artifact value objects for structured evidence,
+charts, tables, documents, rich media, and authored questions. Built-in
+construction and preview generation perform no I/O and create no grant, callback,
+session, or revision.
+
+The two outputs have different jobs:
+
+```ts
+const envelope = artifact.toJSON();      // publish this exact {v:1,data,title?,interaction?}
+const html = artifact.htmlPreview();     // derive inert semantic HTML for preview/export
+```
+
+`htmlPreview()` lives on the base `Artifact` class. There is no separate
+`HtmlArtifact` class and no HTML-specific `data.type`. Calling the preview method
+never adds HTML to the publication envelope.
+
+## Construct a typed artifact
+
+Pass constructor data without `type`; the model supplies its exact registered
+`data.type`. Use the `interaction` option only when the artifact is a real
+question.
+
+```ts
+import {
+  ReplyInteraction,
+  TableArtifact,
+  assertInertHtml,
+} from "@hypercli.com/sdk";
+
+const artifact = new TableArtifact(
+  {
+    columns: [
+      { key: "check", label: "Check" },
+      { key: "state", label: "State" },
+    ],
+    rows: [
+      { check: "SDK tests", state: "Passed" },
+      { check: "Image build", state: "Passed" },
+    ],
+  },
+  {
+    title: "Publish these results?",
+    interaction: new ReplyInteraction([
+      { id: "keep", label: "Keep the table" },
+      { id: "revise", label: "Revise the evidence" },
+    ]),
+  },
+);
+
+console.log(artifact.toJSON());
+const tableHtml = assertInertHtml(artifact.htmlPreview());
+```
+
+The result is a fresh plain dictionary, not a class instance:
+
+```json
+{
+  "v": 1,
+  "title": "Publish these results?",
+  "data": {
+    "type": "hypercli.table",
+    "columns": [
+      { "key": "check", "label": "Check" },
+      { "key": "state", "label": "State" }
+    ],
+    "rows": [
+      { "check": "SDK tests", "state": "Passed" },
+      { "check": "Image build", "state": "Passed" }
+    ]
+  },
+  "interaction": {
+    "kind": "reply",
+    "options": [
+      { "id": "keep", "label": "Keep the table" },
+      { "id": "revise", "label": "Revise the evidence" }
+    ]
+  }
+}
+```
+
+When publishing from a HyperCLI agent, pass this object as the `artifact` input to
+the existing `materialize_artifact` MCP tool, together with the exact current
+product `targetSessionId` and a fresh `requestId`. Publication creates immutable
+revision 1. It does not mean the user answered or that a native turn occurred.
+
+## Generate a preview
+
+Every artifact exposes `htmlPreview()`. Non-overriding subclasses inherit the
+generic implementation. These classes override it with specialized semantic
+previews:
+
+- `TableArtifact`
+- `ScenarioChartArtifact`
+- `ActivityProgressArtifact`
+- `DocumentPreviewArtifact`
+
+```ts
+import {
+  ActivityProgressArtifact,
+  DocumentPreviewArtifact,
+  ScenarioChartArtifact,
+  assertInertHtml,
+} from "@hypercli.com/sdk";
+
+const chart = new ScenarioChartArtifact({
+  scenarios: [
+    {
+      id: "baseline",
+      label: "Baseline",
+      points: [
+        { x: "January", y: 8 },
+        { x: "February", y: -2 },
+      ],
+    },
+    {
+      id: "growth",
+      label: "Growth",
+      points: [
+        { x: "January", y: 10 },
+        { x: "February", y: 12 },
+      ],
+    },
+  ],
+  xLabel: "Month",
+  yLabel: "Runway (months)",
+  assumptions: ["Synthetic documentation data"],
+  caveat: "Not a forecast",
+}, { title: "Runway scenarios" });
+
+const html = assertInertHtml(chart.htmlPreview());
+// <article class="artifact-document"> ... static SVG ... </article>
+
+const progress = new ActivityProgressArtifact({
+  steps: [{ id: "inspect", label: "Inspect", state: "complete" }],
+});
+const documentPreview = new DocumentPreviewArtifact({
+  name: "Plan",
+  content: "# Literal plan\nNo Markdown or HTML is executed.",
+});
+const progressHtml = assertInertHtml(progress.htmlPreview());
+const documentHtml = assertInertHtml(documentPreview.htmlPreview());
+```
+
+The chart contains real positive/negative bar geometry, literal labels, and the
+supplied caveat. It does not recalculate the model or fetch a rendering service.
+
+## Compose semantic HTML
+
+Use the shared helpers instead of hand-mapping fields into app-specific KV
+renderer models:
+
+```ts
+import {
+  htmlDocument,
+  htmlList,
+  htmlMetric,
+  htmlSection,
+  htmlTable,
+} from "@hypercli.com/sdk";
+
+const body =
+  htmlSection({
+    title: "Release health",
+    className: "metrics",
+    body: htmlMetric({
+      label: "Checks passed",
+      value: 12,
+      detail: "Synthetic example",
+    }),
+  }) +
+  htmlSection({
+    title: "Evidence",
+    className: "table",
+    body: htmlTable({
+      columns: [{ key: "check", label: "Check" }],
+      rows: [{ check: "Offline import" }],
+    }) + htmlList(["No network request", "No agent JavaScript"]),
+  });
+
+const exportHtml = htmlDocument({
+  title: "Release health",
+  subtitle: "Standalone export",
+  body,
+});
+```
+
+`escapeHtml(value)` escapes dynamic text and attribute values.
+`htmlDocument({ title?, subtitle?, body })` requires `body` and validates the
+composed document with `assertInertHtml()`. Its optional title and subtitle are
+useful for standalone export; app projections omit both so they do not duplicate
+the app's card title.
+
+There is deliberately no `htmlCard()` helper. The app owns card borders, title,
+internal scrolling, and light/dark CSS. One bounded iframe remains mounted while
+its shell switches between inline and expanded modal layouts.
+
+## Keep actions separate from content
+
+`htmlActions(interaction, dismissLabel = "Dismiss")` explicitly composes fixed
+action markup from an already validated interaction value object. It supports
+`reply`, `multi-select`, and `text`, and always appends dismissal; dismissal is
+not a fourth interaction input kind. The helper validates the resulting markup,
+but does not replace the interaction's option-count/uniqueness or text bounds.
+
+```ts
+import {
+  MultiSelectInteraction,
+  ReplyInteraction,
+  TextInteraction,
+  htmlActions,
+  htmlDocument,
+  htmlSection,
+} from "@hypercli.com/sdk";
+
+const selection = new MultiSelectInteraction([
+  { id: "summary", label: "Include the summary" },
+  { id: "risks", label: "Include the risks" },
+]);
+selection.canonicalOptionIds(["risks", "summary"]);
+// ["summary", "risks"] — authored order, not click order
+const selectionMarkup = htmlActions(selection);
+
+const note = new TextInteraction({
+  label: "Anything else?",
+  placeholder: "Add a note",
+  maxLength: 240,
+});
+note.normalizeAnswer("  Include the migration caveat.  ");
+// "Include the migration caveat."
+const noteMarkup = htmlActions(note);
+
+const reply = new ReplyInteraction([{ id: "yes", label: "Yes" }]);
+const directlyComposed = htmlDocument({
+  body: htmlSection({ title: "Decision", body: "Choose exact evidence" }) +
+    htmlActions(reply, "Not now"),
+});
+```
+
+**No production `htmlPreview()` implementation calls `htmlActions()`, and
+publication never transmits HTML.** Ordinary published questions use the existing
+outer-card reply/multi-select/text/dismiss controls. The `directlyComposed`
+example applies only when that exact HTML is supplied directly to
+`HtmlArtifactView`; it does not create an envelope field or publication channel.
+
+For such directly supplied previews, the app accepts messages only from the exact
+sandboxed frame and per-view channel. It checks the interaction kind, closed
+message shape, and offered option IDs before calling the existing exact-revision
+submission flow. A preview cannot open a URL, run a command, grant access, answer
+a native permission request, or start a turn.
+
+The durable response remains the ordinary artifact resolution receipt. Preview
+activation alone creates no synthetic user message or automatic retry.
+
+## Third-party projections
+
+A third party can use the helpers directly or subclass `Artifact` for its own
+preview consumer:
+
+```ts
+import {
+  Artifact,
+  assertInertHtml,
+  htmlDocument,
+  htmlMetric,
+  htmlSection,
+} from "@hypercli.com/sdk";
+
+class PartnerPreview extends Artifact {
+  htmlPreview(): string {
+    return htmlDocument({
+      body: htmlSection({
+        title: "Partner result",
+        className: "metrics",
+        body: htmlMetric({ label: "Score", value: 0.95 }),
+      }),
+    });
+  }
+}
+
+const partner = new PartnerPreview(
+  { finding: "Synthetic partner evidence", score: 0.95 },
+  { title: "Partner evidence" },
+);
+
+const partnerHtml = assertInertHtml(partner.htmlPreview());
+const partnerEnvelope = partner.toJSON(); // unchanged; contains no HTML field
+```
+
+Built-in implementations are inert and perform no I/O; an arbitrary third-party
+override is consumer code and does not inherit those guarantees automatically.
+This does **not** install third-party code in the app. A published envelope is
+plain JSON; deserialization does not reconstruct a partner subclass or invoke
+its methods. Generic and unknown future models retain their normal literal
+fields and expose the SDK's safe generic HTML projection through exact **Open
+revision** inspection. Existing dedicated data/core/connection/rich renderers
+remain single-renderer surfaces during adoption.
+
+The same preview string is suitable for a third-party consumer or a future
+share-sheet export without becoming another publication format.
+
+## Validate and parse
+
+Use strict parsing when malformed known data should throw, or tolerant parsing
+when an app should retain readable fallback evidence:
+
+```ts
+import {
+  Artifact,
+  parseArtifact,
+  parseArtifactData,
+} from "@hypercli.com/sdk";
+
+const typed = Artifact.fromJSON(partnerEnvelope); // generic Artifact for unknown data
+const readable = parseArtifact(partnerEnvelope);  // Artifact | null
+const dataOnly = parseArtifactData(partnerEnvelope.data);
+```
+
+`ARTIFACT_REGISTRY` contains the 47 canonical `data.type` values. The 48 public
+classes include the intentional `IntegrationRequestArtifact` /
+`ConnectionRequestArtifact` specialization sharing one wire type. Do not invent
+an HTML alias or register a duplicate type.
+
+For the current JSON Schema and a constructor-validated full example of every
+direct-authoring model, use `ARTIFACT_AUTHORING_CATALOG`,
+`artifactAuthoringCatalogJSON()`, or:
+
+```ts
+import catalog from "@hypercli.com/sdk/artifact-authoring-catalog.json" with {
+  type: "json",
+};
+```
+
+Hyper-ACP exposes the same catalog as the `hypercli://artifacts/authoring-catalog`
+MCP resource.
+
+## Preview security and bounds
+
+`assertInertHtml(html)` returns the original string or throws `TypeError`; it
+validates, but does not sanitize or rewrite markup. It enforces:
+
+| Agent-supplied fragment bound | Limit | Exported constant |
+| --- | --- | --- |
+| UTF-8 preview-fragment size | 256 KiB | `HTML_PREVIEW_MAX_BYTES` |
+| Element nesting depth | 32 | `HTML_PREVIEW_MAX_DEPTH` |
+| Elements | 4096 | `HTML_PREVIEW_MAX_NODES` |
+| Fixed actions | 64 | `HTML_PREVIEW_MAX_ACTIONS` |
+| Text-answer controls | 1 | — |
+
+It rejects scripts, event handlers, inline CSS, forms, navigation, external
+resources, credential-bearing resource URLs, active SVG elements, malformed
+markup, invalid Unicode, and browser-ambiguous attributes. After the fragment
+passes, the app adds fixed client-owned nonce-authorized CSS and its packaged
+exact-URL bridge; those additions are not agent markup. The iframe has an opaque
+origin and no same-origin access. No agent JavaScript runs.
+
+## Use inside an agent base image
+
+The agent base image ships the SDK and its production dependencies at
+`/opt/hypercli/sdk`. From the `/home/node` workspace, normal package resolution
+works without installing from the network:
+
+```ts
+import {
+  Artifact,
+  ScenarioChartArtifact,
+  assertInertHtml,
+} from "@hypercli.com/sdk";
+
+const generic = new Artifact({ finding: "Offline evidence" });
+console.log(assertInertHtml(generic.htmlPreview()));
+```
+
+`/home/node/node_modules/@hypercli.com/sdk` links to the immutable shipped
+package. Toolchain and base-image builds verify bare import, constructor,
+preview, and unchanged-envelope behavior offline.

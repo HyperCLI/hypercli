@@ -21,6 +21,24 @@ Published backend spec: `https://api.agents.hypercli.com/agents/openapi.json`
 
 Vendored docs copy: [agents-openapi.json](/agents-openapi.json)
 
+## Artifact Revisions And Human Replies
+
+The authenticated Agents Backend exposes exact artifact routes:
+
+```text
+GET  /agents/sessions/{session_id}/artifacts/{artifact_id}/revisions/{rev}
+POST /agents/sessions/{session_id}/artifacts/{artifact_id}/resolutions
+```
+
+The GET reads one immutable revision. The POST accepts only the exact pending
+revision's closed reply/multi-select/text/dismiss request and returns its durable
+receipt. A resolution is not a native turn or permission callback.
+
+These routes are not currently represented in the vendored public OpenAPI
+specification; this section records that limitation rather than implying schema
+coverage. Use [Artifacts and semantic HTML previews](/ts-sdk/artifacts) for the
+SDK methods, exact request variants, and constructor examples.
+
 ## Auth Modes
 
 For runner inventory, use `GET /agents/runners` with your owner credential.
