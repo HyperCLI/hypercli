@@ -222,9 +222,10 @@ channel. The app then checks its exact opaque frame/channel and offered
 interaction before using the ordinary exact-revision resolution path.
 
 Agent base images install this package and its production dependencies at
-`/opt/hypercli/sdk` and link `/home/node/node_modules/@hypercli.com/sdk` to it,
-so ordinary `import ... from '@hypercli.com/sdk'` works from the agent workspace
-without network access.
+`/opt/hypercli/sdk` and link `/node_modules/@hypercli.com/sdk` to it. Node's
+native ancestor lookup makes ordinary `import ... from '@hypercli.com/sdk'` work
+from the agent workspace without network access, even when persistent storage
+masks `/home/node`; no SDK content is added to the synced home directory.
 
 #### B06 app-local link derivation
 

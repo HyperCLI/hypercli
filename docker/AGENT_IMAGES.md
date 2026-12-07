@@ -115,10 +115,15 @@ The toolchain image builds from the checked-out public source and packages
 CLI JSON for explicit skill export/install in `/opt/hypercli/lib/cli-skills`.
 It also ships the importable TypeScript SDK and its production dependencies in
 `/opt/hypercli/sdk`. Agent code running in `/home/node` resolves
-`@hypercli.com/sdk` through `/home/node/node_modules/@hypercli.com/sdk`, a
-symlink to that immutable package. Both toolchain and base builds run offline
-bare-import and artifact `htmlPreview()` construction probes; the single-file
-CLI bundle alone is not the agent authoring package.
+`@hypercli.com/sdk` through `/node_modules/@hypercli.com/sdk`, a symlink to that
+immutable package. Node's native ancestor lookup works even when persistent
+storage masks the entire home directory or a custom image entrypoint bypasses
+the shared entrypoint. The link and payload stay outside Reef-synced home
+storage; no global Node loader or environment override is needed. Toolchain and
+base builds run offline bare-import and artifact `htmlPreview()` construction
+probes. The base test mounts a fresh `/home/node`, imports with and without the
+default entrypoint, and verifies that a nearer user-owned package keeps normal
+precedence. The single-file CLI bundle alone is not the agent authoring package.
 The source checkout is not retained in the runtime image.
 The TypeScript CLI owns the `hyper` name on `PATH`; every
 agent image layered on the base (OpenClaw, Hermes, ACP/coding providers)

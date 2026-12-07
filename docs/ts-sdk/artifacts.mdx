@@ -377,6 +377,11 @@ const generic = new Artifact({ finding: "Offline evidence" });
 console.log(assertInertHtml(generic.htmlPreview()));
 ```
 
-`/home/node/node_modules/@hypercli.com/sdk` links to the immutable shipped
-package. Toolchain and base-image builds verify bare import, constructor,
-preview, and unchanged-envelope behavior offline.
+`/node_modules/@hypercli.com/sdk` links to the immutable shipped package. Node's
+native ancestor lookup finds it from `/home/node`, including when persistent
+storage masks that entire home directory or a custom image entrypoint bypasses
+the shared entrypoint. Neither the link nor package contents enter Reef-synced
+home storage. Toolchain and base-image builds verify bare import, constructor,
+preview, and unchanged-envelope behavior offline. The runtime test repeats the
+import with a fresh mount over `/home/node`, both with and without the default
+entrypoint, and verifies that a nearer user-owned package takes precedence.
