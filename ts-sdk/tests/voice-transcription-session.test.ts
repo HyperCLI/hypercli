@@ -51,6 +51,8 @@ describe('VoiceTranscriptionSession', () => {
     const session = new VoiceTranscriptionSession({ wsUrl: url, credential: 'hyper_api_test' });
     await session.open();
 
+    expect(new URL(requestUrl, url).searchParams.toString()).toBe('token=hyper_api_test');
+    expect(() => session.sendTalkControl('end')).toThrow(/publisher/);
     const events = [];
     for await (const event of session.transcribe(new Uint8Array([1, 2, 3]))) {
       events.push(event);
@@ -181,18 +183,19 @@ const ready = { event: 'ready', protocol: 2, formats: ['pcm_s16le'], results: 'p
 
 describe('negotiated microphone', () => {
   let server: WebSocketServer;
-  async function connect(onConnection: (socket: ServerSocket) => void, timeoutMs = 1000) {
+  async function connect(onConnection: (socket: ServerSocket) => void, timeoutMs = 1000, role?: 'publisher' | 'observer') {
     server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise(resolve => server.once('listening', resolve));
     server.on('connection', (ws, req) => {
       const target = new URL(req.url!, 'http://localhost');
       expect(target.pathname).toBe('/ws/voice/transcribe');
       expect(target.searchParams.get('protocol')).toBe('2');
+      if (role) expect(Object.fromEntries(target.searchParams)).toEqual({protocol: '2', token: 'test', session_id: 's&1', agent_id: 'a', role});
       onConnection(ws);
     });
     const addr = server.address() as { port: number };
     const api = new VoiceAPI(new HTTPClient(`http://127.0.0.1:${addr.port}`, 'test'));
-    return api.connectMicrophone({ timeoutMs });
+    return api.connectMicrophone({ timeoutMs, ...(role && { sessionId: 's&1', agentId: 'a', role }) });
   }
   afterEach(async () => {
     for (const ws of server.clients) ws.terminate();
@@ -204,6 +207,40 @@ describe('negotiated microphone', () => {
     await expect(session.open()).rejects.toMatchObject({ code: 'unsupported_protocol' });
     expect(session.state).toBe('closed');
     expect(frames).toBe(0);
+  });
+  it.each(['publisher', 'observer'] as const)('separates talk frames from ASR for a bound %s', async role => {
+    const update = { event: 'talk.update', streamId: 'stream', seq: 1, action: 'final', segment: 't', text: 'hey' };
+    const outcome = { event: 'talk.outcome', streamId: 'stream', seq: 2, route: 'send', messageId: 'm', committedSeq: 1 };
+    const writes: unknown[] = [];
+    const session = await connect(ws => {
+      const send = (msg: unknown) => ws.send(JSON.stringify(msg));
+      send(role === 'observer' ? { event: 'talk.ready' } : ready);
+      if (role === 'observer') { send(update); send(outcome); }
+      ws.on('message', raw => {
+        const msg = JSON.parse(raw.toString()); writes.push(msg);
+        if (msg.event === 'start') { send(update); send({ event: 'started', turn_id: 't', credit_bytes: 640 }); }
+        if (msg.event === 'commit') send({ event: 'transcript.final', turn_id: 't', text: 'hey' });
+        if (msg.event === 'talk.control') send(outcome);
+      });
+    }, 1000, role);
+    const seen: unknown[] = [];
+    const done = new Promise<void>(resolve => session.onTalkEvent(msg => {
+      seen.push(msg); if (msg.event === 'talk.outcome') resolve();
+    }));
+    await session.open();
+    if (role === 'publisher') {
+      await session.startTurn('t'); await session.commitTurn('t');
+      expect((await session.events('t').next()).value).toMatchObject({ type: 'transcript.final', text: 'hey' });
+      session.sendTalkControl('end', 't');
+    } else {
+      await expect(session.startTurn('t')).rejects.toThrow(/observer/i);
+      expect(() => session.sendTalkControl('end')).toThrow(/publisher/);
+    }
+    await done;
+    expect(seen).toEqual([{ ...update, type: update.event }, { ...outcome, type: outcome.event }]);
+    if (role === 'publisher') expect(writes.at(-1)).toEqual({ event: 'talk.control', action: 'end', through: 't' });
+    else expect(writes).toEqual([]);
+    session.close();
   });
   it('bounds binary writes by credit, isolates an abort and error, then commits a distinct turn', async () => {
     const frames: Buffer[] = [];

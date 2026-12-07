@@ -106,6 +106,8 @@ export {
 
 export {
   VoiceTranscriptionSession,
+  type TalkControlAction,
+  type TalkEvent,
   type TranscriptionStartOptions,
   type VoiceTranscriptDeltaEvent,
   type VoiceTranscriptFinalEvent,

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,6 +23,7 @@ async def test_transcribe_sends_binary_audio_and_yields_events():
     received = []
 
     async def handler(ws):
+        assert parse_qs(urlsplit(ws.request.path).query) == {'token': ['hyper_api_test']}
         await ws.send(json.dumps({"event": "ready"}))
         async for raw in ws:
             received.append(raw)
@@ -34,6 +36,8 @@ async def test_transcribe_sends_binary_audio_and_yields_events():
     try:
         session = VoiceTranscriptionSession(url, "hyper_api_test")
         async with session:
+            with pytest.raises(RuntimeError, match='publisher'):
+                await session.send_talk_control('end')
             assert session.state == "ready"
             events = [event async for event in session.transcribe(b"\x01\x02\x03")]
             assert session.state == "ready"
@@ -46,6 +50,68 @@ async def test_transcribe_sends_binary_audio_and_yields_events():
     finally:
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('role,protocol', [('observer', 2), ('publisher', 2), ('publisher', 1)])
+async def test_bound_role_talk_and_asr(role, protocol):
+    writes = []
+    update = dict(event='talk.update', streamId='stream', seq=1, action='final', segment='t', text='hello')
+    outcome = dict(event='talk.outcome', streamId='stream', seq=2, route='send', messageId='m', committedSeq=1)
+
+    async def handler(ws):
+        params = dict(token=['token'], session_id=['s&1'], agent_id=['a'], role=[role])
+        if protocol == 2:
+            params['protocol'] = ['2']
+        assert parse_qs(urlsplit(ws.request.path).query) == params
+        if role == 'observer':
+            await ws.send(json.dumps(dict(event='talk.ready')))
+            await ws.send(json.dumps(update))
+            await ws.send(json.dumps(outcome))
+        else:
+            await ws.send(json.dumps(dict(event='ready', protocol=protocol, formats=['pcm_s16le'], results='post_commit')))
+        async for raw in ws:
+            msg = json.loads(raw)
+            writes.append(msg)
+            if msg['event'] == 'start':
+                await ws.send(json.dumps(dict(event='started', turn_id='t', credit_bytes=640)))
+            elif msg['event'] == 'commit':
+                await ws.send(json.dumps(update))
+                await ws.send(json.dumps(dict(event='transcript.final', turn_id='t', text='hello')))
+            elif msg['event'] == 'talk.control':
+                await ws.send(json.dumps(outcome))
+
+    server, url = await _start_server(handler)
+    session = VoiceTranscriptionSession(url, 'token', session_id='s&1', agent_id='a', role=role, protocol=protocol, timeout=1)
+    seen = []
+    done = asyncio.Event()
+
+    def listen(msg):
+        seen.append(msg)
+        if msg['type'] == 'talk.outcome':
+            done.set()
+
+    session.on_talk_event(listen)
+    async with server, session:
+        if role == 'observer':
+            with pytest.raises(RuntimeError, match='publisher'):
+                await session.send_talk_control('end')
+            with pytest.raises(RuntimeError, match='Observers'):
+                await session.start_turn('t')
+        else:
+            if protocol == 2:
+                await session.start_turn('t')
+                await session.commit_turn('t')
+            else:
+                await session.commit()
+            assert [e['text'] async for e in session.events() if e['type'] == 'transcript.final'] == ['hello']
+            await session.send_talk_control('end', 't')
+        await asyncio.wait_for(done.wait(), 1)
+    assert seen == [dict(update, type=update['event']), dict(outcome, type=outcome['event'])]
+    if role == 'publisher':
+        assert writes[-1] == dict(event='talk.control', action='end', through='t')
+    else:
+        assert writes == []
 
 
 @pytest.mark.asyncio

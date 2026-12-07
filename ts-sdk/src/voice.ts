@@ -22,6 +22,8 @@ export {
 
 export {
   VoiceTranscriptionSession,
+  type TalkControlAction,
+  type TalkEvent,
   type TranscriptionStartOptions,
   type VoiceTranscriptDeltaEvent,
   type VoiceTranscriptFinalEvent,
@@ -141,6 +143,9 @@ export class VoiceAPI {
       credential: this.http.credential,
       timeoutMs: options?.timeoutMs,
       protocol: options?.protocol,
+      sessionId: options?.sessionId,
+      agentId: options?.agentId,
+      role: options?.role,
       language: options?.language,
       model: options?.model,
       responseFormat: options?.responseFormat,

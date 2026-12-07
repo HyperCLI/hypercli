@@ -10,7 +10,13 @@ import { PcmTranscriptionTurn } from './pcm-transcription-turn.js';
 
 export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 'committed';
 
-export interface VoiceTranscriptionSessionOptions {
+export type TalkControlAction = 'supersede' | 'silence' | 'end' | 'discard';
+export type TalkEvent = { streamId: string; seq: number } & (
+  | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: unknown; text?: string; segments?: unknown[] }
+  | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number }
+);
+
+export interface VoiceTranscriptionSessionOptions extends TranscriptionStartOptions {
   /** Agents WS base, e.g. wss://api.agents.hypercli.com/ws */
   wsUrl: string;
   /** API key (hyper_api_...) or opaque access token. */
@@ -19,13 +25,12 @@ export interface VoiceTranscriptionSessionOptions {
   timeoutMs?: number;
   /** Explicitly negotiate binary mono S16LE/16 kHz. Default: legacy encoded media. */
   protocol?: 1 | 2;
-  language?: string;
-  model?: string;
-  responseFormat?: string;
-  prompt?: string;
 }
 
 export interface TranscriptionStartOptions {
+  sessionId?: string;
+  agentId?: string;
+  role?: 'publisher' | 'observer';
   language?: string;
   model?: string;
   responseFormat?: string;
@@ -79,6 +84,7 @@ export class VoiceTranscriptionSession {
   private readonly credential: string;
   private readonly timeoutMs: number;
   private readonly transcriptionOptions: TranscriptionStartOptions;
+  private readonly talkListeners = new Set<(event: TalkEvent) => void>();
   private ws: WebSocket | NodeWebSocket | null = null;
   private messages: string[] = [];
   private preReady: string[] = [];
@@ -95,7 +101,13 @@ export class VoiceTranscriptionSession {
     this.credential = options.credential;
     this.timeoutMs = options.timeoutMs ?? 300_000;
     this.protocol = options.protocol ?? 1;
+    const { sessionId, agentId, role } = options;
+    if ([sessionId, agentId, role].some(value => value !== undefined) &&
+        (!sessionId || !agentId || (role !== 'publisher' && role !== 'observer'))) {
+      throw new Error('A talk binding requires sessionId, agentId and a publisher or observer role');
+    }
     this.transcriptionOptions = {
+      sessionId, agentId, role,
       language: options.language,
       model: options.model,
       responseFormat: options.responseFormat,
@@ -206,12 +218,14 @@ export class VoiceTranscriptionSession {
   }
 
   private requireLegacy(): void {
+    if (this.transcriptionOptions.role === 'observer') throw new Error('Observers cannot send audio');
     if (this.protocol === 2) throw new Error('Use startTurn/sendPcmFrame/commitTurn for protocol 2');
     if (this.state === 'committed') throw new Error('Await the previous transcript or close the connection');
   }
 
   /** Starts one explicitly correlated PCM turn; IDs must be unique on this socket. */
   async startTurn(turnId: string): Promise<void> {
+    if (this.transcriptionOptions.role === 'observer') throw new Error('Observers cannot start turns');
     if (this.protocol !== 2 || !this.ws || this.state !== 'ready' || (this.turn && this.turn.phase !== 'ended')) {
       throw new Error('No ready protocol 2 session');
     }
@@ -258,6 +272,7 @@ export class VoiceTranscriptionSession {
   }
 
   events(turnId?: string): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {
+    if (this.transcriptionOptions.role === 'observer') throw new Error('Observers receive talk events only');
     if (this.protocol !== 2) return this.legacyEvents();
     return this.pcmTurn(turnId).events();
   }
@@ -319,8 +334,26 @@ export class VoiceTranscriptionSession {
     this.ws.send(JSON.stringify(body));
   }
 
+  /** Subscribe before open() to receive updates sent immediately after readiness. */
+  onTalkEvent(callback: (event: TalkEvent) => void): () => void {
+    this.talkListeners.add(callback);
+    return () => this.talkListeners.delete(callback);
+  }
+
+  sendTalkControl(action: TalkControlAction, through?: string): void {
+    if (this.transcriptionOptions.role !== 'publisher' || this.state === 'closed') throw new Error('A connected publisher is required');
+    if (!['supersede', 'silence', 'end', 'discard'].includes(action)) throw new Error('Invalid talk control action');
+    this.sendJson({ event: 'talk.control', action, through });
+  }
+
   private connectionUrl(): string {
     const params = new URLSearchParams({ token: this.credential });
+    const { sessionId, agentId, role } = this.transcriptionOptions;
+    if (sessionId && agentId && role) {
+      params.set('session_id', sessionId);
+      params.set('agent_id', agentId);
+      params.set('role', role);
+    }
     if (this.protocol === 2) params.set('protocol', '2');
     if (this.transcriptionOptions.language) params.set('language', this.transcriptionOptions.language);
     if (this.transcriptionOptions.model) params.set('model', this.transcriptionOptions.model);
@@ -338,7 +371,11 @@ export class VoiceTranscriptionSession {
       }
       const message = this.parseMessage(await this.nextMessage(remaining));
       if (!message) continue;
-      if (message.type === 'ready') {
+      if (this.transcriptionOptions.role === 'observer' && message.type === 'talk.ready') return;
+      if (this.transcriptionOptions.role === 'observer' && message.type === 'ready') {
+        throw new VoiceStreamError('bad-frame', 'Expected talk.ready for observer');
+      }
+      if (this.transcriptionOptions.role !== 'observer' && message.type === 'ready') {
         if (this.protocol === 2 && (message.protocol !== 2 || !Array.isArray(message.formats) ||
             !message.formats.includes('pcm_s16le') || message.results !== 'post_commit')) {
           throw new VoiceStreamError('unsupported_protocol', 'Worker did not confirm PCM protocol 2');
@@ -370,8 +407,19 @@ export class VoiceTranscriptionSession {
   }
 
   private enqueue(raw: string): void {
+    if (this.protocol === 2 && raw.length > 262144) return this.failPcm(new VoiceStreamError('overflow', 'PCM event too large'));
+    if (this.transcriptionOptions.role) {
+      const msg = this.parseMessage(raw);
+      if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome') {
+        const event = { ...msg, event: msg.type } as TalkEvent;
+        for (const listener of this.talkListeners) {
+          try { listener(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
+        }
+        return;
+      }
+      if (this.transcriptionOptions.role === 'observer' && this.state !== 'closed') return;
+    }
     if (this.protocol === 2) {
-      if (raw.length > 262144) return this.failPcm(new VoiceStreamError('overflow', 'PCM event too large'));
       if (this.state !== 'closed') {
         const msg = this.parseMessage(raw);
         if (!msg || typeof msg.turn_id !== 'string') {
