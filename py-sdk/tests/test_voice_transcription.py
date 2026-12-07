@@ -277,6 +277,66 @@ async def test_microphone_credit_abort_error_and_success_on_same_socket():
 
 
 @pytest.mark.asyncio
+async def test_microphone_final_winning_abort_preserves_socket():
+    import asyncio
+
+    release_final = asyncio.Event()
+    aborted = []
+
+    async def handler(ws):
+        await ws.send(json.dumps(PCM_READY))
+        turn = ""
+        count = 0
+        async for raw in ws:
+            if isinstance(raw, bytes):
+                count += len(raw)
+                await ws.send(json.dumps({"event": "ack", "bytes": count, "credit_bytes": 640, "turn_id": turn}))
+                continue
+            msg = json.loads(raw)
+            if msg["event"] == "start":
+                turn = msg["turn_id"]
+                count = 0
+                if turn == "next":
+                    await ws.send(json.dumps({"event": "transcript.final", "text": "stale", "turn_id": "race"}))
+                await ws.send(json.dumps({"event": "started", "turn_id": turn, "credit_bytes": 640}))
+            elif msg["event"] == "commit":
+                if turn == "race":
+                    # The client is aborting, but this server does not read its
+                    # abort until after the already-won final is on the wire.
+                    await release_final.wait()
+                    await ws.send(json.dumps({"event": "transcript.delta", "text": "fenced", "delta": "fenced", "turn_id": turn}))
+                    await ws.send(json.dumps({"event": "transcript.final", "text": "authoritative", "turn_id": turn}))
+                    await ws.send(json.dumps({"event": "transcript.final", "text": "duplicate", "turn_id": turn}))
+                else:
+                    await ws.send(json.dumps({"event": "transcript.final", "text": "next words", "turn_id": turn}))
+            elif msg["event"] == "abort":
+                aborted.append(msg["turn_id"])
+
+    server, url = await _start_server(handler)
+    async with server, VoiceTranscriptionSession(url, "test", protocol=2, timeout=1) as session:
+        await session.start_turn("race")
+        await session.send_pcm_frame(b"aa")
+        await session.commit_turn()
+        events = session.events("race")
+        aborting = asyncio.create_task(session.abort_turn("race"))
+        await asyncio.sleep(0)
+        release_final.set()
+        await aborting
+        raced = [event async for event in events if event["type"] != "ack"]
+        assert [event["type"] for event in raced] == ["transcript.final"]
+        assert raced[0]["text"] == "authoritative"
+        assert session.state == "ready"
+
+        await session.start_turn("next")
+        await session.send_pcm_frame(b"bb")
+        await session.commit_turn()
+        finals = [event["text"] async for event in session.events("next") if event["type"] == "transcript.final"]
+        assert finals == ["next words"]
+        assert session.state == "ready"
+        assert aborted == ["race"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", [1, 2])
 async def test_unknown_terminal_retires_socket(protocol):
     import asyncio

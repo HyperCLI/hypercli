@@ -89,7 +89,8 @@ export class PcmTranscriptionTurn {
     }
     if (type !== 'transcript.delta' && type !== 'transcript.final') return invalid();
     if (this.phase === 'aborting' && type === 'transcript.delta') return;
-    if (this.phase !== 'committed') return invalid();
+    const resultAllowed = this.phase === 'committed' || (this.phase === 'aborting' && type === 'transcript.final');
+    if (!resultAllowed) return invalid();
     if (typeof msg.text !== 'string' || (msg.delta !== undefined && typeof msg.delta !== 'string')) return invalid();
     if (this.queue.length >= 64) return this.disconnect(new VoiceStreamError('overflow', 'PCM result consumer fell behind'));
     this.queue.push({ ...msg, type, text: msg.text });
@@ -129,7 +130,7 @@ export class PcmTranscriptionTurn {
     this.notify();
     try { await this.until(() => this.phase === 'ended'); }
     catch (error) { if (error instanceof VoiceStreamError && error.code === 'aborted') return; throw error; }
-    throw new Error('PCM turn finished before abort');
+    // A committed final may have won before the abort reached the worker.
   }
 
   async *events(): AsyncGenerator<VoiceTranscriptionEvent, void, undefined> {

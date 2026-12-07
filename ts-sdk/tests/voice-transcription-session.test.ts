@@ -263,6 +263,63 @@ describe('negotiated microphone', () => {
     expect(frames).toEqual([Buffer.alloc(640, 1), Buffer.from([3, 0]), Buffer.from([4, 0]), Buffer.alloc(640, 2)]);
     session.close();
   });
+  it('accepts a final that wins an abort and reuses the socket', async () => {
+    let releaseFinal!: () => void;
+    const finalGate = new Promise<void>(resolve => { releaseFinal = resolve; });
+    const aborted: string[] = [];
+    const session = await connect(ws => {
+      let id = '';
+      let bytes = 0;
+      let chain = Promise.resolve();
+      const send = (event: string, fields: Record<string, unknown> = {}, turnId = id) =>
+        ws.send(JSON.stringify({ event, turn_id: turnId, ...fields }));
+      ws.send(JSON.stringify(ready));
+      ws.on('message', (raw, binary) => {
+        // Keep server reads ordered: the winning final is sent before abort is read.
+        chain = chain.then(async () => {
+          if (binary) {
+            bytes += Buffer.from(raw as Buffer).length;
+            send('ack', { bytes, credit_bytes: 640 });
+            return;
+          }
+          const msg = JSON.parse(raw.toString());
+          if (msg.event === 'start') {
+            id = msg.turn_id; bytes = 0;
+            if (id === 'next') send('transcript.final', { text: 'stale' }, 'race');
+            send('started', { credit_bytes: 640 });
+          } else if (msg.event === 'commit') {
+            if (id === 'race') {
+              await finalGate;
+              send('transcript.delta', { text: 'fenced', delta: 'fenced' });
+              send('transcript.final', { text: 'authoritative' });
+              send('transcript.final', { text: 'duplicate' });
+            } else send('transcript.final', { text: 'next words' });
+          } else if (msg.event === 'abort') aborted.push(msg.turn_id);
+        });
+      });
+    });
+    await session.open();
+    await session.startTurn('race');
+    await session.sendPcmFrame(Buffer.from([1, 0]));
+    await session.commitTurn();
+    const events = session.events('race');
+    const aborting = session.abortTurn('race');
+    releaseFinal();
+    await aborting;
+    const raced = []; for await (const event of events) if (event.type !== 'ack') raced.push(event);
+    expect(raced.map(event => event.type)).toEqual(['transcript.final']);
+    expect(raced[0]).toMatchObject({ text: 'authoritative' });
+    expect(session.state).toBe('ready');
+
+    await session.startTurn('next');
+    await session.sendPcmFrame(Buffer.from([2, 0]));
+    await session.commitTurn();
+    const finals = []; for await (const event of session.events('next')) if (event.type === 'transcript.final') finals.push(event.text);
+    expect(finals).toEqual(['next words']);
+    expect(session.state).toBe('ready');
+    expect(aborted).toEqual(['race']);
+    session.close();
+  });
   it('retires the socket after a lost terminal instead of assigning the next turn a late final', async () => {
     const session = await connect(ws => {
       ws.send(JSON.stringify(ready));

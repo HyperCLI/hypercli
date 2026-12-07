@@ -84,7 +84,8 @@ class PcmTurn:
             return
         if kind == "transcript.delta" and self.phase == "aborting":
             return
-        if (kind not in ("transcript.delta", "transcript.final") or self.phase != "committed"
+        result_allowed = self.phase == "committed" or self.phase == "aborting" and kind == "transcript.final"
+        if (kind not in ("transcript.delta", "transcript.final") or not result_allowed
                 or not isinstance(msg.get("text"), str) or not isinstance(msg.get("delta", ""), str)):
             raise VoiceStreamError("bad-frame", "Unexpected PCM transcription event")
         if len(self.queue) >= 64:

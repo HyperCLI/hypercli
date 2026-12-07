@@ -216,7 +216,7 @@ class VoiceTranscriptionSession:
             if self._turn is turn:
                 await self.close()
             raise
-        raise RuntimeError("PCM turn finished before abort")
+        # A committed final may have won before the abort reached the worker.
 
     def _require_legacy(self) -> None:
         if self._protocol == 2:
