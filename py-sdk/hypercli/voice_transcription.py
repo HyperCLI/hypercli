@@ -40,6 +40,7 @@ class _TalkPosition(TypedDict):
 
 
 class _UpdateFields(TypedDict, total=False):
+    basisSeq: int
     cause: TalkCause
     confidence: float
     noSpeechProbability: float
@@ -121,10 +122,16 @@ class _SubmissionFields(TypedDict, total=False):
 class TalkSubmission(_TalkPosition, _SubmissionFields):
     type: Literal['talk.submission']
     event: Literal['talk.submission']
-    status: Literal['pending', 'failed']
+    status: Literal['pending', 'failed', 'uncertain']
 
 
-TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment | TalkTerminalStopped | TalkTerminalFailed | TalkSealRequested | TalkSubmission
+class TalkEditResult(_TalkPosition):
+    type: Literal['talk.editResult']
+    event: Literal['talk.editResult']
+    status: Literal['stale']
+
+
+TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment | TalkTerminalStopped | TalkTerminalFailed | TalkSealRequested | TalkSubmission | TalkEditResult
 
 
 class VoiceTranscriptionSession:
@@ -162,6 +169,7 @@ class VoiceTranscriptionSession:
         if covered_talk and role != 'publisher':
             raise ValueError('Covered Talk requires a publisher binding')
         self._covered = False
+        self._edit_fence = False
         self._sealed: str | None = None
         self._owners: dict[str, str] = {}  # local PCM id -> Talk stream
         self._checkpoints: dict[str, int] = {}  # -1 is retired for this era
@@ -278,6 +286,10 @@ class VoiceTranscriptionSession:
     def covered_talk(self) -> bool:
         return self._covered
 
+    @property
+    def supports_edit_fence(self) -> bool:
+        return self._covered and self._edit_fence
+
     async def send_talk_control(self, action: TalkControlAction, through: str | None = None, *,
                                 stream_id: str | None = None, basis_seq: int | None = None,
                                 cause: Literal['app_quiet_end', 'app_explicit_end'] | None = None) -> None:
@@ -289,14 +301,17 @@ class VoiceTranscriptionSession:
             raise RuntimeError('Covered Talk was not negotiated')
         if basis_seq is not None and (not stream_id or type(basis_seq) is not int or basis_seq < 1):
             raise ValueError('Invalid seal request position')
+        edit = action == 'discard' and (stream_id is not None or basis_seq is not None)
+        if edit and (not self.supports_edit_fence or not stream_id or basis_seq is None):
+            raise RuntimeError('A negotiated Talk edit fence and exact position are required')
         owner = self._owners.get(through) if through else None
         if self._covered and action in ('silence', 'end') and (not through or through != self._sealed
                 or owner and self._checkpoints.get(owner) == -1
                 or stream_id and (self._checkpoints.get(stream_id) == -1 or owner and owner != stream_id)):
             raise RuntimeError('Boundary requires the latest sealed PCM turn')
-        if self._turn and action in ('discard', 'supersede'):
+        if not edit and self._turn and action in ('discard', 'supersede'):
             self._turn.prior_seal = None
-        if action == 'discard':
+        if not edit and action == 'discard':
             self._sealed = None
         await self._send_json({'event': 'talk.control', 'action': action, 'through': through,
                                'streamId': stream_id, 'basisSeq': basis_seq, 'cause': cause})
@@ -333,7 +348,7 @@ class VoiceTranscriptionSession:
         error = None
         if self._role == 'observer' and self.state != 'closed' and msg.get('type') == 'error':
             error = VoiceStreamError(str(msg.get('code') or ''), str(msg.get('detail') or msg.get('message') or ''))
-        elif msg.get('type') in ('talk.terminal', 'talk.submission', 'talk.sealRequested'):
+        elif msg.get('type') in ('talk.terminal', 'talk.submission', 'talk.sealRequested', 'talk.editResult'):
             if self._role != 'publisher':
                 return True
         elif msg.get('type') not in ('talk.update', 'talk.outcome', 'talk.assessment'):
@@ -582,6 +597,7 @@ class VoiceTranscriptionSession:
                         or not isinstance(message.get("formats"), list) or "pcm_s16le" not in message["formats"]):
                     raise VoiceStreamError("unsupported_protocol", "Worker did not confirm PCM protocol 2")
                 self._covered = self._params['talkFsm'] == '2' and message.get('talkFsm') == 2
+                self._edit_fence = message.get('editFence') is True
                 return
             if message.get("type") == "error":
                 raise VoiceStreamError(

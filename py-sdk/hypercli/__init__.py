@@ -38,7 +38,7 @@ from .voice import VoiceAPI
 from .voice_stream import VoiceChunk, VoiceSession, VoiceStreamError
 from .voice_transcription import (
     TalkAssessment, TalkControlAction, TalkControlPosition, TalkEvent, TalkOutcome, TalkSealRequested,
-    TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
+    TalkEditResult, TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
 )
 from .sessions import TalkCause, TalkReceipt
 from .models import Model, ModelsAPI
@@ -230,6 +230,7 @@ __all__ = [
     "TalkReceipt",
     "TalkSealRequested",
     "TalkSubmission",
+    "TalkEditResult",
     "TalkTerminalFailed",
     "TalkTerminalStopped",
     "TalkUpdate",

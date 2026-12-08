@@ -44,7 +44,9 @@
     {"event":"talk.outcome","streamId":"s","seq":3,"route":"regular_turn","messageId":"m","committedSeq":17,"cause":"host_dual_timeout"},
     {"event":"talk.assessment","streamId":"s","seq":2,"scope":"silence","phase":"finished","superseded":true,"confidence":0.71,"rawRoute":"thinking_turn","route":"not_done"},
     {"event":"talk.terminal","streamId":"s","seq":3,"messageId":"m","committedSeq":17,"stopReason":"end_turn"},
-    {"event":"talk.submission","streamId":"other","seq":1,"status":"failed","reason":"host_unavailable"}
+    {"event":"talk.submission","streamId":"other","seq":1,"status":"failed","reason":"host_unavailable"},
+    {"event":"talk.editResult","streamId":"s","seq":3,"status":"stale"},
+    {"event":"talk.submission","streamId":"third","seq":2,"status":"uncertain","cause":"model_admit","reason":"commit_unconfirmed"}
   ],
   "control":{"event":"talk.control","action":"end","streamId":"s","basisSeq":2,"through":"t"},
   "product":{"type":"sessionMessage","sessionId":"dm","message":{"session_id":"dm","message_id":"m","seq":17,"role":"user","acp":{"type":"user_message","messageId":"m","text":"Hello","talk":{"streamId":"s","seq":3,"cause":"host_dual_timeout"}}}},

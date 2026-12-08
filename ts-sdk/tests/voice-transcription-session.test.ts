@@ -300,6 +300,24 @@ describe('negotiated microphone', () => {
     } finally { session.close(); }
   });
 
+  it.each([true, false])('fences edits without invalidating the successor seal (editFence=%s)', async editFence => {
+    const writes: unknown[] = [];
+    const session = await connect(ws => {
+      ws.send(JSON.stringify({...ready,talkFsm:2,editFence}));
+      ws.on('message',(raw,binary) => {
+        if (binary) return;
+        const msg = JSON.parse(String(raw));
+        if (msg.event === 'start') ws.send(JSON.stringify({event:'started',turn_id:'t',credit_bytes:640}));
+        if (msg.event === 'talk.control') writes.push(msg);
+      });
+    },1000,'publisher',true);
+    await session.open(); await session.startTurn('t'); await session.sendPcmFrame(new Uint8Array(640),'t'); await session.commitTurn('t');
+    const edit = () => session.sendTalkControl('discard',undefined,{streamId:'previous',basisSeq:2});
+    if (editFence) edit(); else expect(edit).toThrow(/edit fence/);
+    session.sendTalkControl('end','t');
+    await expect.poll(() => writes).toEqual([...(editFence ? [{event:'talk.control',action:'discard',streamId:'previous',basisSeq:2}] : []),{event:'talk.control',action:'end',through:'t'}]);
+    session.close();
+  });
   it.each([true, false])('encodes controls and dispatches ordered frames (covered=%s)', async covered => {
     const writes: unknown[] = [], seen: unknown[] = [];
     const frames = covered ? fixture.events : [fixture.legacy];

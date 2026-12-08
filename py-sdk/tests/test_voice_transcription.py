@@ -145,7 +145,7 @@ async def test_covered_wire(covered):
 
     async def handler(ws):
         assert parse_qs(urlsplit(ws.request.path).query) == dict(token=['token'], session_id=['dm'], agent_id=['a'], role=['publisher'], protocol=['2'], talkFsm=['2'])
-        await ws.send(json.dumps(dict(event='ready', protocol=2, formats=['pcm_s16le'], results='post_commit', **({'talkFsm': 2} if covered else {}))))
+        await ws.send(json.dumps(dict(event='ready', protocol=2, formats=['pcm_s16le'], results='post_commit', **({'talkFsm': 2,'editFence':True} if covered else {}))))
         async for raw in ws:
             if isinstance(raw, bytes):
                 continue
@@ -154,6 +154,7 @@ async def test_covered_wire(covered):
                 await ws.send(json.dumps(dict(event='started', turn_id='t', credit_bytes=640)))
             elif msg['event'] == 'talk.control':
                 writes.append(msg)
+                if msg['action'] == 'discard': continue
                 for frame in frames:
                     await ws.send(json.dumps(frame))
 
@@ -172,9 +173,12 @@ async def test_covered_wire(covered):
         with pytest.raises(RuntimeError, match='sealed|negotiated'):
             await session.send_talk_control('end', 't', **position)
         await session.commit_turn('t')
+        if covered: await session.send_talk_control('discard',stream_id='previous',basis_seq=2)
+        else:
+            with pytest.raises(RuntimeError,match='negotiated'): await session.send_talk_control('discard',stream_id='previous',basis_seq=2)
         await session.send_talk_control('end', 't', **(position if covered else {}))
         await asyncio.wait_for(done.wait(), 1)
-    assert writes == [fixture['control'] if covered else dict(event='talk.control', action='end', through='t')]
+    assert writes == ([dict(event='talk.control',action='discard',streamId='previous',basisSeq=2),fixture['control']] if covered else [dict(event='talk.control',action='end',through='t')])
     assert seen == [dict(frame, type=frame['event']) for frame in frames]
     row = SessionMessage.from_dict(fixture['product']['message'])
     receipt = row.talk_receipt

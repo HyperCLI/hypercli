@@ -15,8 +15,9 @@ export type TalkCause = 'host_dual_timeout' | 'app_quiet_end' | 'app_explicit_en
 export type TalkControlPosition = { streamId?: string; basisSeq?: number; cause?: 'app_quiet_end' | 'app_explicit_end'; recent?: readonly string[] };
 export type TalkEvent = { type: 'talk.sealRequested'; event: 'talk.sealRequested'; streamId: string; basisSeq: number; action: 'silence' | 'end' } | ({ streamId: string; seq: number } & (
   | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string; confidence?: number; rawRoute?: string; scope?: 'preview' | 'silence' | 'end'; superseded?: boolean; reason?: string }
-  | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[]; cause?: TalkCause; confidence?: number; language?: string; noSpeechProbability?: number }
-  | { type: 'talk.submission'; event: 'talk.submission'; status: 'pending' | 'failed'; cause?: TalkCause; stage?: 'awaiting_finals' | 'awaiting_commit'; reason?: string; route?: string }
+  | { type: 'talk.update'; event: 'talk.update'; action: string; basisSeq?: number; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[]; cause?: TalkCause; confidence?: number; language?: string; noSpeechProbability?: number }
+  | { type: 'talk.editResult'; event: 'talk.editResult'; status: 'stale' }
+  | { type: 'talk.submission'; event: 'talk.submission'; status: 'pending' | 'failed' | 'uncertain'; cause?: TalkCause; stage?: 'awaiting_finals' | 'awaiting_commit'; reason?: string; route?: string }
   | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number; cause?: TalkCause; confidence?: number; rawRoute?: string; detail?: string }
   | ({ type: 'talk.terminal'; event: 'talk.terminal'; messageId: string; committedSeq: number } &
       ({ stopReason: string; error?: never } | { error: 'native_turn_failed'; stopReason?: never }))
@@ -97,6 +98,8 @@ export class VoiceTranscriptionSession {
   private readonly talkListeners = new Set<{ callback: (event: TalkEvent) => void; onError?: (error: VoiceStreamError) => void }>();
   private observerReady = false;
   private covered = false;
+  private editFence = false;
+  get supportsEditFence(): boolean { return this.covered && this.editFence; }
   get coveredTalk(): boolean { return this.covered; }
   private ws: WebSocket | NodeWebSocket | null = null;
   private messages: Message[] = [];
@@ -368,12 +371,14 @@ export class VoiceTranscriptionSession {
         recent.some(text => typeof text !== 'string' || new TextEncoder().encode(text).length > 2500))) throw new Error('Invalid Talk context');
     if (!this.covered && [streamId, basisSeq, cause].some(v => v !== undefined)) throw new Error('Covered Talk was not negotiated');
     if (basisSeq !== undefined && (!streamId || !Number.isSafeInteger(basisSeq) || basisSeq < 1)) throw new Error('Invalid seal request position');
+    const edit = action === 'discard' && (streamId !== undefined || basisSeq !== undefined);
+    if (edit && (!this.supportsEditFence || !streamId || basisSeq === undefined)) throw new Error('A negotiated Talk edit fence and exact position are required');
     const owner = through && this.owners.get(through);
     if (this.covered && (action === 'end' || action === 'silence') && (!through || through !== this.turn?.sealedId ||
         (owner && this.checkpoints.get(owner) === -1) || (streamId && (this.checkpoints.get(streamId) === -1 || owner && owner !== streamId)))) {
       throw new Error('Boundary requires the latest sealed PCM turn');
     }
-    if (action === 'discard' || action === 'supersede') this.turn?.invalidateCoverage(action === 'discard');
+    if (!edit && (action === 'discard' || action === 'supersede')) this.turn?.invalidateCoverage(action === 'discard');
     this.sendJson({ event: 'talk.control', action, through, streamId, basisSeq, cause, recent });
   }
 
@@ -428,6 +433,7 @@ export class VoiceTranscriptionSession {
           throw new VoiceStreamError('unsupported_protocol', 'Worker did not confirm PCM protocol 2');
         }
         this.covered = !!this.transcriptionOptions.coveredTalk && message.talkFsm === 2;
+        this.editFence = message.editFence === true;
         return;
       }
       if (message.type === 'error') {
@@ -468,7 +474,7 @@ export class VoiceTranscriptionSession {
         }
         if (msg?.type === 'talk.ready') this.observerReady = true;
       }
-      const privateEvent = msg?.type === 'talk.terminal' || msg?.type === 'talk.sealRequested' || msg?.type === 'talk.submission';
+      const privateEvent = msg?.type === 'talk.editResult' || msg?.type === 'talk.terminal' || msg?.type === 'talk.sealRequested' || msg?.type === 'talk.submission';
       if (privateEvent && this.transcriptionOptions.role !== 'publisher') return;
       if (msg && (msg.type === 'talk.update' || msg.type === 'talk.outcome' || msg.type === 'talk.assessment' || privateEvent)) {
         const event = { ...msg, event: msg.type } as TalkEvent;
