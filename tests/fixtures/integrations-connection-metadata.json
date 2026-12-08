@@ -1,7 +1,7 @@
 {
   "version": 1,
   "provider": {
-    "name": "generic-password",
+    "name": "password",
     "provider_id": "private-api-basic",
     "auth": "BASIC",
     "connect_flow": "import",

@@ -102,13 +102,13 @@ describe('IntegrationsAPI', () => {
   it('keeps legacy fixtures compatible without treating missing tags as an empty map', async () => {
     const row: ConnectionInfo = { id: 'c1', errors: [], hyperEnabled: true, label: null, createdAt: null };
     expect(row.tags).toBeUndefined();
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'password': {
       connected: true, backend_available: true,
       connections: [{ connection_id: 'c1', label: 'Legacy', enabled: true }],
     } } }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
-    await expect(api.searchConnections('generic-password', undefined, { tags: { environment: 'prod' } }))
+    await expect(api.searchConnections('password', undefined, { tags: { environment: 'prod' } }))
       .rejects.toMatchObject({ statusCode: 503 });
   });
 
@@ -240,7 +240,7 @@ describe('IntegrationsAPI', () => {
         connection_id: 'c1', label: 'Work mail', tags: { service: 'mail', environment: 'work' },
         enabled: true, password: 'synthetic-canary',
       } }))
-      .mockResolvedValueOnce(jsonResponse({ connections: { 'generic-password': {
+      .mockResolvedValueOnce(jsonResponse({ connections: { 'password': {
         connected: true, backend_available: true, modes: ['credentials'], connections: [
           { connection_id: 'c1', label: 'Work mail', tags: { environment: 'work', service: 'mail' }, enabled: true },
           { connection_id: 'c2', label: 'Other', tags: { environment: 'prod', service: 'mail' }, enabled: true },
@@ -249,64 +249,64 @@ describe('IntegrationsAPI', () => {
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
 
-    const created = await api.importConnection('generic-password', { type: 'BASIC', username: '', password: 'synthetic-canary' }, {
+    const created = await api.importConnection('password', { type: 'BASIC', username: '', password: 'synthetic-canary' }, {
       label: 'Work mail', tags: { service: 'mail', environment: 'work' },
     });
     expect(created).toEqual({ id: 'c1', errors: [], hyperEnabled: true, label: 'Work mail', tags: { environment: 'work', service: 'mail' }, createdAt: null });
     expect(JSON.stringify(created)).not.toContain('synthetic-canary');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ label: 'Work mail', tags: { environment: 'work', service: 'mail' } });
 
-    const rows = await api.searchConnections('generic-password', 'work', { tags: { environment: 'work' } });
+    const rows = await api.searchConnections('password', 'work', { tags: { environment: 'work' } });
     expect(rows.map((row) => row.id)).toEqual(['c1']);
-    expect(fetchMock.mock.calls[1][0]).toContain('provider=generic-password');
+    expect(fetchMock.mock.calls[1][0]).toContain('provider=password');
     expect(fetchMock.mock.calls[1][0]).toContain('query=work');
     expect(fetchMock.mock.calls[1][0]).toContain('tag=environment%3Dwork');
   });
 
   it('replaces and clears tags through the generic update route', async () => {
-    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ provider: 'generic-password', tags: {} }));
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ provider: 'password', tags: {} }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
-    await api.updateConnection('generic-password', 'c1', { tags: { environment: 'prod' } });
+    await api.updateConnection('password', 'c1', { tags: { environment: 'prod' } });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ tags: { environment: 'prod' } });
-    await api.updateConnection('generic-password', 'c1', { tags: {} });
-    expect(fetchMock.mock.calls[1][0]).toContain('/connections/generic-password?connection_id=c1');
+    await api.updateConnection('password', 'c1', { tags: {} });
+    expect(fetchMock.mock.calls[1][0]).toContain('/connections/password?connection_id=c1');
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ tags: {} });
-    await expect(api.updateConnection('generic-password', 'c1', { tags: { nested: { no: true } as unknown as string } })).rejects.toThrow('Invalid connection tags');
-    await expect(api.updateConnection('generic-password', 'c1', { tags: new Map([['environment', 'prod']]) as unknown as Record<string, string> })).rejects.toThrow('Invalid connection tags');
+    await expect(api.updateConnection('password', 'c1', { tags: { nested: { no: true } as unknown as string } })).rejects.toThrow('Invalid connection tags');
+    await expect(api.updateConnection('password', 'c1', { tags: new Map([['environment', 'prod']]) as unknown as Record<string, string> })).rejects.toThrow('Invalid connection tags');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('normalizes legacy whitespace fallback without narrowing authoritative Unicode matches', async () => {
-    const legacyResponse = () => jsonResponse({ connections: { 'generic-password': {
+    const legacyResponse = () => jsonResponse({ connections: { 'password': {
       connected: true, backend_available: true,
       connections: [{ connection_id: 'c1', label: 'Work router', tags: { locale: 'Straße' }, enabled: true }],
     } } });
     const fetchMock = vi.fn()
       .mockImplementationOnce(legacyResponse)
       .mockImplementationOnce(legacyResponse)
-      .mockResolvedValueOnce(jsonResponse({ connections: { 'generic-password': {
+      .mockResolvedValueOnce(jsonResponse({ connections: { 'password': {
         connected: true, backend_available: true, filters_applied: true,
         connections: [{ connection_id: 'c1', label: 'Work router', tags: { locale: 'Straße' }, enabled: true }],
       } } }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
-    expect((await api.searchConnections('generic-password', ' work ')).map((row) => row.id)).toEqual(['c1']);
-    expect((await api.resolveConnection('generic-password', ' Work router ')).id).toBe('c1');
-    expect((await api.searchConnections('generic-password', 'STRASSE')).map((row) => row.id)).toEqual(['c1']);
+    expect((await api.searchConnections('password', ' work ')).map((row) => row.id)).toEqual(['c1']);
+    expect((await api.resolveConnection('password', ' Work router ')).id).toBe('c1');
+    expect((await api.searchConnections('password', 'STRASSE')).map((row) => row.id)).toEqual(['c1']);
   });
 
   it('accepts the shared non-BMP 256-code-point boundary', async () => {
     const value = CONTRACT.non_bmp_boundary.character.repeat(CONTRACT.non_bmp_boundary.count);
-    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ provider: 'generic-password', tags: { emoji: value } }));
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ provider: 'password', tags: { emoji: value } }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
-    await api.updateConnection('generic-password', 'c1', { tags: { emoji: value } });
+    await api.updateConnection('password', 'c1', { tags: { emoji: value } });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).tags.emoji).toBe(value);
   });
 
   it('matches the shared backend/SDK metadata contract fixture', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'password': {
       connected: true, backend_available: true, connections: [CONTRACT.public_summary],
     } } }));
     vi.stubGlobal('fetch', fetchMock);
@@ -315,12 +315,12 @@ describe('IntegrationsAPI', () => {
     expect(entry.connections?.[0]).toEqual(CONTRACT.sdk_connection);
     expect(JSON.stringify(entry)).not.toContain('synthetic-fixture-password');
     for (const invalid of CONTRACT.invalid_tags) {
-      await expect(api.updateConnection('generic-password', 'c1', { tags: invalid.value })).rejects.toThrow('Invalid connection tags');
+      await expect(api.updateConnection('password', 'c1', { tags: invalid.value })).rejects.toThrow('Invalid connection tags');
     }
   });
 
   it('never chooses arbitrarily among duplicate exact labels', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'generic-password': {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'password': {
       connected: true, backend_available: true, connections: [
         { connection_id: 'c1', label: 'Duplicate', tags: {} },
         { connection_id: 'c2', label: 'Duplicate', tags: {} },
@@ -328,6 +328,6 @@ describe('IntegrationsAPI', () => {
     } } }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
-    await expect(api.resolveConnection('generic-password', 'Duplicate')).rejects.toMatchObject({ statusCode: 409 });
+    await expect(api.resolveConnection('password', 'Duplicate')).rejects.toMatchObject({ statusCode: 409 });
   });
 });

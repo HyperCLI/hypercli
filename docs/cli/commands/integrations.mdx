@@ -64,18 +64,18 @@ explicitly.
 
 ## Named passwords and metadata
 
-`generic-password` stores BASIC username/password credentials in Nango. Each
+`password` stores BASIC username/password credentials in Nango. Each
 entry has a stable connection UUID, an optional label, and a string-valued tag
 dictionary. Metadata inventory and search never return BASIC credentials.
 
 ```bash
 secret-reader |
-  hyper integrations import generic-password --file - \
+  hyper integrations import password --file - \
     --label work-mail --tag service=mail --tag environment=work
-hyper integrations search generic-password work --tag environment=work
-hyper integrations resolve generic-password work-mail
-hyper integrations update generic-password --connection CONNECTION_ID --tag environment=prod
-hyper integrations update generic-password --connection CONNECTION_ID --clear-tags
+hyper integrations search password work --tag environment=work
+hyper integrations resolve password work-mail
+hyper integrations update password --connection CONNECTION_ID --tag environment=prod
+hyper integrations update password --connection CONNECTION_ID --clear-tags
 ```
 
 `resolve` prints only the UUID in table mode and refuses ambiguous duplicate

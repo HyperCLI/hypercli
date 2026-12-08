@@ -79,12 +79,12 @@ describe('generic integration commands', () => {
   });
   it('update emits only allowlisted metadata even if the server returns credentials', async () => {
     fetchMock.mockResolvedValue(response({
-      provider: 'generic-password', label: 'Work mail', tags: {},
+      provider: 'password', label: 'Work mail', tags: {},
       password: 'synthetic-canary', credentials: { password: 'synthetic-canary' },
     }));
-    await run(ctx(), ['update', 'generic-password', '--connection', 'c1', '--label', 'Work mail']);
+    await run(ctx(), ['update', 'password', '--connection', 'c1', '--label', 'Work mail']);
     const output = JSON.parse(chunks.join(''));
-    expect(output).toEqual({ provider: 'generic-password', label: 'Work mail', tags: {} });
+    expect(output).toEqual({ provider: 'password', label: 'Work mail', tags: {} });
     expect(chunks.join('')).not.toContain('synthetic-canary');
   });
   it('does not pretend --wait proves reconnect completion', async () => {

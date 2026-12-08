@@ -173,32 +173,32 @@ describe('hyper integrations metadata search and resolution', () => {
       tags: { environment: 'work', service: 'mail' },
     }]);
     const client = fakeClient({ searchConnections });
-    await integrations.run(makeCtx(client, 'table'), ['search', 'generic-password', 'work', '--tag', 'environment=work', '--tag', 'service=mail']);
-    expect(searchConnections).toHaveBeenCalledWith('generic-password', 'work', { tags: { environment: 'work', service: 'mail' } });
+    await integrations.run(makeCtx(client, 'table'), ['search', 'password', 'work', '--tag', 'environment=work', '--tag', 'service=mail']);
+    expect(searchConnections).toHaveBeenCalledWith('password', 'work', { tags: { environment: 'work', service: 'mail' } });
     expect(stdout()).toContain('Work mail');
     expect(stdout()).toContain('{"environment":"work","service":"mail"}');
   });
 
   it('prints only the resolved ID in table mode', async () => {
     const client = fakeClient({ resolveConnection: async () => ({ id: 'c1', label: 'Work mail', tags: {} }) });
-    await integrations.run(makeCtx(client, 'table'), ['resolve', 'generic-password', 'Work mail']);
+    await integrations.run(makeCtx(client, 'table'), ['resolve', 'password', 'Work mail']);
     expect(stdout()).toBe('c1\n');
   });
 
   it('updates replacement tags and clears tags without merging keys', async () => {
     const updateConnection = vi.fn(async () => ({}));
     const client = fakeClient({ updateConnection });
-    await integrations.run(makeCtx(client, 'table'), ['update', 'generic-password', '--connection', 'c1', '--tag', 'environment=prod']);
-    expect(updateConnection).toHaveBeenLastCalledWith('generic-password', 'c1', { tags: { environment: 'prod' } });
-    await integrations.run(makeCtx(client, 'table'), ['update', 'generic-password', '--connection', 'c1', '--clear-tags']);
-    expect(updateConnection).toHaveBeenLastCalledWith('generic-password', 'c1', { tags: {} });
+    await integrations.run(makeCtx(client, 'table'), ['update', 'password', '--connection', 'c1', '--tag', 'environment=prod']);
+    expect(updateConnection).toHaveBeenLastCalledWith('password', 'c1', { tags: { environment: 'prod' } });
+    await integrations.run(makeCtx(client, 'table'), ['update', 'password', '--connection', 'c1', '--clear-tags']);
+    expect(updateConnection).toHaveBeenLastCalledWith('password', 'c1', { tags: {} });
   });
 
   it('rejects prototype keys before any metadata mutation', async () => {
     const updateConnection = vi.fn(async () => ({}));
     const client = fakeClient({ updateConnection });
     await expect(integrations.run(makeCtx(client, 'table'), [
-      'update', 'generic-password', '--connection', 'c1', '--tag', '__proto__=x',
+      'update', 'password', '--connection', 'c1', '--tag', '__proto__=x',
     ])).rejects.toThrow('Invalid tag key');
     expect(updateConnection).not.toHaveBeenCalled();
   });
