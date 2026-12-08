@@ -1,8 +1,7 @@
 ---
 name: hypercli-agents
 description: >
-  Create, run, inspect, and control managed HyperCLI agents, created on the
-  platform default opencode runtime unless the owner names another. Use for
+  Create, run, inspect, and control managed HyperCLI agents. Use for
   `hyper agents` lifecycle and wait, logs, exec, shell, file copies,
   routines, grant activation with `hyper agents activate`, dynamic
   routes, archive and restore, the hidden read-only `hyper agents config`
@@ -15,7 +14,7 @@ commands:
   - hyper agents ls
   - hyper agents status <agent>
   - hyper agents create <name> --runtime opencode --dry-run
-  - hyper agents wait <agent> --state running
+  - hyper agents wait <agent> --state STOPPED
   - hyper agents exec <agent> -- uname -a
   - hyper agents cp <agent>:/workspace/result.txt ./result.txt
   - hyper agents token <agent>
@@ -101,29 +100,27 @@ narrowly and redact values when reporting.
 
 ## Create and lifecycle
 
-A new agent is created on `opencode`, the platform default, unless the owner
-names another runtime; use a named runtime exactly as the owner wrote it, and
-never pick one on your own initiative. The accepted runtime names change with
-the installed CLI, so take them from `hyper agents --help`, never from memory.
+A new agent is created on `opencode` by default, unless the owner names
+another runtime; use a named runtime exactly as the owner wrote it, and never
+pick one on your own initiative. The accepted runtime names change with the
+installed CLI, so take them from `hyper agents --help`, never from memory.
 Create and start are mutations: show the owner the exact command for each and
 get an explicit yes to that command immediately before running it. Dry-run the
 create first:
 
 ```bash
 hyper agents create docs-agent --runtime opencode --dry-run
-```
-
-```bash
 hyper agents create docs-agent --runtime opencode
 hyper agents wait <agent> --state STOPPED
 ```
 
-Creating records a stopped agent; `start`, below, is the separate mutation
-that stands up its runtime and needs its own yes. Do not put secrets directly
-in command history; environment values passed at create time are sensitive
-even in a dry run. Where the catalog offers the `hypercli-atlas-launch-agent`
-workflow, it carries the agree, preflight, create, start sequence for a
-worker on an owner's behalf.
+A create acknowledges `CREATING` while storage is provisioned and settles to
+`STOPPED`; it does not start a runtime. `start`, below, is the separate
+mutation that stands it up. Do not put secrets directly in command history;
+environment values passed at create time are sensitive even in a dry run.
+Where the catalog offers the `hypercli-atlas-launch-agent` workflow, it
+carries the agree, preflight, create, start sequence for a worker on an
+owner's behalf.
 
 Lifecycle commands are mutations — obtain approval and re-resolve the exact
 target immediately before acting:
@@ -197,7 +194,7 @@ identity with `hyper me` before redeeming.
 
 ## Launch configuration and OpenClaw models
 
-Two hidden commands read an agent's configuration. Both are read-only: the
+Two hidden commands expose an agent's configuration. Both are read-only: the
 CLI refuses `hyper agents config set`.
 
 ```bash
