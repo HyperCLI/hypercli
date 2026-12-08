@@ -26,6 +26,7 @@ async fn recv(ws: &mut Peer) -> Value {
 async fn setup<F: Future<Output = ()> + Send + 'static>(
     role: TalkRole,
     covered: bool,
+    edit_fence: Option<bool>,
     script: impl FnOnce(Peer) -> F + Send + 'static,
 ) -> (TalkSession, tokio::task::JoinHandle<()>) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -66,6 +67,9 @@ async fn setup<F: Future<Output = ()> + Send + 'static>(
         };
         if covered {
             ready["talkFsm"] = 2.into();
+        }
+        if let Some(value) = edit_fence {
+            ready["editFence"] = value.into();
         }
         send(&mut ws, &ready).await;
         script(ws).await;
@@ -118,6 +122,7 @@ async fn covered_and_legacy_frames() {
                 offer_covered: true,
             },
             covered,
+            covered.then_some(true),
             move |mut ws| async move {
                 audio_commit(&mut ws, "t").await;
                 let f = fixture();
@@ -206,6 +211,7 @@ async fn abort_crossing_and_empty_successor() {
             offer_covered: true,
         },
         true,
+        None,
         |mut ws| async move {
             let f = fixture();
             let t = &f["abortCrossing"];
@@ -273,6 +279,7 @@ async fn server_discard_fences_only_its_own_current_coverage() {
                 offer_covered: true,
             },
             true,
+            None,
             move |mut ws| async move {
                 let f = fixture();
                 let t = &f["successorAbort"];
@@ -348,10 +355,93 @@ async fn server_discard_fences_only_its_own_current_coverage() {
 }
 
 #[tokio::test]
+async fn edit_fence_checks_ready_and_preserves_successor_coverage() {
+    for (covered, flag, empty) in [
+        (true, Some(true), true),
+        (true, Some(true), false),
+        (true, None, false),
+        (true, Some(false), false),
+        (false, Some(true), false),
+    ] {
+        let enabled = covered && flag == Some(true);
+        let (mut client, server) = setup(TalkRole::Publisher { offer_covered: true }, covered, flag, move |mut ws| async move {
+            audio_commit(&mut ws, "successor").await;
+            send(&mut ws, &json!({"event":"transcript.final","turn_id":"successor","text":"new"})).await;
+            if empty { start(&mut ws, "empty").await; }
+            if enabled {
+                assert_eq!(recv(&mut ws).await, json!({"event":"talk.control","action":"discard","streamId":"previous","basisSeq":2}));
+                send(&mut ws, &json!({"event":"talk.editResult","status":"stale","streamId":"previous","seq":2})).await;
+            }
+            if empty {
+                assert_eq!(recv(&mut ws).await, json!({"event":"abort","turn_id":"empty"}));
+                send(&mut ws, &json!({"event":"aborted","turn_id":"empty"})).await;
+            }
+            assert_eq!(recv(&mut ws).await, json!({"event":"talk.control","action":"end","through":"successor"}));
+        }).await;
+        assert_eq!(client.supports_edit_fence(), enabled);
+        record(&mut client, "successor").await;
+        assert!(matches!(
+            client.next_event().await.unwrap(),
+            TalkInput::Transcript { is_final: true, .. }
+        ));
+        if empty {
+            client.start_turn("empty").await.unwrap();
+        }
+        let basis = Position {
+            stream_id: "previous".into(),
+            seq: 2,
+        };
+        for invalid in [
+            Position {
+                stream_id: String::new(),
+                seq: 2,
+            },
+            Position {
+                stream_id: "previous".into(),
+                seq: 0,
+            },
+        ] {
+            assert!(client
+                .control(ControlAction::Discard, None, Some(&invalid), None)
+                .await
+                .is_err());
+        }
+        assert_eq!(
+            client
+                .control(ControlAction::Discard, None, Some(&basis), None)
+                .await
+                .is_ok(),
+            enabled
+        );
+        if enabled {
+            assert_eq!(
+                client.next_event().await.unwrap(),
+                TalkInput::Talk(TalkEvent::EditResult {
+                    position: basis,
+                    status: EditStatus::Stale
+                })
+            );
+        }
+        if empty {
+            client.abort_turn("empty").await.unwrap();
+            assert!(matches!(
+                client.next_event().await.unwrap(),
+                TalkInput::Aborted { .. }
+            ));
+        }
+        client
+            .control(ControlAction::End, Some("successor"), None, None)
+            .await
+            .unwrap();
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn observer_drops_publisher_only_events() {
-    let (mut s, server) = setup(TalkRole::Observer, false, |mut ws| async move {
+    let (mut s, server) = setup(TalkRole::Observer, false, None, |mut ws| async move {
         let f = fixture();
-        for i in [3, 4, 10] {
+        for i in [3, 4, 10, 12, 13] {
             send(&mut ws, &f["events"][i]).await;
         }
         send(&mut ws, &f["legacy"]).await;

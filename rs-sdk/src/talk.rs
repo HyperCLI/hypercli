@@ -48,6 +48,12 @@ pub enum Scope {
 pub enum SubmissionStatus {
     Pending,
     Failed,
+    Uncertain,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditStatus {
+    Stale,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +126,12 @@ pub enum TalkEvent {
         cause: Option<TalkCause>,
         reason: Option<String>,
         route: Option<String>,
+    },
+    #[serde(rename = "talk.editResult")]
+    EditResult {
+        #[serde(flatten)]
+        position: Position,
+        status: EditStatus,
     },
     #[serde(rename = "talk.outcome")]
     Outcome {

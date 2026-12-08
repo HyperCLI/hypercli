@@ -73,6 +73,7 @@ pub struct TalkSession {
     ws: Socket,
     role: TalkRole,
     covered: bool,
+    edit_fence: bool,
     timeout: Duration,
     failed: bool,
     take: Option<Take>,
@@ -204,6 +205,7 @@ impl TalkSession {
             ws,
             role,
             covered: offer && ready["talkFsm"] == 2,
+            edit_fence: ready["editFence"] == true,
             timeout: limit,
             failed: false,
             take: None,
@@ -217,6 +219,10 @@ impl TalkSession {
 
     pub fn covered_talk(&self) -> bool {
         self.covered && !self.failed
+    }
+
+    pub fn supports_edit_fence(&self) -> bool {
+        self.covered_talk() && self.edit_fence
     }
 
     fn publisher(&self) -> Result<(), TalkError> {
@@ -347,7 +353,7 @@ impl TalkSession {
         self.json(json!({"event":"abort","turn_id":id})).await
     }
 
-    /// `basis` is the stream and **basisSeq** from a publisher seal request.
+    /// `basis` identifies a seal request or the exact stream revision to discard.
     pub async fn control(
         &mut self,
         action: ControlAction,
@@ -358,6 +364,10 @@ impl TalkSession {
         self.publisher()?;
         if !self.covered && (basis.is_some() || cause.is_some()) {
             return Err(Invalid("covered Talk was not negotiated"));
+        }
+        let edit = action == ControlAction::Discard && basis.is_some();
+        if edit && !self.supports_edit_fence() {
+            return Err(Invalid("Talk edit fence was not negotiated"));
         }
         let owner = through.and_then(|id| self.owners.get(id));
         if self.covered
@@ -379,9 +389,10 @@ impl TalkSession {
         if let Some(p) = basis {
             if p.seq == 0
                 || p.stream_id.is_empty()
-                || !matches!(action, ControlAction::End | ControlAction::Silence)
+                || (edit && p.stream_id.chars().count() > 128)
+                || !(edit || matches!(action, ControlAction::End | ControlAction::Silence))
             {
-                return Err(Invalid("seal request"));
+                return Err(Invalid("Talk control position"));
             }
             msg["basisSeq"] = json!(p.seq);
             msg["streamId"] = json!(p.stream_id);
@@ -394,10 +405,12 @@ impl TalkSession {
             }
             msg["cause"] = json!(c);
         }
-        if action == ControlAction::Discard {
+        // A fenced edit can race a successor. Only the server's discard update
+        // retires its stream; a stale edit result leaves local coverage intact.
+        if action == ControlAction::Discard && !edit {
             self.sealed = None;
         }
-        if matches!(action, ControlAction::Discard | ControlAction::Supersede) {
+        if !edit && matches!(action, ControlAction::Discard | ControlAction::Supersede) {
             if let Some(t) = self.take.as_mut() {
                 t.prior_seal = None;
             }
@@ -508,7 +521,7 @@ impl TalkSession {
             if self.role == TalkRole::Observer
                 && matches!(
                     kind,
-                    "talk.terminal" | "talk.submission" | "talk.sealRequested"
+                    "talk.terminal" | "talk.submission" | "talk.sealRequested" | "talk.editResult"
                 )
             {
                 return Ok(None);
