@@ -6,6 +6,8 @@ import { HTTPClient } from '../src/http.js';
 import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import fixture from '../../tests/fixtures/talk-wire.json';
+import { talkReceiptFromMessage } from '../src/sessions.js';
 
 describe('canonical messages-page validation over HTTP', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -728,6 +730,29 @@ describe('session observer loopback', () => {
       expect(frames.filter(type => type === 'sessionSubscribe')).toHaveLength(2);
       expect(frames.every(type => ['sessionSubscribe', 'sessionUnsubscribe'].includes(type))).toBe(true);
     } finally { controller.abort(); await close(); }
+  });
+
+  it('recovers the exact Talk receipt from an observed durable row', async () => {
+    const { wss, api, close } = await server();
+    const stop = new AbortController();
+    wss.on('connection', ws => {
+      ws.send(JSON.stringify({type:'ready'}));
+      ws.on('message', raw => {
+        const request = JSON.parse(String(raw));
+        if (request.type !== 'sessionSubscribe') return;
+        ws.send(JSON.stringify({...request, type:'sessionSubscribed'}));
+        ws.send(JSON.stringify(fixture.product));
+      });
+    });
+    try {
+      await api.subscribe('dm', ({ message }) => {
+        const outcome = fixture.events.find(f => f.event === 'talk.outcome')!;
+        expect(talkReceiptFromMessage(message)).toEqual({ streamId: outcome.streamId, seq: outcome.seq,
+          cause: outcome.cause, messageId: outcome.messageId, committedSeq: outcome.committedSeq });
+        expect(talkReceiptFromMessage({...message, messageId:'other'})).toBeNull();
+        stop.abort();
+      }, {signal:stop.signal});
+    } finally { stop.abort(); await close(); }
   });
 
   it('narrows a committed artifact delivered by the existing subscription', async () => {

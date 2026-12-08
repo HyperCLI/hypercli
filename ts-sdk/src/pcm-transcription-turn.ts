@@ -11,6 +11,9 @@ export class PcmTranscriptionTurn {
   private sent = 0;
   private acknowledged = 0;
   private commitSent = false;
+  get sealedId(): string | undefined {
+    return this.commitSent && this.sent > 0 && !this.failure && this.phase !== 'aborting' ? this.id : undefined;
+  }
   private credit = 0;
   private shortFrame = false;
   private writing = false;

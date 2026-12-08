@@ -11,13 +11,16 @@ import { PcmTranscriptionTurn } from './pcm-transcription-turn.js';
 export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 'committed';
 
 export type TalkControlAction = 'supersede' | 'silence' | 'end' | 'discard';
-export type TalkEvent = { streamId: string; seq: number } & (
-  | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string }
-  | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[] }
-  | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number }
+export type TalkCause = 'host_dual_timeout' | 'app_quiet_end' | 'app_explicit_end' | 'model_admit';
+export type TalkControlPosition = { streamId?: string; basisSeq?: number; cause?: 'app_quiet_end' | 'app_explicit_end' };
+export type TalkEvent = { type: 'talk.sealRequested'; event: 'talk.sealRequested'; streamId: string; basisSeq: number; action: 'silence' | 'end' } | ({ streamId: string; seq: number } & (
+  | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string; confidence?: number; rawRoute?: string; scope?: 'preview' | 'silence' | 'end'; superseded?: boolean; reason?: string }
+  | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[]; cause?: TalkCause; confidence?: number; language?: string; noSpeechProbability?: number }
+  | { type: 'talk.submission'; event: 'talk.submission'; status: 'pending' | 'failed'; cause?: TalkCause; stage?: 'awaiting_finals' | 'awaiting_commit'; reason?: string; route?: string }
+  | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number; cause?: TalkCause; confidence?: number; rawRoute?: string; detail?: string }
   | ({ type: 'talk.terminal'; event: 'talk.terminal'; messageId: string; committedSeq: number } &
       ({ stopReason: string; error?: never } | { error: 'native_turn_failed'; stopReason?: never }))
-);
+));
 
 export interface VoiceTranscriptionSessionOptions extends TranscriptionStartOptions {
   /** Agents WS base, e.g. wss://api.agents.hypercli.com/ws */
@@ -31,6 +34,8 @@ export interface VoiceTranscriptionSessionOptions extends TranscriptionStartOpti
 }
 
 export interface TranscriptionStartOptions {
+  /** Offer covered publisher boundaries; inspect coveredTalk after open() for acceptance. */
+  coveredTalk?: boolean;
   sessionId?: string;
   agentId?: string;
   role?: 'publisher' | 'observer';
@@ -91,6 +96,8 @@ export class VoiceTranscriptionSession {
   private readonly transcriptionOptions: TranscriptionStartOptions;
   private readonly talkListeners = new Set<{ callback: (event: TalkEvent) => void; onError?: (error: VoiceStreamError) => void }>();
   private observerReady = false;
+  private covered = false;
+  get coveredTalk(): boolean { return this.covered; }
   private ws: WebSocket | NodeWebSocket | null = null;
   private messages: Message[] = [];
   private preReady: Message[] = [];
@@ -109,12 +116,13 @@ export class VoiceTranscriptionSession {
     this.protocol = options.protocol ?? (options.role === 'publisher' ? 2 : 1);
     if (options.role === 'publisher' && this.protocol !== 2) throw new Error('Talk publisher requires protocol 2');
     const { sessionId, agentId, role } = options;
+    if (options.coveredTalk && role !== 'publisher') throw new Error('Covered Talk requires a publisher binding');
     if ([sessionId, agentId, role].some(value => value !== undefined) &&
         (!sessionId || !agentId || (role !== 'publisher' && role !== 'observer'))) {
       throw new Error('A talk binding requires sessionId, agentId and a publisher or observer role');
     }
     this.transcriptionOptions = {
-      sessionId, agentId, role,
+      sessionId, agentId, role, coveredTalk: options.coveredTalk,
       language: options.language,
       model: options.model,
       responseFormat: options.responseFormat,
@@ -349,10 +357,16 @@ export class VoiceTranscriptionSession {
     return () => this.talkListeners.delete(listener);
   }
 
-  sendTalkControl(action: TalkControlAction, through?: string): void {
+  sendTalkControl(action: TalkControlAction, through?: string, position: TalkControlPosition = {}): void {
     if (this.transcriptionOptions.role !== 'publisher' || this.state === 'closed') throw new Error('A connected publisher is required');
     if (!['supersede', 'silence', 'end', 'discard'].includes(action)) throw new Error('Invalid talk control action');
-    this.sendJson({ event: 'talk.control', action, through });
+    const { streamId, basisSeq, cause } = position;
+    if (!this.covered && [streamId, basisSeq, cause].some(v => v !== undefined)) throw new Error('Covered Talk was not negotiated');
+    if (basisSeq !== undefined && (!streamId || !Number.isSafeInteger(basisSeq) || basisSeq < 1)) throw new Error('Invalid seal request position');
+    if (this.covered && (action === 'end' || action === 'silence') && (!through || through !== this.turn?.sealedId)) {
+      throw new Error('Boundary requires the latest sealed PCM turn');
+    }
+    this.sendJson({ event: 'talk.control', action, through, streamId, basisSeq, cause });
   }
 
   private connectionUrl(): string {
@@ -364,6 +378,7 @@ export class VoiceTranscriptionSession {
       params.set('role', role);
     }
     if (this.protocol === 2) params.set('protocol', '2');
+    if (this.transcriptionOptions.coveredTalk) params.set('talkFsm', '2');
     if (this.transcriptionOptions.language) params.set('language', this.transcriptionOptions.language);
     if (this.transcriptionOptions.model) params.set('model', this.transcriptionOptions.model);
     if (this.transcriptionOptions.responseFormat) params.set('response_format', this.transcriptionOptions.responseFormat);
@@ -389,6 +404,7 @@ export class VoiceTranscriptionSession {
             !message.formats.includes('pcm_s16le') || message.results !== 'post_commit')) {
           throw new VoiceStreamError('unsupported_protocol', 'Worker did not confirm PCM protocol 2');
         }
+        this.covered = !!this.transcriptionOptions.coveredTalk && message.talkFsm === 2;
         return;
       }
       if (message.type === 'error') {
@@ -429,8 +445,9 @@ export class VoiceTranscriptionSession {
         }
         if (msg?.type === 'talk.ready') this.observerReady = true;
       }
-      if (msg?.type === 'talk.terminal' && this.transcriptionOptions.role !== 'publisher') return;
-      if (msg?.type === 'talk.update' || msg?.type === 'talk.outcome' || msg?.type === 'talk.assessment' || msg?.type === 'talk.terminal') {
+      const privateEvent = msg?.type === 'talk.terminal' || msg?.type === 'talk.sealRequested' || msg?.type === 'talk.submission';
+      if (privateEvent && this.transcriptionOptions.role !== 'publisher') return;
+      if (msg && (msg.type === 'talk.update' || msg.type === 'talk.outcome' || msg.type === 'talk.assessment' || privateEvent)) {
         const event = { ...msg, event: msg.type } as TalkEvent;
         for (const { callback } of this.talkListeners) {
           try { callback(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
@@ -462,6 +479,7 @@ export class VoiceTranscriptionSession {
   }
 
   private handleClose(code: number, reason: string): void {
+    this.covered = false;
     const notify = this.transcriptionOptions.role && this.state !== 'closed';
     this.ws = null;
     this.state = 'closed';

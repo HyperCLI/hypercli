@@ -10,6 +10,7 @@ import type { HTTPClient } from './http.js';
 import { defaultAgentsWsUrl } from './agent-urls.js';
 import { subscribeSession } from './session-subscription.js';
 import type { SessionSnapshot } from './acp.js';
+import type { TalkCause } from './voice-transcription-session.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
 import { isSupportedArtifactInteraction, type ArtifactInteractionDictionary } from './artifacts.js';
 
@@ -301,6 +302,22 @@ export interface SessionMessageEvent {
   type: 'sessionMessage';
   sessionId: string;
   message: AcpSessionMessage;
+}
+
+export interface TalkReceipt {
+  streamId: string; seq: number; cause: TalkCause; messageId: string; committedSeq: number;
+}
+
+/** Recover a covered DM identity from either the canonical history row or sessionMessage. */
+export function talkReceiptFromMessage(row: AcpSessionMessage): TalkReceipt | null {
+  const { acp, messageId } = row;
+  const talk = acp.talk;
+  if (row.role !== 'user' || acp.type !== 'user_message' || !messageId || acp.messageId !== messageId ||
+      !artifactRecord(talk) || typeof talk.streamId !== 'string' || !talk.streamId ||
+      typeof talk.seq !== 'number' || !Number.isSafeInteger(talk.seq) || talk.seq < 1) return null;
+  const { cause } = talk;
+  if (cause !== 'host_dual_timeout' && cause !== 'app_quiet_end' && cause !== 'app_explicit_end' && cause !== 'model_admit') return null;
+  return { streamId: talk.streamId, seq: talk.seq, cause, messageId, committedSeq: row.seq };
 }
 
 export interface SessionSubscribeOptions {

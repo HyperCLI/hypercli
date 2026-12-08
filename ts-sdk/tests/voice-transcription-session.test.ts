@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import { VoiceAPI } from '../src/voice.js';
 import { HTTPClient } from '../src/http.js';
 import { VoiceTranscriptionSession } from '../src/voice-transcription-session.js';
+import fixture from '../../tests/fixtures/talk-wire.json';
 
 describe('VoiceTranscriptionSession', () => {
   let server: WebSocketServer;
@@ -183,19 +184,19 @@ const ready = { event: 'ready', protocol: 2, formats: ['pcm_s16le'], results: 'p
 
 describe('negotiated microphone', () => {
   let server: WebSocketServer;
-  async function connect(onConnection: (socket: ServerSocket) => void, timeoutMs = 1000, role?: 'publisher' | 'observer') {
+  async function connect(onConnection: (socket: ServerSocket) => void, timeoutMs = 1000, role?: 'publisher' | 'observer', coveredTalk = false) {
     server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise(resolve => server.once('listening', resolve));
     server.on('connection', (ws, req) => {
       const target = new URL(req.url!, 'http://localhost');
       expect(target.pathname).toBe('/ws/voice/transcribe');
       expect(target.searchParams.get('protocol')).toBe('2');
-      if (role) expect(Object.fromEntries(target.searchParams)).toEqual({protocol: '2', token: 'test', session_id: 's&1', agent_id: 'a', role});
+      if (role) expect(Object.fromEntries(target.searchParams)).toEqual({protocol: '2', token: 'test', session_id: 's&1', agent_id: 'a', role, ...(coveredTalk && {talkFsm:'2'})});
       onConnection(ws);
     });
     const addr = server.address() as { port: number };
     const api = new VoiceAPI(new HTTPClient(`http://127.0.0.1:${addr.port}`, 'test'));
-    return api.connectMicrophone({ timeoutMs, ...(role && { sessionId: 's&1', agentId: 'a', role }) });
+    return api.connectMicrophone({ timeoutMs, coveredTalk, ...(role && { sessionId: 's&1', agentId: 'a', role }) });
   }
   afterEach(async () => {
     for (const ws of server.clients) ws.terminate();
@@ -207,6 +208,34 @@ describe('negotiated microphone', () => {
     await expect(session.open()).rejects.toMatchObject({ code: 'unsupported_protocol' });
     expect(session.state).toBe('closed');
     expect(frames).toBe(0);
+  });
+  it.each([true, false])('encodes controls and dispatches ordered frames (covered=%s)', async covered => {
+    const writes: unknown[] = [], seen: unknown[] = [];
+    const frames = covered ? fixture.events : [fixture.legacy];
+    const session = await connect(ws => {
+      ws.send(JSON.stringify({...ready, ...(covered && {talkFsm:2})}));
+      ws.on('message', (raw, binary) => {
+        if (binary) return;
+        const msg = JSON.parse(String(raw));
+        if (msg.event === 'start') ws.send(JSON.stringify({event:'started', turn_id:'t', credit_bytes:640}));
+        if (msg.event === 'talk.control') {
+          writes.push(msg);
+          for (const frame of frames) ws.send(JSON.stringify(frame));
+        }
+      });
+    }, 1000, 'publisher', true);
+    session.onTalkEvent(event => seen.push(event));
+    await session.open();
+    expect(session.coveredTalk).toBe(covered);
+    await session.startTurn('t');
+    await session.sendPcmFrame(new Uint8Array(640), 't');
+    const position = {streamId:'s', basisSeq:2};
+    expect(() => session.sendTalkControl('end','t',position)).toThrow(/sealed|negotiated/);
+    await session.commitTurn('t');
+    session.sendTalkControl('end','t',covered ? position : undefined);
+    await expect.poll(() => seen).toEqual(frames.map(f => ({...f,type:f.event})));
+    expect(writes).toEqual([covered ? fixture.control : {event:'talk.control',action:'end',through:'t'}]);
+    session.close();
   });
   it('notifies a ready publisher exactly once when an uncorrelated PCM frame fails the socket', async () => {
     let peer!: ServerSocket;

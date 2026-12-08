@@ -23,6 +23,8 @@ export {
 export {
   VoiceTranscriptionSession,
   type TalkControlAction,
+  type TalkControlPosition,
+  type TalkCause,
   type TalkEvent,
   type TranscriptionStartOptions,
   type VoiceTranscriptDeltaEvent,
@@ -146,6 +148,7 @@ export class VoiceAPI {
       sessionId: options?.sessionId,
       agentId: options?.agentId,
       role: options?.role,
+      coveredTalk: options?.coveredTalk,
       language: options?.language,
       model: options?.model,
       responseFormat: options?.responseFormat,

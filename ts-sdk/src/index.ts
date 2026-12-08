@@ -107,6 +107,8 @@ export {
 export {
   VoiceTranscriptionSession,
   type TalkControlAction,
+  type TalkControlPosition,
+  type TalkCause,
   type TalkEvent,
   type TranscriptionStartOptions,
   type VoiceTranscriptDeltaEvent,
@@ -492,6 +494,8 @@ export {
   type RoomReactionTick,
   applySessionReactionOperation,
   artifactRevisionFromSessionEvent,
+  talkReceiptFromMessage,
+  type TalkReceipt,
   newerSessionMessageMeta,
   sessionMessageMetaFromWire,
   sessionReactionDisplay,
