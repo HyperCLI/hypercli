@@ -163,7 +163,7 @@ async function cmdResolve(ctx: CommandContext, args: string[]): Promise<void> {
       throw new Error('Invalid Atlas participant credential');
     }
     const personas = new PersonasAPI(new HTTPClient(getAgentsApiBaseUrl(), participant));
-    return personas.resolve({ agentId, redirect: 'error' });
+    return personas.resolve({ redirect: 'error' });
   });
   ctx.output.result(resolutionJson(resolution), resolutionText(resolution));
 }
