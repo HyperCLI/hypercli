@@ -822,7 +822,7 @@ function hyperAgentSubscriptionSummaryFromDict(data: any): HyperAgentSubscriptio
     ...(data.slot_inventory != null && data.active_entitlement_count == null && data.active_subscription_count == null && {inventoryOnly: true}),
     effectivePlanId: data.effective_plan_id || '',
     currentSubscriptionId: data.current_subscription_id ?? null,
-    currentEntitlementId: data.current_entitlement_id || data.current_subscription_id || null,
+    currentEntitlementId: 'current_entitlement_id' in data ? data.current_entitlement_id : data.current_subscription_id ?? null,
     pooledTpmLimit: data.pooled_tpm_limit || 0,
     pooledRpmLimit: data.pooled_rpm_limit || 0,
     pooledTpd: data.pooled_tpd || 0,

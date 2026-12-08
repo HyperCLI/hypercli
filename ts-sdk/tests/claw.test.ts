@@ -549,6 +549,8 @@ describe('HyperAgent API', () => {
         JSON.stringify({
           effective_plan_id: 'pro',
           slot_inventory: { large: { granted: 1, used: 0, available: 1 } },
+          current_subscription_id: 'sub-1',
+          current_entitlement_id: null,
           active_subscription_count: 1,
           active_entitlement_count: 0,
           active_subscriptions: [
@@ -580,6 +582,7 @@ describe('HyperAgent API', () => {
     try {
       const summary = await agent.subscriptionSummary();
       expect(summary.activeSubscriptions[0]?.slotGrants).toEqual({ large: 1 });
+      expect(summary.currentEntitlementId).toBeNull();
       expect(summary.activeSubscriptionCount).toBe(1);
       expect(summary.activeEntitlementCount).toBe(0);
       expect(summary.entitlements.activeEntitlementCount).toBe(0);
