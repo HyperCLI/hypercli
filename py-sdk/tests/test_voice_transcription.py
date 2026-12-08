@@ -66,6 +66,9 @@ async def test_covered_wire(covered):
     assert receipt == {key: outcome[key] for key in ('streamId','seq','cause','messageId','committedSeq')}
     row.message_id = 'other'
     assert row.talk_receipt is None
+    owner = SessionMessage.from_dict(fixture['roomOwner']['message'])
+    assert owner.talk_receipt == dict(streamId='s', seq=3, cause='app_explicit_end', messageId='s', committedSeq=19)
+    assert SessionMessage.from_dict(fixture['roomMember']['message']).talk_receipt is None
 
 
 @pytest.mark.asyncio

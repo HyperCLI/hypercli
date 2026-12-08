@@ -308,12 +308,13 @@ export interface TalkReceipt {
   streamId: string; seq: number; cause: TalkCause; messageId: string; committedSeq: number;
 }
 
-/** Recover a covered DM identity from either the canonical history row or sessionMessage. */
+/** Recover a covered DM or author-only Room identity from history or sessionMessage. */
 export function talkReceiptFromMessage(row: AcpSessionMessage): TalkReceipt | null {
   const { acp, messageId } = row;
   const talk = acp.talk;
-  if (row.role !== 'user' || acp.type !== 'user_message' || !messageId || acp.messageId !== messageId ||
+  if (row.role !== 'user' || (acp.type !== 'user_message' && acp.type !== 'room_message') || !messageId || acp.messageId !== messageId ||
       !artifactRecord(talk) || typeof talk.streamId !== 'string' || !talk.streamId ||
+      (acp.type === 'room_message' && talk.streamId !== messageId) ||
       typeof talk.seq !== 'number' || !Number.isSafeInteger(talk.seq) || talk.seq < 1) return null;
   const { cause } = talk;
   if (cause !== 'host_dual_timeout' && cause !== 'app_quiet_end' && cause !== 'app_explicit_end' && cause !== 'model_admit') return null;

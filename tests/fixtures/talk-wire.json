@@ -15,5 +15,7 @@
     {"event":"talk.submission","streamId":"other","seq":1,"status":"failed","reason":"host_unavailable"}
   ],
   "control":{"event":"talk.control","action":"end","streamId":"s","basisSeq":2,"through":"t"},
-  "product":{"type":"sessionMessage","sessionId":"dm","message":{"session_id":"dm","message_id":"m","seq":17,"role":"user","acp":{"type":"user_message","messageId":"m","text":"Hello","talk":{"streamId":"s","seq":3,"cause":"host_dual_timeout"}}}}
+  "product":{"type":"sessionMessage","sessionId":"dm","message":{"session_id":"dm","message_id":"m","seq":17,"role":"user","acp":{"type":"user_message","messageId":"m","text":"Hello","talk":{"streamId":"s","seq":3,"cause":"host_dual_timeout"}}}},
+  "roomOwner":{"type":"sessionMessage","sessionId":"room","message":{"session_id":"room","message_id":"s","seq":19,"role":"user","acp":{"type":"room_message","messageId":"s","body":"Hello","talk":{"streamId":"s","seq":3,"cause":"app_explicit_end"}}}},
+  "roomMember":{"type":"sessionMessage","sessionId":"room","message":{"session_id":"room","message_id":"s","seq":19,"role":"user","acp":{"type":"room_message","messageId":"s","body":"Hello"}}}
 }

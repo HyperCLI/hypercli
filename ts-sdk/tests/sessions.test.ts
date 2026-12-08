@@ -732,7 +732,7 @@ describe('session observer loopback', () => {
     } finally { controller.abort(); await close(); }
   });
 
-  it('recovers the exact Talk receipt from an observed durable row', async () => {
+  it.each(['product','roomOwner','roomMember'] as const)('recovers only projected receipt identity: %s', async key => {
     const { wss, api, close } = await server();
     const stop = new AbortController();
     wss.on('connection', ws => {
@@ -741,14 +741,16 @@ describe('session observer loopback', () => {
         const request = JSON.parse(String(raw));
         if (request.type !== 'sessionSubscribe') return;
         ws.send(JSON.stringify({...request, type:'sessionSubscribed'}));
-        ws.send(JSON.stringify(fixture.product));
+        ws.send(JSON.stringify(fixture[key]));
       });
     });
     try {
-      await api.subscribe('dm', ({ message }) => {
+      await api.subscribe(fixture[key].sessionId, ({ message }) => {
         const outcome = fixture.events.find(f => f.event === 'talk.outcome')!;
-        expect(talkReceiptFromMessage(message)).toEqual({ streamId: outcome.streamId, seq: outcome.seq,
-          cause: outcome.cause, messageId: outcome.messageId, committedSeq: outcome.committedSeq });
+        const expected = key === 'product' ? { streamId: outcome.streamId, seq: outcome.seq,
+          cause: outcome.cause, messageId: outcome.messageId, committedSeq: outcome.committedSeq } : key === 'roomOwner' ?
+          { streamId:'s', seq:3, cause:'app_explicit_end', messageId:'s', committedSeq:19 } : null;
+        expect(talkReceiptFromMessage(message)).toEqual(expected);
         expect(talkReceiptFromMessage({...message, messageId:'other'})).toBeNull();
         stop.abort();
       }, {signal:stop.signal});

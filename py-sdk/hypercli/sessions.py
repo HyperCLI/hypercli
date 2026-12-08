@@ -37,11 +37,12 @@ class SessionMessage:
 
     @property
     def talk_receipt(self) -> TalkReceipt | None:
-        """Covered DM identity as persisted in an authorized history/live row."""
+        """Covered identity from DM or the author's private Room projection."""
         talk = self.acp.get('talk')
-        if (self.role != 'user' or self.acp.get('type') != 'user_message' or not self.message_id
+        if (self.role != 'user' or self.acp.get('type') not in ('user_message', 'room_message') or not self.message_id
                 or self.acp.get('messageId') != self.message_id or not isinstance(talk, dict)
                 or not isinstance(talk.get('streamId'), str) or not talk['streamId']
+                or self.acp['type'] == 'room_message' and talk['streamId'] != self.message_id
                 or type(talk.get('seq')) is not int or talk['seq'] < 1
                 or talk.get('cause') not in ('host_dual_timeout', 'app_quiet_end', 'app_explicit_end', 'model_admit')):
             return None
