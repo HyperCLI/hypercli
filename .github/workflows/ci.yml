@@ -328,3 +328,9 @@ jobs:
       - name: cargo test
         working-directory: rs-sdk
         run: exec python3 ../tools/run_unit_tests.py -- cargo test --locked
+      - name: Test Talk from the packaged Rust SDK
+        run: |
+          cargo package --locked --offline -p hypercli-sdk
+          crate_dir=$(mktemp -d)
+          tar -xf target/package/hypercli-sdk-*.crate -C "$crate_dir" --strip-components=1
+          CARGO_TARGET_DIR="$PWD/target" cargo test --manifest-path "$crate_dir/Cargo.toml" --locked --offline --test talk

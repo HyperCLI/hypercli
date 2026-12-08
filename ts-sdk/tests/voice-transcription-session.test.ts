@@ -3,7 +3,7 @@ import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import { VoiceAPI } from '../src/voice.js';
 import { HTTPClient } from '../src/http.js';
 import { VoiceTranscriptionSession } from '../src/voice-transcription-session.js';
-import fixture from '../../tests/fixtures/talk-wire.json';
+import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
 
 describe('VoiceTranscriptionSession', () => {
   let server: WebSocketServer;

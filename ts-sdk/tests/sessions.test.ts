@@ -6,7 +6,7 @@ import { HTTPClient } from '../src/http.js';
 import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import fixture from '../../tests/fixtures/talk-wire.json';
+import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
 import { talkReceiptFromMessage } from '../src/sessions.js';
 
 describe('canonical messages-page validation over HTTP', () => {

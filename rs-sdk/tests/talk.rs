@@ -14,7 +14,7 @@ use tokio_tungstenite::{
 use url::Url;
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("../../tests/fixtures/talk-wire.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/talk-wire.json")).unwrap()
 }
 type Peer = WebSocketStream<TcpStream>;
 async fn send(ws: &mut Peer, v: &Value) {

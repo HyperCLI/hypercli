@@ -15,7 +15,8 @@ from hypercli.sessions import SessionMessage
 from hypercli.voice_stream import VoiceStreamError
 from hypercli.voice_transcription import VoiceTranscriptionSession
 
-SUCCESSOR = json.loads((Path(__file__).resolve().parents[2] / 'tests/fixtures/talk-wire.json').read_text())['successorAbort']
+TALK_WIRE = json.loads((Path(__file__).resolve().parents[2] / 'rs-sdk/tests/fixtures/talk-wire.json').read_text())
+SUCCESSOR = TALK_WIRE['successorAbort']
 
 
 async def _start_server(handler):
@@ -98,7 +99,7 @@ async def test_successor_abort_coverage(case):
 
 @pytest.mark.asyncio
 async def test_abort_crossing_final_never_restores_coverage():
-    trace = json.loads((Path(__file__).resolve().parents[2] / 'tests/fixtures/talk-wire.json').read_text())['abortCrossing']
+    trace = TALK_WIRE['abortCrossing']
     controls = []
     observed = asyncio.Event()
 
@@ -138,7 +139,7 @@ async def test_abort_crossing_final_never_restores_coverage():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('covered', [False, True])
 async def test_covered_wire(covered):
-    fixture = json.loads((Path(__file__).resolve().parents[2] / 'tests/fixtures/talk-wire.json').read_text())
+    fixture = TALK_WIRE
     frames = fixture['events'] if covered else [fixture['legacy']]
     writes, seen = [], []
     done = asyncio.Event()
