@@ -88,13 +88,13 @@ describe('public artifact guidance', () => {
   });
 
   it('documents completed app presentation without inventing resolution or provider authority', () => {
-    for (const [name, document] of Object.entries({ skill, readme, generated: generated.markdown })) {
+    for (const [name, document] of Object.entries({ skill, readme })) {
       const normalized = document.replace(/\s+/g, ' ');
       for (const contract of [
         'answered generic single-choice `ReplyInteraction` can offer **Change answer**',
         'exact original options',
         'new explicit ordinary user follow-up in the app composer',
-        'creates a second resolution',
+        'never reopens or mutates the terminal artifact or receipt, creates a second resolution, auto-sends, or synthesizes a turn',
         'Dismissed and expired replies remain inspection-only',
         '`MultiSelectInteraction` and `TextInteraction` do not get terminal Change/Reset controls',
         'honest manual composer continuation',

@@ -147,7 +147,7 @@ describe('TS CLI documentation and generated skill contract', () => {
     for (const contract of [
       'Native app presentation and authority',
       'answered generic single-choice `ReplyInteraction` can offer **Change answer**',
-      'creates a second resolution',
+      'correction never reopens or mutates them, creates a second resolution, auto-sends the draft, or synthesizes a turn',
       'Dismissed and expired replies remain inspection-only',
       '`MultiSelectInteraction` and `TextInteraction` do not get terminal Change/Reset controls',
       '**Not now** is only an honest manual composer continuation',
