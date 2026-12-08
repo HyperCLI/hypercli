@@ -100,10 +100,10 @@ narrowly and redact values when reporting.
 
 ## Create and lifecycle
 
-A new agent is created on `opencode` by default, unless the owner names
-another runtime; use a named runtime exactly as the owner wrote it, and never
-pick one on your own initiative. The accepted runtime names change with the
-installed CLI, so take them from `hyper agents --help`, never from memory.
+Create on `opencode` unless the owner names another runtime; use a named
+runtime exactly as the owner wrote it, and never pick one on your own
+initiative. The accepted runtime names change with the installed CLI, so take
+them from `hyper agents --help`, never from memory.
 Create and start are mutations: show the owner the exact command for each and
 get an explicit yes to that command immediately before running it. Dry-run the
 create first:
@@ -114,9 +114,9 @@ hyper agents create docs-agent --runtime opencode
 hyper agents wait <agent> --state STOPPED
 ```
 
-A create acknowledges `CREATING` while storage is provisioned and settles to
-`STOPPED`; it does not start a runtime. `start`, below, is the separate
-mutation that stands it up. Do not put secrets directly in command history;
+A hosted create acknowledges `CREATING` while storage is provisioned and
+settles to `STOPPED`; it does not start a runtime. `start`, below, is the
+separate mutation that stands it up. Do not put secrets directly in command history;
 environment values passed at create time are sensitive even in a dry run.
 Where the catalog offers the `hypercli-atlas-launch-agent` workflow, it
 carries the agree, preflight, create, start sequence for a worker on an
