@@ -355,6 +355,61 @@ async fn server_discard_fences_only_its_own_current_coverage() {
 }
 
 #[tokio::test]
+async fn discard_update_confirms_only_the_requested_edit_position() {
+    for edit in [true, false] {
+        let (mut client, server) = setup(
+            TalkRole::Publisher {
+                offer_covered: true,
+            },
+            true,
+            Some(true),
+            move |mut ws| async move {
+                send(
+                    &mut ws,
+                    &json!({"event":"talk.update","action":"silence","streamId":"s","seq":4}),
+                )
+                .await;
+                let mut control = json!({"event":"talk.control","action":"discard"});
+                let mut update =
+                    json!({"event":"talk.update","action":"discard","streamId":"s","seq":5});
+                if edit {
+                    control["streamId"] = json!("s");
+                    control["basisSeq"] = json!(4);
+                    update["basisSeq"] = json!(4);
+                }
+                assert_eq!(recv(&mut ws).await, control);
+                send(&mut ws, &update).await;
+            },
+        )
+        .await;
+        let TalkInput::Talk(TalkEvent::Update {
+            position: basis, ..
+        }) = client.next_event().await.unwrap()
+        else {
+            panic!("expected current position")
+        };
+        client
+            .control(ControlAction::Discard, None, edit.then_some(&basis), None)
+            .await
+            .unwrap();
+        let TalkInput::Talk(TalkEvent::Update {
+            position,
+            action,
+            basis_seq,
+            ..
+        }) = client.next_event().await.unwrap()
+        else {
+            panic!("expected discard update")
+        };
+        assert_eq!(action, "discard");
+        assert_eq!(position.stream_id, basis.stream_id);
+        assert_eq!(position.seq, basis.seq + 1);
+        assert_eq!(basis_seq, edit.then_some(basis.seq));
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn edit_fence_checks_ready_and_preserves_successor_coverage() {
     for (covered, flag, empty) in [
         (true, Some(true), true),

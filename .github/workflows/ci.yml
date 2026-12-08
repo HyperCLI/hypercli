@@ -3,9 +3,7 @@ run-name: CI CLI (public)
 
 # Canonical offline CLI gates for the public repo layout, on GitHub-hosted
 # ubuntu-latest: no self-hosted runners, no registries, no secrets, no
-# internal URLs. Live/e2e/publish stay in the mono (hypercli-mono
-# .github/workflows/cli-ci.yml reuses this file via workflow_call for its
-# offline gates).
+# internal URLs. Live/e2e/publish stay in the mono.
 #
 # expand reads ts-cli/tests/ci-matrix.json and fans out one gate per command
 # group (checks read `cli / agents`, `cli / jobs`, ...) plus one smoke per
@@ -16,14 +14,12 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Reusable by the mono: its cli-ci.yml collapses the offline gates into a
-  # single `uses:` job against this file. Reusable workflows run in the
-  # caller's context, so every checkout here pins repository+ref explicitly;
-  # the mono passes no input and public CI tracks this repo's main.
+  # Reusable workflows run in the caller's context: an external caller's
+  # github.sha is not an SDK commit. Pass the intended public SDK SHA.
   workflow_call:
     inputs:
       sha:
-        description: Ref/sha of HyperCLI/hypercli to check out; empty tracks main.
+        description: Full HyperCLI/hypercli commit SHA; required for external package checks.
         type: string
         required: false
         default: ""
@@ -319,11 +315,17 @@ jobs:
     name: cli / rs-sdk test
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      SDK_SHA: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || '' }}
     steps:
+      - name: Require an exact SDK revision
+        run: '[[ "$SDK_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full HyperCLI/hypercli commit SHA" >&2; exit 1; }'
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ env.SDK_SHA }}
+      - name: Verify the SDK checkout
+        run: test "$(git rev-parse HEAD)" = "$SDK_SHA"
       - uses: dtolnay/rust-toolchain@stable
       - name: cargo test
         working-directory: rs-sdk
@@ -333,4 +335,4 @@ jobs:
           cargo package --locked --offline -p hypercli-sdk
           crate_dir=$(mktemp -d)
           tar -xf target/package/hypercli-sdk-*.crate -C "$crate_dir" --strip-components=1
-          CARGO_TARGET_DIR="$PWD/target" cargo test --manifest-path "$crate_dir/Cargo.toml" --locked --offline --test talk
+          CARGO_TARGET_DIR="$crate_dir/target" cargo test --manifest-path "$crate_dir/Cargo.toml" --locked --offline --test talk

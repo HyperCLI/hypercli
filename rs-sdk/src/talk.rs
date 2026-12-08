@@ -87,6 +87,8 @@ pub enum TalkEvent {
         #[serde(flatten)]
         position: Position,
         action: String,
+        /// Revision targeted by an accepted edit-discard; absent on ordinary discards.
+        basis_seq: Option<u64>,
         segment: Option<u32>,
         text: Option<String>,
         #[serde(rename = "turn_id")]
