@@ -9,7 +9,7 @@ common commands; the sections below also cover routes, archive and restore.
 ## Create, start, and inspect
 
 ```bash
-hyper agents create docs-demo --runtime openclaw --size small
+hyper agents create docs-demo --runtime opencode --size small
 hyper agents wait docs-demo --state STOPPED --timeout 330
 hyper agents start docs-demo
 hyper agents wait docs-demo --state RUNNING --timeout 300
@@ -22,9 +22,9 @@ launch configuration. START does not accept image, environment, or desktop
 overrides. Status and list return snapshots; wait uses deployment events to
 wake authoritative REST checks.
 
-Runtime choices include `openclaw`, `hermes`, `generic`, `opencode`, `codex`,
-`claude-code`, `goose`, `kimi-code`, `pi`, and `buzz`. Names and unambiguous
-ID prefixes can be used to select agents.
+Runtime choices include `opencode`, `codex`, `claude-code`, `goose`,
+`kimi-code`, `pi`, `buzz`, `openclaw`, `hermes`, and `generic`. Names and
+unambiguous ID prefixes can be used to select agents.
 
 Create options include `--image`, `--size`, repeated `--env KEY=VALUE` and
 `--secret KEY=VALUE`, `--sync-root`, `--sync-include` or `--sync-exclude`,

@@ -7,9 +7,7 @@
         "hyper --help",
         "hyper me",
         "hyper configure",
-        "hyper skills",
-        "hyper llm chat",
-        "hyper llm image"
+        "hyper skills"
       ]
     },
     {
@@ -38,19 +36,18 @@
     },
     {
       "name": "hypercli-agents",
-      "description": "Create, run, inspect, and control managed HyperCLI agents across the openclaw, hermes, goose, opencode, and buzz runtimes. Use for `hyper agents` lifecycle and wait, logs, exec, shell, file copies, routines, grant activation with `hyper agents activate`, dynamic routes, archive and restore, and OpenClaw-only configuration through the hidden `hyper agents config` and `hyper agents models` commands. Also use for publishing inspectable evidence in a local agent DM. Credential precedence and API-base selection are owned by `hypercli-auth`.",
+      "description": "Create, run, inspect, and control managed HyperCLI agents, created on the platform default opencode runtime unless the owner names another. Use for `hyper agents` lifecycle and wait, logs, exec, shell, file copies, routines, grant activation with `hyper agents activate`, dynamic routes, archive and restore, the hidden read-only `hyper agents config` dump, and the OpenClaw-only `hyper agents models` catalog. Also use for publishing inspectable evidence in a local agent DM. Credential precedence and API-base selection are owned by `hypercli-auth`.",
       "commands": [
         "hyper agents --help",
         "hyper agents ls",
         "hyper agents status <agent>",
-        "hyper agents create <name> --runtime openclaw --dry-run",
+        "hyper agents create <name> --runtime opencode --dry-run",
         "hyper agents wait <agent> --state running",
         "hyper agents exec <agent> -- uname -a",
         "hyper agents cp <agent>:/workspace/result.txt ./result.txt",
         "hyper agents token <agent>",
         "hyper agents routines create --cron \"0 9 * * *\" --prompt <text> --agent <agent>",
         "hyper agents activate <code>",
-        "hyper agents config set <agent>",
         "hyper agents routes add <agent> <name> --port N",
         "hyper agents archive <agent>",
         "hyper agents restore <agent>"

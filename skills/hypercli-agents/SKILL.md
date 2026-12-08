@@ -1,12 +1,12 @@
 ---
 name: hypercli-agents
 description: >
-  Create, run, inspect, and control managed HyperCLI agents across the
-  openclaw, hermes, goose, opencode, and buzz runtimes. Use for
+  Create, run, inspect, and control managed HyperCLI agents, created on the
+  platform default opencode runtime unless the owner names another. Use for
   `hyper agents` lifecycle and wait, logs, exec, shell, file copies,
   routines, grant activation with `hyper agents activate`, dynamic
-  routes, archive and restore, and OpenClaw-only configuration through
-  the hidden `hyper agents config` and `hyper agents models` commands.
+  routes, archive and restore, the hidden read-only `hyper agents config`
+  dump, and the OpenClaw-only `hyper agents models` catalog.
   Also use for publishing inspectable evidence in a local agent DM.
   Credential precedence and API-base selection are owned by
   `hypercli-auth`.
@@ -14,14 +14,13 @@ commands:
   - hyper agents --help
   - hyper agents ls
   - hyper agents status <agent>
-  - hyper agents create <name> --runtime openclaw --dry-run
+  - hyper agents create <name> --runtime opencode --dry-run
   - hyper agents wait <agent> --state running
   - hyper agents exec <agent> -- uname -a
   - hyper agents cp <agent>:/workspace/result.txt ./result.txt
   - hyper agents token <agent>
   - hyper agents routines create --cron "0 9 * * *" --prompt <text> --agent <agent>
   - hyper agents activate <code>
-  - hyper agents config set <agent>
   - hyper agents routes add <agent> <name> --port N
   - hyper agents archive <agent>
   - hyper agents restore <agent>
@@ -44,7 +43,7 @@ options matter; hidden power commands appear only in the reference docs.
 | Container access | `logs`, `exec`, `shell`, `cp` |
 | Routines | `routines list`, `routines create`, `routines delete` |
 | Grants | `activate` |
-| Hidden power | `token`, `routes`, `config get/set` (OpenClaw only), `models` (OpenClaw only), `archive`, `restore`, `routines update` |
+| Hidden power | `token`, `routes`, `config get` (read-only), `models` (OpenClaw only), `archive`, `restore`, `routines update` |
 
 API-base selection — `HYPER_API_BASE` for product/inference and
 `HYPER_AGENTS_API_BASE` for direct Agent control — is owned by the
@@ -102,17 +101,29 @@ narrowly and redact values when reporting.
 
 ## Create and lifecycle
 
-Runtimes are `openclaw`, `hermes`, `goose`, `opencode`, and `buzz`. Confirm
-the name, runtime, and target environment first, and dry-run the create:
+A new agent is created on `opencode`, the platform default, unless the owner
+names another runtime; use a named runtime exactly as the owner wrote it, and
+never pick one on your own initiative. The accepted runtime names change with
+the installed CLI, so take them from `hyper agents --help`, never from memory.
+Create and start are mutations: show the owner the exact command for each and
+get an explicit yes to that command immediately before running it. Dry-run the
+create first:
 
 ```bash
-hyper agents create docs-agent --runtime openclaw --dry-run
-hyper agents create docs-agent --runtime openclaw
-hyper agents wait <agent> --state running
+hyper agents create docs-agent --runtime opencode --dry-run
 ```
 
-Do not put secrets directly in command history; environment values passed
-at create time are sensitive even in a dry run.
+```bash
+hyper agents create docs-agent --runtime opencode
+hyper agents wait <agent> --state STOPPED
+```
+
+Creating records a stopped agent; `start`, below, is the separate mutation
+that stands up its runtime and needs its own yes. Do not put secrets directly
+in command history; environment values passed at create time are sensitive
+even in a dry run. Where the catalog offers the `hypercli-atlas-launch-agent`
+workflow, it carries the agree, preflight, create, start sequence for a
+worker on an owner's behalf.
 
 Lifecycle commands are mutations — obtain approval and re-resolve the exact
 target immediately before acting:
@@ -184,23 +195,19 @@ entitlements visible in `hyper me`. Codes are secrets: do not place an
 unredeemed code in logs, issues, or responses, and confirm the resolved
 identity with `hyper me` before redeeming.
 
-## OpenClaw configuration
+## Launch configuration and OpenClaw models
 
-New OpenClaw agents come from `hyper agents create <name> --runtime openclaw`;
-there is no separate setup helper. For agents on
-that runtime, two hidden commands expose the runtime configuration and
-model catalog:
+Two hidden commands read an agent's configuration. Both are read-only: the
+CLI refuses `hyper agents config set`.
 
 ```bash
 hyper agents config get <agent>
 hyper agents models <agent>
 ```
 
-`hyper agents config set <agent>` applies changes to the live OpenClaw
-runtime. Obtain approval first, keep payloads exact (validate JSON locally
-when a payload is required), and treat config output as sensitive. These
-commands are OpenClaw-only; they do not apply to hermes, goose, opencode,
-or buzz agents.
+`config get` dumps the launch config applied at agent start, for any
+runtime. `models` reads the per-agent model catalog and is OpenClaw-only; it
+refuses agents on other runtimes. Treat both outputs as sensitive.
 
 ## Routes, archive, and restore
 

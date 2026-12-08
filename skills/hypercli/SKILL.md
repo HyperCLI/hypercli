@@ -9,8 +9,6 @@ commands:
   - hyper me
   - hyper configure
   - hyper skills
-  - hyper llm chat
-  - hyper llm image
 ---
 
 # HyperCLI
@@ -39,8 +37,7 @@ The v1 command tree is deliberately small:
   `~/.hypercli/config`.
 - `hyper skills`: list and read the skills authorized for your current product key.
 - Groups: `hyper agents`, `hyper routines`, `hyper jobs`, `hyper flow`,
-  `hyper files`, `hyper voice`, `hyper host`, `hyper websearch`,
-  `hyper llm chat`, `hyper llm image`.
+  `hyper files`, `hyper voice`, `hyper host`, `hyper websearch`.
 
 Every command accepts `--json`, and create-style submissions accept
 `--dry-run` for preflight validation. API-base selection —
