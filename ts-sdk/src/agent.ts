@@ -205,7 +205,8 @@ export interface HyperAgentSubscriptionSummary {
 export type HyperAgentEntitlementsSummary = HyperAgentSubscriptionSummary;
 
 /** Whether any subscription or direct entitlement is currently active. */
-export function hasActivePlan(summary: HyperAgentSubscriptionSummary): boolean {
+export function hasActivePlan(summary: HyperAgentSubscriptionSummary): boolean | null {
+  if (summary.inventoryOnly) return null;
   return summary.activeSubscriptionCount > 0 || summary.activeEntitlementCount > 0;
 }
 
@@ -826,7 +827,7 @@ function hyperAgentSubscriptionSummaryFromDict(data: any): HyperAgentSubscriptio
     slotInventory: data.slot_inventory || {},
     billingResetAt: data.billing_reset_at ? new Date(String(data.billing_reset_at).replace('Z', '+00:00')) : null,
     activeSubscriptionCount: data.active_subscription_count || 0,
-    activeEntitlementCount: data.active_entitlement_count || data.active_subscription_count || 0,
+    activeEntitlementCount: data.active_entitlement_count ?? data.active_subscription_count ?? 0,
     entitlements: hyperAgentEntitlementsFromDict(data),
     entitlementItems,
     activeSubscriptions: (data.active_subscriptions || []).map(hyperAgentSubscriptionFromDict),
