@@ -26,6 +26,9 @@ mod routines;
 mod runners;
 mod runtime_auth;
 mod sessions;
+/// Bound voice admission over the product Talk socket.
+pub mod talk;
+pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole, TalkSession};
 mod types;
 mod user;
 mod workspaces;

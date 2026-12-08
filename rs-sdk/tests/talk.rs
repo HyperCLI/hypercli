@@ -1,0 +1,311 @@
+use futures_util::{SinkExt, StreamExt};
+use hypercli_sdk::talk::*;
+use serde_json::{json, Value};
+use std::{future::Future, time::Duration};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        handshake::server::{Request, Response},
+        Message,
+    },
+    WebSocketStream,
+};
+use url::Url;
+
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("../../tests/fixtures/talk-wire.json")).unwrap()
+}
+type Peer = WebSocketStream<TcpStream>;
+async fn send(ws: &mut Peer, v: &Value) {
+    ws.send(Message::Text(v.to_string().into())).await.unwrap();
+}
+async fn recv(ws: &mut Peer) -> Value {
+    serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap()
+}
+async fn setup<F: Future<Output = ()> + Send + 'static>(
+    role: TalkRole,
+    covered: bool,
+    script: impl FnOnce(Peer) -> F + Send + 'static,
+) -> (TalkSession, tokio::task::JoinHandle<()>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("ws://{}/ws", l.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let mut ws = accept_hdr_async(
+            l.accept().await.unwrap().0,
+            move |req: &Request, res: Response| {
+                let url = Url::parse(&format!("http://local{}", req.uri())).unwrap();
+                let p = url
+                    .query_pairs()
+                    .collect::<std::collections::HashMap<_, _>>();
+                assert_eq!(url.path(), "/ws/voice/transcribe");
+                assert_eq!(p["agent_id"], "a");
+                assert_eq!(p["session_id"], "s&1");
+                assert_eq!(req.headers()["authorization"], "Bearer test");
+                assert_eq!(p["token"], "test");
+                if let TalkRole::Publisher { offer_covered } = role {
+                    assert_eq!(p["role"], "publisher");
+                    assert_eq!(p["protocol"], "2");
+                    assert_eq!(
+                        p.get("talkFsm").map(|v| v.as_ref()),
+                        offer_covered.then_some("2")
+                    );
+                } else {
+                    assert_eq!(p["role"], "observer");
+                    assert!(!p.contains_key("talkFsm"));
+                }
+                Ok(res)
+            },
+        )
+        .await
+        .unwrap();
+        let mut ready = if role == TalkRole::Observer {
+            json!({"event":"talk.ready","role":"observer"})
+        } else {
+            json!({"event":"ready","protocol":2,"formats":["pcm_s16le"],"results":"post_commit"})
+        };
+        if covered {
+            ready["talkFsm"] = 2.into();
+        }
+        send(&mut ws, &ready).await;
+        script(ws).await;
+    });
+    let client = TalkSession::connect(
+        url,
+        &"test".into(),
+        "s&1",
+        "a",
+        role,
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    (client, server)
+}
+async fn start(ws: &mut Peer, id: &str) {
+    assert_eq!(
+        recv(ws).await,
+        json!({"event":"start","turn_id":id,"format":"pcm_s16le","sample_rate":16000,"channels":1,"frame_ms":20})
+    );
+    send(
+        ws,
+        &json!({"event":"started","turn_id":id,"credit_bytes":640}),
+    )
+    .await;
+}
+async fn audio_commit(ws: &mut Peer, id: &str) {
+    start(ws, id).await;
+    assert_eq!(
+        ws.next().await.unwrap().unwrap(),
+        Message::Binary(vec![0; 640].into())
+    );
+    assert_eq!(
+        recv(ws).await,
+        json!({"event":"commit","turn_id":id,"total_samples":320})
+    );
+}
+async fn record(s: &mut TalkSession, id: &str) {
+    s.start_turn(id).await.unwrap();
+    s.write_pcm(id, &[0; 640]).await.unwrap();
+    s.commit_turn(id).await.unwrap();
+}
+
+#[tokio::test]
+async fn covered_and_legacy_frames() {
+    for covered in [true, false] {
+        let (mut client, server) = setup(
+            TalkRole::Publisher {
+                offer_covered: true,
+            },
+            covered,
+            move |mut ws| async move {
+                audio_commit(&mut ws, "t").await;
+                let f = fixture();
+                if covered {
+                    for event in f["events"].as_array().unwrap() {
+                        send(&mut ws, event).await;
+                        if event["event"] == "talk.sealRequested" {
+                            assert_eq!(recv(&mut ws).await, f["control"]);
+                        }
+                    }
+                } else {
+                    send(&mut ws, &f["legacy"]).await;
+                    assert_eq!(
+                        recv(&mut ws).await,
+                        json!({"event":"talk.control","action":"end","through":"t"})
+                    );
+                }
+            },
+        )
+        .await;
+        assert_eq!(client.covered_talk(), covered);
+        record(&mut client, "t").await;
+        let f = fixture();
+        let frames = if covered {
+            f["events"].as_array().unwrap().clone()
+        } else {
+            vec![f["legacy"].clone()]
+        };
+        for expected in frames {
+            let TalkInput::Talk(e) = client.next_event().await.unwrap() else {
+                panic!()
+            };
+            assert_eq!(e, serde_json::from_value(expected).unwrap());
+            if let TalkEvent::SealRequested {
+                stream_id,
+                basis_seq,
+                ..
+            } = e
+            {
+                client
+                    .control(
+                        ControlAction::End,
+                        Some("t"),
+                        Some(&Position {
+                            stream_id,
+                            seq: basis_seq,
+                        }),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+            } else if let TalkEvent::Assessment {
+                confidence,
+                raw_route,
+                superseded: Some(true),
+                ..
+            } = e
+            {
+                assert_eq!(confidence, Some(0.71));
+                assert_eq!(raw_route.as_deref(), Some("thinking_turn"));
+            }
+        }
+        if !covered {
+            assert!(client
+                .control(
+                    ControlAction::End,
+                    Some("t"),
+                    None,
+                    Some(TalkCause::AppQuietEnd)
+                )
+                .await
+                .is_err());
+            client
+                .control(ControlAction::End, Some("t"), None, None)
+                .await
+                .unwrap();
+        }
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn abort_crossing_and_empty_successor() {
+    let (mut s, server) = setup(
+        TalkRole::Publisher {
+            offer_covered: true,
+        },
+        true,
+        |mut ws| async move {
+            let f = fixture();
+            let t = &f["abortCrossing"];
+            audio_commit(&mut ws, "t").await;
+            assert_eq!(recv(&mut ws).await, json!({"event":"abort","turn_id":"t"}));
+            send(&mut ws, &t["lateFinal"]).await;
+            audio_commit(&mut ws, "next").await;
+            send(&mut ws, &t["nextFinal"]).await;
+            start(&mut ws, "empty").await;
+            assert_eq!(
+                recv(&mut ws).await,
+                json!({"event":"abort","turn_id":"empty"})
+            );
+            send(&mut ws, &json!({"event":"aborted","turn_id":"empty"})).await;
+            assert_eq!(recv(&mut ws).await, t["expectedControls"][0]);
+        },
+    )
+    .await;
+    record(&mut s, "t").await;
+    s.abort_turn("t").await.unwrap();
+    assert!(matches!(
+        s.next_event().await.unwrap(),
+        TalkInput::Transcript { is_final: true, .. }
+    ));
+    assert!(s
+        .control(ControlAction::End, Some("t"), None, None)
+        .await
+        .is_err());
+    record(&mut s, "next").await;
+    assert!(matches!(
+        s.next_event().await.unwrap(),
+        TalkInput::Transcript { is_final: true, .. }
+    ));
+    s.start_turn("empty").await.unwrap();
+    s.abort_turn("empty").await.unwrap();
+    assert!(s
+        .control(ControlAction::End, Some("next"), None, None)
+        .await
+        .is_err());
+    assert!(matches!(
+        s.next_event().await.unwrap(),
+        TalkInput::Aborted { .. }
+    ));
+    for id in ["empty", "t"] {
+        assert!(s
+            .control(ControlAction::End, Some(id), None, None)
+            .await
+            .is_err());
+    }
+    s.control(ControlAction::End, Some("next"), None, None)
+        .await
+        .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn observer_drops_publisher_only_events() {
+    let (mut s, server) = setup(TalkRole::Observer, false, |mut ws| async move {
+        let f = fixture();
+        for i in [3, 4, 10] {
+            send(&mut ws, &f["events"][i]).await;
+        }
+        send(&mut ws, &f["legacy"]).await;
+    })
+    .await;
+    assert!(s.start_turn("x").await.is_err());
+    assert!(s
+        .control(ControlAction::End, None, None, None)
+        .await
+        .is_err());
+    assert!(matches!(
+        s.next_event().await.unwrap(),
+        TalkInput::Talk(TalkEvent::Assessment {
+            scope: None,
+            confidence: None,
+            ..
+        })
+    ));
+    server.await.unwrap();
+}
+
+#[test]
+fn recover_only_author_projection() {
+    let f = fixture();
+    let dm = session_message_from_event(f["product"].clone()).unwrap();
+    let receipt = dm.talk_receipt().unwrap();
+    let out = &f["events"][8];
+    assert_eq!(
+        serde_json::to_value(receipt).unwrap(),
+        json!({"streamId":out["streamId"],"seq":out["seq"],"cause":out["cause"],"messageId":out["messageId"],"committedSeq":out["committedSeq"]})
+    );
+    let mut own = session_message_from_event(f["roomOwner"].clone()).unwrap();
+    assert_eq!(own.talk_receipt().unwrap().cause, TalkCause::AppExplicitEnd);
+    own.message_id = Some("wrong".into());
+    assert!(own.talk_receipt().is_none());
+    assert!(session_message_from_event(f["roomMember"].clone())
+        .unwrap()
+        .talk_receipt()
+        .is_none());
+    let mut foreign = f["product"].clone();
+    foreign["sessionId"] = "other".into();
+    assert!(session_message_from_event(foreign).is_none());
+}

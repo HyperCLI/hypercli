@@ -27,6 +27,22 @@ bodies.
 
 ## Launch and lifecycle updates
 
+### Session-bound Talk
+
+`HyperCliClient::connect_talk(session_id, agent_id, role)` opens the authenticated
+voice socket. Use `TalkRole::Publisher { offer_covered: true }` only when capture
+can flush all queued samples. Check `covered_talk()` after connecting: an older
+peer can confirm PCM without confirming covered boundaries. Write frames with
+`start_turn`, `write_pcm`, and `commit_turn`. Poll `next_event()` for correlated
+ASR and ordered Talk events. After `abort_turn`, poll for the correlated terminal
+before starting another take. A crossing final never makes the aborted ID eligible.
+
+For `TalkEvent::SealRequested`, finish local capture before calling `control`
+with the sealed turn ID and the request's stream and basis sequence. Submission
+status and assessments do not imply a commit. Match receipt and terminal IDs
+against `SessionMessage::talk_receipt()` from the authorized history or product
+`sessionMessage` row. Ordinary Room participant rows carry no recovery evidence.
+
 ### Host access
 
 Use `hypercli_sdk::host_access::{HostPublisher, HostRuntime, Resource}`.
