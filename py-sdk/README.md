@@ -89,7 +89,7 @@ The regular deployment DELETE keeps the slot bound while cleanup is unconfirmed.
 After terminal deletion the getter returns `False`; a subsequent enabled
 `create_atlas()` creates a fresh deployment with a new ID and application key.
 See [managed agent credentials](../docs/authentication.mdx#managed-agent-credentials)
-for the intended owner-wide grant, current issuer behavior and participant key.
+for the owner-wide grant minted by CREATE and Reset, stored-generation compatibility and the participant key.
 
 Use `client.agent` for discovery and plan metadata, and point the OpenAI SDK at
 the hosted inference base URL for chat completions:

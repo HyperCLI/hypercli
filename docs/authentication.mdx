@@ -257,8 +257,8 @@ Typical meaning:
 
 ### Managed agent credentials
 
-Each user has one reserved Atlas slot. The intended grant for a newly created
-Atlas's `HYPER_API_KEY` is `*:*` within its owner's account. Its exact agent
+Each user has one reserved Atlas slot. A newly created Atlas's `HYPER_API_KEY`
+is minted with `*:*` within its owner's account. Its exact agent
 binding identifies Atlas on self lookups; it does not narrow that grant.
 `HYPER_ATLAS_PARTICIPANT_KEY` identifies Atlas only on designated participant
 operations. The platform uses a separate per-START `HYPER_AGENTS_API_KEY` for ACP.
@@ -266,8 +266,9 @@ operations. The platform uses a separate per-START `HYPER_AGENTS_API_KEY` for AC
 An ordinary managed runtime has `agents:none`. Its verified runtime binding
 provides implicit self access: supported operations on its own deployment
 only, never sibling management. It does not receive literal `agents:self`.
-At Backend revision `aba8d866`, the separate Atlas product key receives five
-family grants plus its exact binding, not `*:*`. Inspect the actual credential.
+Generations minted by the published backend at `aba8d866` and earlier carry five
+family grants plus the exact binding; those are not rewritten. Inspect the actual
+credential rather than inferring grants from the key name.
 An ordinary deployment may use a separately supplied customer product key
 with its own grants.
 
