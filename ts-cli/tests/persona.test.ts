@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import persona from '../src/commands/persona.js';
 import { parseUniversal } from '../src/core/argv.js';
+import { lazyClient } from '../src/core/client.js';
 import { UsageError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
@@ -161,20 +162,27 @@ describe('hyper persona get', () => {
 });
 
 describe('hyper persona resolve', () => {
-  it('uses the Atlas participant only for resolution, even when the product key is set', async () => {
+  it('uses the Atlas participant for implicit self and the product client for explicit targets', async () => {
     const participant = `hyper_atlas_${'1'.repeat(32)}_${'a'.repeat(64)}`;
     vi.stubEnv('HYPER_ATLAS_PARTICIPANT_KEY', participant);
-    vi.stubEnv('HYPER_API_KEY', `hyper_api_${'P'.repeat(48)}`);
+    const product = `hyper_api_${'P'.repeat(48)}`;
+    vi.stubEnv('HYPER_API_KEY', product);
     vi.stubEnv('HYPER_AGENTS_API_BASE', 'https://agents.example.test/agents');
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json({ agent_id: ID, user: { id: 'owner', profile: '' }, soul: '', persona: null }),
     );
     try {
-      await invoke(['resolve', '--agent', ID]);
+      await invoke(['resolve']);
       expect(fetch).toHaveBeenCalledOnce();
       const [url, options] = fetch.mock.calls[0];
-      expect(String(url)).toBe(`https://agents.example.test/agents/personas/resolve?agent_id=${ID}`);
+      expect(String(url)).toBe('https://agents.example.test/agents/personas/resolve');
       expect(new Headers(options?.headers).get('authorization')).toBe(`Bearer ${participant}`);
+      fetch.mockResolvedValueOnce(Response.json({ detail: 'Agent not found' }, { status: 404 }));
+      await expect(invoke(['resolve', '--agent', ID], await lazyClient()())).rejects.toThrow();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      const [explicitUrl, explicitOptions] = fetch.mock.calls[1];
+      expect(String(explicitUrl)).toBe(`https://agents.example.test/agents/personas/resolve?agent_id=${ID}`);
+      expect(new Headers(explicitOptions?.headers).get('authorization')).toBe(`Bearer ${product}`);
       const { client, personas } = clientFixture();
       await invoke(['list'], client);
       expect(personas.list).toHaveBeenCalledOnce();

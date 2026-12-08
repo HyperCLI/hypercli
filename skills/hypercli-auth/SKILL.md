@@ -137,9 +137,12 @@ Runner and Lagoon inject consistent defaults for `HYPER_API_BASE`,
 `HYPER_AGENTS_API_BASE`, the appropriate ACP URL, and scoped `HYPER_AGENTS_API_KEY`.
 Customers may override either base through launch `env` or `secrets`. A customer
 `HYPER_API_KEY` in either map is preserved and overrides the default runtime key;
-broader uses such as managing other agents are supported. The launch owner's
-auth key is never automatically forwarded. The default runtime key typically
-permits file, flow, model, and voice routes while denying agent management.
+on ordinary deployments any broader grants belong to that supplied key. The
+launch owner's auth key is never automatically forwarded. An ordinary issued
+runtime key can use supported operations on its own deployment, never manage
+siblings. Reserved Atlas instead receives a managed product key for the owner's
+account and a distinct participant credential. Check actual grants; the
+participant credential cannot act as the owner.
 
 Explicit `HYPER_ACP_WS_URL` wins; otherwise derive it from the Agents base,
 falling back to the product base only if no Agents base is supplied. Images

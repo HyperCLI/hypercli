@@ -262,12 +262,12 @@ routes are allowed.
 
 Managed runtimes may use the reserved `self` selector for status and route
 operations. The backend authorizes that narrow whitelist from the
-active runtime-key binding; the generic runtime scope remains `agents:none`:
+verified runtime-key binding. See [managed agent credentials](/authentication#managed-agent-credentials).
+Start and stop are owner lifecycle operations. For example, a bound runtime can:
 
 ```python
 client.deployments.get("self")
 client.deployments.set_route("self", "web", {"port": 3000, "auth": True})
-client.deployments.stop("self")
 ```
 
 START uses the Backend-stored launch configuration and accepts only `dry_run`.
@@ -503,7 +503,8 @@ Runner and Lagoon inject consistent defaults for `HYPER_API_BASE`
 appropriate ACP URL, and platform `HYPER_AGENTS_API_KEY`.
 Customers may override either base in launch `env` or `secrets` and may
 supply `HYPER_API_KEY` in either map. That canonical key is preserved and wins
-over the default runtime key, including for managing other agents. Clients use
+over the default runtime key on ordinary deployments; broader rights belong to
+the supplied key. Reserved Atlas restores its managed product key. Clients use
 an explicit canonical credential, environment `HYPER_API_KEY`, the configured
 canonical key, then `HYPER_AGENTS_API_KEY` as the final fallback. The launch
 owner's authentication key is never automatically forwarded.

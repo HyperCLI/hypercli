@@ -199,6 +199,9 @@ Buzz provider launches use:
 | Sync owner | UID/GID `1000` |
 | Runtime scopes | `agents:none`, `files:*`, `flows:*`, `models:*`, `voice:*`, `web:*`, `workspaces:*` |
 
+These are Buzz launch inputs. For runtime self access and the separate Atlas
+product key, see [managed agent credentials](../../docs/authentication.mdx#managed-agent-credentials).
+
 The Buzz provider's OpenCode lane is distinct from Slack/routine caller-side approval:
 it supplies a restrictive `hypercli-buzz` primary profile through native
 `OPENCODE_CONFIG_CONTENT`, plus matching `OPENCODE_PERMISSION` rules. Global
@@ -450,8 +453,8 @@ credential; `HYPER_AGENTS_API_KEY` is only a final credential fallback.
 Runner and Lagoon inject consistent platform defaults for both bases, the
 appropriate ACP URL, and platform runtime key. Customer `HYPER_API_BASE`,
 `HYPER_AGENTS_API_BASE`, and `HYPER_API_KEY` in launch `env` or `secrets` are preserved;
-the canonical key overrides the default runtime key, including for managing
-other agents. Clients prefer an explicit canonical credential, then environment
+on ordinary deployments the canonical key overrides the runtime fallback and
+uses its own grants. Clients prefer an explicit canonical credential, then environment
 `HYPER_API_KEY`, then the configured canonical key, before the platform fallback.
 The launch owner's authentication key is never automatically forwarded.
 Buzz Agent, OpenCode, and Goose are the

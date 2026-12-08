@@ -88,6 +88,8 @@ response raises an error rather than reporting a free slot.
 The regular deployment DELETE keeps the slot bound while cleanup is unconfirmed.
 After terminal deletion the getter returns `False`; a subsequent enabled
 `create_atlas()` creates a fresh deployment with a new ID and application key.
+See [managed agent credentials](../docs/authentication.mdx#managed-agent-credentials)
+for the intended owner-wide grant, current issuer behavior and participant key.
 
 Use `client.agent` for discovery and plan metadata, and point the OpenAI SDK at
 the hosted inference base URL for chat completions:
@@ -311,7 +313,8 @@ platform (runner/Lagoon) injects consistent defaults for `HYPER_API_BASE`
 (product/inference), `HYPER_AGENTS_API_BASE` (direct Agent control), the
 appropriate ACP URL, and agent-scoped `HYPER_AGENTS_API_KEY`.
 Customers may override either base and supply canonical `HYPER_API_KEY`
-through launch `env` or `secrets`, including for managing other agents. Clients
+through launch `env` or `secrets` on ordinary deployments. Any broader rights
+belong to the supplied key. Clients
 prefer an explicit canonical credential, environment `HYPER_API_KEY`, then the
 configured canonical key before the platform runtime fallback. The launch
 owner's auth key is never automatically forwarded.

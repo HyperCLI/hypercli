@@ -156,7 +156,9 @@ async function cmdResolve(ctx: CommandContext, args: string[]): Promise<void> {
   const agentId = stringOption(parsed, 'agent');
   const resolution = await api('resolve persona', async () => {
     const participant = process.env.HYPER_ATLAS_PARTICIPANT_KEY;
-    if (participant === undefined) return (await ctx.client()).personas.resolve({ agentId });
+    if (agentId !== undefined || participant === undefined) {
+      return (await ctx.client()).personas.resolve({ agentId });
+    }
     if (!/^hyper_atlas_[0-9a-f]{32}_[0-9a-f]{64}$/.test(participant)) {
       throw new Error('Invalid Atlas participant credential');
     }

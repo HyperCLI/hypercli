@@ -255,13 +255,26 @@ Typical meaning:
 - `models:*` grants model discovery and broad inference access
 - `voice:*` grants voice compatibility access
 
+### Managed agent credentials
+
+Each user has one reserved Atlas slot. The intended grant for a newly created
+Atlas's `HYPER_API_KEY` is `*:*` within its owner's account. Its exact agent
+binding identifies Atlas on self lookups; it does not narrow that grant.
+`HYPER_ATLAS_PARTICIPANT_KEY` identifies Atlas only on designated participant
+operations. The platform uses a separate per-START `HYPER_AGENTS_API_KEY` for ACP.
+
+An ordinary managed runtime has `agents:none`. Its verified runtime binding
+provides implicit self access: supported operations on its own deployment
+only, never sibling management. It does not receive literal `agents:self`.
+At Backend revision `aba8d866`, the separate Atlas product key receives five
+family grants plus its exact binding, not `*:*`. Inspect the actual credential.
+An ordinary deployment may use a separately supplied customer product key
+with its own grants.
+
 ### Exact Agent Keys
 
-Broad agent access uses the `agents:* | agents:self | agents:none` family tags.
-
-For the account-scoped deployment event stream, only `agents:*`, global `*:*`,
-or an exact selector below is sufficient. `agents:self` is intentionally not
-an account-stream grant and cannot subscribe.
+A user-created `agents:self` is a family baseline, not a deployment identity.
+See [deployment events](/agents/api) for the account-stream admission rule.
 
 Exact agent binding is separate and uses the selector tag:
 

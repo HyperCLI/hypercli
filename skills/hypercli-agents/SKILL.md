@@ -120,7 +120,8 @@ separate mutation that stands it up. Do not put secrets directly in command hist
 environment values passed at create time are sensitive even in a dry run.
 Where the catalog offers the `hypercli-atlas-launch-agent` workflow, it
 carries the agree, preflight, create, start sequence for a worker on an
-owner's behalf.
+owner's behalf. It requires verified management access: an ordinary runtime
+credential cannot create or manage a sibling, even if the workflow is listed.
 
 Lifecycle commands are mutations — obtain approval and re-resolve the exact
 target immediately before acting:

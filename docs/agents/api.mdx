@@ -72,10 +72,12 @@ there is no client ACK, resume cursor, resource snapshot, or durable per-client
 outbox. Transport failures reconnect with backoff; `401` and `403` remain
 permanent until the caller supplies new credentials or scopes.
 
-A user JWT receives only its owner's account stream. An API key needs the
-canonical `agents:*` scope, global `*:*`, or an exact `agent:<uuid>` selector;
-an exact key receives only that deployment's events. `agents:self` and
-inference-only keys cannot subscribe. Credentials are exchanged for the
+A user JWT receives only its owner's account stream. At Backend revision
+`aba8d866`, API-key admission accepts `agents:self`, `agents:*` or global
+`*:*`; an exact `agent:<uuid>` alone is insufficient. Deployment events fan
+out by owner. Session events have separate visibility checks. This is not a
+single-deployment subscription for a [managed runtime](/authentication#managed-agent-credentials).
+Credentials are exchanged for the
 short-lived socket token and are never placed in a WebSocket query string.
 
 ## Plans

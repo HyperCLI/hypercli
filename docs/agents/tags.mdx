@@ -69,9 +69,9 @@ The allowlist rule is simple:
 - a family `*` baseline grants broad access for that family
 - `family:none` means no baseline grant; it does not cancel matching selectors
 
-`agents:self` does not authorize the account-scoped deployment event stream.
-Subscriptions require `agents:*`, global `*:*`, or an exact
-`agent:<agent-uuid>` selector; exact keys receive events only for that agent.
+On a user-created key, `agents:self` is a family baseline, not an exact
+deployment binding. See [deployment event admission](/agents/api) and
+[managed agent credentials](/authentication#managed-agent-credentials).
 
 These are authorization scopes, not resource metadata.
 

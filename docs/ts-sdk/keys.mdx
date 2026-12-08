@@ -131,7 +131,8 @@ Why this is the integration pattern:
 
 - the key carries `customer=user123`
 - the agent carries `customer=user123`
-- `agents:self` gives the key the agents-family baseline
+- `agents:self` gives this user-created key the agents-family baseline; it does
+  not identify a single deployment as a [managed runtime binding](/authentication#managed-agent-credentials) does
 - the backend then allows the key to act only on resources carrying the same selector tag
 
 Use this when your platform needs to issue one narrowed key per downstream scope, such as:

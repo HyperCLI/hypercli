@@ -333,8 +333,9 @@ let updated = client.set_deployment_routes(
 
 `routes` contains only reusable desired configuration. Resolved URLs and live
 DNS state are returned separately in `route_statuses`. The reserved `self`
-selector is valid for get/status, start, stop, and route operations through an
-active runtime-key binding; the generic runtime scope remains `agents:none`.
+selector supports get/status and route operations through a verified runtime-key
+binding. Start and stop are owner lifecycle operations. See [managed agent
+credentials](../docs/authentication.mdx#managed-agent-credentials).
 
 ## Buzz coding-agent launch
 

@@ -134,9 +134,9 @@ are not additional shared-client credential sources.
 Runner and Lagoon inject consistent defaults for `HYPER_API_BASE`,
 `HYPER_AGENTS_API_BASE`, the appropriate ACP URL, and `HYPER_AGENTS_API_KEY`.
 Customer overrides of either base and canonical `HYPER_API_KEY` in launch `env` or `secrets` are
-preserved. The canonical key wins over the default runtime key, including for
-broader uses such as managing other agents. The launch owner's auth key is
-never automatically forwarded.
+preserved on ordinary deployments. The canonical key wins over the fallback
+and acts with its own grants. The launch owner's auth key is never automatically
+forwarded. For reserved Atlas see [managed agent credentials](/authentication#managed-agent-credentials).
 
 Explicit `HYPER_ACP_WS_URL` wins; otherwise derive ACP from the Agents base,
 falling back to the product base only when no Agents base is supplied. Images
