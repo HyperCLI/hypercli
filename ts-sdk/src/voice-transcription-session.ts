@@ -98,6 +98,8 @@ export class VoiceTranscriptionSession {
   private readonly talkListeners = new Set<{ callback: (event: TalkEvent) => void; onError?: (error: VoiceStreamError) => void }>();
   private observerReady = false;
   private covered = false;
+  private quietMs = 800;
+  get quietWindowMs(): number { return this.quietMs; }
   private editFence = false;
   get supportsEditFence(): boolean { return this.covered && this.editFence; }
   get coveredTalk(): boolean { return this.covered; }
@@ -433,6 +435,11 @@ export class VoiceTranscriptionSession {
           throw new VoiceStreamError('unsupported_protocol', 'Worker did not confirm PCM protocol 2');
         }
         this.covered = !!this.transcriptionOptions.coveredTalk && message.talkFsm === 2;
+        const window = this.covered ? message.quietWindowMs ?? 800 : 800;
+        if (typeof window !== 'number' || !Number.isInteger(window) || window < 1 || window > 60000) {
+          throw new VoiceStreamError('bad-frame', 'Invalid Talk quiet window');
+        }
+        this.quietMs = window;
         this.editFence = message.editFence === true;
         return;
       }

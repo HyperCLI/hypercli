@@ -303,7 +303,7 @@ describe('negotiated microphone', () => {
   it.each([true, false])('fences edits without invalidating the successor seal (editFence=%s)', async editFence => {
     const writes: unknown[] = [];
     const session = await connect(ws => {
-      ws.send(JSON.stringify({...ready,talkFsm:2,editFence}));
+      ws.send(JSON.stringify({...ready,talkFsm:2,editFence,quietWindowMs:613}));
       ws.on('message',(raw,binary) => {
         if (binary) return;
         const msg = JSON.parse(String(raw));
@@ -313,6 +313,7 @@ describe('negotiated microphone', () => {
     },1000,'publisher',true);
     await session.open(); await session.startTurn('t'); await session.sendPcmFrame(new Uint8Array(640),'t'); await session.commitTurn('t');
     const edit = () => session.sendTalkControl('discard',undefined,{streamId:'previous',basisSeq:2});
+    expect(session.quietWindowMs).toBe(613);
     if (editFence) edit(); else expect(edit).toThrow(/edit fence/);
     session.sendTalkControl('end','t');
     await expect.poll(() => writes).toEqual([...(editFence ? [{event:'talk.control',action:'discard',streamId:'previous',basisSeq:2}] : []),{event:'talk.control',action:'end',through:'t'}]);
