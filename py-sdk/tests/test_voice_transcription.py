@@ -6,8 +6,10 @@ import pytest
 import websockets
 
 from types import SimpleNamespace
+from pathlib import Path
 
 from hypercli.voice import VoiceAPI
+from hypercli.sessions import SessionMessage
 from hypercli.voice_stream import VoiceStreamError
 from hypercli.voice_transcription import VoiceTranscriptionSession
 
@@ -16,6 +18,54 @@ async def _start_server(handler):
     server = await websockets.serve(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     return server, f"ws://127.0.0.1:{port}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('covered', [False, True])
+async def test_covered_wire(covered):
+    fixture = json.loads((Path(__file__).resolve().parents[2] / 'tests/fixtures/talk-wire.json').read_text())
+    frames = fixture['events'] if covered else [fixture['legacy']]
+    writes, seen = [], []
+    done = asyncio.Event()
+
+    async def handler(ws):
+        assert parse_qs(urlsplit(ws.request.path).query) == dict(token=['token'], session_id=['dm'], agent_id=['a'], role=['publisher'], protocol=['2'], talkFsm=['2'])
+        await ws.send(json.dumps(dict(event='ready', protocol=2, formats=['pcm_s16le'], results='post_commit', **({'talkFsm': 2} if covered else {}))))
+        async for raw in ws:
+            if isinstance(raw, bytes):
+                continue
+            msg = json.loads(raw)
+            if msg['event'] == 'start':
+                await ws.send(json.dumps(dict(event='started', turn_id='t', credit_bytes=640)))
+            elif msg['event'] == 'talk.control':
+                writes.append(msg)
+                for frame in frames:
+                    await ws.send(json.dumps(frame))
+
+    server, url = await _start_server(handler)
+    session = VoiceTranscriptionSession(url, 'token', session_id='dm', agent_id='a', role='publisher', covered_talk=True)
+    def listen(event):
+        seen.append(event)
+        if len(seen) == len(frames):
+            done.set()
+    session.on_talk_event(listen)
+    async with server, session:
+        assert session.covered_talk == covered
+        await session.start_turn('t')
+        await session.send_pcm_frame(bytes(640), 't')
+        with pytest.raises(RuntimeError, match='sealed|negotiated'):
+            await session.send_talk_control('end', 't', stream_id='s', basis_seq=2)
+        await session.commit_turn('t')
+        await session.send_talk_control('end', 't', **({'stream_id':'s', 'basis_seq':2} if covered else {}))
+        await asyncio.wait_for(done.wait(), 1)
+    assert writes == [fixture['control'] if covered else dict(event='talk.control', action='end', through='t')]
+    assert seen == [dict(frame, type=frame['event']) for frame in frames]
+    row = SessionMessage.from_dict(fixture['product']['message'])
+    receipt = row.talk_receipt
+    outcome = next(e for e in fixture['events'] if e['event'] == 'talk.outcome')
+    assert receipt == {key: outcome[key] for key in ('streamId','seq','cause','messageId','committedSeq')}
+    row.message_id = 'other'
+    assert row.talk_receipt is None
 
 
 @pytest.mark.asyncio

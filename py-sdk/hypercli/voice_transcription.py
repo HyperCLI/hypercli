@@ -21,6 +21,7 @@ import websockets
 
 from .voice_stream import VoiceStreamError
 from ._pcm_transcription import PcmTurn
+from .sessions import TalkCause
 
 
 class _TalkPosition(TypedDict):
@@ -29,6 +30,10 @@ class _TalkPosition(TypedDict):
 
 
 class _UpdateFields(TypedDict, total=False):
+    cause: TalkCause
+    confidence: float
+    noSpeechProbability: float
+    language: str
     segment: int
     segments: int
     text: str
@@ -44,6 +49,10 @@ class TalkUpdate(_TalkPosition, _UpdateFields):
 
 
 class _OutcomeFields(TypedDict, total=False):
+    cause: TalkCause
+    rawRoute: str
+    confidence: float
+    detail: str
     messageId: str
     committedSeq: int
 
@@ -55,6 +64,11 @@ class TalkOutcome(_TalkPosition, _OutcomeFields):
 
 
 class _AssessmentResult(TypedDict, total=False):
+    scope: Literal['preview', 'silence', 'end']
+    rawRoute: str
+    confidence: float
+    superseded: bool
+    reason: str
     route: str
 
 
@@ -79,7 +93,28 @@ class TalkTerminalFailed(_TerminalPosition):
     error: Literal['native_turn_failed']
 
 
-TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment | TalkTerminalStopped | TalkTerminalFailed
+class TalkSealRequested(TypedDict):
+    type: Literal['talk.sealRequested']
+    event: Literal['talk.sealRequested']
+    streamId: str
+    basisSeq: int
+    action: Literal['silence', 'end']
+
+
+class _SubmissionFields(TypedDict, total=False):
+    cause: TalkCause
+    stage: Literal['awaiting_finals', 'awaiting_commit']
+    reason: str
+    route: str
+
+
+class TalkSubmission(_TalkPosition, _SubmissionFields):
+    type: Literal['talk.submission']
+    event: Literal['talk.submission']
+    status: Literal['pending', 'failed']
+
+
+TalkEvent = TalkUpdate | TalkOutcome | TalkAssessment | TalkTerminalStopped | TalkTerminalFailed | TalkSealRequested | TalkSubmission
 
 
 class VoiceTranscriptionSession:
@@ -97,6 +132,7 @@ class VoiceTranscriptionSession:
         *,
         timeout: float = 300.0,
         protocol: int | None = None,
+        covered_talk: bool = False,
         session_id: str | None = None,
         agent_id: str | None = None,
         role: Literal['publisher', 'observer'] | None = None,
@@ -113,8 +149,13 @@ class VoiceTranscriptionSession:
         ):
             raise ValueError('A talk binding requires session_id, agent_id and a publisher or observer role')
         self._role = role
+        if covered_talk and role != 'publisher':
+            raise ValueError('Covered Talk requires a publisher binding')
+        self._covered = False
+        self._sealed: str | None = None
         self._talk_listeners: list[tuple[Callable[[TalkEvent], None], Callable[[VoiceStreamError], None] | None]] = []
         self._params = {
+            'talkFsm': '2' if covered_talk else None,
             'session_id': session_id, 'agent_id': agent_id, 'role': role,
             "language": language,
             "model": model,
@@ -185,6 +226,8 @@ class VoiceTranscriptionSession:
             await ws.close()
 
     def _detach(self, error: Exception):
+        self._covered = False
+        self._sealed = None
         self._generation += 1
         ws, self._ws = self._ws, None
         self.state = "closed"
@@ -217,12 +260,25 @@ class VoiceTranscriptionSession:
                 self._talk_listeners.remove(entry)
         return unsubscribe
 
-    async def send_talk_control(self, action: str, through: str | None = None) -> None:
+    @property
+    def covered_talk(self) -> bool:
+        return self._covered
+
+    async def send_talk_control(self, action: str, through: str | None = None, *,
+                                stream_id: str | None = None, basis_seq: int | None = None,
+                                cause: Literal['app_quiet_end', 'app_explicit_end'] | None = None) -> None:
         if self._role != 'publisher' or self.state == 'closed':
             raise RuntimeError('A connected publisher is required')
         if action not in ('supersede', 'silence', 'end', 'discard'):
             raise ValueError('Invalid talk control action')
-        await self._send_json({'event': 'talk.control', 'action': action, 'through': through})
+        if any(v is not None for v in (stream_id, basis_seq, cause)) and not self._covered:
+            raise RuntimeError('Covered Talk was not negotiated')
+        if basis_seq is not None and (not stream_id or type(basis_seq) is not int or basis_seq < 1):
+            raise ValueError('Invalid seal request position')
+        if self._covered and action in ('silence', 'end') and (not through or through != self._sealed):
+            raise RuntimeError('Boundary requires the latest sealed PCM turn')
+        await self._send_json({'event': 'talk.control', 'action': action, 'through': through,
+                               'streamId': stream_id, 'basisSeq': basis_seq, 'cause': cause})
 
     def _dispatch_talk(self, msg: dict[str, Any] | None) -> bool:
         if not self._role or not msg:
@@ -230,7 +286,7 @@ class VoiceTranscriptionSession:
         error = None
         if self._role == 'observer' and self.state != 'closed' and msg.get('type') == 'error':
             error = VoiceStreamError(str(msg.get('code') or ''), str(msg.get('detail') or msg.get('message') or ''))
-        elif msg.get('type') == 'talk.terminal':
+        elif msg.get('type') in ('talk.terminal', 'talk.submission', 'talk.sealRequested'):
             if self._role != 'publisher':
                 return True
         elif msg.get('type') not in ('talk.update', 'talk.outcome', 'talk.assessment'):
@@ -259,6 +315,8 @@ class VoiceTranscriptionSession:
                 turn = self._turn
                 if turn and msg["turn_id"] == turn.id:
                     turn.receive(msg)
+                    if turn.failure:
+                        self._sealed = None
                     if turn.phase == "ended":
                         self.state = "ready"
         except Exception as error:
@@ -288,6 +346,7 @@ class VoiceTranscriptionSession:
         if len(self._used_ids) >= 256:
             raise RuntimeError("Reconnect before starting more PCM turns")
         self._used_ids.add(turn_id)
+        self._sealed = None
         turn = self._turn = PcmTurn(turn_id, self._timeout, self._disconnect_pcm)
         await self._send_pcm({"event": "start", "turn_id": turn_id, "format": "pcm_s16le", "sample_rate": 16000,
                               "channels": 1, "frame_ms": 20})
@@ -321,12 +380,15 @@ class VoiceTranscriptionSession:
         self.state = "committed"
         turn.timer = asyncio.get_running_loop().call_later(self._timeout, turn.timed_out)
         await self._send_pcm({"event": "commit", "turn_id": turn.id, "total_samples": turn.sent // 2})
+        if self._turn is turn and turn.sent and turn.phase != 'aborting' and not turn.failure:
+            self._sealed = turn.id
 
     async def abort_turn(self, turn_id: str | None = None) -> None:
         turn = self._pcm_turn(turn_id)
         if turn.phase not in ("recording", "committed"):
             raise RuntimeError("No abortable PCM turn")
         turn.phase = "aborting"
+        self._sealed = None
         turn.queue.clear()
         turn.notify()
         await self._send_pcm({"event": "abort", "turn_id": turn.id})
@@ -468,6 +530,7 @@ class VoiceTranscriptionSession:
                 if self._protocol == 2 and (message.get("protocol") != 2 or message.get("results") != "post_commit"
                         or not isinstance(message.get("formats"), list) or "pcm_s16le" not in message["formats"]):
                     raise VoiceStreamError("unsupported_protocol", "Worker did not confirm PCM protocol 2")
+                self._covered = self._params['talkFsm'] == '2' and message.get('talkFsm') == 2
                 return
             if message.get("type") == "error":
                 raise VoiceStreamError(

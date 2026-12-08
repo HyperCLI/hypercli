@@ -87,6 +87,7 @@ class VoiceAPI:
         self, *, timeout: float | None = None, language: str | None = None,
         model: str | None = None, prompt: str | None = None,
         session_id: str | None = None, agent_id: str | None = None, role: Literal['publisher', 'observer'] | None = None,
+        covered_talk: bool = False,
     ) -> "VoiceTranscriptionSession":
         """Open with `async with` to negotiate binary mono S16LE/16 kHz microphone input."""
         from .config import get_agents_ws_url_from_product_base
@@ -95,7 +96,7 @@ class VoiceAPI:
         return VoiceTranscriptionSession(
             get_agents_ws_url_from_product_base(self._http.base_url), self._http.api_key,
             protocol=2, timeout=_resolve_voice_timeout(timeout), language=language, model=model, prompt=prompt,
-            session_id=session_id, agent_id=agent_id, role=role,
+            session_id=session_id, agent_id=agent_id, role=role, covered_talk=covered_talk,
         )
 
     async def clone_stream(

@@ -1,0 +1,19 @@
+{
+  "legacy": {"event":"talk.assessment","phase":"finished","streamId":"s","seq":2,"route":"not_done"},
+  "events": [
+    {"event":"talk.update","action":"final","streamId":"s","seq":1,"segment":0,"turn_id":"t","text":"Hello"},
+    {"event":"talk.update","action":"silence","streamId":"s","seq":2,"segments":1,"through":"t","recent":[]},
+    {"event":"talk.assessment","streamId":"s","seq":2,"scope":"silence","phase":"started"},
+    {"event":"talk.submission","streamId":"s","seq":2,"status":"pending","stage":"awaiting_finals","cause":"host_dual_timeout"},
+    {"event":"talk.sealRequested","streamId":"s","basisSeq":2,"action":"end"},
+    {"event":"talk.update","action":"end","streamId":"s","seq":3,"segments":1,"through":"t","cause":"host_dual_timeout"},
+    {"event":"talk.assessment","streamId":"s","seq":2,"scope":"silence","phase":"superseded"},
+    {"event":"talk.submission","streamId":"s","seq":3,"status":"pending","stage":"awaiting_commit","cause":"host_dual_timeout"},
+    {"event":"talk.outcome","streamId":"s","seq":3,"route":"regular_turn","messageId":"m","committedSeq":17,"cause":"host_dual_timeout"},
+    {"event":"talk.assessment","streamId":"s","seq":2,"scope":"silence","phase":"finished","superseded":true,"confidence":0.71,"rawRoute":"thinking_turn","route":"not_done"},
+    {"event":"talk.terminal","streamId":"s","seq":3,"messageId":"m","committedSeq":17,"stopReason":"end_turn"},
+    {"event":"talk.submission","streamId":"other","seq":1,"status":"failed","reason":"host_unavailable"}
+  ],
+  "control":{"event":"talk.control","action":"end","streamId":"s","basisSeq":2,"through":"t"},
+  "product":{"type":"sessionMessage","sessionId":"dm","message":{"session_id":"dm","message_id":"m","seq":17,"role":"user","acp":{"type":"user_message","messageId":"m","text":"Hello","talk":{"streamId":"s","seq":3,"cause":"host_dual_timeout"}}}}
+}

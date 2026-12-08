@@ -2,9 +2,20 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from acp import schema
+
+
+TalkCause = Literal['host_dual_timeout', 'app_quiet_end', 'app_explicit_end', 'model_admit']
+
+
+class TalkReceipt(TypedDict):
+    streamId: str
+    seq: int
+    cause: TalkCause
+    messageId: str
+    committedSeq: int
 
 
 @dataclass
@@ -23,6 +34,19 @@ class SessionMessage:
     completed_at: str | None = None
     participant_kind: str | None = None
     participant_id: str | None = None
+
+    @property
+    def talk_receipt(self) -> TalkReceipt | None:
+        """Covered DM identity as persisted in an authorized history/live row."""
+        talk = self.acp.get('talk')
+        if (self.role != 'user' or self.acp.get('type') != 'user_message' or not self.message_id
+                or self.acp.get('messageId') != self.message_id or not isinstance(talk, dict)
+                or not isinstance(talk.get('streamId'), str) or not talk['streamId']
+                or type(talk.get('seq')) is not int or talk['seq'] < 1
+                or talk.get('cause') not in ('host_dual_timeout', 'app_quiet_end', 'app_explicit_end', 'model_admit')):
+            return None
+        return TalkReceipt(streamId=talk['streamId'], seq=talk['seq'], cause=talk['cause'],
+                           messageId=self.message_id, committedSeq=self.seq)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SessionMessage":
