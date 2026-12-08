@@ -322,6 +322,14 @@ another request key, or a stale pending projection cannot reopen a terminal
 answer. Expiry is persisted lazily by an authorized current/revision read or a
 late owner resolution, not by a synthetic turn.
 
+In the native app, an answered generic single-choice `ReplyInteraction` can offer
+**Change answer** when the composer is available. It reveals the exact original
+options and drafts a new explicit ordinary user follow-up in the app composer.
+This is only a composer draft: it never reopens or mutates the terminal artifact
+or receipt, creates a second resolution, auto-sends, or synthesizes a turn. Dismissed and expired replies
+remain inspection-only. `MultiSelectInteraction` and `TextInteraction` do not get
+terminal Change/Reset controls.
+
 Resolution idempotency is scoped by session + artifact + authenticated actor +
 `requestId`. Replay of the identical complete accepted body returns its original
 receipt without a new row, even after settlement/deadline; changing revision,
@@ -407,9 +415,9 @@ The complete `hypercli.*` registry implied by the inventory is:
 | SDK model | Exact `data.type` | Minimum closed data supplied to the constructor |
 | --- | --- | --- |
 | `HostRequestArtifact` | `hypercli.host-request` | Existing `{requestId:S,host:{handle:S},operation:{kind:"connect",port:integer}\|{kind:"exec",argv:string[],cwd?:string,timeout?:integer,piped_stdin?:boolean}}`, unchanged: requestId is at most 128 code points; connect port is 1–65535; exec has 1–256 literal arguments with a nonempty executable, optional 1–300-second timeout, and no NUL arguments. Evidence-only and correlated only with the separate live native publisher. |
-| `ConnectionRequestArtifact`, `IntegrationRequestArtifact` | `hypercli.connection-request` | Existing `{provider:S,can:S[],cannot:S[],reason?:string}`, unchanged and shared; `can` and `cannot` are nonempty arrays of nonblank strings. There is no `hypercli.integration-request` alias. Connect state comes only from the existing integration surface. |
+| `ConnectionRequestArtifact`, `IntegrationRequestArtifact` | `hypercli.connection-request` | Existing `{provider:S,can:S[],cannot:S[],reason?:string}`, unchanged and shared; `can` and `cannot` are nonempty arrays of nonblank strings. There is no `hypercli.integration-request` alias. Connect state comes only from the existing integration surface. App **Not now** only focuses an honest manual composer continuation; it does not dismiss the request, mutate provider/integration state, or create another alias. |
 | `TableArtifact` | `hypercli.table` | Existing `{columns:{key:S,label:S}[1..8],rows:Record<string,J>[]}` with unique column keys, plus existing inert display facts. |
-| `ExcerptArtifact` | `hypercli.excerpt` | Existing `{text:string,format?:"plain"\|"code"\|"diff",path?:S}`, plus existing inert display facts. File/line/run context and relevant/total counts remain display facts until separately typed. |
+| `ExcerptArtifact` | `hypercli.excerpt` | Existing `{text:string,format?:"plain"\|"code"\|"diff",path?:S}`, plus existing inert display facts. File/line/run context and relevant/total counts remain display facts until separately typed. The app bounds collapsed previews to 12 lines and 1,600 Unicode code points, with accessible expand/collapse and exact full-text copy. Heavy diff expansion is app presentation, not a new SDK model or protocol feature. |
 | `LinkArtifact` | `hypercli.link` | Existing `{url:Url,description?:string}`, plus existing inert display facts. Rendering never fetches or auto-opens it. |
 | `AssumptionsArtifact` | `hypercli.assumptions` | `{values:{name:S,value:J,certainty:"actual"\|"estimated"\|"user-supplied",source?:Source,sourceId?:S}[],asOf?:Time,scope?:Scope,sources?:Source[]}`. Values and sources are read-only; source/sourceId are mutually exclusive and repeated references are allowed. |
 | `ActivityProgressArtifact` | `hypercli.activity-progress` | `{steps:{id?:S,label:S,state:"pending"\|"active"\|"complete"\|"failed",detail?:S}[],result?:J}` with unique step IDs. This is an immutable published snapshot; active state is textual last-observed activity, never a permanent spinner. Live thinking, cancellation, and tool activity remain on their separate real surfaces. |
@@ -429,17 +437,17 @@ The complete `hypercli.*` registry implied by the inventory is:
 | `FileExportArtifact` | `hypercli.file-export` | `{filename:S,mediaType:S,url:Url,sizeBytes?:integer,textFallback?:string}`. Preview/download support is capability-dependent and failure is explicit; no local path or inline bytes are accepted. |
 | `CiInvestigationArtifact` | `hypercli.ci-investigation` | `{runId:S,runStatus:S,likelyCause:S,failedEvidence:ExcerptData[],context?:Fact[],proposedPatch?:PatchData,reviewLinks:Link[]}`. Context is inert evidence; review/log links do not rerun CI or apply a patch. |
 | `IncidentTimelineArtifact` | `hypercli.incident-timeline` | `{events:{at?:Time,label:S,detail?:S,tone?:"neutral"\|"alert"\|"good"}[],mitigationResult?:S,readiness:Task[],blockedGate?:S}`. Event array order is canonical; tone is presentation-only and a blocked gate cannot be cleared by presentation. |
-| `CashRunwayArtifact` | `hypercli.cash-runway` | `{currency:S,cash:number,netBurn:number,netBurnRunwayMonths?:number,cashOnlyFloorMonths?:number,calculation:S,excludedEvents?:S[],sources?:Source[],averagingAssumptions?:S[],runwayStatus?:"finite"\|"no-net-burn"\|"unknown",noNetBurnReason?:S}`. Runway fields are omitted when unknown or nonpositive burn makes them meaningless; no fake zero, source, timestamp, or assumption is required. Positive, zero, and negative burn remain literal authored input, not a calculator or financial action. |
+| `CashRunwayArtifact` | `hypercli.cash-runway` | `{currency:S,cash:number,netBurn:number,netBurnRunwayMonths?:number,cashOnlyFloorMonths?:number,calculation:S,excludedEvents?:S[],sources?:Source[],averagingAssumptions?:S[],runwayStatus?:"finite"\|"no-net-burn"\|"unknown",noNetBurnReason?:S}`. Omit unknown runway fields rather than inventing zero, a source, timestamp, or assumption. The app presents positive, zero, and negative burn, `runwayStatus`, `noNetBurnReason`, and absent numeric values literally without deriving missing runway values; this is not a calculator or financial action. |
 | `ReceivablesDraftArtifact` | `hypercli.receivables-draft` | `{invoices:{id:S,customer:S,amount:number,currency:S,dueDate?:S,status?:S,sourceId?:S}[],drafts:(Draft&{invoiceId:S})[],sources?:Source[]}`. Every draft links an offered invoice; invoice sourceId names an optional central source and may repeat. Invoice tabs and drafts remain read-only/unsent without a separate real send surface. |
 | `DevOpsRecipeArtifact` | `hypercli.devops-recipe` | `{steps:RecipeStep[],alternatives?:RecipeAlternative[]}` whose exact ordered primary types are `hypercli.connection-request`, `hypercli.findings-summary`, `hypercli.ci-investigation`, `hypercli.scoped-draft-permission`, `hypercli.pull-request`, `hypercli.completion-receipt`. |
 | `FinanceRecipeArtifact` | `hypercli.finance-recipe` | `{steps:RecipeStep[],alternatives?:RecipeAlternative[]}` whose exact ordered primary types are `hypercli.connection-request`, `hypercli.findings-summary`, `hypercli.scenario-chart`, `hypercli.receivables-draft`, `hypercli.action-approval`. |
-| `ConnectionSequenceArtifact` | `hypercli.connection-sequence` | `{provider:S,purpose:S,requester:S,resources:S[],scope:Scope,exclusions:S[],handoffUrl?:Url,manualUrl?:Url,connectedIdentity?:S,authorizer?:S,receiptFacts?:Fact[]}`. Connected identity/authorizer/receipt facts are agent assertions, not live state. Request → Authorize → Connected requires the real integration surface; otherwise it remains an honest inert sequence. |
+| `ConnectionSequenceArtifact` | `hypercli.connection-sequence` | `{provider:S,purpose:S,requester:S,resources:S[],scope:Scope,exclusions:S[],handoffUrl?:Url,manualUrl?:Url,connectedIdentity?:S,authorizer?:S,receiptFacts?:Fact[]}`. Connected identity/authorizer/receipt facts are agent assertions shown only with real Connected state, not live state themselves. Request → Authorize → Connected requires the real integration surface. Waiting/cancel/failure presentation is local to the exact revision identity and attempt token; local Cancel does not cancel the provider flow or infer an outcome. |
 | `IntegrationPickerArtifact` | `hypercli.integration-picker` | `{goal:S,providers:ProviderChoice[],publicLinks:Link[],uploadAlternative?:S}` with at least one provider. Its ReplyInteraction is derived in provider order from exact provider IDs/labels; a supplied interaction must match exactly. Continue/Choose another performs no connection. |
-| `OAuthHandoffArtifact` | `hypercli.oauth-handoff` | `{provider:S,purpose:S,authorizationUrl:Url,scope:Scope,originalTask:S,returnLabel?:S}`. authorizationUrl is provider/broker-supplied, never a credential/code/tokenized transaction URL. Only the external provider/broker owns authorization and return; no automatic retry or combined grant is inferred. |
+| `OAuthHandoffArtifact` | `hypercli.oauth-handoff` | `{provider:S,purpose:S,authorizationUrl:Url,scope:Scope,originalTask:S,returnLabel?:S}`. authorizationUrl is provider/broker-supplied, never a credential/code/tokenized transaction URL. Only the external provider/broker owns authorization; no automatic retry or combined grant is inferred. App waiting/cancel/failure state is local presentation scoped by exact revision identity and attempt token. Connected comes only from real integration state; local Cancel/Return neither cancels a provider flow nor infers success, and Return only focuses the composer while preserving the authored original task/return label. |
 | `DeviceCodeSignInArtifact` | `hypercli.device-code-sign-in` | `{provider:S,userCode:S,verificationUrl:Url,scope:Scope,expiresAt?:Time}`. Only the safe user code is present—never a device secret. Verification/polling/regeneration require a real provider flow; Reset cannot regenerate a code. |
 | `CredentialHandoffArtifact` | `hypercli.credential-request` | Exactly `{provider:S,purpose:S,can:S[],cannot:S[],handoffUrl:Url}`. No alternate credential type or secret/session/vault fields exist. |
 | `ScopePickerArtifact` | `hypercli.scope-picker` | `{required:ScopeCapability[],optional:ScopeCapability[],defaultSelectedIds?:S[],alwaysExcluded:S[]}`. MultiSelectInteraction is derived from required+optional capability IDs/labels. Defaults are unique optional IDs only; required IDs are included centrally in the default selection rather than hand-authored twice. Selection/count/reset are local pending input; Authorize is inert without a separate real grant surface. |
-| `SecretUseReceiptArtifact` | `hypercli.secret-use-receipt` | `{authenticationLocation:S,credentialDisposition:"used"\|"discarded"\|"used-and-discarded",allowed:S[],excluded:S[],inspectionLinks:Link[],revocationGuidance?:S,accountAlias?:S}`. It contains no secret, vault, session, or fabricated revocation state. |
+| `SecretUseReceiptArtifact` | `hypercli.secret-use-receipt` | `{authenticationLocation:S,credentialDisposition:"used"\|"discarded"\|"used-and-discarded",allowed:S[],excluded:S[],inspectionLinks:Link[],revocationGuidance?:S,accountAlias?:S}`. It contains no secret, vault, session, or fabricated revocation state. The app renders this receipt evidence, including `accountAlias`, but production current status stays unknown until an authoritative provider/connection ID and current-status source exists; authored evidence alone never means Connected or Revoked. |
 | `IncrementalAuthorizationArtifact` | `hypercli.incremental-authorization` | `{reason:S,currentScope:Scope,additionalScope:Scope}`. Allow/Keep current are authored replies only; declining never revokes an existing grant. |
 | `ExpiredConnectionArtifact` | `hypercli.expired-connection` | `{provider:S,failure:S,retainedFacts:Fact[],attribution:Source[],asOf?:Time,reconnectScope:Scope}`. Reconnect/Keep cached cannot retry or mutate a connection from artifact data. |
 | `RevokeConnectionArtifact` | `hypercli.revoke-connection` | `{provider:S,identity:S,resources:S[],stoppedReads:S[],retainedExcerpts:ExcerptData[],providerSignOutUrl?:Url}`. No provider revocation, deletion, or sign-out is claimed by the model. |
@@ -476,8 +484,9 @@ HostRequestArtifact is reference-only in the authoring catalog: Hyper-ACP constr
 it inside host_request. An agent never materializes it directly. Host and existing
 connection-request evidence reject interactions at the producer.
 
-SDK/native catalog presence is not per-row app shipment evidence; the inventory alone
-tracks that status.
+SDK/native catalog presence alone is not per-row app shipment evidence. Use the
+explicit app behavior and authority limits above rather than inferring coverage
+from model-registry presence.
 
 #### Representative typed construction
 
@@ -551,6 +560,15 @@ Incremental authorization (C08) uses ReplyInteraction IDs `expand` / `keep-curre
 and labels "Allow exact expansion" / "Keep current access". Approval needed (C14)
 uses `approve` / "Approve" plus ordinary dismissal; Details is local inspection,
 not a reply option. These conventions create no new Backend kind or authority.
+
+C05 therefore remains partial: the app has protected handoff and durable Not now,
+but no correlated broker validation/disposal/authentication/`complete` outcome.
+R05 remains covered only under its narrower no-fabricated-login requirement. C07
+has receipt evidence, not authoritative current connection/revocation status.
+B05's Damian scripted demo path remains unverified even though direct
+`PublishedArtifact` rendering is covered. Signed file-download URLs prove only a
+file-download capability; they do not close any of these credential, receipt, or
+demo-verification limits.
 
 Rich website/image/video/PDF/file-export/handoff URLs are **inert until a
 deliberate app Load/Open action**. Construction, parsing, and initial card

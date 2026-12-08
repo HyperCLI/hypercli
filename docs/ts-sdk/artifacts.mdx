@@ -258,6 +258,63 @@ a native permission request, or start a turn.
 The durable response remains the ordinary artifact resolution receipt. Preview
 activation alone creates no synthetic user message or automatic retry.
 
+## Native app presentation and authority
+
+The native app adds the following presentation behavior around the unchanged SDK
+models and product resolution contract. None of it adds an envelope field, ACP
+method/state, or external authority.
+
+### Reply correction and manual continuation
+
+An answered generic single-choice `ReplyInteraction` can offer **Change answer**
+when the app composer is available. It reveals the exact original options;
+choosing one drafts a new explicit ordinary user follow-up in that composer. The
+terminal artifact, answer receipt, and revision stay unchanged: correction never
+reopens or mutates them, creates a second resolution, auto-sends the draft, or
+synthesizes a turn. Dismissed and expired replies remain inspection-only.
+`MultiSelectInteraction` and `TextInteraction` do not get terminal Change/Reset
+controls.
+
+For `ConnectionRequestArtifact` and its `IntegrationRequestArtifact`
+specialization, **Not now** is only an honest manual composer continuation. It
+does not dismiss the request, connect or mutate a provider/integration, or create
+a new wire alias. This is distinct from the ordinary durable dismissal used by a
+protected credential request.
+
+### Literal excerpts and cash runway
+
+Collapsed `ExcerptArtifact` previews are bounded to **12 lines and 1,600 Unicode
+code points**. Accessible expand/collapse controls reveal the complete authored
+text, and **Copy excerpt** always copies that exact full text rather than the
+bounded preview. Heavy diff expansion is app presentation, not a new SDK model or
+protocol feature.
+
+`CashRunwayArtifact` presents authored positive, zero, and negative burn,
+`runwayStatus`, `noNetBurnReason`, and absent numeric runway values literally.
+Missing numeric values and status remain **Not supplied**; the app does not derive
+replacement runway values from cash or burn.
+
+### Connection, credential, and receipt limits
+
+For C01 connection sequences and C03 OAuth handoffs, waiting/cancel/failure
+handoff presentation is local to the exact revision identity and attempt token.
+**Connected** comes only from real integration state. Local **Cancel** and
+**Return to original task** neither cancel a provider flow nor infer success;
+return only focuses the ordinary composer while the card preserves `originalTask`
+and `returnLabel`. Supplied identity, authorizer, and receipt facts remain
+authored evidence, not proof of connection.
+
+C05 remains partial: protected external handoff and durable **Not now** work, but
+no correlated broker result establishes one-time validation, disposal,
+authentication, connection, or a `complete` outcome. R05 remains covered only
+under its narrower no-fabricated-login requirement. C07 renders supplied receipt
+evidence, including `accountAlias`, disposition, location, scope, guidance, and
+inspection links, but production **Status unknown** remains correct until an
+authoritative provider/connection ID and current-status source exists. B05's
+Damian scripted demo path remains unverified; direct `PublishedArtifact` coverage
+is not demo proof. Signed file-download URLs prove only a file-download
+capability—they do not close these credential/status gaps or verify that demo.
+
 ## Third-party projections
 
 A third party can use the helpers directly or subclass `Artifact` for its own

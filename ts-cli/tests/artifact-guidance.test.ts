@@ -86,4 +86,33 @@ describe('public artifact guidance', () => {
       expect(normalized).toContain('not batch');
     }
   });
+
+  it('documents completed app presentation without inventing resolution or provider authority', () => {
+    for (const [name, document] of Object.entries({ skill, readme, generated: generated.markdown })) {
+      const normalized = document.replace(/\s+/g, ' ');
+      for (const contract of [
+        'answered generic single-choice `ReplyInteraction` can offer **Change answer**',
+        'exact original options',
+        'new explicit ordinary user follow-up in the app composer',
+        'creates a second resolution',
+        'Dismissed and expired replies remain inspection-only',
+        '`MultiSelectInteraction` and `TextInteraction` do not get terminal Change/Reset controls',
+        'honest manual composer continuation',
+        '12 lines and 1,600 Unicode code points',
+        'exact full-text copy',
+        'diff expansion is app presentation, not a new SDK model or protocol feature',
+        'positive, zero, and negative burn',
+        'without deriving missing runway values',
+        'exact revision identity and attempt token',
+        'Connected comes only from real integration state',
+        'Cancel/Return neither cancels a provider flow nor infers success',
+        'C05',
+        'remains partial',
+        'no-fabricated-login',
+        'authoritative provider/connection ID and current-status source exists',
+        "B05's Damian scripted demo path remains unverified",
+        'Signed file-download URLs prove only',
+      ]) expect(normalized, `${name} missing ${contract}`).toContain(contract);
+    }
+  });
 });

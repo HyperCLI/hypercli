@@ -142,6 +142,32 @@ describe('TS CLI documentation and generated skill contract', () => {
     expect(read('docs/agents/api.mdx')).toContain('not currently represented in the vendored public OpenAPI');
   });
 
+  it('documents completed native artifact presentation and remaining authority limits', () => {
+    const page = read('docs/ts-sdk/artifacts.mdx').replace(/\s+/g, ' ');
+    for (const contract of [
+      'Native app presentation and authority',
+      'answered generic single-choice `ReplyInteraction` can offer **Change answer**',
+      'creates a second resolution',
+      'Dismissed and expired replies remain inspection-only',
+      '`MultiSelectInteraction` and `TextInteraction` do not get terminal Change/Reset controls',
+      '**Not now** is only an honest manual composer continuation',
+      '12 lines and 1,600 Unicode code points',
+      '**Copy excerpt** always copies that exact full text',
+      'Heavy diff expansion is app presentation, not a new SDK model or protocol feature',
+      'positive, zero, and negative burn',
+      'the app does not derive replacement runway values',
+      'exact revision identity and attempt token',
+      '**Connected** comes only from real integration state',
+      'Local **Cancel** and **Return to original task** neither cancel a provider flow nor infer success',
+      'C05 remains partial',
+      'R05 remains covered only under its narrower no-fabricated-login requirement',
+      'C07 renders supplied receipt evidence, including `accountAlias`',
+      'production **Status unknown** remains correct',
+      "B05's Damian scripted demo path remains unverified",
+      'Signed file-download URLs prove only a file-download capability',
+    ]) expect(page, `artifact app guidance missing ${contract}`).toContain(contract);
+  });
+
   it('owns only the supported SDKs and TypeScript CLI release', () => {
     const ownership = JSON.parse(read('version-ownership.json'));
     expect(ownership.manifests['py-cli/pyproject.toml']).toBeUndefined();
