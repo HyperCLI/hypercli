@@ -11,8 +11,9 @@ export class PcmTranscriptionTurn {
   private sent = 0;
   private acknowledged = 0;
   private commitSent = false;
+  private abortRequested = false;
   get sealedId(): string | undefined {
-    return this.commitSent && this.sent > 0 && !this.failure && this.phase !== 'aborting' ? this.id : undefined;
+    return this.commitSent && this.sent > 0 && !this.failure && !this.abortRequested ? this.id : undefined;
   }
   private credit = 0;
   private shortFrame = false;
@@ -128,6 +129,7 @@ export class PcmTranscriptionTurn {
 
   async abort(send: (message: Record<string, unknown>) => void): Promise<void> {
     if (this.phase !== 'recording' && this.phase !== 'committed') throw new Error('No abortable PCM turn');
+    this.abortRequested = true; // A crossing ASR final may end the turn, but cannot restore coverage.
     send({ event: 'abort', turn_id: this.id });
     this.phase = 'aborting';
     this.queue = [];

@@ -14,6 +14,7 @@ class PcmTurn:
         self.disconnect = disconnect
         self.phase = "starting"
         self.commit_sent = False
+        self.abort_requested = False
         self.sent = 0
         self.acknowledged = 0
         self.credit = 0

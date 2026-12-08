@@ -209,6 +209,38 @@ describe('negotiated microphone', () => {
     expect(session.state).toBe('closed');
     expect(frames).toBe(0);
   });
+  it('never restores aborted coverage when a committed final crosses the abort', async () => {
+    const trace = fixture.abortCrossing;
+    const controls: unknown[] = [];
+    const session = await connect(ws => {
+      ws.send(JSON.stringify({...ready, talkFsm:2}));
+      ws.on('message', (raw, binary) => {
+        if (binary) return;
+        const frame = JSON.parse(String(raw));
+        if (frame.event === 'start') ws.send(JSON.stringify({event:'started', turn_id:frame.turn_id, credit_bytes:640}));
+        if (frame.event === 'abort') ws.send(JSON.stringify(trace.lateFinal));
+        if (frame.event === 'commit' && frame.turn_id === 'next') ws.send(JSON.stringify(trace.nextFinal));
+        if (frame.event === 'talk.control') controls.push(frame);
+      });
+    }, 1000, 'publisher', true);
+    await session.open();
+    try {
+      for (const take of ['t', 'next']) {
+        await session.startTurn(take);
+        await session.sendPcmFrame(new Uint8Array(640), take);
+        await session.commitTurn(take);
+        if (take === 't') {
+          await session.abortTurn(take);
+          expect(() => session.sendTalkControl('end', take)).toThrow(/sealed/);
+        } else {
+          expect((await session.events(take).next()).value).toMatchObject({text:trace.nextFinal.text});
+          session.sendTalkControl('end', take);
+        }
+      }
+      await expect.poll(() => controls).toEqual(trace.expectedControls);
+    } finally { session.close(); }
+  });
+
   it.each([true, false])('encodes controls and dispatches ordered frames (covered=%s)', async covered => {
     const writes: unknown[] = [], seen: unknown[] = [];
     const frames = covered ? fixture.events : [fixture.legacy];

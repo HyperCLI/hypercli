@@ -36,7 +36,11 @@ from .jobs import (
 from .renders import Render, RenderStatus
 from .voice import VoiceAPI
 from .voice_stream import VoiceChunk, VoiceSession, VoiceStreamError
-from .voice_transcription import VoiceTranscriptionSession
+from .voice_transcription import (
+    TalkAssessment, TalkControlAction, TalkControlPosition, TalkEvent, TalkOutcome, TalkSealRequested,
+    TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
+)
+from .sessions import TalkCause, TalkReceipt
 from .models import Model, ModelsAPI
 from .keys import ApiKey, KeysAPI, issue_api_key_from_jwt
 from .workspaces import (
@@ -217,6 +221,18 @@ __all__ = [
     "VoiceSession",
     "VoiceStreamError",
     "VoiceTranscriptionSession",
+    "TalkAssessment",
+    "TalkCause",
+    "TalkControlAction",
+    "TalkControlPosition",
+    "TalkEvent",
+    "TalkOutcome",
+    "TalkReceipt",
+    "TalkSealRequested",
+    "TalkSubmission",
+    "TalkTerminalFailed",
+    "TalkTerminalStopped",
+    "TalkUpdate",
     "Model",
     "ModelsAPI",
     "DownloadUrl",

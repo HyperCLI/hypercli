@@ -1,4 +1,9 @@
 {
+  "abortCrossing": {
+    "lateFinal":{"event":"transcript.final","turn_id":"t","text":"Discarded take"},
+    "nextFinal":{"event":"transcript.final","turn_id":"next","text":"New take"},
+    "expectedControls":[{"event":"talk.control","action":"end","through":"next"}]
+  },
   "legacy": {"event":"talk.assessment","phase":"finished","streamId":"s","seq":2,"route":"not_done"},
   "events": [
     {"event":"talk.update","action":"final","streamId":"s","seq":1,"segment":0,"turn_id":"t","text":"Hello"},

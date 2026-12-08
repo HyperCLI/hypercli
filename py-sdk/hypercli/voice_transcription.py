@@ -23,6 +23,16 @@ from .voice_stream import VoiceStreamError
 from ._pcm_transcription import PcmTurn
 from .sessions import TalkCause
 
+TalkControlAction = Literal['supersede', 'silence', 'end', 'discard']
+
+
+class TalkControlPosition(TypedDict, total=False):
+    """Optional publisher keywords for send_talk_control(action, through, **position)."""
+
+    stream_id: str
+    basis_seq: int
+    cause: Literal['app_quiet_end', 'app_explicit_end']
+
 
 class _TalkPosition(TypedDict):
     streamId: str
@@ -264,7 +274,7 @@ class VoiceTranscriptionSession:
     def covered_talk(self) -> bool:
         return self._covered
 
-    async def send_talk_control(self, action: str, through: str | None = None, *,
+    async def send_talk_control(self, action: TalkControlAction, through: str | None = None, *,
                                 stream_id: str | None = None, basis_seq: int | None = None,
                                 cause: Literal['app_quiet_end', 'app_explicit_end'] | None = None) -> None:
         if self._role != 'publisher' or self.state == 'closed':
@@ -380,7 +390,7 @@ class VoiceTranscriptionSession:
         self.state = "committed"
         turn.timer = asyncio.get_running_loop().call_later(self._timeout, turn.timed_out)
         await self._send_pcm({"event": "commit", "turn_id": turn.id, "total_samples": turn.sent // 2})
-        if self._turn is turn and turn.sent and turn.phase != 'aborting' and not turn.failure:
+        if self._turn is turn and turn.sent and not turn.abort_requested and not turn.failure:
             self._sealed = turn.id
 
     async def abort_turn(self, turn_id: str | None = None) -> None:
@@ -388,6 +398,7 @@ class VoiceTranscriptionSession:
         if turn.phase not in ("recording", "committed"):
             raise RuntimeError("No abortable PCM turn")
         turn.phase = "aborting"
+        turn.abort_requested = True
         self._sealed = None
         turn.queue.clear()
         turn.notify()
