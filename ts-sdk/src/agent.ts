@@ -182,6 +182,8 @@ export interface HyperAgentEntitlements {
 }
 
 export interface HyperAgentSubscriptionSummary {
+  /** Older servers returned inventory alone to some scoped callers. */
+  inventoryOnly?: boolean;
   effectivePlanId: string;
   currentSubscriptionId: string | null;
   currentEntitlementId: string | null;
@@ -814,6 +816,7 @@ function hyperAgentEntitlementsFromDict(data: any): HyperAgentEntitlements {
 function hyperAgentSubscriptionSummaryFromDict(data: any): HyperAgentSubscriptionSummary {
   const entitlementItems = (data.entitlement_items || []).map(hyperAgentEntitlementFromDict);
   return {
+    ...(data.slot_inventory != null && data.active_entitlement_count == null && data.active_subscription_count == null && {inventoryOnly: true}),
     effectivePlanId: data.effective_plan_id || '',
     currentSubscriptionId: data.current_subscription_id || null,
     currentEntitlementId: data.current_entitlement_id || data.current_subscription_id || null,

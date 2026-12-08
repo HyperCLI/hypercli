@@ -182,6 +182,15 @@ function makeCtx(client: HyperCLI, format: 'table' | 'json'): CommandContext {
 // ---------- tests ----------
 
 describe('hyper me', () => {
+  it('distinguishes known grants and slots from missing billing data', async () => {
+    const client = fakeClient({authMe:async()=>authMeFixture({planId:'team',tags:['agents:*','voice:*']}),
+      subscriptionSummary:async()=>summaryFixture({inventoryOnly:true,slotInventory:{medium:{available:3,granted:3,used:0}}})});
+    await me.run(makeCtx(client,'table'),[]);
+    expect(stdout()).toContain('agents:*, voice:*');
+    expect(stdout()).toContain('3 available / 3 granted');
+    expect(stdout()).toContain('unavailable (inventory only)');
+    expect(stdout()).not.toContain('has_active_plan');
+  });
   it('(a) full success: json has identity + capabilities + agents section', async () => {
     const client = fakeClient({
       authMe: async () => authMeFixture({ runtime: { runtime: 'agent', agentId: 'agent_123' } }),

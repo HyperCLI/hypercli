@@ -109,6 +109,7 @@ function identityRows(
     ['has_active_subscription', authMe.hasActiveSubscription ? 'yes' : 'no'],
     ['key_id', authMe.keyId ?? ''],
     ['key_name', authMe.keyName ?? ''],
+    ['key_grants', authMe.tags.join(', ') || '(none reported)'],
   ];
   if (authMe.runtime) rows.push(['runtime', authMe.runtime.runtime]);
   if (agentIdentity) {
@@ -132,12 +133,16 @@ function agentsRows(
   if (!summary) {
     return [['entitlements', `unavailable (${agentsError ?? 'unknown error'})`]];
   }
+  const slots: Array<[string,string]> = Object.entries(summary.slotInventory).map(([size,s]) =>
+    [`${size}_slots`, `${s.available} available / ${s.granted} granted (${s.used} used)`]);
+  if (summary.inventoryOnly) return [['plan_details','unavailable (inventory only)'], ...slots];
   const rows: Array<[string, string]> = [
     ['has_active_plan', hasActivePlan(summary) ? 'yes' : 'no'],
     ['effective_plan', summary.effectivePlanId],
     ['current_entitlement', summary.currentEntitlementId ?? ''],
     ['active_subscriptions', String(summary.activeSubscriptionCount)],
     ['active_entitlements', String(summary.activeEntitlementCount)],
+    ...slots,
   ];
   const expiresAt = latestActiveExpiry(summary);
   if (expiresAt) {
@@ -203,6 +208,7 @@ function identityJson(
 }
 
 function agentsJson(summary: HyperAgentSubscriptionSummary): Record<string, unknown> {
+  if (summary.inventoryOnly) return {hasActivePlan:null, slotInventory:summary.slotInventory};
   return {
     hasActivePlan: hasActivePlan(summary),
     effectivePlanId: summary.effectivePlanId,
@@ -264,7 +270,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   let agentIdentity: AgentAccessIdentity | null = null;
   try {
     const resolved: AgentAccessIdentity = await client.deployments.accessIdentity();
-    if (resolved.isAgentRuntimeKey || (authMe.authType === 'atlas_product' && resolved.agentId && authMe.tags.includes(`agent:${resolved.agentId}`))) {
+    if (resolved.isAgentRuntimeKey || (resolved.agentId && authMe.tags.includes(`agent:${resolved.agentId}`))) {
       agentIdentity = resolved;
     }
   } catch {

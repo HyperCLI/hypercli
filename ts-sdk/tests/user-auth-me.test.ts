@@ -2,14 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { isRuntimeAgent, runtimeAgentId, UserAPI } from '../src/user.js';
 
 describe('User auth me API', () => {
-  it('resolves Atlas product identity on Agents without calling Orchestra', async () => {
-    const orchestra = { get: async () => { throw new Error('unexpected Orchestra read'); } };
-    const agents = { get: async (path: string) => {
-      expect(path).toBe('/me');
-      return { user_id: 'owner', auth_type: 'atlas_product', tags: ['agent:atlas-id'] };
+  it('resolves a deployment-bound product key through the common identity endpoint', async () => {
+    const product = { get: async (path: string) => {
+      expect(path).toBe('/api/auth/me');
+      return { user_id: 'owner', auth_type: 'api_key', tags: ['agent:atlas-id'] };
     } };
-    const me = await new UserAPI(orchestra as any, orchestra as any, agents as any, true).authMe();
-    expect(me.authType).toBe('atlas_product');
+    const me = await new UserAPI(product as any).authMe();
+    expect(me.authType).toBe('api_key');
     expect(me.tags).toEqual(['agent:atlas-id']);
     expect(isRuntimeAgent(me)).toBe(false);
   });
