@@ -196,6 +196,8 @@ export interface HyperAgentSubscriptionSummary {
   activeEntitlementCount: number;
   entitlements: HyperAgentEntitlements;
   entitlementItems: HyperAgentEntitlement[];
+  /** Billing detail fields actually supplied by the server, before normalization. */
+  reportedBillingFields?: string[];
   activeSubscriptions: HyperAgentSubscription[];
   subscriptions: HyperAgentSubscription[];
   user: Record<string, any>;
@@ -806,7 +808,7 @@ function hyperAgentEntitlementsFromDict(data: any): HyperAgentEntitlements {
     pooledRpmLimit: payload?.pooled_rpm_limit || data?.pooled_rpm_limit || 0,
     pooledTpd: payload?.pooled_tpd || data?.pooled_tpd || 0,
     slotInventory: payload?.slot_inventory || data?.slot_inventory || {},
-    activeEntitlementCount: payload?.active_entitlement_count || data?.active_entitlement_count || data?.active_subscription_count || 0,
+    activeEntitlementCount: payload?.active_entitlement_count ?? data?.active_entitlement_count ?? data?.active_subscription_count ?? 0,
     billingResetAt: billingResetAt ? new Date(String(billingResetAt).replace('Z', '+00:00')) : null,
     agentSlots: (payload?.agent_slots || data?.agent_slots || []).map(agentSlotFromDict),
   };
@@ -819,7 +821,7 @@ function hyperAgentSubscriptionSummaryFromDict(data: any): HyperAgentSubscriptio
   return {
     ...(data.slot_inventory != null && data.active_entitlement_count == null && data.active_subscription_count == null && {inventoryOnly: true}),
     effectivePlanId: data.effective_plan_id || '',
-    currentSubscriptionId: data.current_subscription_id || null,
+    currentSubscriptionId: data.current_subscription_id ?? null,
     currentEntitlementId: data.current_entitlement_id || data.current_subscription_id || null,
     pooledTpmLimit: data.pooled_tpm_limit || 0,
     pooledRpmLimit: data.pooled_rpm_limit || 0,
@@ -830,6 +832,7 @@ function hyperAgentSubscriptionSummaryFromDict(data: any): HyperAgentSubscriptio
     activeEntitlementCount: data.active_entitlement_count ?? data.active_subscription_count ?? 0,
     entitlements: hyperAgentEntitlementsFromDict(data),
     entitlementItems,
+    reportedBillingFields: ['entitlement_items', 'current_subscription_id', 'billing_reset_at'].filter(key => key in data),
     activeSubscriptions: (data.active_subscriptions || []).map(hyperAgentSubscriptionFromDict),
     subscriptions: (data.subscriptions || []).map(hyperAgentSubscriptionFromDict),
     user: data.user || {},

@@ -212,7 +212,7 @@ function agentsJson(summary: HyperAgentSubscriptionSummary): Record<string, unkn
   return {
     hasActivePlan: hasActivePlan(summary),
     effectivePlanId: summary.effectivePlanId,
-    currentSubscriptionId: summary.currentSubscriptionId,
+    currentSubscriptionId: summary.reportedBillingFields?.includes('current_subscription_id') === false ? undefined : summary.currentSubscriptionId,
     currentEntitlementId: summary.currentEntitlementId,
     activeSubscriptionCount: summary.activeSubscriptionCount,
     activeEntitlementCount: summary.activeEntitlementCount,
@@ -220,8 +220,8 @@ function agentsJson(summary: HyperAgentSubscriptionSummary): Record<string, unkn
     pooledTpmLimit: summary.pooledTpmLimit,
     pooledRpmLimit: summary.pooledRpmLimit,
     pooledTpd: summary.pooledTpd,
-    billingResetAt: summary.billingResetAt ? summary.billingResetAt.toISOString() : null,
-    entitlementItems: summary.entitlementItems.map((item) => ({
+    billingResetAt: summary.reportedBillingFields?.includes('billing_reset_at') === false ? undefined : summary.billingResetAt?.toISOString() ?? null,
+    entitlementItems: summary.reportedBillingFields?.includes('entitlement_items') === false ? undefined : summary.entitlementItems.map((item) => ({
       id: item.id,
       planId: item.planId,
       planName: item.planName,
