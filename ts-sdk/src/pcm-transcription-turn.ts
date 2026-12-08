@@ -11,10 +11,7 @@ export class PcmTranscriptionTurn {
   private sent = 0;
   private acknowledged = 0;
   private commitSent = false;
-  private abortRequested = false;
-  get sealedId(): string | undefined {
-    return this.commitSent && this.sent > 0 && !this.failure && !this.abortRequested ? this.id : undefined;
-  }
+  sealedId?: string;
   private credit = 0;
   private shortFrame = false;
   private writing = false;
@@ -24,7 +21,19 @@ export class PcmTranscriptionTurn {
   private readonly waiters = new Set<() => void>();
   private terminalTimer?: ReturnType<typeof setTimeout>;
 
-  constructor(readonly id: string, private timeoutMs: number, private disconnect: (error: Error) => void) {}
+  constructor(readonly id: string, private timeoutMs: number, private disconnect: (error: Error) => void,
+              private priorSeal?: string) {}
+
+  invalidateCoverage(discard: boolean): void {
+    this.priorSeal = undefined;
+    if (discard) this.sealedId = undefined;
+  }
+
+  get coverageCandidate(): string | undefined { return this.sealedId ?? this.priorSeal; }
+  retireSeal(id: string): void {
+    if (this.priorSeal === id) this.priorSeal = undefined;
+    if (this.sealedId === id) this.sealedId = undefined;
+  }
 
   private notify(): void {
     for (const wake of [...this.waiters]) wake();
@@ -33,6 +42,7 @@ export class PcmTranscriptionTurn {
   fail(error: Error): void {
     if (this.phase === 'ended') return;
     this.failure = error;
+    this.sealedId = undefined;
     this.queue = [];
     this.finish();
   }
@@ -72,6 +82,7 @@ export class PcmTranscriptionTurn {
     }
     if (type === 'aborted' && this.phase === 'aborting') {
       this.fail(new VoiceStreamError('aborted', 'PCM transcription aborted'));
+      if (!this.commitSent && this.sent === 0) this.sealedId = this.priorSeal;
       return;
     }
     if (type === 'started' || type === 'ack') {
@@ -123,13 +134,14 @@ export class PcmTranscriptionTurn {
     if (this.phase !== 'recording' || this.writing) throw new Error('PCM turn is not ready to commit');
     send({ event: 'commit', turn_id: this.id, total_samples: this.sent / 2 });
     this.commitSent = true;
+    this.sealedId = this.sent > 0 ? this.id : undefined;
     this.phase = 'committed';
     this.terminalTimer = setTimeout(this.timeout, this.timeoutMs);
   }
 
   async abort(send: (message: Record<string, unknown>) => void): Promise<void> {
     if (this.phase !== 'recording' && this.phase !== 'committed') throw new Error('No abortable PCM turn');
-    this.abortRequested = true; // A crossing ASR final may end the turn, but cannot restore coverage.
+    this.sealedId = undefined; // A crossing ASR final may end the turn, but cannot restore coverage.
     send({ event: 'abort', turn_id: this.id });
     this.phase = 'aborting';
     this.queue = [];

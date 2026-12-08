@@ -209,6 +209,65 @@ describe('negotiated microphone', () => {
     expect(session.state).toBe('closed');
     expect(frames).toBe(0);
   });
+  it.each(fixture.successorAbort.cases)('restores predecessor coverage only on confirmed empty abort: $name', async ({name, restore}) => {
+    const trace = fixture.successorAbort;
+    const ends: unknown[] = [];
+    let peer!: ServerSocket;
+    const session = await connect(ws => {
+      peer = ws;
+      ws.send(JSON.stringify({...ready,talkFsm:2}));
+      ws.on('message', (raw,binary) => {
+        if (binary) return;
+        const frame = JSON.parse(String(raw));
+        if (frame.event === 'start') ws.send(JSON.stringify({event:'started',turn_id:frame.turn_id,credit_bytes:640}));
+        if (frame.event === 'commit' && frame.turn_id === 'prior') {
+          ws.send(JSON.stringify(trace.binding)); ws.send(JSON.stringify(trace.priorFinal));
+        }
+        if (frame.event === 'commit' && frame.turn_id === 'fresh-take') {
+          ws.send(JSON.stringify(trace.freshBinding)); ws.send(JSON.stringify(trace.discards['own-discard']));
+          ws.send(JSON.stringify({event:'transcript.final',turn_id:'fresh-take',text:'New words'}));
+        }
+        if (frame.event === 'abort') {
+          ws.send(JSON.stringify(trace.wrongAck));
+          if (Object.hasOwn(trace.discards,name)) ws.send(JSON.stringify(trace.discards[name as keyof typeof trace.discards]));
+          ws.send(JSON.stringify(trace.barrier));
+        }
+        if (frame.action === 'end') ends.push(frame);
+      });
+    }, 1000, 'publisher', true);
+    const barrier = new Promise<void>(resolve => session.onTalkEvent(e => { if (e.type === 'talk.assessment') resolve(); }));
+    await session.open();
+    const closed = new Promise(resolve => peer.once('close', resolve));
+    try {
+      await session.startTurn('prior');
+      await session.sendPcmFrame(new Uint8Array(640), 'prior');
+      await session.commitTurn('prior');
+      expect((await session.events('prior').next()).value).toMatchObject({text:trace.priorFinal.text});
+      await session.startTurn('successor');
+      if (name === 'sent-pcm') await session.sendPcmFrame(new Uint8Array(2), 'successor');
+      if (name === 'committed-empty') await session.commitTurn('successor');
+      if (name === 'supersede' || name === 'discard') session.sendTalkControl(name);
+      const abort = session.abortTurn('successor');
+      await barrier;
+      try { expect(() => session.sendTalkControl('end','prior')).toThrow(/sealed/); }
+      finally {
+        peer.send(JSON.stringify(name === 'error-with-aborted-code' ? trace.error : trace.ack));
+        await abort;
+      }
+      expect(() => session.sendTalkControl('end','successor')).toThrow(/sealed/);
+      if (restore) session.sendTalkControl('end','prior');
+      else {
+        expect(() => session.sendTalkControl('end','prior')).toThrow(/sealed/);
+        expect(() => session.sendTalkControl('end','prior',{streamId:'s',basisSeq:3})).toThrow(/sealed/);
+      }
+      await session.startTurn('fresh-take'); await session.sendPcmFrame(new Uint8Array(640),'fresh-take');
+      await session.commitTurn('fresh-take');
+      expect((await session.events('fresh-take').next()).value).toMatchObject({text:'New words'});
+      session.sendTalkControl('end','fresh-take');
+    } finally { session.close(); await closed; }
+    expect(ends).toEqual([...(restore ? [trace.end] : []),trace.freshEnd]);
+  });
+
   it('never restores aborted coverage when a committed final crosses the abort', async () => {
     const trace = fixture.abortCrossing;
     const controls: unknown[] = [];

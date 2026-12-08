@@ -3,7 +3,7 @@ use crate::{agents_ws_url_from_product_base, HyperCliClient};
 use futures_util::{SinkExt, StreamExt};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{json, Value};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -78,6 +78,8 @@ pub struct TalkSession {
     take: Option<Take>,
     sealed: Option<String>,
     used: HashSet<String>,
+    owners: HashMap<String, String>,
+    checkpoints: HashMap<String, Option<u64>>, // None: Backend retired this stream in this era
     pending: VecDeque<TalkInput>,
 }
 
@@ -207,6 +209,8 @@ impl TalkSession {
             take: None,
             sealed: None,
             used: HashSet::new(),
+            owners: HashMap::new(),
+            checkpoints: HashMap::new(),
             pending: VecDeque::new(),
         })
     }
@@ -355,9 +359,16 @@ impl TalkSession {
         if !self.covered && (basis.is_some() || cause.is_some()) {
             return Err(Invalid("covered Talk was not negotiated"));
         }
+        let owner = through.and_then(|id| self.owners.get(id));
         if self.covered
             && matches!(action, ControlAction::End | ControlAction::Silence)
-            && (through.is_none() || self.sealed.as_deref() != through)
+            && (through.is_none()
+                || self.sealed.as_deref() != through
+                || owner.is_some_and(|s| self.checkpoints.get(s) == Some(&None))
+                || basis.is_some_and(|p| {
+                    self.checkpoints.get(&p.stream_id) == Some(&None)
+                        || owner.is_some_and(|s| s != &p.stream_id)
+                }))
         {
             return Err(Invalid("unsealed coverage"));
         }
@@ -431,6 +442,66 @@ impl TalkSession {
         }
         result
     }
+    fn observe_coverage(&mut self, event: &TalkEvent) -> Result<(), TalkError> {
+        let (stream, seq, id, discard) = match event {
+            TalkEvent::Update {
+                position,
+                action,
+                turn_id,
+                through,
+                ..
+            } => (
+                &position.stream_id,
+                position.seq,
+                turn_id.as_ref().or(through.as_ref()),
+                action == "discard",
+            ),
+            TalkEvent::SealRequested {
+                stream_id,
+                basis_seq,
+                ..
+            } => (
+                stream_id,
+                *basis_seq,
+                self.sealed
+                    .as_ref()
+                    .or_else(|| self.take.as_ref()?.prior_seal.as_ref()),
+                false,
+            ),
+            _ => return Ok(()),
+        };
+        let last = self.checkpoints.get(stream).copied();
+        if stream.is_empty()
+            || seq == 0
+            || last == Some(None)
+            || last.flatten().is_some_and(|n| seq < n)
+        {
+            return Ok(());
+        }
+        if last.is_none() && self.checkpoints.len() >= 256 {
+            return Err(Protocol);
+        }
+        if let Some(tid) = id.filter(|id| self.used.contains(*id)) {
+            self.owners
+                .entry(tid.clone())
+                .or_insert_with(|| stream.clone());
+        }
+        let retired = discard && last != Some(Some(seq));
+        self.checkpoints
+            .insert(stream.clone(), (!retired).then_some(seq));
+        if retired {
+            let belongs = |id: &String| self.owners.get(id) == Some(stream);
+            if self.sealed.as_ref().is_some_and(belongs) {
+                self.sealed = None;
+            }
+            if let Some(t) = self.take.as_mut() {
+                if t.prior_seal.as_ref().is_some_and(belongs) {
+                    t.prior_seal = None;
+                }
+            }
+        }
+        Ok(())
+    }
     fn apply(&mut self, v: Value) -> Result<Option<TalkInput>, TalkError> {
         let kind = v["event"].as_str().ok_or(Protocol)?;
         if kind.starts_with("talk.") {
@@ -442,9 +513,11 @@ impl TalkSession {
             {
                 return Ok(None);
             }
-            return Ok(Some(TalkInput::Talk(
-                serde_json::from_value(v).map_err(|_| Protocol)?,
-            )));
+            let event = serde_json::from_value(v).map_err(|_| Protocol)?;
+            if self.covered {
+                self.observe_coverage(&event)?;
+            }
+            return Ok(Some(TalkInput::Talk(event)));
         }
         let id = v["turn_id"].as_str().ok_or(Protocol)?;
         // Late frames for an earlier ID cannot mutate or confirm the current take.

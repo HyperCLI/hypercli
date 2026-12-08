@@ -262,6 +262,92 @@ async fn abort_crossing_and_empty_successor() {
 }
 
 #[tokio::test]
+async fn server_discard_fences_only_its_own_current_coverage() {
+    for (name, restore) in [
+        ("own-discard", false),
+        ("foreign-discard", true),
+        ("stale-discard", true),
+    ] {
+        let (mut s, server) = setup(
+            TalkRole::Publisher {
+                offer_covered: true,
+            },
+            true,
+            move |mut ws| async move {
+                let f = fixture();
+                let t = &f["successorAbort"];
+                audio_commit(&mut ws, "prior").await;
+                send(&mut ws, &t["binding"]).await;
+                send(&mut ws, &t["priorFinal"]).await;
+                start(&mut ws, "successor").await;
+                assert_eq!(
+                    recv(&mut ws).await,
+                    json!({"event":"abort","turn_id":"successor"})
+                );
+                send(&mut ws, &t["discards"][name]).await;
+                send(&mut ws, &t["ack"]).await;
+                if restore {
+                    assert_eq!(recv(&mut ws).await, t["end"]);
+                }
+                audio_commit(&mut ws, "fresh-take").await;
+                send(&mut ws, &t["freshBinding"]).await;
+                send(&mut ws, &t["discards"]["own-discard"]).await;
+                assert_eq!(recv(&mut ws).await, t["freshEnd"]);
+            },
+        )
+        .await;
+        record(&mut s, "prior").await;
+        assert!(matches!(
+            s.next_event().await.unwrap(),
+            TalkInput::Talk(TalkEvent::Update { .. })
+        ));
+        assert!(matches!(
+            s.next_event().await.unwrap(),
+            TalkInput::Transcript { is_final: true, .. }
+        ));
+        s.start_turn("successor").await.unwrap();
+        s.abort_turn("successor").await.unwrap();
+        assert!(matches!(
+            s.next_event().await.unwrap(),
+            TalkInput::Talk(TalkEvent::Update { .. })
+        ));
+        assert!(matches!(
+            s.next_event().await.unwrap(),
+            TalkInput::Aborted { .. }
+        ));
+        if restore {
+            s.control(ControlAction::End, Some("prior"), None, None)
+                .await
+                .unwrap();
+        } else {
+            for p in [
+                None,
+                Some(Position {
+                    stream_id: "s".into(),
+                    seq: 3,
+                }),
+            ] {
+                assert!(s
+                    .control(ControlAction::End, Some("prior"), p.as_ref(), None)
+                    .await
+                    .is_err());
+            }
+        }
+        record(&mut s, "fresh-take").await;
+        for _ in 0..2 {
+            assert!(matches!(
+                s.next_event().await.unwrap(),
+                TalkInput::Talk(TalkEvent::Update { .. })
+            ));
+        }
+        s.control(ControlAction::End, Some("fresh-take"), None, None)
+            .await
+            .unwrap();
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn observer_drops_publisher_only_events() {
     let (mut s, server) = setup(TalkRole::Observer, false, |mut ws| async move {
         let f = fixture();

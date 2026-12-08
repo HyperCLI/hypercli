@@ -15,11 +15,85 @@ from hypercli.sessions import SessionMessage
 from hypercli.voice_stream import VoiceStreamError
 from hypercli.voice_transcription import VoiceTranscriptionSession
 
+SUCCESSOR = json.loads((Path(__file__).resolve().parents[2] / 'tests/fixtures/talk-wire.json').read_text())['successorAbort']
+
 
 async def _start_server(handler):
     server = await websockets.serve(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     return server, f"ws://127.0.0.1:{port}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', SUCCESSOR['cases'], ids=lambda case: case['name'])
+async def test_successor_abort_coverage(case):
+    name = case['name']
+    barrier, release = asyncio.Event(), asyncio.Event()
+    ends = []
+
+    async def handler(ws):
+        await ws.send(json.dumps(dict(event='ready', protocol=2, formats=['pcm_s16le'], results='post_commit', talkFsm=2)))
+        async for raw in ws:
+            if isinstance(raw, bytes):
+                continue
+            frame = json.loads(raw)
+            if frame['event'] == 'start':
+                await ws.send(json.dumps(dict(event='started', turn_id=frame['turn_id'], credit_bytes=640)))
+            elif frame['event'] == 'commit' and frame['turn_id'] == 'prior':
+                await ws.send(json.dumps(SUCCESSOR['binding']))
+                await ws.send(json.dumps(SUCCESSOR['priorFinal']))
+            elif frame['event'] == 'commit' and frame['turn_id'] == 'fresh-take':
+                await ws.send(json.dumps(SUCCESSOR['freshBinding']))
+                await ws.send(json.dumps(SUCCESSOR['discards']['own-discard']))
+                await ws.send(json.dumps(dict(event='transcript.final', turn_id='fresh-take', text='New words')))
+            elif frame['event'] == 'abort':
+                await ws.send(json.dumps(SUCCESSOR['wrongAck']))
+                if name in SUCCESSOR['discards']:
+                    await ws.send(json.dumps(SUCCESSOR['discards'][name]))
+                await ws.send(json.dumps(SUCCESSOR['barrier']))
+                await asyncio.wait_for(release.wait(), 1)
+                await ws.send(json.dumps(SUCCESSOR['error' if name == 'error-with-aborted-code' else 'ack']))
+            elif frame.get('action') == 'end':
+                ends.append(frame)
+
+    server, url = await _start_server(handler)
+    session = VoiceTranscriptionSession(url, 'token', session_id='dm', agent_id='a', role='publisher', covered_talk=True)
+    session.on_talk_event(lambda e: barrier.set() if e['type'] == 'talk.assessment' else None)
+    async with server, session:
+        await session.start_turn('prior')
+        await session.send_pcm_frame(bytes(640), 'prior')
+        await session.commit_turn('prior')
+        assert [e['text'] async for e in session.events('prior')] == ['Earlier words']
+        await session.start_turn('successor')
+        if name == 'sent-pcm':
+            await session.send_pcm_frame(bytes(2), 'successor')
+        elif name == 'committed-empty':
+            await session.commit_turn('successor')
+        elif name in ('supersede','discard'):
+            await session.send_talk_control(name)
+        abort = asyncio.create_task(session.abort_turn('successor'))
+        await asyncio.wait_for(barrier.wait(), 1)
+        try:
+            with pytest.raises(RuntimeError, match='sealed'):
+                await session.send_talk_control('end', 'prior')
+        finally:
+            release.set()
+            await abort
+        with pytest.raises(RuntimeError, match='sealed'):
+            await session.send_talk_control('end', 'successor')
+        if case['restore']:
+            await session.send_talk_control('end', 'prior')
+        else:
+            with pytest.raises(RuntimeError, match='sealed'):
+                await session.send_talk_control('end', 'prior')
+            with pytest.raises(RuntimeError, match='sealed'):
+                await session.send_talk_control('end', 'prior', stream_id='s', basis_seq=3)
+        await session.start_turn('fresh-take')
+        await session.send_pcm_frame(bytes(640), 'fresh-take')
+        await session.commit_turn('fresh-take')
+        assert [e['text'] async for e in session.events('fresh-take')] == ['New words']
+        await session.send_talk_control('end', 'fresh-take')
+    assert ends == ([SUCCESSOR['end']] if case['restore'] else []) + [SUCCESSOR['freshEnd']]
 
 
 @pytest.mark.asyncio

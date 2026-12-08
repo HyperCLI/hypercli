@@ -1,4 +1,31 @@
 {
+  "successorAbort": {
+    "binding":{"event":"talk.update","action":"silence","streamId":"s","seq":3,"through":"prior","segments":1},
+    "discards":{
+      "own-discard":{"event":"talk.update","action":"discard","streamId":"s","seq":4},
+      "stale-discard":{"event":"talk.update","action":"discard","streamId":"s","seq":2},
+      "foreign-discard":{"event":"talk.update","action":"discard","streamId":"other","seq":4}
+    },
+    "freshBinding":{"event":"talk.update","action":"final","streamId":"fresh","seq":1,"turn_id":"fresh-take","segment":0,"text":"New words"},
+    "freshEnd":{"event":"talk.control","action":"end","through":"fresh-take"},
+    "priorFinal":{"event":"transcript.final","turn_id":"prior","text":"Earlier words"},
+    "wrongAck":{"event":"aborted","turn_id":"prior"},
+    "barrier":{"event":"talk.assessment","phase":"started","streamId":"s","seq":2},
+    "ack":{"event":"aborted","turn_id":"successor"},
+    "error":{"event":"error","turn_id":"successor","code":"aborted"},
+    "end":{"event":"talk.control","action":"end","through":"prior"},
+    "cases":[
+      {"name":"empty","restore":true},
+      {"name":"own-discard","restore":false},
+      {"name":"stale-discard","restore":true},
+      {"name":"foreign-discard","restore":true},
+      {"name":"sent-pcm","restore":false},
+      {"name":"committed-empty","restore":false},
+      {"name":"error-with-aborted-code","restore":false},
+      {"name":"supersede","restore":false},
+      {"name":"discard","restore":false}
+    ]
+  },
   "abortCrossing": {
     "lateFinal":{"event":"transcript.final","turn_id":"t","text":"Discarded take"},
     "nextFinal":{"event":"transcript.final","turn_id":"next","text":"New take"},

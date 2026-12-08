@@ -106,6 +106,8 @@ export class VoiceTranscriptionSession {
   private readonly protocol: 1 | 2;
   private turn?: PcmTranscriptionTurn;
   private readonly usedIds = new Set<string>();
+  private readonly owners = new Map<string, string>(); // local turn_id -> streamId, bounded by usedIds
+  private readonly checkpoints = new Map<string, number>(); // -1 permanently retires the stream in this era
   private opening?: Promise<this>;
   private generation = 0;
 
@@ -148,6 +150,7 @@ export class VoiceTranscriptionSession {
     this.preReady = [];
     this.observerReady = false;
     this.usedIds.clear();
+    this.owners.clear(); this.checkpoints.clear();
     this.turn = undefined;
     const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
 
@@ -248,7 +251,7 @@ export class VoiceTranscriptionSession {
     if (typeof turnId !== 'string' || !turnId || [...turnId].length > 128 || this.usedIds.has(turnId)) throw new Error('Invalid or reused turn ID');
     if (this.usedIds.size >= 256) throw new Error('Reconnect before starting more PCM turns');
     this.usedIds.add(turnId);
-    const turn = new PcmTranscriptionTurn(turnId, this.timeoutMs, error => this.failPcm(error));
+    const turn = new PcmTranscriptionTurn(turnId, this.timeoutMs, error => this.failPcm(error), this.turn?.sealedId);
     this.turn = turn;
     this.sendPcm({ event: 'start', turn_id: turnId, format: 'pcm_s16le', sample_rate: 16000, channels: 1, frame_ms: 20 });
     await turn.started();
@@ -363,9 +366,12 @@ export class VoiceTranscriptionSession {
     const { streamId, basisSeq, cause } = position;
     if (!this.covered && [streamId, basisSeq, cause].some(v => v !== undefined)) throw new Error('Covered Talk was not negotiated');
     if (basisSeq !== undefined && (!streamId || !Number.isSafeInteger(basisSeq) || basisSeq < 1)) throw new Error('Invalid seal request position');
-    if (this.covered && (action === 'end' || action === 'silence') && (!through || through !== this.turn?.sealedId)) {
+    const owner = through && this.owners.get(through);
+    if (this.covered && (action === 'end' || action === 'silence') && (!through || through !== this.turn?.sealedId ||
+        (owner && this.checkpoints.get(owner) === -1) || (streamId && (this.checkpoints.get(streamId) === -1 || owner && owner !== streamId)))) {
       throw new Error('Boundary requires the latest sealed PCM turn');
     }
+    if (action === 'discard' || action === 'supersede') this.turn?.invalidateCoverage(action === 'discard');
     this.sendJson({ event: 'talk.control', action, through, streamId, basisSeq, cause });
   }
 
@@ -384,6 +390,21 @@ export class VoiceTranscriptionSession {
     if (this.transcriptionOptions.responseFormat) params.set('response_format', this.transcriptionOptions.responseFormat);
     if (this.transcriptionOptions.prompt) params.set('prompt', this.transcriptionOptions.prompt);
     return `${this.wsUrl}/voice/transcribe?${params.toString()}`;
+  }
+
+  private observeCoverage(event: TalkEvent): void {
+    if (!this.covered || (event.type !== 'talk.update' && event.type !== 'talk.sealRequested')) return;
+    const stream = event.streamId, seq = event.type === 'talk.update' ? event.seq : event.basisSeq;
+    if (!stream || !Number.isSafeInteger(seq) || seq < 1) return;
+    const last = this.checkpoints.get(stream);
+    if (last === -1 || (last !== undefined && seq < last)) return;
+    if (last === undefined && this.checkpoints.size >= 256) throw new VoiceStreamError('overflow','Talk stream limit');
+    const id = event.type === 'talk.update' ? event.turn_id ?? event.through : this.turn?.coverageCandidate;
+    if (id && this.usedIds.has(id) && !this.owners.has(id)) this.owners.set(id,stream);
+    if (event.type === 'talk.update' && event.action === 'discard' && seq !== last) {
+      this.checkpoints.set(stream,-1);
+      for (const [take, owner] of this.owners) if (owner === stream) this.turn?.retireSeal(take);
+    } else this.checkpoints.set(stream,seq);
   }
 
   private async waitForReady(): Promise<void> {
@@ -449,6 +470,7 @@ export class VoiceTranscriptionSession {
       if (privateEvent && this.transcriptionOptions.role !== 'publisher') return;
       if (msg && (msg.type === 'talk.update' || msg.type === 'talk.outcome' || msg.type === 'talk.assessment' || privateEvent)) {
         const event = { ...msg, event: msg.type } as TalkEvent;
+        try { this.observeCoverage(event); } catch (error) { return this.failPcm(error as Error); }
         for (const { callback } of this.talkListeners) {
           try { callback(event); } catch (error) { console.error('onTalkEvent listener threw', error); }
         }

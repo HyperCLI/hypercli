@@ -163,6 +163,8 @@ class VoiceTranscriptionSession:
             raise ValueError('Covered Talk requires a publisher binding')
         self._covered = False
         self._sealed: str | None = None
+        self._owners: dict[str, str] = {}  # local PCM id -> Talk stream
+        self._checkpoints: dict[str, int] = {}  # -1 is retired for this era
         self._talk_listeners: list[tuple[Callable[[TalkEvent], None], Callable[[VoiceStreamError], None] | None]] = []
         self._params = {
             'talkFsm': '2' if covered_talk else None,
@@ -198,6 +200,8 @@ class VoiceTranscriptionSession:
         generation = self._generation
         self._turn = None
         self._used_ids.clear()
+        self._owners.clear()
+        self._checkpoints.clear()
         self._pre_ready.clear()
         query = {"token": self._credential}
         if self._protocol == 2:
@@ -285,10 +289,43 @@ class VoiceTranscriptionSession:
             raise RuntimeError('Covered Talk was not negotiated')
         if basis_seq is not None and (not stream_id or type(basis_seq) is not int or basis_seq < 1):
             raise ValueError('Invalid seal request position')
-        if self._covered and action in ('silence', 'end') and (not through or through != self._sealed):
+        owner = self._owners.get(through) if through else None
+        if self._covered and action in ('silence', 'end') and (not through or through != self._sealed
+                or owner and self._checkpoints.get(owner) == -1
+                or stream_id and (self._checkpoints.get(stream_id) == -1 or owner and owner != stream_id)):
             raise RuntimeError('Boundary requires the latest sealed PCM turn')
+        if self._turn and action in ('discard', 'supersede'):
+            self._turn.prior_seal = None
+        if action == 'discard':
+            self._sealed = None
         await self._send_json({'event': 'talk.control', 'action': action, 'through': through,
                                'streamId': stream_id, 'basisSeq': basis_seq, 'cause': cause})
+
+    def _observe_coverage(self, msg: dict[str, Any]) -> None:
+        kind = msg['type']
+        if not self._covered or kind not in ('talk.update', 'talk.sealRequested'):
+            return
+        stream = msg.get('streamId')
+        seq = msg.get('seq' if kind == 'talk.update' else 'basisSeq')
+        if not isinstance(stream, str) or not stream or type(seq) is not int or seq < 1:
+            return
+        last = self._checkpoints.get(stream)
+        if last == -1 or last is not None and seq < last:
+            return
+        if last is None and len(self._checkpoints) >= 256:
+            raise VoiceStreamError('overflow', 'Talk stream limit')
+        tid = (msg.get('turn_id') or msg.get('through') if kind == 'talk.update'
+               else self._sealed or (self._turn and self._turn.prior_seal))
+        if isinstance(tid, str) and tid in self._used_ids:
+            self._owners.setdefault(tid, stream)
+        if kind == 'talk.update' and msg.get('action') == 'discard' and seq != last:
+            self._checkpoints[stream] = -1
+            if self._sealed and self._owners.get(self._sealed) == stream:
+                self._sealed = None
+            if self._turn and self._turn.prior_seal and self._owners.get(self._turn.prior_seal) == stream:
+                self._turn.prior_seal = None
+        else:
+            self._checkpoints[stream] = seq
 
     def _dispatch_talk(self, msg: dict[str, Any] | None) -> bool:
         if not self._role or not msg:
@@ -302,6 +339,7 @@ class VoiceTranscriptionSession:
         elif msg.get('type') not in ('talk.update', 'talk.outcome', 'talk.assessment'):
             return False
         msg['event'] = msg['type']
+        self._observe_coverage(msg)
         for callback, on_error in tuple(self._talk_listeners):
             try:
                 if error is None:
@@ -323,10 +361,12 @@ class VoiceTranscriptionSession:
                     raise VoiceStreamError(str((msg or {}).get("code", "bad-frame")),
                                            str((msg or {}).get("detail", "Expected correlated PCM event")))
                 turn = self._turn
-                if turn and msg["turn_id"] == turn.id:
+                if turn and msg["turn_id"] == turn.id and turn.phase != 'ended':
+                    empty_abort = (msg['type'] == 'aborted' and turn.phase == 'aborting'
+                                   and turn.sent == 0 and not turn.commit_sent)
                     turn.receive(msg)
                     if turn.failure:
-                        self._sealed = None
+                        self._sealed = turn.prior_seal if empty_abort else None
                     if turn.phase == "ended":
                         self.state = "ready"
         except Exception as error:
@@ -356,8 +396,8 @@ class VoiceTranscriptionSession:
         if len(self._used_ids) >= 256:
             raise RuntimeError("Reconnect before starting more PCM turns")
         self._used_ids.add(turn_id)
+        turn = self._turn = PcmTurn(turn_id, self._timeout, self._disconnect_pcm, self._sealed)
         self._sealed = None
-        turn = self._turn = PcmTurn(turn_id, self._timeout, self._disconnect_pcm)
         await self._send_pcm({"event": "start", "turn_id": turn_id, "format": "pcm_s16le", "sample_rate": 16000,
                               "channels": 1, "frame_ms": 20})
         try:

@@ -8,13 +8,14 @@ from .voice_stream import VoiceStreamError
 
 
 class PcmTurn:
-    def __init__(self, turn_id: str, timeout: float, disconnect: Callable[[Exception], None]):
+    def __init__(self, turn_id: str, timeout: float, disconnect: Callable[[Exception], None], prior_seal: str | None = None):
         self.id = turn_id
         self.timeout = timeout
         self.disconnect = disconnect
         self.phase = "starting"
         self.commit_sent = False
         self.abort_requested = False
+        self.prior_seal = prior_seal
         self.sent = 0
         self.acknowledged = 0
         self.credit = 0
