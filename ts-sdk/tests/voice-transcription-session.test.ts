@@ -320,12 +320,13 @@ describe('negotiated microphone', () => {
     expect(session.coveredTalk).toBe(covered);
     await session.startTurn('t');
     await session.sendPcmFrame(new Uint8Array(640), 't');
-    const position = {streamId:'s', basisSeq:2};
+    const position = {streamId:'s', basisSeq:2, recent:['Question?', 'Yes']};
     expect(() => session.sendTalkControl('end','t',position)).toThrow(/sealed|negotiated/);
     await session.commitTurn('t');
+    expect(() => session.sendTalkControl('end','t',{recent:['🦊'.repeat(626)]})).toThrow(/context/);
     session.sendTalkControl('end','t',covered ? position : undefined);
     await expect.poll(() => seen).toEqual(frames.map(f => ({...f,type:f.event})));
-    expect(writes).toEqual([covered ? fixture.control : {event:'talk.control',action:'end',through:'t'}]);
+    expect(writes).toEqual([covered ? {...fixture.control,recent:position.recent} : {event:'talk.control',action:'end',through:'t'}]);
     session.close();
   });
   it('notifies a ready publisher exactly once when an uncorrelated PCM frame fails the socket', async () => {

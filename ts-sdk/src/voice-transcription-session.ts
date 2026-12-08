@@ -12,7 +12,7 @@ export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 
 
 export type TalkControlAction = 'supersede' | 'silence' | 'end' | 'discard';
 export type TalkCause = 'host_dual_timeout' | 'app_quiet_end' | 'app_explicit_end' | 'model_admit';
-export type TalkControlPosition = { streamId?: string; basisSeq?: number; cause?: 'app_quiet_end' | 'app_explicit_end' };
+export type TalkControlPosition = { streamId?: string; basisSeq?: number; cause?: 'app_quiet_end' | 'app_explicit_end'; recent?: readonly string[] };
 export type TalkEvent = { type: 'talk.sealRequested'; event: 'talk.sealRequested'; streamId: string; basisSeq: number; action: 'silence' | 'end' } | ({ streamId: string; seq: number } & (
   | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string; confidence?: number; rawRoute?: string; scope?: 'preview' | 'silence' | 'end'; superseded?: boolean; reason?: string }
   | { type: 'talk.update'; event: 'talk.update'; action: string; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[]; cause?: TalkCause; confidence?: number; language?: string; noSpeechProbability?: number }
@@ -363,7 +363,9 @@ export class VoiceTranscriptionSession {
   sendTalkControl(action: TalkControlAction, through?: string, position: TalkControlPosition = {}): void {
     if (this.transcriptionOptions.role !== 'publisher' || this.state === 'closed') throw new Error('A connected publisher is required');
     if (!['supersede', 'silence', 'end', 'discard'].includes(action)) throw new Error('Invalid talk control action');
-    const { streamId, basisSeq, cause } = position;
+    const { streamId, basisSeq, cause, recent } = position;
+    if (recent !== undefined && ((action !== 'silence' && action !== 'end') || !Array.isArray(recent) || recent.length > 2 ||
+        recent.some(text => typeof text !== 'string' || new TextEncoder().encode(text).length > 2500))) throw new Error('Invalid Talk context');
     if (!this.covered && [streamId, basisSeq, cause].some(v => v !== undefined)) throw new Error('Covered Talk was not negotiated');
     if (basisSeq !== undefined && (!streamId || !Number.isSafeInteger(basisSeq) || basisSeq < 1)) throw new Error('Invalid seal request position');
     const owner = through && this.owners.get(through);
@@ -372,7 +374,7 @@ export class VoiceTranscriptionSession {
       throw new Error('Boundary requires the latest sealed PCM turn');
     }
     if (action === 'discard' || action === 'supersede') this.turn?.invalidateCoverage(action === 'discard');
-    this.sendJson({ event: 'talk.control', action, through, streamId, basisSeq, cause });
+    this.sendJson({ event: 'talk.control', action, through, streamId, basisSeq, cause, recent });
   }
 
   private connectionUrl(): string {
