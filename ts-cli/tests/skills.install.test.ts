@@ -38,7 +38,7 @@ const VERIFIED: Array<[string, string, string]> = [
   ['hermes_acp', '.hermes/skills', '/home/hermes/.hermes/skills'],
   ['opencode', '.agents/skills', '/home/node/.agents/skills'],
   ['buzz-agent', '.agents/skills', '/home/node/.agents/skills'],
-  ['goose', '.goose/skills', '/home/node/.goose/skills'],
+  ['goose', '.agents/skills', '/home/node/.agents/skills'],
   ['codex', '.codex/skills', '/home/node/.codex/skills'],
   ['claude-code', '.claude/skills', '/home/node/.claude/skills'],
 ];

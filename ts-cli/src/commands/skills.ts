@@ -82,8 +82,10 @@ const DESCRIPTION_MIN = 16;
  *     $HOME/.agents/skills; opencode loads global ~/.agents/skills/<name>/SKILL.md
  *     (https://opencode.ai/docs/skills/, discovery section)
  *   buzz-agent: coding/init.sh:48-62 installs its skill into .agents/skills
- *   goose: coding/init.sh:74-83 mirrors skills into .goose/skills and
- *     coding/goose/test.py:61,92 asserts that link
+ *   goose: canonical global skills root is ~/.agents/skills with project
+ *     discovery over <cwd>/.goose|claude|agents/skills
+ *     (upstream crates/goose/src/skills/mod.rs global_skills_dir and the
+ *     "Installed skills" help text; bare ~/.goose/skills is not listed)
  *   codex, claude-code: coding/init.sh:74-83 mirrors .codex/.claude skills
  * kimi-code, pi and generic have no verified default: they require --dir.
  */
@@ -92,7 +94,7 @@ const SKILLS_DIR_BY_RUNTIME: Readonly<Record<string, string>> = {
   hermes_acp: '.hermes/skills',
   opencode: '.agents/skills',
   'buzz-agent': '.agents/skills',
-  goose: '.goose/skills',
+  goose: '.agents/skills',
   codex: '.codex/skills',
   'claude-code': '.claude/skills',
 };
