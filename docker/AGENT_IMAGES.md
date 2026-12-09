@@ -170,8 +170,8 @@ actual runtime users. Runtime-specific applications and plugins remain separate.
 
 OpenClaw and Hermes preserve native user skills; neither seeds platform skill
 bodies on startup. Read platform skills through the CLI; the product MCP
-surface is attached to hosted OpenCode sessions only, and OpenClaw's
-bridge refuses session MCP, so for these runtimes the CLI is the surface.
+surface is attached to hosted OpenCode sessions only, so for these runtimes
+the CLI is the surface.
 
 Coding images keep their retained runtime root mounted as the runtime user's
 home directory and reserve `$HOME/shared` for HyperCLI Workspace projections.

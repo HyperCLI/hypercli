@@ -337,9 +337,8 @@ hosted runtime has; `hyper skills get <skill> <artifact>` fetches a skill's
 artifact files from the same live catalog, sha256-verified into an
 ephemeral `/tmp/hypercli-skills/<skill>/` copy. The `hyper_skills` and
 `hyper_skill_artifacts` product tools ride an attached product MCP server,
-which hyper-acp attaches to hosted OpenCode sessions only — the chat
-adapters and Buzz run MCP-less. The images preserve native user skills
-and do not seed bundled bodies.
+which hyper-acp attaches to hosted OpenCode sessions only. The images
+preserve native user skills and do not seed bundled bodies.
 
 No image seeds an instruction file. Hosted-agent instructions are the Backend
 base document `AGENT` (`hypercli-base/AGENT.md`), which Hyper-ACP fetches at
