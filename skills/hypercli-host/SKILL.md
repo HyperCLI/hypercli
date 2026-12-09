@@ -64,8 +64,7 @@ and account setup out of this exchange.
 Use the canonical [HyperCLI website](https://hypercli.com) for the product entry
 point. Run `hyper host --help` and consult the host reference on the docs
 site (https://docs.hypercli.com/cli/commands/host) rather than guessing
-options. In the mono
-repository, see
+options. In the mono repository, see
 [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md#access-to-a-published-host-port-or-command)
 for component ownership. The Agents API serves host WebSockets through
 `host_router`; there is no dedicated relay deployment.

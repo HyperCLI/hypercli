@@ -59,8 +59,10 @@ hyper me --json
 
 If this returns `401` or says the key is inactive, stop. Do not retry or
 select another saved key. Report the API base, credential source name, and
-server detail, then follow the `hypercli-auth` skill. See
-[the configuration reference](https://docs.hypercli.com/cli/configuration#diagnosing-401-errors).
+server detail, then follow the `hypercli-auth` skill. See the
+[configuration reference][401].
+
+[401]: https://docs.hypercli.com/cli/configuration#diagnosing-401-errors
 
 ## Remote Agents
 
