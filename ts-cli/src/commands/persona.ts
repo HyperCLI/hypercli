@@ -1,10 +1,7 @@
 /** Read-only, dynamic persona discovery and live context resolution. */
 import {
   APIError,
-  getAgentsApiBaseUrl,
-  HTTPClient,
   PersonaError,
-  PersonasAPI,
   type PersonaArtifact,
   type PersonaCatalog,
   type PersonaCatalogEntry,
@@ -154,17 +151,8 @@ async function cmdResolve(ctx: CommandContext, args: string[]): Promise<void> {
   if (parsed.help) return printHelp();
   noPositionals(parsed);
   const agentId = stringOption(parsed, 'agent');
-  const resolution = await api('resolve persona', async () => {
-    const participant = process.env.HYPER_ATLAS_PARTICIPANT_KEY;
-    if (agentId !== undefined || participant === undefined) {
-      return (await ctx.client()).personas.resolve({ agentId });
-    }
-    if (!/^hyper_atlas_[0-9a-f]{32}_[0-9a-f]{64}$/.test(participant)) {
-      throw new Error('Invalid Atlas participant credential');
-    }
-    const personas = new PersonasAPI(new HTTPClient(getAgentsApiBaseUrl(), participant));
-    return personas.resolve({ redirect: 'error' });
-  });
+  const resolution = await api('resolve persona', async () =>
+    (await ctx.client()).personas.resolve({ agentId }));
   ctx.output.result(resolutionJson(resolution), resolutionText(resolution));
 }
 

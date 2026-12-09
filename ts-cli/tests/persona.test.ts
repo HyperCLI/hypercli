@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import persona from '../src/commands/persona.js';
 import { parseUniversal } from '../src/core/argv.js';
-import { lazyClient } from '../src/core/client.js';
 import { UsageError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
@@ -162,33 +161,17 @@ describe('hyper persona get', () => {
 });
 
 describe('hyper persona resolve', () => {
-  it('uses the Atlas participant for implicit self and the product client for explicit targets', async () => {
+  it('resolves implicit self through the configured client, ignoring an exported retired participant credential', async () => {
     const participant = `hyper_atlas_${'1'.repeat(32)}_${'a'.repeat(64)}`;
     vi.stubEnv('HYPER_ATLAS_PARTICIPANT_KEY', participant);
-    const product = `hyper_api_${'P'.repeat(48)}`;
-    vi.stubEnv('HYPER_API_KEY', product);
     vi.stubEnv('HYPER_AGENTS_API_BASE', 'https://agents.example.test/agents');
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      Response.json({ agent_id: ID, user: { id: 'owner', profile: '' }, soul: '', persona: null }),
-    );
+    const fetch = vi.spyOn(globalThis, 'fetch');
     try {
-      await invoke(['resolve']);
-      expect(fetch).toHaveBeenCalledOnce();
-      const [url, options] = fetch.mock.calls[0];
-      expect(String(url)).toBe('https://agents.example.test/agents/personas/resolve');
-      expect(new Headers(options?.headers).get('authorization')).toBe(`Bearer ${participant}`);
-      fetch.mockResolvedValueOnce(Response.json({ detail: 'Agent not found' }, { status: 404 }));
-      await expect(invoke(['resolve', '--agent', ID], await lazyClient()())).rejects.toThrow();
-      expect(fetch).toHaveBeenCalledTimes(2);
-      const [explicitUrl, explicitOptions] = fetch.mock.calls[1];
-      expect(String(explicitUrl)).toBe(`https://agents.example.test/agents/personas/resolve?agent_id=${ID}`);
-      expect(new Headers(explicitOptions?.headers).get('authorization')).toBe(`Bearer ${product}`);
       const { client, personas } = clientFixture();
-      await invoke(['list'], client);
-      expect(personas.list).toHaveBeenCalledOnce();
-      vi.stubEnv('HYPER_ATLAS_PARTICIPANT_KEY', '');
-      await expect(invoke(['resolve'], client)).rejects.toThrow('Invalid Atlas participant credential');
-      expect(personas.resolve).not.toHaveBeenCalled();
+      const result = await invoke(['resolve', '--json'], client);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(personas.resolve).toHaveBeenCalledExactlyOnceWith({ agentId: undefined });
+      expect(JSON.parse(result.stdout).agent_id).toBe(ID);
     } finally {
       fetch.mockRestore();
       vi.unstubAllEnvs();
