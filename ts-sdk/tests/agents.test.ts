@@ -605,6 +605,46 @@ describe('Agents SDK', () => {
     });
   });
 
+  it('delivers roomCreated frames after ready, including an empty parent', async () => {
+    const post = vi.fn().mockResolvedValue({ token: 'event-token', ws_url: 'wss://events.test/ws/deployments' });
+    const deployments = new Deployments({ post } as unknown as HTTPClient, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
+    const controller = new AbortController();
+    const received: DeploymentEvent[] = [];
+
+    class FakeWebSocket extends EventTarget {
+      static OPEN = 1;
+      readyState = FakeWebSocket.OPEN;
+      send = vi.fn();
+      constructor(public readonly url: string) {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+        for (const frame of [
+          { type: 'ready' },
+          { type: 'roomCreated', room_id: 'empty-parent', title: 'Empty' },
+          { type: 'roomCreated', room_id: 'parent', session_id: 'child', title: 'Web research' },
+        ]) {
+          queueMicrotask(() => {
+            const event = new Event('message');
+            Object.defineProperty(event, 'data', { value: JSON.stringify(frame) });
+            this.dispatchEvent(event);
+          });
+        }
+      }
+      close() { this.dispatchEvent(new Event('close')); }
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+
+    await deployments.subscribe(event => {
+      received.push(event);
+      if (received.length === 2) controller.abort();
+    }, { signal: controller.signal });
+
+    expect(received).toEqual([
+      { type: 'roomCreated', room_id: 'empty-parent', title: 'Empty' },
+      { type: 'roomCreated', room_id: 'parent', session_id: 'child', title: 'Web research' },
+    ]);
+  });
+
   it('forwards runner.presence frames verbatim alongside deployment frames', async () => {
     const post = vi.fn().mockResolvedValue({
       token: 'event-token',

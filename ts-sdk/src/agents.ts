@@ -4360,6 +4360,11 @@ export class Deployments {
                   && typeof frame.runner_id === 'string'
                   && frame.runner_id.length > 0
                 ) || (
+                  frame.type === 'roomCreated'
+                  && typeof frame.room_id === 'string' && frame.room_id.length > 0
+                  && (frame.session_id === undefined || (typeof frame.session_id === 'string' && frame.session_id.length > 0))
+                  && (frame.title === undefined || frame.title === null || typeof frame.title === 'string')
+                ) || (
                   frame.type === 'roomReaction' && typeof frame.session_id === 'string' && frame.session_id.length > 0
                   && typeof frame.message_id === 'string' && frame.message_id.length > 0
                 ) || (
