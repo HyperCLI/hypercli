@@ -1679,7 +1679,14 @@ export interface RunnerPresenceEvent {
   at: string;
 }
 
-export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
+export interface RoomCreatedEvent {
+  type: 'roomCreated';
+  room_id: string;
+  session_id?: string;
+  title?: string | null;
+}
+
+export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | RoomCreatedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
 
 export interface DeploymentSubscribeOptions {
   signal?: AbortSignal;
