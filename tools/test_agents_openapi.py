@@ -10,18 +10,12 @@ import json
 import unittest
 
 import _agents_openapi
-
-
-def skills_path(path):
-    return path == "/agents/skills" or path.startswith("/agents/skills/")
-
-
-def rooms_path(path):
-    return path == "/agents/rooms" or path.startswith("/agents/rooms/")
+from export_agents_rooms_openapi import room_path
+from export_agents_skills_openapi import skills_path
 
 
 SKILLS = {"path_filter": skills_path, "owned_prefix": "Skill", "noun": "skills"}
-ROOMS = {"path_filter": rooms_path, "owned_prefix": "Room", "noun": "room"}
+ROOMS = {"path_filter": room_path, "owned_prefix": "Room", "noun": "room"}
 
 ORDERS = (
     ("skills, rooms", SKILLS, ROOMS),
