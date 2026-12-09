@@ -141,8 +141,12 @@ projections remain under `/home/node/shared`. The main process initializes the
 workspace directly under `/home/node`. It seeds only missing files, so restored
 user content is preserved.
 
-Coding images discover current HyperCLI skills through the product MCP or CLI.
-No skill bodies or indexes are seeded into the workspace.
+Coding images discover current HyperCLI skills live: through the CLI —
+`hyper skills` list and inspect, plus artifact fetch with
+`hyper skills get <skill> <artifact>`, a leg that works in every hosted
+runtime — or through the product MCP, which is attached to hosted
+OpenCode sessions only today. No skill bodies or indexes are seeded
+into the workspace.
 
 Coding images boot generic ACP by default. Intentional Buzz/Nostr launches
 inject the agent identity, relay URL, and owner-signed authorization tag and
@@ -165,7 +169,9 @@ editors, archives, HyperCLI with all extras, and passwordless sudo for their
 actual runtime users. Runtime-specific applications and plugins remain separate.
 
 OpenClaw and Hermes preserve native user skills; neither seeds platform skill
-bodies on startup. Read platform skills through the product MCP or CLI.
+bodies on startup. Read platform skills through the CLI; the product MCP
+surface is attached to hosted OpenCode sessions only, and OpenClaw's
+bridge refuses session MCP, so for these runtimes the CLI is the surface.
 
 Coding images keep their retained runtime root mounted as the runtime user's
 home directory and reserve `$HOME/shared` for HyperCLI Workspace projections.

@@ -14,8 +14,8 @@ commands:
 # HyperCLI
 
 Use the bundled `hyper` command. Run `hyper --help` and
-`hyper <group> --help` before guessing flags. Detailed references live under
-`/opt/hypercli/docs/cli/` in managed images.
+`hyper <group> --help` before guessing flags. Detailed references live
+on the docs site (https://docs.hypercli.com).
 
 For credential resolution or coding-harness login, load the `hypercli-auth`
 skill. For identity and entitlements load `hypercli-account`. For media
@@ -60,23 +60,23 @@ hyper me --json
 If this returns `401` or says the key is inactive, stop. Do not retry or
 select another saved key. Report the API base, credential source name, and
 server detail, then follow the `hypercli-auth` skill. See
-[configuration.mdx](/opt/hypercli/docs/cli/configuration.mdx#diagnosing-401-errors).
+[the configuration reference](https://docs.hypercli.com/cli/configuration#diagnosing-401-errors).
 
 ## Remote Agents
 
 `hyper agents` is owned by the `hypercli-agents` skill. Load it for
 observation, lifecycle, logs, container access, routines, and runtime
 configuration; its secret-output and approval rules apply there. Read
-[agents.mdx](/opt/hypercli/docs/cli/commands/agents.mdx).
+[the agents reference](https://docs.hypercli.com/cli/commands/agents).
 
 ## Reference Map
 
-- `configure`, `me`, `skills`: `/opt/hypercli/docs/cli/configuration.mdx`
-- `agents`: `/opt/hypercli/docs/cli/commands/agents.mdx`
-- `jobs`: `/opt/hypercli/docs/cli/commands/jobs.mdx`
-- `flow`: `/opt/hypercli/docs/cli/commands/flow.mdx`
-- `files`: `/opt/hypercli/docs/cli/commands/files.mdx`
-- `voice`: `/opt/hypercli/docs/cli/commands/voice.mdx`
+- `configure`, `me`, `skills`: https://docs.hypercli.com/cli/configuration
+- `agents`: https://docs.hypercli.com/cli/commands/agents
+- `jobs`: https://docs.hypercli.com/cli/commands/jobs
+- `flow`: https://docs.hypercli.com/cli/commands/flow
+- `files`: https://docs.hypercli.com/cli/commands/files
+- `voice`: https://docs.hypercli.com/cli/commands/voice
 
-If `/opt/hypercli` is unavailable, rely on command help rather than
+If the docs site is unreachable, rely on command help rather than
 inventing a contract.

@@ -23,12 +23,12 @@ commands:
 Load the `hypercli` and `hypercli-auth` skills before remote operations. Load
 the `hypercli-flows` skill when a file is only an input to media rendering.
 Confirm exact flags with each command's `--help` when exactness matters; when
-help and this skill disagree, follow help and report the drift. Managed image
+help and this skill disagree, follow help and report the drift. Docs-site
 references are:
 
-- `/opt/hypercli/docs/cli/commands/files.mdx`
-- `/opt/hypercli/docs/sdk/workspaces.mdx`
-- `/opt/hypercli/docs/cli/commands/memory.mdx`
+- https://docs.hypercli.com/cli/commands/files
+- https://docs.hypercli.com/sdk/workspaces
+- https://docs.hypercli.com/cli/commands/memory
 
 ## Choose the storage surface
 

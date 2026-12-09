@@ -22,9 +22,10 @@ commands:
 
 # HyperCLI Compute
 
-Load the `hypercli` and `hypercli-auth` skills first. Use the managed image
-reference at `/opt/hypercli/docs/cli/commands/jobs.mdx`, then confirm flags
-with `hyper jobs --help`. GPU availability and pricing are live data; never
+Load the `hypercli` and `hypercli-auth` skills first. The jobs command
+reference is published on the docs site
+(https://docs.hypercli.com/cli/commands/jobs); confirm flags with live
+`hyper jobs --help`. GPU availability and pricing are live data; never
 quote remembered values.
 
 ## Complete command map

@@ -65,8 +65,8 @@ in environment/config. If an Agents base is already configured, also set
 to move Agent control to dev. Public TS/Python/ACP CLIs do not support `--dev` or
 `--prod`; those flags are reserved for admin tooling. Do not select another API base unless
 the user explicitly intends that environment. Read the
-[configuration reference](/opt/hypercli/docs/cli/configuration.mdx) before
-changing a base URL setting.
+[configuration reference](https://docs.hypercli.com/cli/configuration)
+before changing a base URL setting.
 
 ## Diagnose Without Revealing Secrets
 

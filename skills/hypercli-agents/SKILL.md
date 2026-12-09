@@ -28,10 +28,10 @@ commands:
 # HyperCLI Agents
 
 Load the `hypercli` and `hypercli-auth` skills before remote work. The
-managed image command reference is
-`/opt/hypercli/docs/cli/commands/agents.mdx`. Run `hyper agents --help` and
+command reference is published on the docs site
+(https://docs.hypercli.com/cli/commands/agents). Run `hyper agents --help` and
 `hyper agents <command> --help` against the installed CLI when exact
-options matter; hidden power commands appear only in the reference docs.
+options matter; hidden power commands appear only in the reference pages.
 
 ## Complete command map
 

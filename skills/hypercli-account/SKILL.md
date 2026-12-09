@@ -30,8 +30,9 @@ commands:
 Load the `hypercli` and `hypercli-auth` skills before account work. This
 skill covers identity, profile and Agent metadata, billing, API keys,
 wallet, and local credential commands; `hypercli-auth` owns credential
-precedence, environment selection, and failure diagnosis. Reference:
-`/opt/hypercli/docs/cli/configuration.mdx`. Confirm exact flags against the
+precedence, environment selection, and failure diagnosis. Reference: the
+configuration page on the docs site
+(https://docs.hypercli.com/cli/configuration). Confirm exact flags against the
 installed `--help` when exactness matters.
 
 ## Complete command map

@@ -18,9 +18,9 @@ commands:
 # HyperCLI Voice
 
 Load the `hypercli-auth` skill before making a remote request. It defines
-the canonical authentication and credential-safety rules. Read
-`/opt/hypercli/docs/cli/commands/voice.mdx` when exact flags matter, and
-run `hyper voice clone --help` against the installed
+the canonical authentication and credential-safety rules. Read the voice
+reference (https://docs.hypercli.com/cli/commands/voice) when exact flags
+matter, and run `hyper voice clone --help` against the installed
 CLI before relying on remembered options.
 
 Synthesis requires real reference audio. Preset TTS and VoiceDesign commands

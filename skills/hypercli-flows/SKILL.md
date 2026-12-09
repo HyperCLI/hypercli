@@ -24,7 +24,8 @@ commands:
 # HyperCLI Flows
 
 Load `hypercli-auth` first for authentication and API-base checks. Read
-`/opt/hypercli/docs/cli/commands/flow.mdx` and use `hyper flow --help`.
+the flow reference on the docs site
+(https://docs.hypercli.com/cli/commands/flow) and use `hyper flow --help`.
 Use `hyper files upload` here only to obtain an owned render-input file ID;
 when a file outlives the render — durable storage, inspection, deletion, or
 shared knowledge — load the `hypercli-knowledge` skill.
