@@ -48,6 +48,38 @@ API-base selection — `HYPER_API_BASE` for product/inference and
 `HYPER_AGENTS_API_BASE` for direct Agent control — is owned by the
 `hypercli-auth` skill; load it before changing either.
 
+## Product MCP agent tools
+
+The hosted product MCP (`hypercli` server) carries the agent lifecycle as
+tools: `agents_list`, `agent_status`, `agent_create`, `agent_start`,
+`agent_stop`, `agent_wait`, and `agent_delete`. When they are in the tool
+list they are the preferred surface for those steps, and the `hyper agents`
+commands are the fallback for when the tools are absent or fail at the
+transport:
+
+| Product MCP tool | Replaces | Notes |
+| --- | --- | --- |
+| `agents_list(state?)` | `hyper agents ls` | Only `id`, `name`, `runtime`, and `state` per agent |
+| `agent_status(agent_id)` | `hyper agents status` | The same four fields |
+| `agent_create(name, runtime, plan?, size?)` | `hyper agents create` | `dry_run` is true by default; `dry_run=false` records the agent and provisions storage |
+| `agent_start(agent_id)` | `hyper agents start` | Takes a slot |
+| `agent_stop(agent_id)` | `hyper agents stop` | May answer `STOPPING` |
+| `agent_wait(agent_id, state?, timeout_seconds?, interval_seconds?)` | `hyper agents wait` | `state` defaults to `RUNNING`; the timeout is capped at 600 seconds |
+| `agent_delete(agent_id)` | `hyper agents delete` | `dry_run` is true by default |
+
+Each tool takes an agent id or an exact, unique, case-insensitive agent
+name and fails clearly when the name is missing or ambiguous. None takes a
+model, env, secret, image, sync, registry, or script setting: the server
+receives the same runtime defaults the CLI sends. The tools change no
+approval rule: every create, start, stop, and delete below takes the same
+explicit yes, the create dry run comes first, and no yes is assumed. A tool
+result, a dry-run preview included, is never a yes. A tool error that
+reports the server's status (401, 403, 404, 409, or 429
+`AGENT_SLOT_EXHAUSTED`) is a refusal to report, not a transport failure: do
+not route around it with the CLI. And the fallback is for a step that has
+not run: after a lost create or start response, verify with a read on
+whichever surface answers before deciding anything.
+
 ## Inspect before changing
 
 For evidence worth inspecting in the current local DM, discover
@@ -96,7 +128,9 @@ hyper agents logs <agent>
 Table output is the safe default. `ls --json` can include launch
 environment values; keep it private and never paste it wholesale. Logs and
 config output can contain credentials or private user content, so query
-narrowly and redact values when reporting.
+narrowly and redact values when reporting. The product MCP `agents_list` and
+`agent_status` tools return only `id`, `name`, `runtime`, and state, so none
+of that crosses them.
 
 ## Create and lifecycle
 
@@ -113,6 +147,9 @@ hyper agents create docs-agent --runtime opencode --dry-run
 hyper agents create docs-agent --runtime opencode
 hyper agents wait <agent> --state STOPPED
 ```
+
+Over the product MCP these three are `agent_create` with its default dry
+run, `agent_create` with `dry_run=false`, and `agent_wait`.
 
 A hosted create acknowledges `CREATING` while storage is provisioned and
 settles to `STOPPED`; it does not start a runtime. `start`, below, is the
@@ -131,6 +168,9 @@ hyper agents start <agent>
 hyper agents stop <agent>
 hyper agents delete <agent>
 ```
+
+The product MCP forms are `agent_start`, `agent_stop`, and `agent_delete`;
+each keeps the approval above.
 
 `stop` preserves the record and synced state; `delete` removes the runtime
 and record. A successful acknowledgement can be transitional:
