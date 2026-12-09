@@ -2,8 +2,11 @@
 
 export_agents_rooms_openapi.py and export_agents_skills_openapi.py each
 refresh exactly one surface of docs/agents-openapi.json. Both need the same
-two steps, so they live here once:
+steps, so they live here once:
 
+  run(...)         the command line: --backend, --check, read the committed
+                   snapshot, export, refresh, check or write, summary.
+  render(snapshot) the committed file's bytes.
   export(backend)  main.app.openapi() from the sibling private Agents backend,
                    offline: ambient environment cleared, dotenv loading
                    disabled, network access and database engine creation
@@ -17,9 +20,45 @@ settings validation; it does not supply API schemas. The result is a source
 snapshot, not evidence of a deployed backend version.
 """
 
+import argparse
 import json
 import os
 import sys
+from pathlib import Path
+
+
+def run(description, *, path_filter, owned_prefix, noun, label):
+    """Run one surface exporter over docs/agents-openapi.json.
+
+    `description` is the exporter's docstring, shown by --help; `label` names
+    the surface in the stale-snapshot failure raised by --check.
+    """
+    root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description=description,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--backend", type=Path, default=root.parent / "agents/backend")
+    parser.add_argument("--check", action="store_true", help="Fail if the snapshot needs updating")
+    args = parser.parse_args()
+    target = root / "docs/agents-openapi.json"
+    original = target.read_text()
+    snapshot = json.loads(original)
+    paths, seen = refresh(
+        snapshot,
+        export(args.backend.resolve()),
+        path_filter=path_filter, owned_prefix=owned_prefix, noun=noun,
+    )
+    rendered = render(snapshot)
+    if args.check:
+        if rendered != original:
+            raise SystemExit(f"{label} OpenAPI snapshot is stale; rerun without --check")
+    else:
+        target.write_text(rendered)
+    print(f"Validated {len(paths)} {noun} paths and {len(seen)} referenced components")
+
+
+def render(snapshot):
+    """The exact bytes docs/agents-openapi.json holds for `snapshot`."""
+    return json.dumps(snapshot, indent=2) + "\n"
 
 
 def references(value):
