@@ -8396,7 +8396,7 @@
           "skills"
         ],
         "summary": "Get Skill Artifact",
-        "description": "Serve one declared artifact body of a skill.\n\nAuthorization is the artifact-inheritance rule by construction: the same\nagent_reader gate resolves which index sources this key may see, and the\nskill is resolved through that visibility before any origin fetch, so a\nprivate skill's artifacts read exactly where its record does and nowhere\nelse. The response is the raw UTF-8 body; its digest metadata (sha256,\nbytes) travels in the skill document.",
+        "description": "Serve one declared artifact body of a skill, verified against its record.\n\nAuthorization is the artifact-inheritance rule by construction: the same\nagent_reader gate resolves which index sources this key may see, and the\nskill is resolved through that visibility before any origin fetch, so a\nprivate skill's artifacts read exactly where its record does and nowhere\nelse. The record is then read from that same source and is the only\nmanifest: an artifact it does not declare is 404, and a body that is\nmissing or whose sha256 differs from the record's is a catalog\nintegrity error (502) instead of being served. The response is the raw\nUTF-8 body; its verified digest travels in X-Skills-Artifact-SHA256,\nthe full manifest ({name, sha256, bytes}) in the skill document.",
         "operationId": "get_skill_artifact_agents_skills__name__artifacts__artifact__get",
         "security": [
           {
