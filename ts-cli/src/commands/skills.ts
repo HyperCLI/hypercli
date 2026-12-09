@@ -13,11 +13,13 @@
  * so it never touches ctx.client() and works with no API key.
  *
  * get is live by design: a skill's artifact manifest comes from the same
- * backend document as its markdown, the body is fetched once, its sha256 is
- * verified against that manifest, and only then does anything touch the
- * destination: a temp sibling file, fsync, atomic rename. The default
- * destination /tmp/hypercli-skills/<skill>/<rel> is staging, not storage —
- * in hosted pods /tmp is wiped per restart and sits outside the synced home.
+ * backend document as its markdown, the body is fetched once as raw bytes,
+ * its sha256 is verified against that manifest, and only then does anything
+ * touch the destination: a temp sibling file, fsync, atomic rename. The
+ * bytes are written exactly as served, and a body that starts with `#!`
+ * lands executable. The default destination /tmp/hypercli-skills/<skill>/<rel>
+ * is staging, not storage — in hosted pods /tmp is wiped per restart and
+ * sits outside the synced home.
  *
  * install is the fused convenience of the documented two-step:
  *   hyper skills export /tmp/sk
@@ -366,10 +368,6 @@ async function cmdInstall(ctx: CommandContext, args: string[]): Promise<void> {
 /** Default staging root for fetched artifacts (see usage header: /tmp is
  * wiped per restart in agent pods, staging not storage). */
 const DEFAULT_DEST_ROOT = '/tmp/hypercli-skills';
-/** Same single per-artifact cap the catalog assembler and the Backend route
- * hold (MAX_ARTIFACT_BYTES / SKILL_ARTIFACT_MAX_BYTES); keep the three in step. */
-const ARTIFACT_MAX_BYTES = 1024 * 1024;
-/** One artifact path segment: safe names joined by dots, never a bare dot. */
 
 /** `/` plus the first directory below it (e.g. `/tmp`): root-owned system
  *  paths, and the only ancestors of an absolute path that may legitimately
@@ -412,14 +410,28 @@ export function assertNoSymlinkedAncestors(target: string, trusted: string = sys
   }
 }
 
-/** Write the verified body: temp sibling, fsync, atomic rename; no partials. */
-function writeArtifact(body: string, dest: string): void {
-  mkdirSync(dirname(dest), { recursive: true, mode: 0o755 });
+/** `#!` in the first two bytes: the kernel runs the file through its own shebang. */
+function startsWithShebang(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x23 && bytes[1] === 0x21;
+}
+
+/**
+ * Write the verified bytes: temp sibling, fsync, atomic rename; no partials.
+ * A body that starts with `#!` lands executable (0755) so a skill can run it
+ * by path; anything else is a plain 0644 file. `ownedRoot` is the staging
+ * root the CLI created the destination under, if any: it is created
+ * owner-only (0700) and keeps its mode when it already exists; the
+ * directories below it are 0755.
+ */
+function writeArtifact(bytes: Uint8Array, dest: string, ownedRoot?: string): void {
+  const mode = startsWithShebang(bytes) ? 0o755 : 0o644;
   const temporary = `${dest}.tmp-${process.pid}-${Math.floor(Math.random() * 1e9).toString(36)}`;
   let fd: number | undefined;
   try {
-    fd = openSync(temporary, 'wx', 0o644);
-    writeFileSync(fd, body, 'utf8');
+    if (ownedRoot !== undefined) mkdirSync(ownedRoot, { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(dest), { recursive: true, mode: 0o755 });
+    fd = openSync(temporary, 'wx', mode);
+    writeFileSync(fd, bytes);
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
@@ -462,30 +474,28 @@ async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
     throw new CliError(`unknown artifact '${artifactRef}' for skill '${document.name}'. Available: ${names}`);
   }
 
-  const { text, sha256 } = await api('fetch artifact', () =>
+  const { bytes, sha256 } = await api('fetch artifact', () =>
     client.skills.artifact(document.name, artifact.name));
-  const digest = createHash('sha256').update(text, 'utf8').digest('hex');
-  const bytes = Buffer.byteLength(text, 'utf8');
-  if (bytes > ARTIFACT_MAX_BYTES) {
-    throw new CliError(`artifact '${artifact.name}' exceeds the ${ARTIFACT_MAX_BYTES}-byte cap; nothing written`);
-  }
-  if (artifact.sha256 !== digest || (artifact.bytes !== undefined && artifact.bytes !== bytes)) {
+  // Hash and classify exactly the bytes that will be written. The backend
+  // enforces the catalog's per-artifact size cap before anything reaches us.
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (artifact.sha256 !== digest || (artifact.bytes !== undefined && artifact.bytes !== bytes.byteLength)) {
     throw new CliError(
       `artifact '${artifact.name}' failed verification ` +
         `(expected sha256 ${artifact.sha256}, received ${digest}, nothing written)`,
     );
   }
-  if (sha256 && sha256 !== digest) {
+  if (sha256 !== undefined && sha256 !== digest) {
     throw new CliError(`artifact '${artifact.name}' transport digest mismatch (${sha256} vs ${digest}); nothing written`);
   }
 
   const dest = resolve(destOption ?? join(DEFAULT_DEST_ROOT, document.name, artifact.name));
   assertNoSymlinkedAncestors(dest);
-  writeArtifact(text, dest);
+  writeArtifact(bytes, dest, destOption === undefined ? DEFAULT_DEST_ROOT : undefined);
   ctx.output.info(`verified sha256 ${digest.slice(0, 16)}…`);
   ctx.output.result(
-    { skill: document.name, artifact: artifact.name, sha256: digest, bytes, path: dest },
-    `wrote ${dest} (${bytes} bytes, sha256 verified)`,
+    { skill: document.name, artifact: artifact.name, sha256: digest, bytes: bytes.byteLength, path: dest },
+    `wrote ${dest} (${bytes.byteLength} bytes, sha256 verified)`,
   );
 }
 

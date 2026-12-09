@@ -38,22 +38,26 @@ export class SkillCatalog {
   }
 
   /**
-   * Fetch one declared artifact's UTF-8 text body. The digest metadata that
-   * makes the body verifiable (sha256, bytes) travels in the skill document,
-   * and the backend response repeats the digest in its headers for a cheap
-   * transport cross-check.
+   * Fetch one declared artifact's raw body. The bytes come back exactly as
+   * served — a byte-order mark or CRLF line endings are preserved — because
+   * the digest metadata that makes the body verifiable (sha256, bytes)
+   * travels in the skill document and covers those bytes. `sha256` is the
+   * digest the backend repeats in its response headers for a cheap transport
+   * cross-check; it is absent when the backend sent none.
    */
-  async artifact(name: string, artifact: string): Promise<{ text: string; sha256: string; bytes: number }> {
+  async artifact(name: string, artifact: string): Promise<{ bytes: Uint8Array; sha256?: string }> {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
       throw new Error('Invalid skill name');
     }
     if (!ARTIFACT_PATH_RE.test(artifact)) {
       throw new Error('Invalid artifact path');
     }
-    return this.http.getStream(`/skills/${name}/artifacts/${artifact}`, async response => ({
-      text: await response.text(),
-      sha256: response.headers.get('x-skills-artifact-sha256') ?? '',
-      bytes: Number(response.headers.get('x-skills-artifact-bytes') ?? '0'),
-    }));
+    return this.http.getStream(`/skills/${name}/artifacts/${artifact}`, async response => {
+      const transport = response.headers.get('x-skills-artifact-sha256');
+      return {
+        bytes: new Uint8Array(await response.arrayBuffer()),
+        ...(transport ? { sha256: transport } : {}),
+      };
+    });
   }
 }

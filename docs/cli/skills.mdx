@@ -25,10 +25,14 @@ hyper skills get <name-or-prefix> <artifact-path>
 hyper skills get <name-or-prefix> <artifact-path> --dest /absolute/path.py
 ```
 
-With no `--dest`, the verified body is written under
-`/tmp/hypercli-skills/<skill>/<artifact-path>` (directories `0755`, file
-`0644`, written to a temporary sibling and atomically renamed; nothing is
-written before the digest matches). `/tmp` in hosted agent pods is wiped on
+With no `--dest`, the verified bytes are written under
+`/tmp/hypercli-skills/<skill>/<artifact-path>`: the staging root is created
+`0700` and the directories below it `0755`. The body lands exactly as served —
+a byte-order mark or CRLF line endings survive, because the manifest digest
+covers those bytes. It is written to a temporary sibling and atomically
+renamed; nothing is written before the digest matches. A body that starts
+with `#!` is written executable (`0755`) so a skill can run it by path, and
+every other body is `0644`. `/tmp` in hosted agent pods is wiped on
 restart, so treat fetched artifacts as session staging, not persistence.
 Product MCP `hyper_skill_artifacts` lists a skill's artifacts with the exact
 `hyper skills get` commands and destinations, but no artifact bytes travel

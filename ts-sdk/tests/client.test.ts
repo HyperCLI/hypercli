@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { BrowserHyperCLI } from '../src/browser.js';
 import { HyperCLI } from '../src/client.js';
+import { APIError } from '../src/errors.js';
 
 describe('HyperCLI Client', () => {
   const originalHyperApiKey = process.env.HYPER_API_KEY;
@@ -145,5 +146,101 @@ describe('HyperCLI Client', () => {
       clusters: { large: false },
     });
     expect(calls).toEqual(['https://api.example.com/agents/status']);
+  });
+});
+
+describe('SkillCatalog.artifact', () => {
+  const encoder = new TextEncoder();
+  const artifactUrl = (artifact: string) => `https://skills.test/agents/skills/cdp-web-browsing/artifacts/${artifact}`;
+  const transportSha = 'a'.repeat(64);
+  const originalFetch = globalThis.fetch;
+  let requests: string[];
+  let reply: () => Response;
+
+  beforeEach(() => {
+    requests = [];
+    reply = () => new Response('unused');
+    globalThis.fetch = vi.fn(async (input: any) => {
+      requests.push(String(input));
+      return reply();
+    }) as any;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const artifact = (name: string, path: string) =>
+    new HyperCLI({ apiKey: 'hyper_api_test_key', agentsApiBaseUrl: 'https://skills.test/agents' })
+      .skills.artifact(name, path);
+
+  it.each([
+    ['a byte-order mark', new Uint8Array([0xef, 0xbb, 0xbf, ...encoder.encode('#!/usr/bin/env python3\r\nprint(1)\r\n')])],
+    ['CRLF line endings', encoder.encode('line one\r\nline two\r\n')],
+    ['multi-byte UTF-8', encoder.encode('héllo — 😀\n')],
+  ])('returns the raw body with %s intact', async (_, served) => {
+    reply = () => new Response(served.slice(), { headers: { 'x-skills-artifact-sha256': transportSha } });
+
+    const result = await artifact('cdp-web-browsing', 'cdp_live.py');
+
+    expect(result).toEqual({ bytes: served, sha256: transportSha });
+    expect(result.bytes).toBeInstanceOf(Uint8Array);
+    expect(requests).toEqual([artifactUrl('cdp_live.py')]);
+    expect(globalThis.fetch).toHaveBeenCalledWith(artifactUrl('cdp_live.py'), expect.objectContaining({
+      redirect: 'error',
+      headers: expect.objectContaining({ Authorization: 'Bearer hyper_api_test_key' }),
+    }));
+  });
+
+  it('returns the body even when it is not valid UTF-8', async () => {
+    const served = new Uint8Array([0x66, 0x6f, 0x6f, 0xff, 0xfe, 0x00]);
+    reply = () => new Response(served.slice());
+
+    expect((await artifact('cdp-web-browsing', 'cdp_live.py')).bytes).toEqual(served);
+  });
+
+  it.each(['', '../etc', 'cdp/web', 'a b', 'x'.repeat(65)])(
+    'rejects the invalid skill name %j before any fetch', async (name) => {
+      await expect(artifact(name, 'cdp_live.py')).rejects.toThrow('Invalid skill name');
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it.each([
+    '../cdp_live.py', 'scripts/../../cdp_live.py', 'scripts/..', '/cdp_live.py',
+    'scripts//seed.py', 'scripts/', './cdp_live.py', '.', 'a/b/c/../../../x',
+  ])('rejects the artifact path %j before any fetch', async (path) => {
+    await expect(artifact('cdp-web-browsing', path)).rejects.toThrow('Invalid artifact path');
+    expect(requests).toEqual([]);
+  });
+
+  it('surfaces an unknown artifact as the backend rejection', async () => {
+    reply = () => Response.json(
+      { detail: "unknown artifact 'no-such-artifact' for skill 'cdp-web-browsing'" }, { status: 404 });
+
+    const error = await artifact('cdp-web-browsing', 'no-such-artifact').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(APIError);
+    expect((error as APIError).statusCode).toBe(404);
+    expect((error as Error).message).toContain("unknown artifact 'no-such-artifact'");
+    expect(requests).toEqual([artifactUrl('no-such-artifact')]);
+  });
+
+  it('passes the transport digest through and nothing else from the headers', async () => {
+    reply = () => new Response('print(1)\n', {
+      headers: { 'x-skills-artifact-sha256': transportSha, 'x-skills-artifact-bytes': '9', 'x-catalog-status': 'live' },
+    });
+
+    const result = await artifact('cdp-web-browsing', 'cdp_live.py');
+
+    expect(result).toEqual({ bytes: encoder.encode('print(1)\n'), sha256: transportSha });
+  });
+
+  it('omits sha256 when the backend sends no transport digest', async () => {
+    reply = () => new Response('print(1)\n');
+    const result = await artifact('cdp-web-browsing', 'cdp_live.py');
+
+    expect(result).toEqual({ bytes: encoder.encode('print(1)\n') });
+    expect('sha256' in result).toBe(false);
   });
 });

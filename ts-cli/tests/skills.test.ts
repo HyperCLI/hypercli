@@ -165,16 +165,26 @@ describe('hyper skills export', () => {
 });
 
 describe('hyper skills get', () => {
-  const ARTIFACT_BODY = "print('seed')\n";
-  const ARTIFACT_SHA = createHash('sha256').update(ARTIFACT_BODY, 'utf8').digest('hex');
-  const ARTIFACT = { name: 'scripts/seed.py', sha256: ARTIFACT_SHA, bytes: Buffer.byteLength(ARTIFACT_BODY, 'utf8') };
+  const SCRIPT_BODY = "#!/usr/bin/env python3\nprint('seed')\n";
+  const NOTES_BODY = 'seed notes\n';
+  const sha256 = (body: string | Uint8Array): string => createHash('sha256').update(body).digest('hex');
+  const size = (body: string | Uint8Array): number =>
+    typeof body === 'string' ? Buffer.byteLength(body, 'utf8') : body.byteLength;
+  const entry = (name: string, body: string | Uint8Array) => ({ name, sha256: sha256(body), bytes: size(body) });
   const document = {
     name: 'live-only',
     description: 'Live fixture.',
     commands: ['hyper skills'],
     markdown: '---\nname: live-only\n---\n# body\n',
-    artifacts: [ARTIFACT],
+    artifacts: [entry('scripts/seed.py', SCRIPT_BODY), entry('notes.txt', NOTES_BODY)],
   };
+  /** Served bodies by artifact name. */
+  const bodies: Record<string, Uint8Array> = {
+    'scripts/seed.py': Buffer.from(SCRIPT_BODY, 'utf8'),
+    'notes.txt': Buffer.from(NOTES_BODY, 'utf8'),
+  };
+
+  const artifactUrl = (name: string): string => `/agents/skills/live-only/artifacts/${name}`;
 
   function dispatchFetch(responder: (url: string) => Response | undefined) {
     const fetch = vi.fn(async (input: unknown) =>
@@ -184,31 +194,33 @@ describe('hyper skills get', () => {
     return fetch;
   }
 
-  function catalogFetch() {
+  /** The document and every served body, each with its transport digest. */
+  function catalogFetch(doc: typeof document = document, served: Record<string, Uint8Array> = bodies) {
     return dispatchFetch((url) => {
-      if (url.endsWith('/agents/skills/live')) return Response.json(document);
-      if (url.endsWith('/agents/skills/live-only/artifacts/scripts/seed.py')) {
-        return new Response(ARTIFACT_BODY, {
-          headers: { 'x-skills-artifact-sha256': ARTIFACT_SHA },
-        });
-      }
-      return undefined;
+      if (url.endsWith('/agents/skills/live')) return Response.json(doc);
+      const match = Object.entries(served).find(([name]) => url.endsWith(artifactUrl(name)));
+      if (match === undefined) return undefined;
+      return new Response(Buffer.from(match[1]), {
+        headers: { 'x-skills-artifact-sha256': sha256(match[1]) },
+      });
     });
   }
 
-  it('fetches one declared artifact, verifies the manifest sha256, and writes it atomically', async () => {
+  it.each([
+    { artifact: 'scripts/seed.py', body: SCRIPT_BODY, mode: 0o755, label: 'executable (0755)' },
+    { artifact: 'notes.txt', body: NOTES_BODY, mode: 0o644, label: 'as a plain file (0644)' },
+  ])('fetches $artifact, verifies the manifest sha256, and writes it $label', async ({ artifact, body, mode }) => {
     catalogFetch();
     const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
     try {
-      const dest = join(tmp, 'out', 'seed.py');
-      const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest, '--json']);
+      const dest = join(tmp, 'out', artifact);
+      const { stdout } = await invoke(['get', 'live', artifact, '--dest', dest, '--json']);
       expect(JSON.parse(stdout)).toEqual({
-        skill: 'live-only', artifact: 'scripts/seed.py', sha256: ARTIFACT_SHA, bytes: 14, path: dest,
+        skill: 'live-only', artifact, sha256: sha256(body), bytes: size(body), path: dest,
       });
-      expect(readFileSync(dest, 'utf8')).toBe(ARTIFACT_BODY);
-      const file = statSync(dest);
-      expect(file.mode & 0o777).toBe(0o644);
-      expect(statSync(dest.slice(0, dest.lastIndexOf('/'))).mode & 0o777).toBe(0o755);
+      expect(readFileSync(dest, 'utf8')).toBe(body);
+      expect(statSync(dest).mode & 0o777).toBe(mode);
+      expect(statSync(temp_sib(dest)).mode & 0o777).toBe(0o755);
       expect(readdirSync(temp_sib(dest)).filter((entry) => entry.includes('.tmp-'))).toEqual([]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -224,7 +236,7 @@ describe('hyper skills get', () => {
     const expected = '/tmp/hypercli-skills/live-only/scripts/seed.py';
     const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--json']);
     expect(JSON.parse(stdout).path).toBe(expected);
-    expect(readFileSync(expected, 'utf8')).toBe(ARTIFACT_BODY);
+    expect(readFileSync(expected, 'utf8')).toBe(SCRIPT_BODY);
     expect(fetch).toHaveBeenCalledWith(
       'https://skills.test/agents/skills/live-only/artifacts/scripts/seed.py',
       expect.anything(),
@@ -262,20 +274,46 @@ describe('hyper skills get', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('writes nothing when the manifest digest does not match the body', async () => {
-    const tampered = { ...document, artifacts: [{ ...ARTIFACT, sha256: '0'.repeat(64) }] };
-    const fetch = dispatchFetch((url) => {
-      if (url.endsWith('/agents/skills/live')) return Response.json(tampered);
-      if (url.endsWith('/agents/skills/live-only/artifacts/scripts/seed.py')) {
-        return new Response(ARTIFACT_BODY, { headers: { 'x-skills-artifact-sha256': ARTIFACT_SHA } });
-      }
-      return undefined;
-    });
+  it('writes the served bytes exactly: a byte-order mark and CRLF line endings survive', async () => {
+    const served = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('#!/usr/bin/env python3\r\nprint(1)\r\n')]);
+    catalogFetch({ ...document, artifacts: [entry('scripts/seed.py', served)] }, { 'scripts/seed.py': served });
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const dest = join(tmp, 'held', 'seed.py');
+      await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest]);
+      expect(readFileSync(dest).equals(served)).toBe(true);
+      // The byte-order mark precedes `#!`, so the file is not directly invokable.
+      expect(statSync(dest).mode & 0o777).toBe(0o644);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('writes a body larger than 1 MiB when the manifest vouches for it (the cap is the backend\'s)', async () => {
+    const served = Buffer.from(`#!/bin/sh\n${'#'.repeat(1024 * 1024)}\n`, 'utf8');
+    catalogFetch({ ...document, artifacts: [entry('scripts/seed.py', served)] }, { 'scripts/seed.py': served });
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const dest = join(tmp, 'held', 'seed.py');
+      const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest, '--json']);
+      expect(JSON.parse(stdout).bytes).toBe(served.byteLength);
+      expect(readFileSync(dest).equals(served)).toBe(true);
+      expect(statSync(dest).mode & 0o777).toBe(0o755);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['the manifest digest', { ...document, artifacts: [{ ...entry('scripts/seed.py', SCRIPT_BODY), sha256: '0'.repeat(64) }] }, 'failed verification'],
+    ['the manifest byte count', { ...document, artifacts: [{ ...entry('scripts/seed.py', SCRIPT_BODY), bytes: SCRIPT_BODY.length + 1 }] }, 'failed verification'],
+  ])('writes nothing when %s does not match the body', async (_, doc, message) => {
+    catalogFetch(doc);
     const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
     try {
       const dest = join(tmp, 'held', 'seed.py');
       const err = (await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest]).catch((e: unknown) => e)) as CliError;
-      expect(err.message).toContain('failed verification');
+      expect(err.message).toContain(message);
       expect(readdirSync(tmp)).toEqual([]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -283,10 +321,10 @@ describe('hyper skills get', () => {
   });
 
   it('writes nothing when the transport digest header disagrees', async () => {
-    const fetch = dispatchFetch((url) => {
+    dispatchFetch((url) => {
       if (url.endsWith('/agents/skills/live')) return Response.json(document);
-      if (url.includes('/artifacts/')) {
-        return new Response(ARTIFACT_BODY, { headers: { 'x-skills-artifact-sha256': 'f'.repeat(64) } });
+      if (url.endsWith(artifactUrl('scripts/seed.py'))) {
+        return new Response(Buffer.from(SCRIPT_BODY, 'utf8'), { headers: { 'x-skills-artifact-sha256': 'f'.repeat(64) } });
       }
       return undefined;
     });
@@ -295,6 +333,23 @@ describe('hyper skills get', () => {
       const dest = join(tmp, 'seed.py');
       await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', dest])).rejects.toThrow('transport digest mismatch');
       expect(readdirSync(tmp)).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies against the manifest alone when the transport digest header is absent', async () => {
+    dispatchFetch((url) => {
+      if (url.endsWith('/agents/skills/live')) return Response.json(document);
+      if (url.endsWith(artifactUrl('scripts/seed.py'))) return new Response(Buffer.from(SCRIPT_BODY, 'utf8'));
+      return undefined;
+    });
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const dest = join(tmp, 'seed.py');
+      const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest, '--json']);
+      expect(JSON.parse(stdout).sha256).toBe(sha256(SCRIPT_BODY));
+      expect(readFileSync(dest, 'utf8')).toBe(SCRIPT_BODY);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
