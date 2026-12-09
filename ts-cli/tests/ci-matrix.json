@@ -84,7 +84,8 @@
         { "argv": ["ls", "--help"] },
         { "argv": ["list", "--help"] },
         { "argv": ["export", "--help"] },
-        { "argv": ["install", "--help"] }
+        { "argv": ["install", "--help"] },
+        { "argv": ["get", "--help"] }
       ]
     },
     "agents": {

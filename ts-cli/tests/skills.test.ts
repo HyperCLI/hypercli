@@ -1,5 +1,6 @@
 import { HyperCLI } from '@hypercli.com/sdk';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseUniversal } from '../src/core/argv';
 import { CliError, UsageError } from '../src/core/errors';
 import { createOutput } from '../src/core/output';
-import type { CommandContext } from '../src/core/types';
 import { run } from '../src/commands/skills';
+import type { CommandContext } from '../src/core/types';
 
 const ALL_NAMES = [
   'hypercli',
@@ -160,5 +161,162 @@ describe('hyper skills export', () => {
     const err = await invoke(['export']).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UsageError);
     expect((err as UsageError).exitCode).toBe(2);
+  });
+});
+
+describe('hyper skills get', () => {
+  const ARTIFACT_BODY = "print('seed')\n";
+  const ARTIFACT_SHA = createHash('sha256').update(ARTIFACT_BODY, 'utf8').digest('hex');
+  const ARTIFACT = { name: 'scripts/seed.py', sha256: ARTIFACT_SHA, bytes: Buffer.byteLength(ARTIFACT_BODY, 'utf8') };
+  const document = {
+    name: 'live-only',
+    description: 'Live fixture.',
+    commands: ['hyper skills'],
+    markdown: '---\nname: live-only\n---\n# body\n',
+    artifacts: [ARTIFACT],
+  };
+
+  function dispatchFetch(responder: (url: string) => Response | undefined) {
+    const fetch = vi.fn(async (input: unknown) =>
+      responder(typeof input === 'string' ? input : (input as { url: string }).url) ??
+      new Response(JSON.stringify({ detail: 'no fixture' }), { status: 500 }));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  function catalogFetch() {
+    return dispatchFetch((url) => {
+      if (url.endsWith('/agents/skills/live')) return Response.json(document);
+      if (url.endsWith('/agents/skills/live-only/artifacts/scripts/seed.py')) {
+        return new Response(ARTIFACT_BODY, {
+          headers: { 'x-skills-artifact-sha256': ARTIFACT_SHA },
+        });
+      }
+      return undefined;
+    });
+  }
+
+  it('fetches one declared artifact, verifies the manifest sha256, and writes it atomically', async () => {
+    catalogFetch();
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const dest = join(tmp, 'out', 'seed.py');
+      const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest, '--json']);
+      expect(JSON.parse(stdout)).toEqual({
+        skill: 'live-only', artifact: 'scripts/seed.py', sha256: ARTIFACT_SHA, bytes: 14, path: dest,
+      });
+      expect(readFileSync(dest, 'utf8')).toBe(ARTIFACT_BODY);
+      const file = statSync(dest);
+      expect(file.mode & 0o777).toBe(0o644);
+      expect(statSync(dest.slice(0, dest.lastIndexOf('/'))).mode & 0o777).toBe(0o755);
+      expect(readdirSync(temp_sib(dest)).filter((entry) => entry.includes('.tmp-'))).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  function temp_sib(dest: string): string {
+    return dest.slice(0, dest.lastIndexOf('/'));
+  }
+
+  it('stages under /tmp/hypercli-skills by default', async () => {
+    const fetch = catalogFetch();
+    const expected = '/tmp/hypercli-skills/live-only/scripts/seed.py';
+    const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--json']);
+    expect(JSON.parse(stdout).path).toBe(expected);
+    expect(readFileSync(expected, 'utf8')).toBe(ARTIFACT_BODY);
+    expect(fetch).toHaveBeenCalledWith(
+      'https://skills.test/agents/skills/live-only/artifacts/scripts/seed.py',
+      expect.anything(),
+    );
+    rmSync('/tmp/hypercli-skills/live-only', { recursive: true, force: true });
+  });
+
+  it('rejects relative or trailing-slash --dest values before any fetch', async () => {
+    const fetch = catalogFetch();
+    await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', 'relative/path.py'])).rejects.toBeInstanceOf(UsageError);
+    await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', '/tmp/dir/'])).rejects.toBeInstanceOf(UsageError);
+    expect(fetch).not.toHaveBeenCalled();
+    rmSync('/tmp/hypercli-skills/live-only', { recursive: true, force: true });
+  });
+
+  it('requires two positionals', async () => {
+    await expect(invoke(['get'])).rejects.toBeInstanceOf(UsageError);
+    await expect(invoke(['get', 'live'])).rejects.toBeInstanceOf(UsageError);
+    await expect(invoke(['get', 'live', 'a', 'b'])).rejects.toBeInstanceOf(UsageError);
+  });
+
+  it('fails on an unknown artifact without fetching a body', async () => {
+    const fetch = catalogFetch();
+    const err = (await invoke(['get', 'live', 'scripts/other.py', '--json']).catch((e: unknown) => e)) as CliError;
+    expect(err).toBeInstanceOf(CliError);
+    expect(err.message).toContain("unknown artifact 'scripts/other.py'");
+    expect(err.message).toContain('scripts/seed.py');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails honestly when the skill declares no artifacts', async () => {
+    const fetch = dispatchFetch((url) => url.endsWith('/agents/skills/live')
+      ? Response.json({ ...document, artifacts: undefined }) : undefined);
+    await expect(invoke(['get', 'live', 'scripts/seed.py'])).rejects.toThrow('declares no artifacts');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when the manifest digest does not match the body', async () => {
+    const tampered = { ...document, artifacts: [{ ...ARTIFACT, sha256: '0'.repeat(64) }] };
+    const fetch = dispatchFetch((url) => {
+      if (url.endsWith('/agents/skills/live')) return Response.json(tampered);
+      if (url.endsWith('/agents/skills/live-only/artifacts/scripts/seed.py')) {
+        return new Response(ARTIFACT_BODY, { headers: { 'x-skills-artifact-sha256': ARTIFACT_SHA } });
+      }
+      return undefined;
+    });
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const dest = join(tmp, 'held', 'seed.py');
+      const err = (await invoke(['get', 'live', 'scripts/seed.py', '--dest', dest]).catch((e: unknown) => e)) as CliError;
+      expect(err.message).toContain('failed verification');
+      expect(readdirSync(tmp)).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('writes nothing when the transport digest header disagrees', async () => {
+    const fetch = dispatchFetch((url) => {
+      if (url.endsWith('/agents/skills/live')) return Response.json(document);
+      if (url.includes('/artifacts/')) {
+        return new Response(ARTIFACT_BODY, { headers: { 'x-skills-artifact-sha256': 'f'.repeat(64) } });
+      }
+      return undefined;
+    });
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const dest = join(tmp, 'seed.py');
+      await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', dest])).rejects.toThrow('transport digest mismatch');
+      expect(readdirSync(tmp)).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to write through a symlinked ancestor or over a symlink destination', async () => {
+    catalogFetch();
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const real = join(tmp, 'real');
+      mkdirSync(real);
+      const link = join(tmp, 'link');
+      symlinkSync(real, link);
+      await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', join(link, 'seed.py')]))
+        .rejects.toThrow('symlinked directory');
+      const victim = join(tmp, 'victim.py');
+      symlinkSync(join(tmp, 'elsewhere.py'), victim);
+      await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', victim]))
+        .rejects.toThrow('symlink');
+      expect(existsSync(join(real, 'seed.py'))).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

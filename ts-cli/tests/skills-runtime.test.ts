@@ -108,3 +108,26 @@ describe('getSkill', () => {
     expect(() => getSkill('ghost', dir)).toThrow(/missing or corrupt/);
   });
 });
+
+describe('bundled records carrying artifact metadata', () => {
+  it('tolerate an artifacts manifest without changing list or resolution', () => {
+    const dir = tracked('demo');
+    // Records produced when a bundled source declares artifacts carry the
+    // manifest alongside markdown; the bundle ships names and digests, not
+    // bodies. The runtime must keep loading them unchanged.
+    writeFileSync(
+      join(dir, 'demo.json'),
+      JSON.stringify({
+        name: 'demo',
+        description: 'desc demo',
+        markdown: '# demo',
+        commands: ['hyper demo ls'],
+        artifacts: [{ name: 'scripts/seed.py', sha256: 'a'.repeat(64), bytes: 14 }],
+      }),
+    );
+    expect(listSkills(dir).map((s) => s.name)).toEqual(['demo']);
+    const skill = getSkill('demo', dir);
+    expect(skill.markdown).toBe('# demo');
+    expect(getSkill('demo', dir).commands).toEqual(['hyper demo ls']);
+  });
+});

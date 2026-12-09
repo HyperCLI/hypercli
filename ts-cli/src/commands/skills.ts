@@ -4,11 +4,20 @@
  *   hyper skills                  inventory table: name, description, commands
  *   hyper skills list | ls        alias of bare `hyper skills`
  *   hyper skills <name-or-prefix> print the skill body markdown (like cat)
+ *   hyper skills get <name-or-prefix> <artifact-path> [--dest PATH]
+ *                               fetch one declared artifact (live, sha256-verified)
  *   hyper skills export <dir>     write every bundled skill as <dir>/<name>/SKILL.md
  *   hyper skills install <agent-id> [--dir PATH]
  *
  * export is offline by design: skill data is read from <pkg>/skills/*.json,
  * so it never touches ctx.client() and works with no API key.
+ *
+ * get is live by design: a skill's artifact manifest comes from the same
+ * backend document as its markdown, the body is fetched once, its sha256 is
+ * verified against that manifest, and only then does anything touch the
+ * destination: a temp sibling file, fsync, atomic rename. The default
+ * destination /tmp/hypercli-skills/<skill>/<rel> is staging, not storage —
+ * in hosted pods /tmp is wiped per restart and sits outside the synced home.
  *
  * install is the fused convenience of the documented two-step:
  *   hyper skills export /tmp/sk
@@ -30,9 +39,10 @@
  * keep them in step with cli/src/commands/agents.ts.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { APIError, type Agent, type Deployments } from '@hypercli.com/sdk';
 import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { canonicalRuntimeName } from './agents.js';
@@ -47,6 +57,7 @@ export const usage = [
   'hyper skills [--json]',
   'hyper skills ls|list [--json]',
   'hyper skills <name-or-prefix> [--json]',
+  'hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]',
   'hyper skills export <dir> [--json]',
   'hyper skills install <agent-id> [--dir PATH] [--json]',
   '',
@@ -347,6 +358,126 @@ async function cmdInstall(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// get
+// ---------------------------------------------------------------------------
+
+/** Default staging root for fetched artifacts (see usage header: /tmp is
+ * wiped per restart in agent pods, staging not storage). */
+const DEFAULT_DEST_ROOT = '/tmp/hypercli-skills';
+/** Same single per-artifact cap the catalog assembler and the Backend route
+ * hold (MAX_ARTIFACT_BYTES / SKILL_ARTIFACT_MAX_BYTES); keep the three in step. */
+const ARTIFACT_MAX_BYTES = 1024 * 1024;
+/** One artifact path segment: safe names joined by dots, never a bare dot. */
+const ARTIFACT_SEGMENT = '[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*';
+const ARTIFACT_PATH_RE = new RegExp(`^${ARTIFACT_SEGMENT}(?:\\/${ARTIFACT_SEGMENT})*$`);
+
+/** Refuse to write through symlinked path components: a hostile local user
+ * (or a stale /tmp race) must not be able to plant the destination. */
+function assertNoSymlinkedAncestors(target: string): void {
+  const parts = target.split(sep);
+  let current = parts[0] || sep;
+  for (let index = 1; index < parts.length; index += 1) {
+    current = join(current, parts[index]);
+    let stat;
+    try {
+      stat = lstatSync(current);
+    } catch {
+      return; // First missing component is where we create cleanly.
+    }
+    if (stat.isSymbolicLink()) {
+      if (index === parts.length - 1) {
+        throw new CliError(`refusing to overwrite a symlink: ${current}`);
+      }
+      throw new CliError(`refusing to write through a symlinked directory: ${current}`);
+    }
+    if (index < parts.length - 1 && !stat.isDirectory()) {
+      throw new CliError(`destination parent is not a directory: ${current}`);
+    }
+    if (index === parts.length - 1 && stat.isDirectory()) {
+      throw new CliError(`destination exists and is a directory: ${current}`);
+    }
+  }
+}
+
+/** Write the verified body: temp sibling, fsync, atomic rename; no partials. */
+function writeArtifact(body: string, dest: string): void {
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o755 });
+  const temporary = `${dest}.tmp-${process.pid}-${Math.floor(Math.random() * 1e9).toString(36)}`;
+  let fd: number | undefined;
+  try {
+    fd = openSync(temporary, 'wx', 0o644);
+    writeFileSync(fd, body, 'utf8');
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(temporary, dest);
+  } catch (error) {
+    if (fd !== undefined) closeSync(fd);
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // Cleanup is best-effort; the failure below is what matters.
+    }
+    throw error instanceof CliError ? error : new CliError(`could not write ${dest}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args, { dest: { type: 'string' } });
+  if (parsed.help) return printHelp();
+  if (parsed.positionals.length !== 2) {
+    throw new UsageError('usage: hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]');
+  }
+  const [skillRef, artifactRef] = parsed.positionals;
+  const destOption = str(parsed, 'dest');
+  if (destOption !== undefined && (!isAbsolute(destOption) || destOption.endsWith('/'))) {
+    throw new UsageError('--dest must be an absolute file path');
+  }
+
+  const client = await ctx.client();
+  // One live resolution: the Backend resolves the (possibly prefixed) name
+  // and the same document carries the artifact manifest we verify against.
+  const document = await api('read skill', () => client.skills.get(skillRef));
+
+  const manifest = document.artifacts ?? [];
+  if (manifest.length === 0) {
+    throw new CliError(`skill '${document.name}' declares no artifacts`);
+  }
+  const artifact = manifest.find((entry) => entry.name === artifactRef);
+  if (artifact === undefined) {
+    const names = manifest.map((entry) => entry.name).join(', ');
+    throw new CliError(`unknown artifact '${artifactRef}' for skill '${document.name}'. Available: ${names}`);
+  }
+
+  const { text, sha256 } = await api('fetch artifact', () =>
+    client.skills.artifact(document.name, artifact.name));
+  const digest = createHash('sha256').update(text, 'utf8').digest('hex');
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > ARTIFACT_MAX_BYTES) {
+    throw new CliError(`artifact '${artifact.name}' exceeds the ${ARTIFACT_MAX_BYTES}-byte cap; nothing written`);
+  }
+  if (artifact.sha256 !== digest || (artifact.bytes !== undefined && artifact.bytes !== bytes)) {
+    throw new CliError(
+      `artifact '${artifact.name}' failed verification ` +
+        `(expected sha256 ${artifact.sha256}, received ${digest}, nothing written)`,
+    );
+  }
+  if (sha256 && sha256 !== digest) {
+    throw new CliError(`artifact '${artifact.name}' transport digest mismatch (${sha256} vs ${digest}); nothing written`);
+  }
+
+  const dest = resolve(destOption ?? join(DEFAULT_DEST_ROOT, document.name, artifact.name));
+  assertNoSymlinkedAncestors(dest);
+  writeArtifact(text, dest);
+  ctx.output.info(`verified sha256 ${digest.slice(0, 16)}…`);
+  ctx.output.result(
+    { skill: document.name, artifact: artifact.name, sha256: digest, bytes, path: dest },
+    `wrote ${dest} (${bytes} bytes, sha256 verified)`,
+  );
+}
+
+
+// ---------------------------------------------------------------------------
 // dispatch
 // ---------------------------------------------------------------------------
 
@@ -354,6 +485,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const [subcommand, ...rest] = args;
   if (subcommand === 'export') return cmdExport(ctx, rest);
   if (subcommand === 'install') return cmdInstall(ctx, rest);
+  if (subcommand === 'get') return cmdGet(ctx, rest);
 
   const parsed = parseCommandArgs(args);
   if (parsed.help) {

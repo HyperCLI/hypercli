@@ -8389,6 +8389,63 @@
           }
         }
       }
+    },
+    "/agents/skills/{name}/artifacts/{artifact}": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Get Skill Artifact",
+        "description": "Serve one declared artifact body of a skill.\n\nAuthorization is the artifact-inheritance rule by construction: the same\nagent_reader gate resolves which index sources this key may see, and the\nskill is resolved through that visibility before any origin fetch, so a\nprivate skill's artifacts read exactly where its record does and nowhere\nelse. The response is the raw UTF-8 body; its digest metadata (sha256,\nbytes) travels in the skill document.",
+        "operationId": "get_skill_artifact_agents_skills__name__artifacts__artifact__get",
+        "security": [
+          {
+            "ProductBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13959,6 +14016,13 @@
             "type": "string",
             "minLength": 1,
             "title": "Markdown"
+          },
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/SkillArtifact"
+            },
+            "type": "array",
+            "title": "Artifacts"
           }
         },
         "type": "object",
@@ -13985,6 +14049,33 @@
           "skills"
         ],
         "title": "SkillIndex"
+      },
+      "SkillArtifact": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*(?:/[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*)*$",
+            "title": "Name"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "maximum": 1048576.0,
+            "minimum": 0.0,
+            "title": "Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "sha256",
+          "bytes"
+        ],
+        "title": "SkillArtifact"
       }
     },
     "securitySchemes": {
