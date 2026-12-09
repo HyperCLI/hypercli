@@ -150,6 +150,53 @@ case "${GROUP}/${SUB}" in
     assert_fail 1 "no agent matches 'hypercli-ci-no-such-agent-zzz'" -- skills install hypercli-ci-no-such-agent-zzz
     ;;
 
+  skills/get)
+    step "skills get (live verified artifact fetch: exec bit, direct run; unknown artifact writes nothing)"
+    # No --dev in this case: the CLI takes every endpoint from HYPER_API_BASE
+    # (exported above) and exits 2 on --dev.
+    SKILL_GET_ROOT="/tmp/hypercli-skills"
+    SKILL_GET_DIR="${SKILL_GET_ROOT}/cdp-web-browsing"
+    SKILL_GET_FILE="${SKILL_GET_DIR}/cdp_live.py"
+    rm -rf -- "${SKILL_GET_ROOT}"
+    OUT="$(mktemp -d)"
+    "${CLI[@]}" skills get cdp-web-browsing cdp_live.py --json > "${OUT}/get.json"
+    node -e '
+      const crypto = require("node:crypto");
+      const fs = require("node:fs");
+      const record = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const file = process.argv[2], dir = process.argv[3], root = process.argv[4];
+      if (record.skill !== "cdp-web-browsing" || record.artifact !== "cdp_live.py") throw new Error("unexpected record: " + JSON.stringify(record));
+      if (record.path !== file) throw new Error(`wrong destination: ${record.path} (want ${file})`);
+      if (!fs.existsSync(file)) throw new Error(`artifact was not written: ${file}`);
+      const mode = (path) => fs.statSync(path).mode & 0o777;
+      const oct = (n) => n.toString(8);
+      // A `#!` body is written executable so the skill can run it by path.
+      if (!(mode(file) & 0o100)) throw new Error(`artifact is not executable: mode ${oct(mode(file))}`);
+      const body = fs.readFileSync(file);
+      const sha = crypto.createHash("sha256").update(body).digest("hex");
+      if (sha !== record.sha256) throw new Error(`sha256 mismatch: file ${sha}, reported ${record.sha256}`);
+      if (body.length !== record.bytes) throw new Error(`size mismatch: file ${body.length}, reported ${record.bytes}`);
+      // Staging root 0700, the directories below it 0755.
+      if (mode(root) !== 0o700) throw new Error(`staging root mode ${oct(mode(root))}, want 700`);
+      if (mode(dir) !== 0o755) throw new Error(`skill directory mode ${oct(mode(dir))}, want 755`);
+      console.log(`skills get ok: ${file} mode ${oct(mode(file))}, ${body.length} bytes, sha256 ${sha.slice(0, 16)}…`);
+    ' "${OUT}/get.json" "${SKILL_GET_FILE}" "${SKILL_GET_DIR}" "${SKILL_GET_ROOT}"
+    # The skill runs the fetched helper by its path; so does this check. Its
+    # shebang names the agent images' interpreter, which the CI image links to
+    # its python3 (docker/cli/ci.Dockerfile).
+    "${SKILL_GET_FILE}" help > /dev/null
+    echo "direct run ok: ${SKILL_GET_FILE} help"
+    rc=0
+    out="$("${CLI[@]}" skills get cdp-web-browsing no-such-artifact 2>&1)" || rc=$?
+    [ "${rc}" -eq 1 ] || { echo "skills get (unknown artifact): want exit 1, got ${rc}: ${out}"; exit 1; }
+    grep -qF "unknown artifact 'no-such-artifact' for skill 'cdp-web-browsing'" <<<"${out}" \
+      || { echo "missing the unknown-artifact error: ${out}"; exit 1; }
+    [ "$(ls -A "${SKILL_GET_DIR}")" = "cdp_live.py" ] \
+      || { echo "unknown artifact left files behind: $(ls -A "${SKILL_GET_DIR}")"; exit 1; }
+    rm -rf -- "${OUT}"
+    echo "expected failure ok (skills get cdp-web-browsing no-such-artifact): wrote nothing"
+    ;;
+
   agents/ls|agents/list)
     step "agents ${SUB} (table, json, state filter, error mapping)"
     err="$("${CLI[@]}" agents "${SUB}" --dev 2>&1 >/dev/null)"

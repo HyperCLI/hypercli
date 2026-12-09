@@ -16,6 +16,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY tools/run_unit_tests.py /opt/tools/run_unit_tests.py
 
+# A fetched skill artifact is run by its path, both by its skill and by the
+# live `skills get` check. Its shebang names the agent images' interpreter
+# (/opt/hypercli/python/bin/python, a venv this image does not have); link
+# that path to the system python3 so the direct invocation resolves here.
+RUN mkdir -p /opt/hypercli/python/bin \
+    && ln -s "$(command -v python3)" /opt/hypercli/python/bin/python
+
 # ts-sdk first (ts-cli depends on it via file:../ts-sdk).
 COPY ts-sdk/package*.json /opt/ts-sdk/
 WORKDIR /opt/ts-sdk
