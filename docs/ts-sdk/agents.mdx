@@ -385,8 +385,10 @@ Use the same targeted delete flow to remove the debug flag.
 Prefer these methods over whole-`env` replacement for one-key experiments. Do not
 print stored launch configuration, environment, or secret values as a setup step.
 Reserved Atlas accepts exact `HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`;
-all other verified-launch constraints remain unchanged and other launch changes
-are prohibited. Follow the mono
+all other verified-launch constraints remain unchanged. Its image, command and
+`env` stay pinned. Secrets are launched as stored, so the owner may replace or
+remove the stored `HYPER_API_KEY` while stopped; see
+[managed agent credentials](/authentication#managed-agent-credentials). Follow the mono
 [Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
 for staging, validation/readback, and cleanup.
 
@@ -535,7 +537,8 @@ appropriate ACP URL, and platform `HYPER_AGENTS_API_KEY`.
 Customers may override either base in launch `env` or `secrets` and may
 supply `HYPER_API_KEY` in either map. That canonical key is preserved and wins
 over the default runtime key on ordinary deployments; broader rights belong to
-the supplied key. Reserved Atlas restores its managed product key. Clients use
+the supplied key. Reserved Atlas holds an Orchestra-issued product key as
+its stored `HYPER_API_KEY` launch secret. Clients use
 an explicit canonical credential, environment `HYPER_API_KEY`, the configured
 canonical key, then `HYPER_AGENTS_API_KEY` as the final fallback. The launch
 owner's authentication key is never automatically forwarded.

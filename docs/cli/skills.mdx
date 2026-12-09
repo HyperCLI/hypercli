@@ -10,9 +10,9 @@ linked below remain the detailed CLI reference.
 ## Managed-image discovery
 
 `hyper skills list` and `hyper skills <name-or-prefix>` read the authenticated
-Backend catalog. All valid product keys can discover platform skills. Verified
-nonruntime `*:*` keys and issuer-stamped runtime keys bound to their owner and
-deployment can also discover private agent skills. Product MCP `hyper_skills`
+Backend catalog. All valid product keys can discover platform skills. Private
+agent skills are readable by keys with global `*:*` and by keys whose tags bind
+them to one live Agent owned by the key's owner. Product MCP `hyper_skills`
 returns the same catalog or skill document. Neither surface has an offline fallback.
 
 `hyper skills export ./skills` writes the CLI's packaged snapshot offline;

@@ -232,8 +232,10 @@ override. Use [`hyper user`](/cli/commands/user),
 [`hyper agent`](/cli/commands/agent), [`hyper soul`](/cli/commands/soul), and
 [`hyper persona`](/cli/commands/persona) for canonical context. Reserved Atlas
 supports this flow when exact `HYPER_ACP_CONTEXT_DEBUG=1` is the only addition in
-`env` or `secrets`; every other verified-launch constraint remains unchanged and
-other launch changes are prohibited. Use the mono
+`env` or `secrets`; every other verified-launch constraint remains unchanged.
+Its image, command and `env` stay pinned. Secrets are launched as stored, so
+the owner may replace or remove the stored `HYPER_API_KEY` while stopped; see
+[managed agent credentials](/authentication#managed-agent-credentials). Use the mono
 [Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
 for staging, validation/readback, and cleanup.
 

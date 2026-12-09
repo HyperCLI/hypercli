@@ -774,9 +774,9 @@ read never provisions Atlas. An unsupported endpoint, failed request, or
 malformed response rejects rather than reporting a free slot.
 The regular deployment DELETE keeps the slot bound while cleanup is unconfirmed.
 After terminal deletion the getter returns `false`; a subsequent enabled
-`createAtlas()` creates a fresh deployment with a new ID and application key.
+`createAtlas()` creates a fresh deployment with a new ID and product key.
 See [managed agent credentials](../docs/authentication.mdx#managed-agent-credentials)
-for the owner-wide grant minted by CREATE and Reset, stored-generation compatibility and the participant key.
+for the owner-wide product key that CREATE and Reset mint and DELETE and Reset deactivate.
 
 ```typescript
 const launchConfig = buildAgentConfig({}, {

@@ -65,11 +65,10 @@ current Agent metadata and canonical USER through the same Backend helpers used
 by `hyper soul` and `hyper user`:
 
 - An exactly bound Agent runtime key may omit `--agent`. A user-scoped key must
-  pass `--agent <id>`; the CLI never guesses an Agent.
-- On managed Atlas, `resolve` without `--agent` uses `HYPER_ATLAS_PARTICIPANT_KEY`
-  for its own context. An explicit `--agent <id>` uses the configured product
-  client and its verified deployment access, as do `list` and `get`. A denied
-  lookup does not retry under the other identity.
+  pass `--agent <id>`; the CLI never guesses an Agent. `resolve`, `list` and
+  `get` all use the configured default credential and its verified deployment
+  access, on reserved Atlas as on any other agent. A denied lookup is not
+  retried under another credential.
 - A valid exact `Agent.meta.persona` returns the current service-assembled
   `INDEX.md` as `soul`, together with unchanged canonical `User.meta.profile`
   as `user`. JSON also returns the artifact identity, revision, and digest.

@@ -192,7 +192,7 @@ New keys are deny-by-default unless you attach tags explicitly.
 There are two kinds of tags:
 
 - family baseline tags such as `jobs:*` or `files:self`
-- selector tags such as `team=dev`, `customer=acme`, or `runtime=agent`
+- selector tags such as `team=dev` or `customer=acme`
 
 Examples:
 
@@ -212,7 +212,9 @@ Examples:
 - `api:self`
 - `team=dev`
 - `agent:<agent-uuid>`
-- `runtime=agent`
+- `project=alpha`
+
+`runtime=agent` and `runtime_agent=<uuid>` are not selectors you choose. The platform places them on the per-launch key of a managed agent, and a key that carries either is refused like an unknown key unless it is a valid binding: both tags present and naming exactly one Agent that exists, is not deleted and belongs to the key's owner.
 
 Resources also carry tags. The contract is allowlist-oriented:
 
@@ -257,18 +259,24 @@ Typical meaning:
 
 ### Managed agent credentials
 
-Each user has one reserved Atlas slot. A newly created Atlas's `HYPER_API_KEY`
-is minted with `*:*` within its owner's account. Its exact agent
-binding identifies Atlas on self lookups; it does not narrow that grant.
-`HYPER_ATLAS_PARTICIPANT_KEY` identifies Atlas only on designated participant
-operations. The platform uses a separate per-START `HYPER_AGENTS_API_KEY` for ACP.
+Each user has one reserved Atlas slot. Atlas is an ordinary agent holding that
+slot: it gets the same per-START `HYPER_AGENTS_API_KEY` runtime key as any
+agent, which the platform uses for ACP, plus one normal Orchestra-issued
+product key with tags exactly `["*:*", "agent:<atlas id>"]` within its owner's
+account. The `agent:<atlas id>` tag identifies Atlas on self lookups; it does
+not narrow the `*:*` grant. The product key is stored in the Atlas launch
+secrets as `HYPER_API_KEY`, never in the public environment. CREATE and Reset
+mint it through Orchestra's regular admin issue endpoint; DELETE and Reset
+deactivate it. There is no separate Atlas credential and no Atlas-specific key
+prefix or format. While Atlas is stopped, the owner can replace or remove that
+secret through the secret routes; the next START uses exactly what is stored.
 
-An ordinary managed runtime has `agents:none`. Its verified runtime binding
-provides implicit self access: supported operations on its own deployment
-only, never sibling management. It does not receive literal `agents:self`.
-Generations minted by the published backend at `aba8d866` and earlier carry five
-family grants plus the exact binding; those are not rewritten. Inspect the actual
-credential rather than inferring grants from the key name.
+An ordinary managed runtime has `agents:none`. Its runtime binding, checked
+against the live Agent on every request, provides implicit self access:
+supported operations on its own deployment only, never sibling management. It
+does not receive literal `agents:self`. An Atlas deployment that still stores a
+credential from an earlier design is healed on its next START. Inspect the
+actual credential rather than inferring grants from the key name.
 An ordinary deployment may use a separately supplied customer product key
 with its own grants.
 

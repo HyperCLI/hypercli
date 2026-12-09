@@ -199,7 +199,7 @@ Buzz provider launches use:
 | Sync owner | UID/GID `1000` |
 | Runtime scopes | `agents:none`, `files:*`, `flows:*`, `models:*`, `voice:*`, `web:*`, `workspaces:*` |
 
-These are Buzz launch inputs. For runtime self access and the separate Atlas
+These are Buzz launch inputs. For runtime self access and the Atlas
 product key, see [managed agent credentials](../../docs/authentication.mdx#managed-agent-credentials).
 
 The Buzz provider's OpenCode lane is distinct from Slack/routine caller-side approval:

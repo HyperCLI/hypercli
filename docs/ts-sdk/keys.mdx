@@ -52,7 +52,12 @@ Common selector tags:
 - `customer=acme`
 - `project=alpha`
 - `agent:<agent-uuid>`
-- `runtime=agent`
+
+Do not add `runtime=agent` or `runtime_agent=<uuid>` to a key you create. The
+platform places them on the per-launch key of a managed agent, and a key that
+carries either is refused like an unknown key unless it is a valid binding to
+one live Agent owned by the key's owner. See
+[tagged API keys](/authentication#tagged-api-keys).
 
 Example:
 
