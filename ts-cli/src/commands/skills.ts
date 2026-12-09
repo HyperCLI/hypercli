@@ -370,8 +370,6 @@ const DEFAULT_DEST_ROOT = '/tmp/hypercli-skills';
  * hold (MAX_ARTIFACT_BYTES / SKILL_ARTIFACT_MAX_BYTES); keep the three in step. */
 const ARTIFACT_MAX_BYTES = 1024 * 1024;
 /** One artifact path segment: safe names joined by dots, never a bare dot. */
-const ARTIFACT_SEGMENT = '[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*';
-const ARTIFACT_PATH_RE = new RegExp(`^${ARTIFACT_SEGMENT}(?:\\/${ARTIFACT_SEGMENT})*$`);
 
 /** Refuse to write through symlinked path components: a hostile local user
  * (or a stale /tmp race) must not be able to plant the destination. */
