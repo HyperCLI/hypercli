@@ -332,8 +332,14 @@ host-authored ACP extensions.
 Hosted Buzz sessions send `mcpServers: []`; the connector publishes completed
 replies locally. Retired context-injection assets are not part of this path.
 
-Use `hyper_skills` on product MCP or `hyper skills` on the CLI for authenticated
-skill reads. The images preserve native user skills and do not seed bundled bodies.
+Use `hyper skills` on the CLI for authenticated skill reads — the leg every
+hosted runtime has; `hyper skills get <skill> <artifact>` fetches a skill's
+artifact files from the same live catalog, sha256-verified into an
+ephemeral `/tmp/hypercli-skills/<skill>/` copy. The `hyper_skills` and
+`hyper_skill_artifacts` product tools ride an attached product MCP server,
+which hyper-acp attaches to hosted OpenCode sessions only — the chat
+adapters and Buzz run MCP-less. The images preserve native user skills
+and do not seed bundled bodies.
 
 No image seeds an instruction file. Hosted-agent instructions are the Backend
 base document `AGENT` (`hypercli-base/AGENT.md`), which Hyper-ACP fetches at
@@ -550,9 +556,13 @@ Kubernetes startup override is needed. HyperACP owns connect/reconnect and the
 generic ACP wire protocol.
 
 Native `buzz-agent` is a stdio ACP child, distinct from `hyper-acp` with Buzz credentials.
-Hyper-ACP composes the full session `mcpServers` list host-side: the local
+Hyper-ACP composes the full session `mcpServers` list host-side, and that
+hydration is an OpenCode-session contract — hyper-acp gates host MCP
+additions to hosted OpenCode sessions; OpenClaw's bridge refuses session
+MCP, and the Buzz and chat legs run MCP-less. For a hosted OpenCode
+session the composed list carries the local
 `hypercli-agents` entry, the product `hypercli` entry (canonical product base plus
-`/mcp`, runtime bearer) and `hypercli-docs` (static), and the user's saved
+`/mcp`, runtime bearer) and `hypercli-docs` (static), plus the user's saved
 servers from the `HYPER_ADDITIONAL_MCP_SERVERS` launch env. Clients send
 `mcpServers: []`; a caller-supplied entry with the same name shadows the host
 entry. Images do not seed product/docs MCP defaults; there is no private MCP
