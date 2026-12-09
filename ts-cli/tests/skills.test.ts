@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseUniversal } from '../src/core/argv';
 import { CliError, UsageError } from '../src/core/errors';
 import { createOutput } from '../src/core/output';
-import { run } from '../src/commands/skills';
+import { assertNoSymlinkedAncestors, run } from '../src/commands/skills';
 import type { CommandContext } from '../src/core/types';
 
 const ALL_NAMES = [
@@ -315,6 +315,29 @@ describe('hyper skills get', () => {
       await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', victim]))
         .rejects.toThrow('symlink');
       expect(existsSync(join(real, 'seed.py'))).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('trusts a symlinked system prefix but refuses symlinks below it', () => {
+    // macOS /tmp -> /private/tmp: the default destination passes through a
+    // symlinked system root and must still be writable.
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    try {
+      const physical = join(tmp, 'private');
+      mkdirSync(physical);
+      const system = join(tmp, 'system');
+      symlinkSync(physical, system);
+      const target = join(system, 'hypercli-skills', 'live-only', 'seed.py');
+      expect(() => assertNoSymlinkedAncestors(target, system)).not.toThrow();
+
+      const planted = join(physical, 'hypercli-skills');
+      symlinkSync(join(tmp, 'elsewhere'), planted);
+      expect(() => assertNoSymlinkedAncestors(target, system)).toThrow('symlinked directory');
+      // A trusted prefix that is not an ancestor of the target grants nothing.
+      expect(() => assertNoSymlinkedAncestors(join(planted, 'seed.py'), join(tmp, 'unrelated')))
+        .toThrow('symlinked directory');
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

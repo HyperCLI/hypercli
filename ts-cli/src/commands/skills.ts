@@ -371,12 +371,25 @@ const DEFAULT_DEST_ROOT = '/tmp/hypercli-skills';
 const ARTIFACT_MAX_BYTES = 1024 * 1024;
 /** One artifact path segment: safe names joined by dots, never a bare dot. */
 
+/** `/` plus the first directory below it (e.g. `/tmp`): root-owned system
+ *  paths, and the only ancestors of an absolute path that may legitimately
+ *  be symlinks (macOS resolves /tmp to /private/tmp). */
+function systemRoot(target: string): string {
+  const [anchor, top] = target.split(sep);
+  return join(anchor || sep, top ?? '');
+}
+
 /** Refuse to write through symlinked path components: a hostile local user
- * (or a stale /tmp race) must not be able to plant the destination. */
-function assertNoSymlinkedAncestors(target: string): void {
+ *  (or a stale /tmp race) must not be able to plant the destination. Only
+ *  `trusted` and the components above it are taken as given; every component
+ *  below it, the staging root included, must be real. A `trusted` that is not
+ *  an ancestor of the target grants nothing: the whole path is then checked. */
+export function assertNoSymlinkedAncestors(target: string, trusted: string = systemRoot(target)): void {
   const parts = target.split(sep);
-  let current = parts[0] || sep;
-  for (let index = 1; index < parts.length; index += 1) {
+  const trustedParts = trusted.split(sep);
+  const isAncestor = trustedParts.every((part, index) => parts[index] === part);
+  let current = isAncestor ? trusted : parts[0] || sep;
+  for (let index = isAncestor ? trustedParts.length : 1; index < parts.length; index += 1) {
     current = join(current, parts[index]);
     let stat;
     try {
