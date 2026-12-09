@@ -2,7 +2,7 @@ import { HyperCLI } from '@hypercli.com/sdk';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseUniversal } from '../src/core/argv';
@@ -31,7 +31,7 @@ interface Captured {
   stderr: string;
 }
 
-async function invoke(args: string[]): Promise<Captured> {
+async function invoke(args: string[], options: { destRoot?: string } = {}): Promise<Captured> {
   const format = parseUniversal(args).format;
   const captured: Captured = { stdout: '', stderr: '' };
   const stdoutWrite = process.stdout.write.bind(process.stdout);
@@ -55,7 +55,7 @@ async function invoke(args: string[]): Promise<Captured> {
   };
 
   try {
-    await run(ctx, args);
+    await run(ctx, args, options);
     return captured;
   } finally {
     process.stdout.write = stdoutWrite;
@@ -220,28 +220,49 @@ describe('hyper skills get', () => {
       });
       expect(readFileSync(dest, 'utf8')).toBe(body);
       expect(statSync(dest).mode & 0o777).toBe(mode);
-      expect(statSync(temp_sib(dest)).mode & 0o777).toBe(0o755);
-      expect(readdirSync(temp_sib(dest)).filter((entry) => entry.includes('.tmp-'))).toEqual([]);
+      expect(statSync(dirname(dest)).mode & 0o777).toBe(0o755);
+      expect(readdirSync(dirname(dest)).filter((entry) => entry.includes('.tmp-'))).toEqual([]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  function temp_sib(dest: string): string {
-    return dest.slice(0, dest.lastIndexOf('/'));
-  }
-
-  it('stages under /tmp/hypercli-skills by default', async () => {
+  it('stages under the default root when --dest is omitted, the root created owner-only', async () => {
     const fetch = catalogFetch();
-    const expected = '/tmp/hypercli-skills/live-only/scripts/seed.py';
-    const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--json']);
-    expect(JSON.parse(stdout).path).toBe(expected);
-    expect(readFileSync(expected, 'utf8')).toBe(SCRIPT_BODY);
-    expect(fetch).toHaveBeenCalledWith(
-      'https://skills.test/agents/skills/live-only/artifacts/scripts/seed.py',
-      expect.anything(),
-    );
-    rmSync('/tmp/hypercli-skills/live-only', { recursive: true, force: true });
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    const destRoot = join(tmp, 'hypercli-skills');
+    try {
+      const { stdout } = await invoke(['get', 'live', 'scripts/seed.py', '--json'], { destRoot });
+      const expected = join(destRoot, 'live-only', 'scripts', 'seed.py');
+      expect(JSON.parse(stdout)).toEqual({
+        skill: 'live-only', artifact: 'scripts/seed.py', sha256: sha256(SCRIPT_BODY), bytes: size(SCRIPT_BODY), path: expected,
+      });
+      expect(readFileSync(expected, 'utf8')).toBe(SCRIPT_BODY);
+      expect(fetch).toHaveBeenCalledWith(
+        'https://skills.test/agents/skills/live-only/artifacts/scripts/seed.py',
+        expect.anything(),
+      );
+      expect(statSync(destRoot).mode & 0o777).toBe(0o700);
+      for (const dir of ['live-only', 'live-only/scripts']) {
+        expect(statSync(join(destRoot, dir)).mode & 0o777).toBe(0o755);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves the mode of a default root that already exists alone', async () => {
+    catalogFetch();
+    const tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-get-'));
+    const destRoot = join(tmp, 'hypercli-skills');
+    mkdirSync(destRoot, { mode: 0o755 });
+    try {
+      await invoke(['get', 'live', 'scripts/seed.py'], { destRoot });
+      expect(statSync(destRoot).mode & 0o777).toBe(0o755);
+      expect(readFileSync(join(destRoot, 'live-only', 'scripts', 'seed.py'), 'utf8')).toBe(SCRIPT_BODY);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it('rejects relative or trailing-slash --dest values before any fetch', async () => {
@@ -249,7 +270,6 @@ describe('hyper skills get', () => {
     await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', 'relative/path.py'])).rejects.toBeInstanceOf(UsageError);
     await expect(invoke(['get', 'live', 'scripts/seed.py', '--dest', '/tmp/dir/'])).rejects.toBeInstanceOf(UsageError);
     expect(fetch).not.toHaveBeenCalled();
-    rmSync('/tmp/hypercli-skills/live-only', { recursive: true, force: true });
   });
 
   it('requires two positionals', async () => {

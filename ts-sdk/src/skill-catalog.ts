@@ -18,7 +18,11 @@ export interface CatalogSkillDocument extends CatalogSkill {
   artifacts?: CatalogSkillArtifact[];
 }
 
-/** One artifact path segment: safe names joined by dots, never a bare dot. */
+/** A skill name: one safe token. */
+const SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** An artifact rel-path: `/`-separated segments, each dot-joined safe names;
+ *  no empty segment or leading, trailing or doubled dot, so a path can never
+ *  spell a traversal. */
 const ARTIFACT_PATH_RE =
   /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*(?:\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*)*$/;
 
@@ -31,7 +35,7 @@ export class SkillCatalog {
   }
 
   get(name: string): Promise<CatalogSkillDocument> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
+    if (!SKILL_NAME_RE.test(name)) {
       throw new Error('Invalid skill name');
     }
     return this.http.get(`/skills/${name}`, undefined, { redirect: 'error' });
@@ -46,7 +50,7 @@ export class SkillCatalog {
    * cross-check; it is absent when the backend sent none.
    */
   async artifact(name: string, artifact: string): Promise<{ bytes: Uint8Array; sha256?: string }> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
+    if (!SKILL_NAME_RE.test(name)) {
       throw new Error('Invalid skill name');
     }
     if (!ARTIFACT_PATH_RE.test(artifact)) {

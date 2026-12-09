@@ -44,7 +44,7 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { APIError, type Agent, type Deployments } from '@hypercli.com/sdk';
 import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { canonicalRuntimeName } from './agents.js';
@@ -447,7 +447,7 @@ function writeArtifact(bytes: Uint8Array, dest: string, ownedRoot?: string): voi
   }
 }
 
-async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
+async function cmdGet(ctx: CommandContext, args: string[], options: RunOptions): Promise<void> {
   const parsed = parseCommandArgs(args, { dest: { type: 'string' } });
   if (parsed.help) return printHelp();
   if (parsed.positionals.length !== 2) {
@@ -489,9 +489,10 @@ async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
     throw new CliError(`artifact '${artifact.name}' transport digest mismatch (${sha256} vs ${digest}); nothing written`);
   }
 
-  const dest = resolve(destOption ?? join(DEFAULT_DEST_ROOT, document.name, artifact.name));
+  const destRoot = options.destRoot ?? DEFAULT_DEST_ROOT;
+  const dest = resolve(destOption ?? join(destRoot, document.name, artifact.name));
   assertNoSymlinkedAncestors(dest);
-  writeArtifact(bytes, dest, destOption === undefined ? DEFAULT_DEST_ROOT : undefined);
+  writeArtifact(bytes, dest, destOption === undefined ? destRoot : undefined);
   ctx.output.info(`verified sha256 ${digest.slice(0, 16)}…`);
   ctx.output.result(
     { skill: document.name, artifact: artifact.name, sha256: digest, bytes: bytes.byteLength, path: dest },
@@ -499,16 +500,21 @@ async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
   );
 }
 
-
 // ---------------------------------------------------------------------------
 // dispatch
 // ---------------------------------------------------------------------------
 
-export async function run(ctx: CommandContext, args: string[]): Promise<void> {
+/** Per-call `get` overrides; the defaults are the documented behaviour. */
+interface RunOptions {
+  /** Staging root for a fetch without --dest. Tests point it at a temp dir. */
+  destRoot?: string;
+}
+
+export async function run(ctx: CommandContext, args: string[], options: RunOptions = {}): Promise<void> {
   const [subcommand, ...rest] = args;
   if (subcommand === 'export') return cmdExport(ctx, rest);
   if (subcommand === 'install') return cmdInstall(ctx, rest);
-  if (subcommand === 'get') return cmdGet(ctx, rest);
+  if (subcommand === 'get') return cmdGet(ctx, rest, options);
 
   const parsed = parseCommandArgs(args);
   if (parsed.help) {
