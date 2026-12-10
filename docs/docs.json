@@ -232,6 +232,7 @@
               "cli/commands/files",
               "cli/commands/instances",
               "cli/commands/integrations",
+              "cli/commands/credentials",
               "cli/commands/jobs",
               "cli/commands/keys",
               "cli/commands/flow",

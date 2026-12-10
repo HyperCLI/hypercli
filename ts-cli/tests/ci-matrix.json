@@ -229,6 +229,17 @@
         { "argv": ["call", "--help"] }
       ]
     },
+    "credentials": {
+      "tests": ["credentials"],
+      "windows": false,
+      "smokes": [
+        { "argv": ["--help"] },
+        { "argv": ["ls", "--help"] },
+        { "argv": ["search", "--help"] },
+        { "argv": ["get", "--help"] },
+        { "argv": ["set", "--help"] }
+      ]
+    },
     "voice": {
       "tests": ["voice"],
       "windows": false,

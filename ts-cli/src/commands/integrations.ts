@@ -30,7 +30,7 @@
  * effective = connected AND facade hyper_enabled AND (agent override ?? true).
  */
 
-import { APIError, type Agent, type ConnectionEntry, type Provider } from '@hypercli.com/sdk';
+import { APIError, type Agent, type ConnectionEntry, type ConnectionInfo, type Provider } from '@hypercli.com/sdk';
 import { parseCommandArgs, parseUniversal } from '../core/argv.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
@@ -64,11 +64,11 @@ export const usage = [
 const DEFAULT_WAIT_TIMEOUT_S = 600;
 const WAIT_POLL_INTERVAL_MS = 2000;
 
-function stringOption(value: unknown): string | undefined {
+export function stringOption(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function tagsOption(value: unknown): Record<string, string> | undefined {
+export function tagsOption(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return undefined;
   const values = Array.isArray(value) ? value : [value];
   const tags = Object.create(null) as Record<string, string>;
@@ -85,13 +85,13 @@ function tagsOption(value: unknown): Record<string, string> | undefined {
 }
 
 /** APIError -> CliError with the server detail verbatim (incl. relay 400s). */
-function toCliError(err: unknown, action: string): CliError {
+export function toCliError(err: unknown, action: string): CliError {
   if (err instanceof APIError) return new CliError(`${action}: ${err.detail}`);
   return err instanceof CliError ? err : new CliError(`${action}: ${err instanceof Error ? err.message : String(err)}`);
 }
 
 /** Credential and provider-call errors must not echo arbitrary response/request bodies. */
-function privateRequestError(err: unknown, action: string): CliError {
+export function privateRequestError(err: unknown, action: string): CliError {
   return new CliError(`${action}${err instanceof APIError ? ` (HTTP ${err.statusCode})` : ''}; check provider configuration, permissions and connection selection`);
 }
 
@@ -149,6 +149,20 @@ async function cmdConnections(ctx: CommandContext, args: string[]): Promise<void
   });
 }
 
+/** The five columns a connection summary prints, for `search` and for `hyper credentials`. Metadata only. */
+export function summaryTable(rows: ConnectionInfo[]) {
+  return {
+    columns: ['LABEL', 'CONNECTION_ID', 'ENABLED', 'CREATED_AT', 'TAGS'],
+    rows: rows.map((row) => [
+      row.label ?? '',
+      row.id,
+      row.hyperEnabled === null || row.hyperEnabled === undefined ? '' : row.hyperEnabled ? 'yes' : 'no',
+      row.createdAt ?? '',
+      JSON.stringify(row.tags ?? {}),
+    ]),
+  };
+}
+
 async function cmdSearch(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, { tag: { type: 'string', multiple: true } });
   const [providerName, query, ...rest] = parsed.positionals;
@@ -159,16 +173,7 @@ async function cmdSearch(ctx: CommandContext, args: string[]): Promise<void> {
   let rows;
   try { rows = await client.integrations.searchConnections(providerName, query, { tags: tagsOption(parsed.values.tag) }); }
   catch (err) { throw toCliError(err, 'failed to search connections'); }
-  ctx.output.result(rows, {
-    columns: ['LABEL', 'CONNECTION_ID', 'ENABLED', 'CREATED_AT', 'TAGS'],
-    rows: rows.map((row) => [
-      row.label ?? '',
-      row.id,
-      row.hyperEnabled === null || row.hyperEnabled === undefined ? '' : row.hyperEnabled ? 'yes' : 'no',
-      row.createdAt ?? '',
-      JSON.stringify(row.tags ?? {}),
-    ]),
-  });
+  ctx.output.result(rows, summaryTable(rows));
 }
 
 async function cmdResolve(ctx: CommandContext, args: string[]): Promise<void> {

@@ -60,13 +60,17 @@ hyper integrations import openai --file /path/to/credentials.json --connection C
 
 The credential field is camelCase `apiKey`, not `api_key`. Caller-supplied IDs
 can update only existing owned records. Unsupported native auth modes fail
-explicitly.
+explicitly. A stored password credential is easier to handle by name:
+[`hyper credentials set`](/cli/commands/credentials) stores or replaces one.
 
 ## Named passwords and metadata
 
 `password` stores BASIC username/password credentials in Nango. Each
 entry has a stable connection UUID, an optional label, and a string-valued tag
-dictionary. Metadata inventory and search never return BASIC credentials.
+dictionary. Metadata inventory and search never return BASIC credentials. List,
+search, read and store them by name through
+[`hyper credentials`](/cli/commands/credentials); the commands below keep the
+provider-keyed form.
 
 ```bash
 secret-reader |
@@ -86,7 +90,8 @@ stores an empty map. Tags are nonsecret metadata, not authorization grants.
 The authorized credential hook can retrieve the selected BASIC password through
 the existing `credentials` command. Runtime agent keys cannot import, rename,
 rotate, or delete owner connections. `token` and generic HTTP `call` are not
-available for this provider.
+available for this provider. By name, the same value comes from
+`hyper credentials get <name> --field password`.
 
 ## Credentials and REST proxy
 
@@ -96,6 +101,9 @@ hyper integrations credentials openai --connection CONNECTION_ID --field apiKey
 hyper integrations call linear POST graphql '{"query":"{ viewer { id } }"}' --connection CONNECTION_ID
 hyper integrations call notion POST v1/search '{}' --headers '{"Notion-Version":"2022-06-28"}'
 ```
+
+A stored password credential is read by name with
+[`hyper credentials get`](/cli/commands/credentials).
 
 `token` prints only the access token in table mode; metadata goes to stderr.
 `--field` selects one top-level string and is pipe-safe in table mode. No
