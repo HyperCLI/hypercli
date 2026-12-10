@@ -3,9 +3,23 @@
   "theme": "maple",
   "name": "HyperCLI",
   "colors": {
-    "primary": "#2DB789",
-    "light": "#38D39F",
-    "dark": "#1F8F65"
+    "primary": "#1F60E8",
+    "light": "#8EB2FF",
+    "dark": "#1752CE"
+  },
+  "background": {
+    "color": {
+      "light": "#E4E7E8",
+      "dark": "#191D20"
+    }
+  },
+  "styling": {
+    "codeblocks": {
+      "theme": {
+        "light": "github-light",
+        "dark": "github-dark"
+      }
+    }
   },
   "logo": {
     "light": "/logo/light.png",
