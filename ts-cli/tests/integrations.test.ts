@@ -177,6 +177,10 @@ describe('hyper integrations metadata search and resolution', () => {
     expect(searchConnections).toHaveBeenCalledWith('password', 'work', { tags: { environment: 'work', service: 'mail' } });
     expect(stdout()).toContain('Work mail');
     expect(stdout()).toContain('{"environment":"work","service":"mail"}');
+    expect(stdout()).toBe([
+      'LABEL      CONNECTION_ID  ENABLED  CREATED_AT  TAGS',
+      'Work mail  c1             yes                  {"environment":"work","service":"mail"}',
+    ].join('\n') + '\n');
   });
 
   it('prints only the resolved ID in table mode', async () => {

@@ -20,13 +20,12 @@
  * the facade, never here.
  */
 
-import { APIError, type ConnectionInfo, type HyperCLI } from '@hypercli.com/sdk';
+import { APIError, type ConnectionInfo } from '@hypercli.com/sdk';
 import { parseCommandArgs, parseUniversal } from '../core/argv.js';
-import { CliError, UsageError } from '../core/errors.js';
+import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
-import { privateRequestError, stringOption, summaryTable, tagsOption, toCliError } from './integrations.js';
-import { readFile } from 'node:fs/promises';
+import { printCredentials, privateRequestError, readCredentials, stringOption, summaryTable, tagsOption, toCliError } from './integrations.js';
 
 export const name = 'credentials';
 export const summary = 'List, search, read and set stored provider credentials by name.';
@@ -40,13 +39,6 @@ export const usage = [
 ];
 
 const DEFAULT_PROVIDER = 'password';
-
-/** Every password credential of the caller. An unavailable backend is an error, never an empty list. */
-async function passwordCredentials(client: HyperCLI): Promise<ConnectionInfo[]> {
-  const entry = (await client.integrations.listConnections({ provider: DEFAULT_PROVIDER })).find((candidate) => candidate.name === DEFAULT_PROVIDER);
-  if (!entry || !entry.backendAvailable) throw new APIError(503, 'Integration backend unavailable');
-  return entry.connections ?? (entry.connection ? [entry.connection] : []);
-}
 
 /** Exactly one of a name and an explicit id addresses a credential. An empty one is none. */
 function selector(parsed: { positionals: string[]; values: Record<string, unknown> }, usageLine: string): { name: string; id?: undefined } | { id: string; name?: undefined } {
@@ -66,7 +58,7 @@ async function cmdLs(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const client = await ctx.client();
   let rows: ConnectionInfo[];
-  try { rows = await passwordCredentials(client); }
+  try { rows = await client.integrations.searchConnections(DEFAULT_PROVIDER); }
   catch (err) { throw toCliError(err, 'failed to list credentials'); }
   ctx.output.result(rows, summaryTable(rows));
 }
@@ -95,14 +87,7 @@ async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
   let result;
   try { result = await client.integrations.credentials(DEFAULT_PROVIDER, name ?? id); }
   catch (err) { throw privateRequestError(err, 'failed to retrieve credential'); }
-  const field = stringOption(parsed.values.field);
-  if (field) {
-    const value = result.credentials[field];
-    if (typeof value !== 'string') throw new CliError('Requested credential field is not a string');
-    ctx.output.result(value, value);
-  } else {
-    ctx.output.result(result, JSON.stringify(result, null, 2));
-  }
+  printCredentials(ctx, result, stringOption(parsed.values.field));
 }
 
 async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
@@ -116,20 +101,7 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
   const tags = tagsOption(parsed.values.tag);
   const providerName = stringOption(parsed.values.provider) ?? DEFAULT_PROVIDER;
   if (!providerName) throw new UsageError('--provider expects a provider name');
-  let payload: { credentials: Record<string, unknown>; connection_config?: Record<string, unknown> };
-  try {
-    let text: string;
-    if (file === '-') {
-      const chunks: Buffer[] = [];
-      for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-      text = Buffer.concat(chunks).toString('utf8');
-    } else text = await readFile(file, 'utf8');
-    const value = JSON.parse(text);
-    if (!value || typeof value !== 'object' || Array.isArray(value) || !value.credentials || typeof value.credentials !== 'object' || Array.isArray(value.credentials)
-      || Object.keys(value).some((k) => !['credentials', 'connection_config'].includes(k))
-      || (value.connection_config !== undefined && (!value.connection_config || typeof value.connection_config !== 'object' || Array.isArray(value.connection_config)))) throw new Error();
-    payload = value;
-  } catch { throw new UsageError('Could not read native Nango credentials JSON (expected credentials and optional connection_config objects)'); }
+  const payload = await readCredentials(file);
   const client = await ctx.client();
   let connection: ConnectionInfo;
   let outcome: 'created' | 'replaced';
@@ -140,7 +112,7 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
       });
       outcome = 'replaced';
     } else {
-      // Resolve before any write: an ambiguous name stops here, and the store only ever receives an id.
+      // Resolve before any write: an ambiguous name stops here, and a replace addresses an id, never a name.
       const options = { connectionConfig: payload.connection_config, tags };
       let existing: ConnectionInfo | undefined;
       try { existing = await client.integrations.resolveConnection(providerName, name); }

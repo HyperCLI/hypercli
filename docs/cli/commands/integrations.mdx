@@ -88,8 +88,9 @@ whole dictionary; omitted tags preserve existing values and `--clear-tags`
 stores an empty map. Tags are nonsecret metadata, not authorization grants.
 
 The authorized credential hook can retrieve the selected BASIC password through
-the existing `credentials` command. Runtime agent keys cannot import, rename,
-rotate, or delete owner connections. `token` and generic HTTP `call` are not
+the existing `credentials` command. A runtime agent key may create one `password`
+deposit for its owner, and may never replace, relabel or delete a connection.
+`token` and generic HTTP `call` are not
 available for this provider. By name, the same value comes from
 `hyper credentials get <name> --field password`.
 

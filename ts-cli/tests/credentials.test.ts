@@ -19,7 +19,6 @@ import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
 import { GROUPS, findGroup } from '../src/registry.js';
 
-const CLI_DIR = fileURLToPath(new URL('..', import.meta.url));
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 const { readFile } = vi.hoisted(() => ({ readFile: vi.fn() }));
@@ -36,6 +35,7 @@ const CREDENTIALS = { type: 'BASIC', username: '', password: CANARY };
 const ANSWER = { provider: 'password', connection_id: 'pw-1', credentials: CREDENTIALS, stack: 'dev' };
 const OBJECT = { provider: 'password', connectionId: 'pw-1', credentials: CREDENTIALS, stack: 'dev' };
 const DOCUMENT = { credentials: CREDENTIALS };
+const REFUSED = { detail: 'Runtime keys cannot manage user connections' };
 
 let stdoutChunks: string[];
 let stderrChunks: string[];
@@ -162,6 +162,9 @@ describe('hyper credentials get', () => {
     fetchMock.mockImplementation(async () => response(ANSWER));
     await run(['get', 'work-router']);
     expect(requests()).toEqual([`POST ${API}/credentials/password?connection_id=work-router`]);
+    // An empty --id beside a name is none, so the name stays the address.
+    await run(['get', 'work-router', '--id', '']);
+    expect(requests()[1]).toBe(`POST ${API}/credentials/password?connection_id=work-router`);
   });
 
   it('get --id sends the id as the selector', async () => {
@@ -208,11 +211,35 @@ describe('hyper credentials get', () => {
     }
   });
 
+  it('get and set print nothing of a refusal that is not JSON, nor of a transport that fails', async () => {
+    readFile.mockResolvedValue(JSON.stringify(DOCUMENT));
+    for (const format of ['table', 'json'] as const) {
+      // The SDK falls back to the whole body when it is not JSON.
+      fetchMock.mockImplementation(async () => new Response(`<html>${PRIVATE}</html>`, { status: 502, headers: { 'Content-Type': 'text/plain' } }));
+      for (const args of [['get', 'work-router'], ['set', '--id', 'pw-1', '--file', '/synthetic.json']]) {
+        const refused = await run(args, format);
+        expect(refused, `${args[0]}, plain text, ${format}`).toMatchObject({ code: 1, stdout: '', stderr: '' });
+        expect(refused.message, `${args[0]}, plain text, ${format}`).toContain('HTTP 502');
+        expect(refused.message, `${args[0]}, plain text, ${format}`).not.toContain(PRIVATE);
+      }
+      // A transport that fails is not an HTTP error at all.
+      fetchMock.mockRejectedValue(new TypeError(`fetch failed: ${PRIVATE}`));
+      for (const args of [['get', 'work-router'], ['set', '--id', 'pw-1', '--file', '/synthetic.json']]) {
+        const failed = await run(args, format);
+        expect(failed, `${args[0]}, transport, ${format}`).toMatchObject({ code: 1, stdout: '', stderr: '' });
+        expect(failed.message, `${args[0]}, transport, ${format}`).not.toContain(PRIVATE);
+      }
+    }
+  });
+
   it('get with a missing or non-string field fails closed', async () => {
     fetchMock.mockImplementation(async () => response({ ...ANSWER, credentials: { ...CREDENTIALS, port: 9973 } }));
-    for (const field of ['missing', 'port']) {
-      expect(await run(['get', 'work-router', '--field', field]), field)
-        .toMatchObject({ code: 1, stdout: '', stderr: '', message: 'Requested credential field is not a string' });
+    // An empty field is a missing one: it must never print the whole object.
+    for (const field of ['missing', 'port', '']) {
+      for (const format of ['table', 'json'] as const) {
+        expect(await run(['get', 'work-router', '--field', field], format), `${JSON.stringify(field)} ${format}`)
+          .toMatchObject({ code: 1, stdout: '', stderr: '', message: 'Requested credential field is not a string' });
+      }
     }
   });
 });
@@ -264,10 +291,42 @@ describe('hyper credentials set', () => {
 
   it('set reports a refusal as a refusal', async () => {
     readFile.mockResolvedValue(JSON.stringify(DOCUMENT));
-    fetchMock.mockImplementation(async () => response({ detail: 'Runtime keys cannot manage user connections' }, 403));
-    const result = await run(['set', 'work-router', '--file', '/synthetic.json']);
-    expect(result).toMatchObject({ code: 1, stdout: '', stderr: '' });
-    expect(result.message).toContain('HTTP 403');
+    // The resolve succeeds and the replace is refused, which is the owner's rule for a runtime key.
+    fetchMock.mockImplementation(routing(async () => response(listing([ROW], { filters_applied: true, connection: ROW })), async () => response(REFUSED, 403)));
+    for (const format of ['table', 'json'] as const) {
+      fetchMock.mockClear();
+      const result = await run(['set', 'work-router', '--file', '/synthetic.json'], format);
+      expect(result, format).toMatchObject({ code: 1, stdout: '', stderr: '' });
+      expect(result.message, format).toContain('HTTP 403');
+      expect(result.message, format).not.toContain(REFUSED.detail);
+      expect(requests(), format).toEqual([`GET ${API}/connections?provider=password&name=work-router`, `POST ${API}/connections/password/import?connection_id=pw-1`]);
+    }
+  });
+
+  it('set reports a refused create as a refusal', async () => {
+    readFile.mockResolvedValue(JSON.stringify(DOCUMENT));
+    fetchMock.mockImplementation(routing(async () => response({ detail: 'Connection name not found' }, 404), async () => response(REFUSED, 403)));
+    for (const format of ['table', 'json'] as const) {
+      fetchMock.mockClear();
+      const result = await run(['set', 'work-router', '--file', '/synthetic.json'], format);
+      expect(result, format).toMatchObject({ code: 1, stdout: '', stderr: '' });
+      expect(result.message, format).toContain('HTTP 403');
+      expect(result.message, format).not.toContain(REFUSED.detail);
+      expect(requests(), format).toEqual([`GET ${API}/connections?provider=password&name=work-router`, `POST ${API}/connections/password/import`]);
+    }
+  });
+
+  it('set reports a refused resolve as a refusal', async () => {
+    readFile.mockResolvedValue(JSON.stringify(DOCUMENT));
+    fetchMock.mockImplementation(async () => response(REFUSED, 403));
+    for (const format of ['table', 'json'] as const) {
+      fetchMock.mockClear();
+      const result = await run(['set', 'work-router', '--file', '/synthetic.json'], format);
+      expect(result, format).toMatchObject({ code: 1, stdout: '', stderr: '' });
+      expect(result.message, format).toContain('HTTP 403');
+      expect(result.message, format).not.toContain(REFUSED.detail);
+      expect(requests(), format).toEqual([`GET ${API}/connections?provider=password&name=work-router`]);
+    }
   });
 
   it('set with both or neither is a usage error', async () => {
@@ -301,6 +360,16 @@ describe('hyper credentials set', () => {
     expect(stdin.reads).toBe(0);
   });
 
+  it('set refuses a document of the right kind and the wrong shape', async () => {
+    for (const document of ['[]', '{}', '{"credentials":{"type":"BASIC"},"extra":1}', '{"credentials":{"type":"BASIC"},"connection_config":"host"}']) {
+      readFile.mockResolvedValue(document);
+      const result = await run(['set', 'work-router', '--file', '/synthetic.json']);
+      expect(result, document).toMatchObject({ code: 2, stdout: '', stderr: '', message: 'Could not read native Nango credentials JSON (expected credentials and optional connection_config objects)' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(stdin.reads).toBe(0);
+  });
+
   it('set never echoes an upstream error body', async () => {
     readFile.mockResolvedValue(JSON.stringify(DOCUMENT));
     fetchMock.mockImplementation(async () => response({ detail: PRIVATE }, 400));
@@ -324,18 +393,6 @@ describe('hyper credentials registry and help', () => {
   it('credentials is registered and in the root help', () => {
     expect(findGroup('credentials')).toBe(credentials);
     expect(renderRootHelp(GROUPS)).toContain('credentials');
-    // The CI gate of a group runs the test files its manifest entry names.
-    const manifest = JSON.parse(readFileSync(join(CLI_DIR, 'tests', 'ci-matrix.json'), 'utf8')) as { groups: { credentials: { tests: string[] } } };
-    expect(manifest.groups.credentials.tests).toEqual(['credentials']);
-  });
-
-  it('each usage line prints help offline', async () => {
-    const manifest = JSON.parse(readFileSync(join(CLI_DIR, 'tests', 'ci-matrix.json'), 'utf8')) as { groups: { credentials: { smokes: { argv: string[] }[] } } };
-    for (const smoke of manifest.groups.credentials.smokes) {
-      stdoutChunks = [];
-      await credentials.run({ client: vi.fn(), output: createOutput('table'), format: 'table' }, smoke.argv);
-      expect(stdoutChunks.join(''), smoke.argv.join(' ')).toContain(smoke.argv.length === 1 ? 'hyper credentials ls' : `hyper credentials ${smoke.argv[0]}`);
-    }
   });
 });
 

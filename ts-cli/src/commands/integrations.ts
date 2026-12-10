@@ -418,15 +418,9 @@ async function cmdToken(ctx: CommandContext, args: string[]): Promise<void> {
   ctx.output.result(token, token.accessToken);
 }
 
-async function cmdCredentials(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { connection: { type: 'string' }, field: { type: 'string' } });
-  const name = provider(parsed, 'hyper integrations credentials <provider> [--connection ID] [--field FIELD]');
-  const client = await ctx.client();
-  let result;
-  try { result = await client.integrations.credentials(name, stringOption(parsed.values.connection)); }
-  catch (err) { throw privateRequestError(err, 'failed to retrieve credentials'); }
-  const field = stringOption(parsed.values.field);
-  if (field) {
+/** Print one credential: with --field only that string on stdout, else the whole object. A field that is missing, empty or not a string fails closed. */
+export function printCredentials(ctx: CommandContext, result: { credentials: Record<string, unknown> }, field: string | undefined): void {
+  if (field !== undefined) {
     const value = result.credentials[field];
     if (typeof value !== 'string') throw new CliError('Requested credential field is not a string');
     ctx.output.result(value, value);
@@ -435,12 +429,8 @@ async function cmdCredentials(ctx: CommandContext, args: string[]): Promise<void
   }
 }
 
-async function cmdImport(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { connection: { type: 'string' }, file: { type: 'string' }, label: { type: 'string' }, tag: { type: 'string', multiple: true } });
-  const name = provider(parsed, 'hyper integrations import <provider> --file <path|-> [--connection ID] [--label NAME] [--tag KEY=VALUE ...]');
-  const file = stringOption(parsed.values.file);
-  if (!file) throw new UsageError('--file is required; use - for stdin');
-  let payload: { credentials: Record<string, unknown>; connection_config?: Record<string, unknown> };
+/** A credentials document from a file or from stdin. Unreadable or of the wrong shape: a usage error that echoes none of it. */
+export async function readCredentials(file: string): Promise<{ credentials: Record<string, unknown>; connection_config?: Record<string, unknown> }> {
   try {
     let text: string;
     if (file === '-') {
@@ -452,8 +442,26 @@ async function cmdImport(ctx: CommandContext, args: string[]): Promise<void> {
     if (!value || typeof value !== 'object' || Array.isArray(value) || !value.credentials || typeof value.credentials !== 'object' || Array.isArray(value.credentials)
       || Object.keys(value).some((k) => !['credentials', 'connection_config'].includes(k))
       || (value.connection_config !== undefined && (!value.connection_config || typeof value.connection_config !== 'object' || Array.isArray(value.connection_config)))) throw new Error();
-    payload = value;
+    return value;
   } catch { throw new UsageError('Could not read native Nango credentials JSON (expected credentials and optional connection_config objects)'); }
+}
+
+async function cmdCredentials(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args, { connection: { type: 'string' }, field: { type: 'string' } });
+  const name = provider(parsed, 'hyper integrations credentials <provider> [--connection ID] [--field FIELD]');
+  const client = await ctx.client();
+  let result;
+  try { result = await client.integrations.credentials(name, stringOption(parsed.values.connection)); }
+  catch (err) { throw privateRequestError(err, 'failed to retrieve credentials'); }
+  printCredentials(ctx, result, stringOption(parsed.values.field));
+}
+
+async function cmdImport(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args, { connection: { type: 'string' }, file: { type: 'string' }, label: { type: 'string' }, tag: { type: 'string', multiple: true } });
+  const name = provider(parsed, 'hyper integrations import <provider> --file <path|-> [--connection ID] [--label NAME] [--tag KEY=VALUE ...]');
+  const file = stringOption(parsed.values.file);
+  if (!file) throw new UsageError('--file is required; use - for stdin');
+  const payload = await readCredentials(file);
   const client = await ctx.client();
   let connection;
   try { connection = await client.integrations.importConnection(name, payload.credentials, {
