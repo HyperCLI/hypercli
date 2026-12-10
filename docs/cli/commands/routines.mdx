@@ -3,48 +3,187 @@ title: hyper routines
 description: Manage scheduled agent routines and run them on demand.
 ---
 
-`hyper routines` manages the platform-side scheduled prompts described in
-[Routines](/agents/routines). The older `hyper agents routines
-list|create|delete` subcommands remain available. Use the top-level group to
-resolve agent names or unambiguous prefixes; legacy list expects the ID.
+A routine is a prompt that runs on one of your agents on a schedule: recurring
+on a cron expression, or once at a time you choose. The platform's scheduler
+runs routines server-side, so they fire with no app or terminal open.
+`hyper routines` lists, creates, reads, runs and deletes them. For the concept
+see [Routines](/agents/routines).
 
-## Usage
+`hyper routines --help` prints one usage block for all five subcommands, and
+`hyper routines <subcommand> --help` prints the same block.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper routines list [--agent ID]` | List routines, for one agent or for all of them. `ls` is an alias. | Read |
+| `hyper routines get <routine-id>` | Read one routine as stored. | Read |
+| `hyper routines create (--cron EXPR \| --run-at ISO) --prompt TEXT [flags]` | Schedule a prompt. | Durable. Spends turns when it fires |
+| `hyper routines run <routine-id> [--wait] [--timeout S]` | Run the routine's prompt now, from this machine. | Spends one turn at once |
+| `hyper routines delete <routine-id> [--yes]` | Delete the routine and end its schedule. | Destructive |
+
+Nothing in this group writes a local file. Every subcommand accepts `--json`.
+
+## Before you create
 
 ```bash
-hyper routines list [--agent ID] [--json]
-hyper routines get <routine-id> [--json]
-hyper routines create (--cron EXPR | --run-at ISO) --prompt TEXT --agent ID [--name N] [--session ID] [--disabled]
-hyper routines run <routine-id> [--wait] [--timeout S] [--json]
-hyper routines delete <routine-id> [--yes] [--json]
+hyper me
+hyper agents status <agent>
+hyper routines list --agent <agent> --json
 ```
 
-## create
+`run` needs its agent running. `create` does not, so a routine can be
+scheduled for an agent that is stopped. List before you create, so the same
+work is never scheduled twice.
 
-Recurring routines take a five-field cron expression; one-shot routines take an
-ISO `--run-at` timestamp instead. Exactly one of `--cron` or `--run-at` is
-required:
+`--agent` takes a full agent id, an exact name, or a prefix that matches
+exactly one agent, resolved the way `hyper agents` resolves it. The table
+humanizes schedules and truncates prompts: read the exact `cron`, `run_at` and
+`prompt` from `--json`.
+
+## Create
 
 ```bash
+hyper routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled]
 hyper routines create --cron "*/15 * * * *" --prompt "Check the queue" --agent my-agent
-# Set RUN_AT to a future timestamp with a UTC offset.
 hyper routines create --run-at "$RUN_AT" --prompt "Send the wrap-up" --agent my-agent --name Wrap-up
 ```
 
-`--session ID` binds the routine to an existing chat session so runs resume
-that conversation; without it, each run starts a fresh session. `--disabled`
-creates the routine without enabling it.
+The first line is the usage from `hyper routines --help`. Set `RUN_AT` to a
+future ISO timestamp with an explicit UTC offset.
 
-## run
+| Flag | Effect | Notes |
+| --- | --- | --- |
+| `--prompt TEXT` | The prompt each run sends. | Required. |
+| `--cron EXPR` | Recurring schedule, a five-field cron expression. | Exactly one of `--cron` or `--run-at`. |
+| `--run-at ISO` | One-time schedule. | Exactly one of `--cron` or `--run-at`. |
+| `--agent ID` | The agent whose turn each run spends. | Marked optional in help, but a routine needs an agent to run on. Always pass it. |
+| `--name N` | Label the routine. | |
+| `--session ID` | Bind every run to one existing session. | Each run resumes it. Without it each run opens a new session. |
+| `--disabled` | Store the routine not enabled. | |
 
-Triggers the routine's prompt immediately against its agent — there is no
-server-side run-now, so the CLI replays the run locally over the agent's chat
-bridge. The agent must be running. Local replay supports the coding runtimes
-including Pi; scheduled OpenClaw ACP and Hermes ACP routines are not supported
-by local replay. The replay always runs the
-turn to completion; `--wait` additionally prints the assistant reply once the
-turn stops, and `--timeout S` bounds the wait.
+`create` takes no positional arguments. Recurring cron times are evaluated in
+UTC.
 
-## delete
+There is no `--dry-run` on this surface: the command itself is the request, so
+check it before you press Enter and send it once. Keep the returned routine id.
+`get`, `run` and `delete` take that id, never the agent's.
 
-Prompts for confirmation on an interactive terminal; pass `--yes` to skip it,
-or `--json` for scripts.
+## Read it back
+
+```bash
+hyper routines get <routine-id> --json
+```
+
+`get` prints the routine as stored: its id, name, agent, schedule, bound
+session when there is one, prompt, `enabled` flag and timestamps.
+
+A created routine is scheduled, not run. `next_run_at` is the scheduler's
+promise. The first evidence that work happened is a turn in the agent's
+session, which you read with
+[`hyper agents messages`](/cli/commands/agents#send-one-prompt-and-read-the-session).
+
+## Run on demand
+
+```bash
+hyper routines run <routine-id>
+hyper routines run <routine-id> --wait --timeout <seconds>
+```
+
+There is no server-side run-now. The CLI replays the prompt from your machine
+over the agent's chat bridge.
+
+- **The agent must be running.** Otherwise `run` stops and names the
+  `hyper agents start` command to run first. Starting takes a slot, so that is
+  its own decision.
+- **Coding runtimes only.** Local replay supports Buzz Agent, OpenCode, Codex,
+  Claude Code, Goose, Kimi Code and Pi. On another runtime it refuses and lists
+  the supported set. Scheduled runs on those agents are unaffected.
+- **One session.** A routine bound to a session attaches to exactly that
+  session. Any other routine opens a new one.
+- **The command always waits for the turn to end**, because closing the
+  connection mid-turn would cancel it. `--wait` (or `-w`) only adds the
+  assistant's reply to the output.
+- **`--timeout S` bounds the whole turn**, 1800 seconds by default.
+
+The result names the routine, the agent, the session, whether that session was
+resumed and the turn's stop reason. A failure names its stage: `connect`,
+`session` or `prompt`.
+
+On a timeout the CLI closes the connection. The turn may already have run, so
+the outcome is unknown until you read the session.
+
+## Delete
+
+```bash
+hyper routines delete <routine-id> --yes
+```
+
+Delete is destructive and durable. Take the id from `list` or `get`, never from
+memory. Deleting ends the schedule; it does not recall a turn that has already
+run.
+
+<Warning>
+`delete` asks for confirmation only when stdout is a terminal. With `--yes`
+(or `-y`), with `--json`, or when output goes to a file or a pipe, it deletes
+at once.
+</Warning>
+
+## Edit or enable a routine
+
+This group has no `update`. `hyper agents routines update <routine-id>` is
+hidden from help and is the only way to change a routine in place:
+
+```bash
+hyper agents routines update <routine-id> --disable
+```
+
+`--name`, `--cron`, `--run-at` and `--prompt` replace those fields, and an
+empty string clears one. `--enable` or `--disable` turns the routine on or off;
+pass one of the two. `--session ID` rebinds it to one session, and
+`--session null` clears the binding. `--agent` is accepted but not sent in this
+CLI version. With no flag the command exits 2.
+
+## `hyper routines` and `hyper agents routines`
+
+Both groups reach the same routines.
+
+| | `hyper routines` | `hyper agents routines` |
+| --- | --- | --- |
+| Verbs | `list`, `get`, `create`, `run`, `delete` | `list`, `create`, `delete`, and hidden `update` |
+| `list --agent` | Full id, exact name or unambiguous prefix | Full agent id |
+| Run now, read one | `run`, `get` | Not available |
+
+`hyper agents routines --help` is a usage error. Use `hyper agents --help`, or
+the full verb, such as `hyper agents routines create --help`.
+
+## Identifiers and states
+
+- A routine id comes from the `create` receipt or from `list`.
+- A routine has one state that matters, `enabled`. `--disabled` stores it as
+  false, and only `hyper agents routines update` changes it afterwards.
+- A run reports the session it used, whether that session was resumed, and the
+  turn's stop reason.
+- Reads can be repeated freely. `create`, `delete` and `run` are sent once.
+
+A routine's prompt, its bound session and the replies it produces are your
+private content.
+
+## When to stop
+
+1. **A response is lost after `create`.** Stop. Read
+   `hyper routines list --agent <agent> --json` under the same identity before
+   anything else. A second `create` schedules the same work twice.
+2. **A response is lost, or `run` times out.** The turn may have run. Read the
+   session with `hyper agents messages` before a second `run`.
+3. **`401`.** The key is refused. Do not retry with another key. See
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+4. **`403`.** The key lacks the scope. Read the key's grants with `hyper me`.
+   Do not switch credentials.
+5. **The agent is not running.** `run` names the start command. Starting the
+   agent takes a slot, so decide that first.
+6. **The runtime is not supported.** `run` refuses. Wait for the schedule
+   instead of starting the work some other way.
+7. **`--agent` matches no agent, or more than one.** Nothing was created.
+   Resolve the id with `hyper agents ls`.
+8. **This page disagrees with `hyper routines --help`.** Help wins. Follow it.

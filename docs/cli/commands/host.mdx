@@ -3,87 +3,203 @@ title: Host ports and commands
 description: Give one hosted agent access to a service or literal command on your machine.
 ---
 
-`hyper host publish` runs on the machine with the service or executable.
-Publishing is approval for one named agent. Keep that foreground process
-running. Both sides connect outbound; you do not open an inbound firewall port.
+`hyper host` shares exactly one thing on your computer with exactly one hosted
+agent: one TCP port, or one command. Nothing is shared until you publish, and
+publishing is the approval. To run the whole agent on your machine instead, use
+a [self-hosted runner](/agents/runners).
 
-Run `hyper host ls` (or call `host_list` on the hosted agent's local MCP server)
-to list online publishers for the authenticated owner. `--json` returns `hosts`
-with `handle` and `accepts_requests`: `true` accepts approval cards, `false`
-serves existing publications only, and `null` means an older publisher did
-not advertise that capability. An empty list means no devices are online;
-listing does not approve any operation.
+`hyper host --help` prints the whole group in one usage block.
 
-## Connect to a local service
+## Commands
 
-With a service already listening on the owner machine's loopback port `5173`:
+| Command | Run it on | What it does |
+| --- | --- | --- |
+| `hyper host ls` | Either side | List the owner's online devices. |
+| `hyper host publish <host> <agent-id> connect <port>` | Your machine | Offer one local port to one agent. Stays in the foreground. |
+| `hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]` | Your machine | Offer one command to one agent. Stays in the foreground. |
+| `hyper host connect <host> <port> [local-port]` | Inside the agent | Bind the shared port at a loopback address. Stays in the foreground. |
+| `hyper host exec <exposure-id> [--stdin]` | Inside the agent | Run the offered command once. |
+
+Which side needs which credential:
+
+- `publish` needs your owner API key, the one `hyper configure` stores.
+- `connect` and `exec` need the hosted runtime's own credentials, which the
+  platform injects when the agent starts. They do not work from a laptop.
+- `ls` accepts either.
+
+Both sides connect outbound. You do not open an inbound firewall port.
+
+## See your devices
 
 ```bash
-# Owner machine, authenticated as the agent's owner
+hyper host ls
+```
+
+The command prints one line per online device: its handle, then one of three
+states.
+
+| Output | Meaning |
+| --- | --- |
+| `accepting requests` | The device can take request cards from agents. |
+| `publish only` | The device serves what its owner already published and declines new requests. A `hyper host publish` process shows this way. |
+| `unknown` | An older publisher did not report the capability. |
+
+`No online devices` means none is online. `--json` returns a `hosts` array of
+`handle` and `accepts_requests`. Listing approves nothing.
+
+In the [desktop app](/agents/desktop-app) the handle is shown under
+**Settings → Proxy → Device sharing**, as **Handle on this device**. Turning on
+**Allow agents to access this machine** lets agents send that device request
+cards.
+
+## Share a port
+
+With a service already listening on your machine's loopback port `5173`:
+
+```bash
+# Your machine, authenticated as the agent's owner
 hyper host publish workstation <agent-id> connect 5173
 ```
 
 ```bash
-# Inside that hosted agent, using its runtime credentials
+# Inside that hosted agent
 hyper host connect workstation 5173
+hyper host connect workstation 5173 3000
 ```
 
-Use the printed loopback address **inside the agent**; successive TCP clients
-can use the same forward. Keep both commands running while using it.
-Another process in the same agent network namespace can use the listener.
+On your machine:
 
-## Execute once on the owner machine
+- `publish` prints an exposure id and stays in the foreground. Keep it running
+  for as long as the agent uses the port. Ctrl-C withdraws the share.
+- The service must listen on your machine's loopback address. The port is 1 to
+  65535.
+
+Inside the agent:
+
+- `connect` prints a `127.0.0.1` address and port local to the agent, and
+  stays in the foreground. It is not a public address.
+- The optional `local-port` picks the agent-side port. Omit it and the agent
+  gets any free port, which need not be `5173`.
+- Successive connections can reuse the same forward, and another process in the
+  same agent network namespace can use the listener.
+- Keep both commands running while you use the forward.
+
+<Warning>
+A bound address does not prove that your service answered. From inside the
+agent, request a known page or health route at the printed address and check
+the response. If the share is revoked or the publisher exits, stop using the
+address.
+</Warning>
+
+## Run one command
 
 ```bash
-# Owner machine with Git installed, in the repository to inspect
+# Your machine, in the repository to inspect
 hyper host publish workstation <agent-id> exec -- git rev-parse HEAD
+hyper host publish workstation <agent-id> exec --cwd /path/to/checkout --timeout 60 -- git status --short
 
-# Inside the selected hosted agent, using the exposure from the publisher
+# Inside the selected agent, with the exposure id the publisher printed
+hyper host exec <exposure-id>
 hyper --json host exec <exposure-id>
 ```
 
-Arguments after `--` are literal; no shell is inserted. JSON results contain
-`exitCode`, `stdoutBase64`, and `stderrBase64`. A nonzero process exit is an
-observed result. An unavailable offer or missing exit receipt is a failure;
-do not rerun the command automatically. To pipe stdin, publish with `exec
---stdin -- PROGRAM ...` and consume with `hyper host exec <exposure-id> --stdin`.
+| Flag | Effect |
+| --- | --- |
+| `--cwd DIR` | Working directory on your machine. Default: the directory you run `publish` from. |
+| `--timeout SECONDS` | Limit for the command, an integer from 1 to 300. Default 30. |
+| `--stdin` | On `publish`: the offered command reads stdin. On `exec`: forward this process's stdin to it. |
 
-The hosted agent can also use `host_connect` or `host_exec` on its local
-`hypercli-agents` MCP server. Consuming an existing offer does not ask for
-permission again. The separate `host_request` flow asks an owner for an offer;
-see the [host skill](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host/SKILL.md).
+How the command runs:
 
-## Standalone foreground publisher
+- Arguments after `--` are literal. No shell is inserted, and `~` and `$HOME`
+  do not expand.
+- The program gets a small environment: your `PATH`, home and temporary
+  directories. It does not inherit your shell profile.
+- `exec` consumes the exposure once. A second run needs a fresh publication. A
+  request id or a card id is not an exposure.
+- In table mode, stdout and stderr go to yours, and the exit status is the
+  command's own. `--json` returns `exitCode`, `stdoutBase64` and
+  `stderrBase64`.
+- Output is capped at 256 KiB.
 
-`hyper-proxy` is also available as a standalone desktop release asset for
-Linux amd64, universal macOS, and Windows amd64. With owner credentials
-configured, use `hyper-proxy HOST AGENT_UUID connect PORT` or
-`hyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]`.
-It prints the exposure ID and stays in the foreground. Ctrl-C withdraws the
-share. The nominated hosted agent uses the same `host_connect` or `host_exec`
-consumer as above. The app uses the bundled executable automatically; do not
-start a second publisher for an app-owned handle.
+To pipe stdin, publish with `exec --stdin -- PROGRAM ...` and consume with
+`hyper host exec <exposure-id> --stdin`.
 
-## Review agent requests from a second terminal
+<Warning>
+A nonzero exit is an observed result, not a failure to retry. If the
+connection drops without an exit receipt, the outcome is unknown, and running
+the command again could repeat its work.
+</Warning>
 
-On the owner machine, start an interactive publisher:
+## Let an agent ask
+
+An agent can also ask for access. It sends a request card for one exact port
+or command to its conversation. The card is a request, not a grant, and it
+runs nothing. Approve it in the desktop app with **Allow once**, decline it,
+or use **Revoke** on an approval you gave. The grant reaches the agent that
+asked, which then consumes it itself: once with `host_connect` for a port, or
+once with `host_exec` for the command.
+
+To review pending requests from a terminal, use `hyper-proxy`, the publisher
+helper that ships with the desktop app:
 
 ```bash
 hyper-proxy serve workstation
-```
-
-In another terminal under the same OS user, inspect pending requests. Check
-the agent ID and the exact port or literal command, then pass the listed `id`
-verbatim:
-
-```bash
 hyper-proxy requests
 hyper-proxy allow --request <id>
 ```
 
-The second process talks to the running publisher through local IPC; it does
-not need an API key. `approved` confirms the owner decision, not a successful
-connection or command execution. A duplicate or stale ID fails. An app that
-embeds the Rust publisher can expose the same endpoint with
-`enable_owner_control`; in that case, use the two review commands directly
-instead of starting `serve`.
+The first command starts an interactive publisher on your machine. Run the
+other two in a second terminal under the same OS user. Check the agent id and
+the exact port or literal command, then pass the listed `id` verbatim. The
+second process talks to the running publisher over local IPC and needs no API
+key. `approved` confirms your decision, not a successful connection or
+execution. A duplicate or stale id fails. Do not start a second publisher for
+a handle the app already owns.
+
+`hyper-proxy` publishes as well, the same way as `hyper host publish`:
+
+```bash
+hyper-proxy HOST AGENT_UUID connect PORT
+hyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]
+```
+
+It prints the exposure id and stays in the foreground. Ctrl-C withdraws the
+share. The agent consumes with the same `hyper host connect` or
+`hyper host exec`.
+
+Inside the agent, the local `hypercli-agents` MCP server exposes the same two
+consumers as `host_connect` and `host_exec`, and the agent-side request flow as
+`host_request`. Consuming an existing offer does not ask for permission again.
+See [MCP Server](/mcp-server) and the
+[`hypercli-host` skill](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host/SKILL.md).
+
+## Identifiers
+
+- `<host>` is your machine's handle, as `hyper host ls` shows it and as you
+  passed it to `publish`.
+- `<agent-id>` is the full agent UUID. Names and prefixes are not resolved
+  here.
+- `<exposure-id>` is printed by the publisher. `connect` takes the handle and
+  the port instead; `exec` takes the exposure.
+- Ports are 1 to 65535.
+
+## When to stop
+
+1. **The connection drops without an exit receipt.** The outcome is unknown.
+   Check what the command changed on your machine before running it again.
+2. **`host exec` fails with a reason:** `launch_failed`, `timed_out`, `stopped`
+   or `unknown`. There is no exit result. `timed_out` means the command was
+   stopped at its limit; a rerun repeats its work.
+3. **`Host resource unavailable`.** The publication was withdrawn, expired,
+   already used, or never existed for that agent. Publish again.
+4. **`Hosted runtime required`.** You ran `connect` or `exec` outside a hosted
+   agent. Those commands need the runtime's own credentials.
+5. **`Input not published`.** You passed `--stdin` to `exec`, but the command
+   was published without `--stdin`.
+6. **`401` or `403` on `publish`.** Your key is refused or lacks the scope. Do
+   not retry with another key. See
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+7. **The agent is on a self-hosted runner.** It does not receive the hosted
+   runtime identity and cannot consume a publication.
+8. **This page disagrees with `hyper host --help`.** Help wins. Follow it.

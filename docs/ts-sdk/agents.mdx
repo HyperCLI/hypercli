@@ -389,9 +389,8 @@ all other verified-launch constraints remain unchanged. Its image, command and
 `env` stay pinned. START re-applies the generation-derived `HYPER_API_KEY`
 and `HYPER_ATLAS_PARTICIPANT_KEY`, so replacing or removing a stored copy does
 not change the credential; see
-[managed agent credentials](/authentication#managed-agent-credentials). Follow the mono
-[Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
-for staging, validation/readback, and cleanup.
+[managed agent credentials](/authentication#managed-agent-credentials). Stage the credential, validate
+it by readback, and clean it up, in that order.
 
 Hosted Slack attaches through the relay on an existing agent (see
 [Slack App](/agents/slack)): the relay persists the scoping markers and

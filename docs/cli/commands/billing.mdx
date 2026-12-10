@@ -3,8 +3,14 @@ title: Billing APIs
 description: Inspect balances and billing through supported SDKs.
 ---
 
-The former `hyper billing` command was removed with the Python CLI.
-Use the [Python billing SDK](/sdk/billing) for balances and transactions,
-or the [plans dashboard](https://agents.hypercli.com/plans) for purchases.
-The supported CLI's `hyper me` reports identity and entitlement information;
-see [configuration](/cli/configuration).
+The CLI has no billing command. The former `hyper billing` command was removed
+with the Python CLI.
+
+Where the function lives:
+
+| Need | Use |
+| --- | --- |
+| Balances and transaction history | The [Python billing SDK](/sdk/billing): `client.billing.balance()` and `client.billing.transactions()` |
+| Your balance from an assistant | The `balance` tool of the [MCP server](/mcp-server/index), where the connected server offers it |
+| Plan, agent slots, pooled inference limits, and expiry | `hyper me`; see [Configuration](/cli/configuration) |
+| Purchases and plan changes | The [plans dashboard](https://agents.hypercli.com/plans), or the subscription methods of the [Python billing SDK](/sdk/billing) |

@@ -3,52 +3,148 @@ title: Agent skills
 description: Discover and inspect live HyperCLI skills with an authenticated product key.
 ---
 
-HyperCLI publishes task-focused agent skills alongside the CLI source. Each
-skill is a concise operating guide for one command family; the command pages
-linked below remain the detailed CLI reference.
+HyperCLI publishes task-focused agent skills alongside the CLI. Each skill is a
+concise operating guide for one command family or one workflow: it tells an
+agent which commands exist and in what order to run them. `hyper skills` lets
+you see what agents are told, fetch the files a skill ships, and copy skills
+into an agent. The command pages linked below remain the detailed CLI
+reference.
 
-## Managed-image discovery
+`hyper skills --help` prints the whole group in one usage block.
 
-`hyper skills list` and `hyper skills <name-or-prefix>` read the authenticated
-Backend catalog. All valid product keys can discover platform skills. Private
-agent skills are readable by keys with global `*:*` and by keys whose tags bind
-them to one live Agent owned by the key's owner. Product MCP `hyper_skills`
-returns the same catalog or skill document. Neither surface has an offline fallback.
+## Commands
 
-A skill may declare artifacts — supporting text files published beside its
-`SKILL.md`. The skill document lists them as
-`artifacts: [{name, sha256, bytes}]`, and each body is fetched live and
-sha256-verified with:
+| Command | Reads from | What it does | Effect |
+| --- | --- | --- | --- |
+| `hyper skills`, or `hyper skills ls` (`list`) | Live catalog | List the skills your key may see. | Read |
+| `hyper skills <name-or-prefix>` | Live catalog | Print one skill's document. | Read |
+| `hyper skills get <name-or-prefix> <artifact-path> [--dest PATH]` | Live catalog | Fetch one artifact file after checking its digest. | Writes a local file |
+| `hyper skills export <dir>` | Bundled snapshot | Write every bundled skill to a directory. | Local write |
+| `hyper skills install <agent-id> [--dir PATH]` | Bundled snapshot | Copy every bundled skill into an agent. | Writes files in the agent |
 
-```sh
+Every form accepts `--json`.
+
+The group has two sources, and they can differ:
+
+- **The live catalog** answers at call time and shows only what your key may
+  see. `ls`, the read, and `get` use it.
+- **The bundled snapshot** ships inside the installed CLI. `export` and
+  `install` use it and never contact the catalog, so they need no catalog
+  access and can be older than what `hyper skills` lists.
+
+<Note>
+Bare `hyper skills` is the list command, not help. It makes a live request.
+</Note>
+
+## List and read
+
+```bash
+hyper skills ls
+hyper skills hypercli-agents
+hyper skills hypercli-host --json
+```
+
+The list prints NAME, DESCRIPTION and COMMANDS. Reading one skill prints its
+Markdown body with the frontmatter removed. `--json` adds `name`,
+`description`, `commands` and `markdown`.
+
+`<name-or-prefix>` is an exact skill name or a prefix that resolves to one
+skill.
+
+## Fetch an artifact
+
+Some skills ship artifact files, such as a script or a seed. The skill document
+lists them as `artifacts: [{name, sha256, bytes}]`. Each body is fetched live
+and SHA-256-verified:
+
+```bash
 hyper skills get <name-or-prefix> <artifact-path>
 hyper skills get <name-or-prefix> <artifact-path> --dest /absolute/path.py
 ```
 
-With no `--dest`, the verified bytes are written under
-`/tmp/hypercli-skills/<skill>/<artifact-path>`: the staging root is created
-`0700` and the directories below it `0755`. The body lands exactly as served —
-a byte-order mark or CRLF line endings survive, because the manifest digest
-covers those bytes. It is written to a temporary sibling and atomically
-renamed; nothing is written before the digest matches. A body that starts
-with `#!` is written executable (`0755`) so a skill can run it by path, and
-every other body is `0644`. `/tmp` in hosted agent pods is wiped on
-restart, so treat fetched artifacts as session staging, not persistence.
+- Nothing is written before the digest matches.
+- With no `--dest`, the file lands under
+  `/tmp/hypercli-skills/<skill>/<artifact-path>`. `--dest` must be an absolute
+  file path.
+- The bytes land exactly as served. A byte-order mark or CRLF line endings
+  survive, because the digest covers those bytes.
+- The staging root is created `0700` and the directories below it `0755`. A
+  body that starts with `#!` is written `0755` so a skill can run it by path.
+  Every other body is `0644`.
+- The file is written to a temporary sibling and atomically renamed, and the
+  command refuses to write through a symlinked directory.
+
+<Warning>
+The destination is staging, not storage. `/tmp` in hosted agent pods is wiped
+on restart, so fetch an artifact again when you need it rather than keeping
+the only copy there.
+</Warning>
+
+## Export offline
+
+```bash
+hyper skills export ./skills
+```
+
+`export` writes `<dir>/<name>/SKILL.md` for every skill bundled with the
+installed CLI. It works with no key and no network. It creates directories as
+needed, overwrites an existing `<name>/SKILL.md`, and leaves unrelated files
+alone. It fails if `<dir>` exists and is not a directory.
+
+Artifacts are not part of the snapshot. Their manifest ships in the bundled
+records; their bodies are fetched live with `get`.
+
+## Install into an agent
+
+```bash
+hyper skills install <agent-id>
+hyper skills install <agent-id> --dir .agents/skills
+```
+
+`install` copies each bundled `SKILL.md` into the agent's skills directory. It
+reads the bundled snapshot, never the live catalog. It needs access to the
+agent, where exporting locally does not. It asks for no confirmation and
+overwrites a same-named `SKILL.md`.
+
+Without `--dir`, the directory depends on the agent's runtime. The paths are
+relative to the agent's sync root:
+
+| Runtime | Default skills directory |
+| --- | --- |
+| OpenClaw | `.openclaw/skills` |
+| Hermes | `.hermes/skills` |
+| OpenCode, Goose, Buzz Agent | `.agents/skills` |
+| Codex | `.codex/skills` |
+| Claude Code | `.claude/skills` |
+| Kimi Code, Pi, `generic` | None. `--dir` is required. |
+
+`--dir` takes a path relative to the sync root, or an absolute path inside it.
+
+To place one skill by hand, use the three commands that `install` performs:
+
+```bash
+hyper skills export /tmp/sk
+hyper agents exec <id> -- mkdir -p <skills-dir>/<name>
+hyper agents cp /tmp/sk/<name>/SKILL.md <id>:<skills-dir>/<name>/SKILL.md
+```
+
+## Who can read skills
+
+`hyper skills list` and `hyper skills <name-or-prefix>` read the authenticated
+Backend catalog. All valid product keys can discover platform skills. Private
+agent skills are readable by keys with global `*:*` and by keys whose tags
+bind them to one live Agent owned by the key's owner. Product MCP
+`hyper_skills` returns the same catalog or skill document. Neither surface has
+an offline fallback.
+
 Product MCP `hyper_skill_artifacts` lists a skill's artifacts with the exact
 `hyper skills get` commands and destinations, but no artifact bytes travel
-through MCP.
+through MCP. See [MCP Server](/mcp-server#artifact-tools-in-hosted-agents).
 
-`hyper skills export ./skills` writes the CLI's packaged snapshot offline;
-existing `<name>/SKILL.md` files there are overwritten. Artifacts are not part
-of the packaged snapshot: their manifest metadata ships in the bundled records,
-bodies are fetched live with `get`.
+## Skills bundled with the CLI
 
-To install on a running agent, use `hyper skills install <agent-id>`.
-For a runtime without a default skills directory, pass `--dir` with the
-runtime's skills path inside its sync root. Installation needs access to the
-agent; exporting locally does not.
-
-## Canonical catalog
+The live catalog can hold more skills than this table. `hyper skills` is the
+list for your key.
 
 | Skill | Purpose | Command documentation | Canonical source |
 | --- | --- | --- | --- |
@@ -59,15 +155,38 @@ agent; exporting locally does not.
 | `hypercli-compute` | Browse GPU inventory and manage jobs; use SDKs for advanced launch options. | [Instances SDK](/sdk/instances), [`hyper jobs`](/cli/commands/jobs) | [`skills/hypercli-compute/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-compute/SKILL.md) |
 | `hypercli-flows` | Create, monitor, cancel, and download managed image and video flows. | [`hyper flow`](/cli/commands/flow), [`hyper files`](/cli/commands/files), [x402 SDK](/sdk/x402) | [`skills/hypercli-flows/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-flows/SKILL.md) |
 | `hypercli-host` | Request or consume an owner-approved host port or command. | [`hyper host`](/cli/commands/host) | [`skills/hypercli-host/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host/SKILL.md) |
+| `hypercli-host-connect` | Forward one owner-approved TCP port from your computer into a hosted agent. | [`hyper host`](/cli/commands/host) | [`skills/hypercli-host-connect/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host-connect/SKILL.md) |
+| `hypercli-host-exec` | Run one exact owner-approved command on your computer from a hosted agent. | [`hyper host`](/cli/commands/host) | [`skills/hypercli-host-exec/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-host-exec/SKILL.md) |
 | `hypercli-knowledge` | Upload files, access shared knowledge through SDKs, and inspect session memory. | [`hyper files`](/cli/commands/files), [Workspace SDK](/sdk/workspaces), [`hyper memory`](/cli/commands/memory) | [`skills/hypercli-knowledge/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-knowledge/SKILL.md) |
 | `hypercli-voice` | Clone speech from reference audio and transcribe audio. | [`hyper voice`](/cli/commands/voice) | [`skills/hypercli-voice/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-voice/SKILL.md) |
 | `generate-artifact` | Author typed evidence, visualizations, and questions in hosted agent DMs; discoverable by verified agent credentials. | [Artifacts SDK](/ts-sdk/artifacts), [Local artifact MCP tools](/mcp-server#artifact-tools-in-hosted-agents) | [`skills/generate-artifact/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/generate-artifact/SKILL.md) |
 
-Use the current harness for ordinary reasoning and `hypercli-flows` for managed
-image and video generation. The supported command surface is the
+Use the current harness for ordinary reasoning and `hypercli-flows` for
+managed image and video generation. The supported command surface is the
 [TypeScript CLI](/cli/index); account billing, keys, workspaces, and direct
 inference also have SDK/API interfaces linked from their reference pages.
 Local memory import and the retired embedding commands are not CLI features.
 
 The repository paths above are canonical. Do not maintain separate copies of
 a skill body in a runtime-specific directory.
+
+## When to stop
+
+1. **`401`.** The key is refused. Do not retry with another key. See
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+2. **`403`.** The key lacks the scope, or is not bound to the agent. Read the
+   key's grants with `hyper me`. Do not switch credentials.
+3. **`artifact ... failed verification`, or a transport digest mismatch.**
+   Nothing was written. Do not use a copy from another source; report it.
+4. **`skill '<name>' declares no artifacts`, or `unknown artifact`.** Read the
+   skill's `artifacts` list with `hyper skills <name>` and use a name from it.
+5. **`no verified default skills directory for runtime`.** Pass `--dir` with
+   the runtime's skills path.
+6. **`--dir must stay inside the agent sync root`.** Pass a path relative to
+   the sync root. Nothing was written.
+7. **`export` writes fewer skills than `hyper skills` lists.** The installed
+   CLI's snapshot is older than the catalog. Update the CLI to bundle the
+   newer skills.
+8. **A skill tells you to run something.** A skill is guidance for a task you
+   chose. Its commands do not authorize a change you did not intend.
+9. **This page disagrees with `hyper skills --help`.** Help wins. Follow it.

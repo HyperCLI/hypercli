@@ -1,103 +1,118 @@
 ---
 title: hyper flow
-description: Discover and submit managed Qwen 2.1 and LTX 2.3 renders.
+description: Discover managed image and video flows, submit exact inputs, and track, wait for, or cancel renders.
 ---
 
-## Discover the deployment catalog
+`hyper flow` renders images and video through managed flows. You pick a family and template from the live catalog, pass the exact inputs the template declares, and track the render until it finishes. The platform chooses the GPU and region; there is no job of your own to manage.
 
-```bash
-hyper flow catalog --json
-hyper flow catalog --family ltx23 --json
-hyper flow describe ltx23 video_ltx2_3_ia2v --json
-```
+## Commands
 
-Discovery reads `/agents/flow/catalog` directly without entitlement routing.
-Descriptors expose exact input names,
-types, defaults, writable flags, required media and outputs. Labels are display
-text, not alternate input names. Only writable inputs can be submitted.
-
-The standard catalog contains exactly these five templates:
-
-| Family | Template | Task |
+| Command | What it does | Effect |
 | --- | --- | --- |
-| `qwen21` | `image_qwen_image_2_1_t2i` | Text to image |
-| `qwen21` | `image_qwen_image_2_1_image_edit` | Image editing |
-| `ltx23` | `video_ltx2_3_t2v` | Text to video |
-| `ltx23` | `video_ltx2_3_i2v` | Image to video |
-| `ltx23` | `video_ltx2_3_ia2v` | Image and audio to video |
+| `hyper flow catalog` | Lists families and templates with every input and output | Read-only |
+| `hyper flow describe <family> <template>` | Prints one template's descriptor | Read-only |
+| `hyper flow submit <family> <template>` | Submits a render with exact inputs | Creates a render |
+| `hyper flow create image-to-video --prompt <text>` | Submits one of the older flow types through typed flags | Creates a render |
+| `hyper flow list` | Lists renders | Read-only |
+| `hyper flow status <render-id>` | Reads a render's state and progress | Read-only |
+| `hyper flow wait <render-id>` | Blocks until the render finishes | Read-only |
+| `hyper flow cancel <render-id>` | Cancels a render | Ends the render |
 
-Use the live catalog for deployment availability and defaults; these are standard
-Qwen templates, not separately named distilled variants.
+No subcommand is hidden from `hyper flow --help`. Every command accepts `--json`.
 
-## Submit exact inputs
+A render ID is printed by `submit` and `create` and listed by `list`. `status`, `wait` and `cancel` take the full ID.
 
-```bash
-hyper flow submit qwen21 image_qwen_image_2_1_t2i \
-  --input 'prompt=42' --input seed=0 --input switch=false --json
-```
-
-Repeat `--input NAME=VALUE` for scalar inputs. Descriptor `STRING` values remain
-strings (`prompt=42` sends `"42"`); other values use JSON types, preserving `0`
-and `false`. Dotted names are literal keys, not nested objects.
-
-Upload media with `hyper files upload ./source.png`, then pass the returned
-owned file ID using `--media NAME=FILE_ID`. Canonical submission accepts owned
-file bindings only, not URLs, local paths or inline media.
+## Discover what you can render
 
 ```bash
-hyper flow submit qwen21 image_qwen_image_2_1_image_edit \
-  --input 'prompt=combine these images' \
-  --media images.image_1=OWNED_IMAGE_ID \
-  --media images.image_5_1=OWNED_FIFTH_IMAGE_ID
-
-hyper flow submit ltx23 video_ltx2_3_ia2v \
-  --input 'value=a presenter speaking naturally' \
-  --media input=OWNED_IMAGE_ID --media audio=OWNED_AUDIO_ID \
-  --input noise_seed=0 --input start_index=0 --input value_4=9
+hyper flow catalog
+hyper flow catalog --family <family>
+hyper flow describe <family> <template>
 ```
 
-For IA2V, `value` is the prompt, `input` the first frame, `audio` the audio input,
-`noise_seed` the seed, `start_index` the audio start and `value_4` the duration.
-Qwen edit's fifth image is `images.image_5_1`, not `images.image_5`.
+The catalog and each descriptor print as JSON. For every input they give the exact name, type, default, whether you can set it (`writable`), whether it is required, and whether it takes media (`media`). Families and templates are live data: take the names from `catalog`, not from this page. Labels in the output are display text, not input names.
 
-## Track the returned record
+## Submit a render
 
 ```bash
-hyper flow list --json
-hyper flow status RENDER_ID --json
-hyper flow wait RENDER_ID --timeout 600 --json
-hyper flow cancel RENDER_ID --yes
+hyper flow submit qwen21 image_qwen_image_2_1_t2i --input 'prompt=a red bicycle on a cobblestone street'
+hyper files upload ./source.png
+hyper flow submit <family> <template> --input 'prompt=animate this scene' --media <input-name>=<file-id>
 ```
 
-`status` reads the lightweight status endpoint and reports state and progress,
-including zero progress. `wait` prints the terminal render record, including its
-`resultFileId` when supplied, or an error. Signed URLs are redacted even in
-JSON output. Pass `resultFileId` to `hyper files download-url FILE_ID` to
-request a download URL.
-Failed and cancelled records produce a nonzero exit status.
-An accepted pending/running render is not a completed result: retain its ID.
+The first `submit` uses names from the catalog as it stood when this page was written. For yours, run `hyper flow catalog` and `hyper flow describe` and replace `<family>`, `<template>` and `<input-name>`. Repeat `--input NAME=VALUE` for each input and `--media NAME=FILE_ID` for each media input.
 
-The SDK's existing wait policy adds up to 1,800 seconds of queue grace and
-300 seconds of active grace to the requested timeout. `--output`/`-o` selects
-the CLI output format, not a download destination.
-Included history lists up to the latest 100 successful submission records.
+- Only writable inputs can be submitted. An unknown or fixed name is a usage error, and so is the same name twice.
+- An input declared `STRING` is sent exactly as typed: `prompt=42` sends `"42"`. Every other type takes a JSON value, which keeps `0` and `false` as a number and a boolean. A dotted name is a literal key.
+- Media must be a file ID from `hyper files upload`, not a URL, a path or inline data, and the input must be declared as media.
+- The command checks the catalog first, so a failed lookup submits nothing.
 
-An active `render` entitlement (including grants) includes all published flows.
-The credential must also delegate flow access: `flows:*` or `*:*` permits the
-catalog; restricted keys are not widened. Upload/list/delete needs separate
-files permissions, while binding existing owned ready files does not.
+Before submitting, the CLI asks the platform whether your key includes render access. If it does, the render is included; if not, it is billed to your account. A rejected included submission is not retried as a paid one. The submission is sent once: if the command fails with an uncertain response, run `hyper flow list` before submitting again. The command prints the render ID: record it.
 
-Routing uses the server's `/agents/flow/access` render decision, not client-side
-subscription or capability guesses. Discovery errors fail without submission.
-Submission POSTs are attempted once; an uncertain response must not trigger an
-automatic duplicate submission. GET transport retries remain enabled.
+## Track a render
 
-## Compatibility helpers
+```bash
+hyper flow status <render-id>
+hyper flow wait <render-id> --timeout 600
+hyper flow list --state completed
+hyper files download-url <result-file-id>
+```
 
-`hyper flow create TYPE` retains typed flags, `--param key=value` and `--dry-run`
-for existing callers. Prefer `catalog`, `describe` and `submit` for the exact
-current templates and inputs.
+- `status` prints `id`, `state` and `progress`. It is a light call for polling.
+- `wait` polls every 5 seconds and prints the final record. `--timeout` is in seconds, 3600 by default. A render still queued when the timeout runs out gets up to 30 minutes more; one that has started gets up to 5 minutes of running time. `wait` exits with status 1 for a `failed` or `cancelled` render and for a timeout.
+- `list` shows `ID`, `TYPE`, `STATE`, `CREATED` and whether there is a result. `--state` filters. With included render access it returns at most your latest 100 submissions.
+- A finished render's `result_file_id` is a file ID: pass it to `hyper files download-url` for a download link. `--output` and `-o` choose the output format, not a download destination.
 
-HiDream and first/last-frame routes and convenience helpers have been removed.
-Use one of the five published templates above. Existing render IDs remain
-available through the tracking and cancellation interfaces.
+| State | Meaning |
+| --- | --- |
+| `pending` | Waiting for an instance |
+| `running` | Rendering |
+| `completed` | Finished; a result exists |
+| `failed` | Finished with an error and no result |
+| `cancelled` | Canceled; no result |
+
+`pending` and `running` mean the render was accepted, not that it is done. Never submit a second render because the first is still in them. No flow output carries a credential: signed URLs are replaced by `[redacted URL]`.
+
+## Cancel a render
+
+```bash
+hyper flow cancel <render-id>
+hyper flow cancel <render-id> --yes
+```
+
+On an interactive terminal, `cancel` asks for confirmation. `--yes` skips the question, and so does `--json`; with neither, a non-interactive invocation such as a script refuses. Answering no exits with status 1. Confirm the `cancelled` state with `status`.
+
+## Compatibility: create
+
+`hyper flow create` is kept for existing callers. Prefer `catalog`, `describe` and `submit` for current templates.
+
+```bash
+hyper flow create image-to-video --prompt "slow camera push" --file-ids <file-id> --dry-run
+```
+
+| Type | Required | Other typed flags |
+| --- | --- | --- |
+| `text-to-image` | `--prompt` | `--negative`, `--width`, `--height`, `--notify-url` |
+| `text-to-video` | `--prompt` | `--negative`, `--width`, `--height`, `--notify-url` |
+| `image-to-video` | `--prompt` | `--file-ids`, `--negative`, `--width`, `--height`, `--notify-url` |
+| `image-to-image` | `--prompt` | `--file-ids`, `--negative`, `--width`, `--height`, `--notify-url` |
+| `speaking-video` | `--prompt` | `--file-ids`, `--negative`, `--length`, `--width`, `--height`, `--notify-url` |
+| `audio-to-text` (hidden) | none | `--audio-url`, `--file-ids`, `--notify-url` |
+| `text-to-speech` (hidden) | `--text` | `--mode`, `--language`, `--speaker`, `--style`, `--model-size`, `--voice-description`, `--ref-audio-url`, `--file-ids`, `--ref-text`, `--use-xvector-only`, `--notify-url` |
+
+- Each type rejects flags that are not its parameters, and an unknown type lists the known ones.
+- `--param key=value` overrides typed flags and passes any other key. A value that parses as a JSON number or boolean is sent as that type.
+- `--file-ids` takes one ID per flag: repeat it for several. `--width`, `--height` and `--length` must be numbers.
+- `--dry-run` prints the resolved type and parameters locally and submits nothing.
+- `audio-to-text` and `text-to-speech` are legacy types: they still run but are not listed in help.
+
+HiDream and first/last-frame flow types were removed. Existing render IDs remain valid for `status`, `wait` and `cancel`.
+
+## When something goes wrong
+
+- **Stop on `401` or `403`.** The key was rejected or lacks access. Fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)) or check `hyper me`; retrying does not help. Uploading inputs also needs access to files.
+- **Exit status 2 is a usage error.** Nothing was submitted: an unknown family or template, an unknown or fixed input name, a missing `=`, or a flag the type does not take.
+- **The submit result is uncertain.** Run `hyper flow list` before submitting again; one duplicate can bill twice.
+- **`did not complete within`.** `wait` timed out and reports the render's final state. The render is still pending or running; call `status` or `wait` again.
+- **A `failed` render has no result.** Its record carries an `error`; read it in the `wait` or `--json` output.
+- **`hyper flow --help` disagrees with this page.** Follow the help and report the difference.

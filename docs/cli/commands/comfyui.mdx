@@ -3,21 +3,29 @@ title: ComfyUI interfaces
 description: Managed flows and SDK tools for user-managed ComfyUI workflows.
 ---
 
+There is no `hyper comfyui` command; it was removed with the Python CLI. ComfyUI on HyperCLI comes in two forms.
+
 ## Managed rendering
 
-For managed Qwen Image 2.1 and LTX 2.3 rendering, use the five-template catalog:
+If you only need the platform's published image and video templates, you do not need a job of your own. Managed flows render them for you, and you track the render with `hyper flow`:
 
 ```bash
 hyper flow catalog
-hyper flow submit ltx23 video_ltx2_3_t2v --input 'value=clouds moving over mountains'
-hyper flow status <render_id>
+hyper flow submit <family> <template> --input 'prompt=a beautiful sunset over mountains'
+hyper flow status <render-id>
 ```
 
-See [Flow](/cli/commands/flow) for exact input types and owned-media bindings.
+Take the family, template and input names from `hyper flow catalog`; see [hyper flow](/cli/commands/flow). The platform's managed image flows run on L40S, and its managed video flows run on RTX PRO 6000. You do not choose the GPU.
 
-## User-managed ComfyUI
+## Your own ComfyUI
 
-The former `hyper comfyui` command was removed with the Python CLI.
-Use the [Python ComfyUI SDK](/sdk/comfyui) for your own GPU workflows.
-Workflow conversion utilities support arbitrary user graphs and upstream node
-types; that does not make those graphs part of the managed Render catalog.
+To run your own workflow graphs, use a ComfyUI SDK helper. It launches ComfyUI as a GPU job, publishes its port so you can reach it, waits until it is ready, uploads inputs, runs the workflow and downloads the outputs.
+
+- [Python ComfyUI SDK](/sdk/comfyui): `ComfyUIJob` and the workflow helpers. Start with the [ComfyUI example](/examples/comfyui).
+- [TypeScript `ComfyUIJob`](/ts-sdk/workflows): the same helpers for TypeScript.
+
+L40S is the recommended GPU for ComfyUI image workflows. Run `hyper jobs gpus` for current availability and price before you launch. The job the SDK creates is an ordinary GPU job: watch it and stop it with [hyper jobs](/cli/commands/jobs).
+
+A job started from `hyper jobs create` has no public endpoint, so you cannot open the ComfyUI interface on it. Launch from an SDK when you need the interface or its API.
+
+The workflow utilities convert arbitrary user graphs and upstream node types. That does not make those graphs part of the managed flow catalog.

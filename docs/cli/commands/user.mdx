@@ -3,27 +3,43 @@ title: hyper user
 description: Read or update canonical account profile Markdown.
 ---
 
-The TypeScript CLI reads and writes top-level `User.meta.profile` through
-`GET/PATCH /agents/users/profile`. This is one durable account-wide USER shared
-by the owner's Agents; there is no per-Agent canonical USER. The command does
-not read or write a local USER.md.
+`hyper user` reads or replaces USER, the account profile: one durable Markdown
+document shared by every agent of the account. There is no per-agent USER, and
+no local `USER.md` is read or written.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper user [-f <file>\|-] [--json]` | Print the profile, or replace it with a file or stdin | Read-only without `-f`. With `-f`: **remote, durable write** |
+
+## Read
 
 ```bash
 hyper user
 hyper user --json
+```
+
+Output is the profile Markdown only; an empty profile prints nothing. `--json`
+prints `{"user_id":"...","profile":"..."}`.
+
+## Replace
+
+```bash
 hyper user -f USER.md
 cat USER.md | hyper user -f -
 ```
 
-Default output is only profile Markdown. Unset or empty content emits zero raw
-bytes. JSON output is `{"user_id":"...","profile":"..."}`. `-f` writes the
-file's exact UTF-8 contents, including an empty file. Profile writes require a
-user-family credential; an exactly bound Agent key may read its owner's profile
-but cannot write it.
+`-f` writes the file's exact UTF-8 contents, an empty file included. The
+profile may hold up to 32,768 characters. There is no confirmation prompt and
+no dry run: the whole profile changes for every agent of the account.
 
-Canonical edits are visible to later dynamic resolver reads without a launch
-restart. A debug `USER.md` under the in-pod context directory is only a
-[per-launch override](/cli/commands/agents#launch-context-debug-overrides); it
-neither reads nor changes this durable account profile. Use
-[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) to read
-USER together with an Agent's effective SOUL.
+## Failures
+
+Stop at the first error; do not retry with another key. Exit 1 with
+`cannot read ...` means the file was unreadable and nothing was sent. An
+`HTTP 401` means the key was refused; see
+[Diagnosing 401 Errors](/cli/configuration#diagnosing-401-errors). An
+`HTTP 403` means the key may not do this: writes need a user-family credential,
+and a key bound to exactly one agent can read its owner's profile but never
+write it.

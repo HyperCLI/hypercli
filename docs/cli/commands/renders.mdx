@@ -3,8 +3,24 @@ title: Render interfaces
 description: Use managed flows or the lower-level render SDKs.
 ---
 
-For the supported CLI, use [hyper flow](/cli/commands/flow).
-The former `hyper renders` command was removed with the Python CLI.
+There is no `hyper renders` command; it was removed with the Python CLI. From the CLI, renders are managed flows.
 
-For lower-level render jobs, use the [Python renders SDK](/sdk/renders),
-[TypeScript renders SDK](/ts-sdk/renders), or [Render API](/render/index).
+## What to use
+
+| You want to | Use |
+| --- | --- |
+| Submit an image or video render and track it from the CLI | [`hyper flow`](/cli/commands/flow) |
+| Create renders with more control from Python | [Python renders SDK](/sdk/renders) |
+| Create renders with more control from TypeScript | [TypeScript renders SDK](/ts-sdk/renders) |
+| Call the render endpoints directly | [Render API](/render/index) |
+
+## Track a render from the CLI
+
+```bash
+hyper flow status <render-id>
+hyper flow wait <render-id>
+hyper flow list --state completed
+hyper flow cancel <render-id> --yes
+```
+
+Existing render IDs remain valid for `status`, `wait` and `cancel`. For an overview of flows and their fixed pricing, see [Flows](/flows/index).

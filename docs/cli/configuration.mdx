@@ -3,91 +3,136 @@ title: Configuration
 description: Configure HyperCLI credentials, API URLs, and local state files used by the CLI.
 ---
 
-## Interactive Setup
+Two commands set up and check access. `hyper configure` saves your key and API
+URL on this machine. `hyper me` shows which identity is active and what that
+key may do. This page covers both, the config file and environment variables
+they read, the order the CLI resolves a key in, and what to do about a `401`.
+
+<Note>
+Three kinds of credential appear here, and none converts into another: the
+**product key** signs identity, jobs, files, flows, and voice requests; the
+**agent runtime key** signs managed-agent requests inside a hosted runtime; a
+**vendor sign-in** belongs to a coding tool. A HyperCLI key is not an
+Anthropic, OpenAI, or Moonshot login. To sign a hosted coding runtime into its
+vendor, see [`hyper agents login`](/cli/commands/agents).
+</Note>
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper configure [--api-key KEY] [--api-url URL]` | Save the API key and API URL in the config file | Local write |
+| `hyper me [--json]` | Print the active identity, capabilities, and entitlements | Read-only; output holds account and key identifiers |
+
+Neither command has subcommands or hidden flags.
+
+## Set Up Access
+
+### hyper configure
+
+In a terminal:
 
 ```bash
 hyper configure
 ```
 
-This writes `$HYPER_HOME/config`, or `~/.hypercli/config` when `HYPER_HOME` is
-unset. References to the default config path below use this active location.
+The command prompts for an API key and then an API URL. Press Enter at either
+prompt to keep the current value. You can create a key in the
+[console](/authentication#getting-your-api-key). Where there is no terminal,
+pass the key as a flag:
 
-## Verification Commands
+```bash
+hyper configure --api-key KEY
+hyper configure --api-key KEY --api-url URL
+```
 
-`hyper me` calls the authenticated product `/api/auth/me` endpoint and then
-attempts to add the current agent entitlement summary:
+- `--api-url` is optional and is saved as `HYPER_API_BASE`. Leave it out to keep
+  the base already in the file, or the default when the file has none.
+- With neither flag the command exits 2 when standard input is not a terminal.
+- A key passed with `--api-key` is visible in the process list for that one
+  invocation, and in shell history when it is typed literally.
+- With `--api-url` alone, the command writes the key that is active right now
+  (environment first, then the file) into the file. An environment key still
+  wins afterwards; see [Priority Rules](#priority-rules).
+
+`hyper configure` writes `$HYPER_HOME/config`, or `~/.hypercli/config` when
+`HYPER_HOME` is unset, with owner-only permissions (`0600`). It prints the path
+and a masked form of the key, then suggests `hyper me`.
+
+### hyper me
 
 ```bash
 hyper me
-hyper me --output json
+hyper me --json
 ```
 
-Use it to verify identity and key capabilities before a billed operation. Its
-output contains account identifiers and should not be pasted into public logs.
+It prints three sections:
 
-For model and cluster health APIs, use the [Python SDK](/sdk/index).
-The supported CLI uses `hyper me` for identity and entitlement inspection.
+- **Identity**: the account, plan, key id and name, and the key's grants. When
+  the key is a managed agent's runtime key, this section also names that
+  agent.
+- **Capabilities**: what the key may do.
+- **Agents**: plan and entitlement state, agent slots, pooled inference
+  limits, and expiry.
+
+Run it before an operation that bills or changes something. A working identity
+does not prove the key holds every capability, so read the Capabilities list
+before assuming a key may run jobs, flows, agents, or voice. If the
+entitlement read fails, the Agents section shows `unavailable` with the reason
+and the identity is still printed.
+
+The output contains account and key identifiers. Use `--json` only in private
+automation, and keep both out of public logs and pastes.
 
 ## Environment Variables
 
-| Variable | Description |
-| --- | --- |
-| `HYPER_API_KEY` | Main HyperCLI API key |
-| `HYPER_API_BASE` | Customer product/inference base URL |
-| `HYPER_AGENTS_API_BASE` | Independent direct Agent-control base; never selects inference |
-| `HYPER_AGENTS_API_KEY` | Platform runtime key; final credential fallback after all canonical key sources |
-| `HYPER_HOME` | Directory containing the CLI's `config` file; defaults to `~/.hypercli` |
+| Variable | Read from | Selects |
+| --- | --- | --- |
+| `HYPER_API_KEY` | Environment, then config file | The product API key |
+| `HYPER_AGENTS_API_KEY` | Environment only | The agent runtime key. Used only when no `HYPER_API_KEY` is found |
+| `HYPER_API_BASE` | Environment, then config file | The product and inference base URL. Default `https://api.hypercli.com` |
+| `HYPER_AGENTS_API_BASE` | Environment, then config file | The agent control base. Derived from the product base when not set |
+| `HYPER_HOME` | Environment | The directory that holds `config`. Default `~/.hypercli`. Used as given; `~` is not expanded |
+
+A `HYPER_AGENTS_API_KEY` line in the config file is not read by this CLI.
 
 ## URL Model
 
-The CLI separates product/inference (`HYPER_API_BASE`) from direct Agent control
-(`HYPER_AGENTS_API_BASE`):
+The CLI keeps product and inference calls (`HYPER_API_BASE`) separate from
+direct agent control (`HYPER_AGENTS_API_BASE`):
 
-- `HYPER_API_BASE`
-  - billing
-  - jobs
-  - keys
-  - account APIs
-- product WebSocket base
-  - derived from `HYPER_API_BASE` by scheme swap
-- agents REST base
-  - uses `HYPER_AGENTS_API_BASE` when supplied; otherwise derives from `HYPER_API_BASE`
-  - create/start/stop/delete
-  - files
-  - exec
-  - desktop token APIs
-- agents WebSocket base
-  - derived from the agents REST base
-  - `/logs/{agent_id}`
-  - `/shell/{agent_id}`
+- `HYPER_API_BASE` selects billing, jobs, keys, and account APIs. Its
+  WebSocket base swaps `https://` for `wss://`.
+- The agents REST base is `HYPER_AGENTS_API_BASE` when supplied, and otherwise
+  derives from `HYPER_API_BASE`. It serves agent create, start, stop, and
+  delete, agent files, exec, and desktop tokens.
+- The agents WebSocket base derives from the agents REST base and serves
+  `/logs/{agent_id}` and `/shell/{agent_id}`.
 
-Recommended production value:
+Production values:
 
 ```bash
 HYPER_API_BASE=https://api.hypercli.com
 ```
 
-Recommended dev value:
+Development values (set both together):
 
 ```bash
 HYPER_API_BASE=https://api.dev.hypercli.com
+HYPER_AGENTS_API_BASE=https://api.agents.dev.hypercli.com
 ```
 
-With no Agents base supplied, production derives `https://api.hypercli.com/agents` as the agents REST base
-and `wss://api.agents.hypercli.com/ws` as the agents WebSocket base; dev
-derives the `api.dev.hypercli.com` and `api.agents.dev.hypercli.com`
+With no Agents base supplied, production derives
+`https://api.hypercli.com/agents` as the agents REST base and
+`wss://api.agents.hypercli.com/ws` as the agents WebSocket base; development
+derives its `api.dev.hypercli.com` and `api.agents.dev.hypercli.com`
 equivalents. A custom `HYPER_API_BASE` keeps its origin and gains an `/agents`
-path suffix for the agents REST base.
+path suffix. Changing the product base never replaces an Agents base that is
+set explicitly.
 
-Public TypeScript and ACP CLIs do not support `--dev` or `--prod`; these flags
-are reserved for admin tooling. Use `HYPER_API_BASE` and, independently,
-`HYPER_AGENTS_API_BASE` in environment/config. Independent workspace, routine,
-runner, and integration base overrides remain unsupported.
-
-Each base reads environment before canonical config. With no Agents base in
-either source, derive it from the product base. Changing the product base does
-not replace an explicitly configured Agents base; when switching both to dev,
-set the Agents base to `https://api.agents.dev.hypercli.com` as well.
+`--dev` and `--prod` are not supported; they are reserved for admin tooling.
+Separate base overrides for workspaces, routines, runners, and integrations are
+not supported either.
 
 ## Shared Config File
 
@@ -104,103 +149,93 @@ HYPER_API_KEY=hyper_...
 HYPER_API_BASE=https://api.hypercli.com
 ```
 
-## Local State Files
-
-The supported CLI stores its shared API key and base URL in `~/.hypercli/config`.
-Files left by retired wallet/account tooling are not shared-client credential
-sources; removing the Python CLI does not delete those local files.
+The file is `KEY=value` lines. `#` comments, an `export ` prefix, and
+surrounding quotes on a value are accepted. It is the only place the CLI stores
+state: your API key and base URL. Treat it as a secret. Files left by retired
+wallet and account tooling are not credential sources.
 
 ## Priority Rules
 
-The shared credential and endpoint settings are `HYPER_API_KEY`,
-`HYPER_AGENTS_API_KEY`, `HYPER_API_BASE`, and `HYPER_AGENTS_API_BASE`. The retired names
-`HYPERCLI_API_KEY`, `HYPERCLI_API_URL`, `HYPERCLI_WS_URL`, `AGENTS_API_BASE_URL`, and
-`AGENTS_WS_URL` are not read; `hyper configure` (and the SDK `configure()` /
-`saveCliConfig()` helpers) prunes them from `~/.hypercli/config` on write.
+The CLI resolves its credential in this order. The first source that provides
+a key wins.
 
-Shared SDK/CLI credentials resolve in this exact order:
+| Order | Source | Notes |
+| --- | --- | --- |
+| 1 | An explicit `apiKey` argument to the TypeScript SDK constructor | SDK only. No CLI command has a `--key` flag; use `hyper configure` or an environment variable |
+| 2 | `HYPER_API_KEY` in the environment | |
+| 3 | `HYPER_API_KEY` in the config file | |
+| 4 | `HYPER_AGENTS_API_KEY` in the environment | Only when sources 2 and 3 provide nothing |
 
-1. an explicit command `--key` or SDK `api_key` argument, where supported
-2. `HYPER_API_KEY` in the environment
-3. `HYPER_API_KEY` in the active canonical config file
-4. `HYPER_AGENTS_API_KEY` in the environment
+Remove or update the higher-priority value when replacing a credential.
+Writing a new lower-priority value does not change the active key.
 
-Remove or update the higher-priority value when replacing a credential; writing
-a new lower-priority value will not change the active key.
+The retired names `HYPERCLI_API_KEY`, `HYPERCLI_API_URL`, `HYPERCLI_WS_URL`,
+`AGENTS_API_BASE_URL`, and `AGENTS_WS_URL` are not read by this CLI or the
+TypeScript SDK. When `hyper configure` writes the file it removes
+`HYPERCLI_API_KEY`, `HYPERCLI_API_URL`, `AGENTS_API_BASE_URL`, and
+`AGENTS_WS_URL`, and leaves `HYPERCLI_WS_URL` in place. The TypeScript SDK's
+`configure()` helper prunes none of them.
 
-The Python SDK also uses canonical configuration. Legacy login state files
-are not additional shared-client credential sources.
+## Inside A Managed Agent
 
-Runner and Lagoon inject consistent defaults for `HYPER_API_BASE`,
-`HYPER_AGENTS_API_BASE`, the appropriate ACP URL, and `HYPER_AGENTS_API_KEY`.
-Customer overrides of either base and canonical `HYPER_API_KEY` in launch `env` or `secrets` are
-preserved on ordinary deployments. The canonical key wins over the fallback
-and acts with its own grants. The launch owner's auth key is never automatically
-forwarded. For reserved Atlas see [managed agent credentials](/authentication#managed-agent-credentials).
-
-Explicit `HYPER_ACP_WS_URL` wins; otherwise derive ACP from the Agents base,
-falling back to the product base only when no Agents base is supplied. Images
-must not bake in a production Agents base that selects the wrong plane. ACP
-transport uses the separate platform runtime key. External inference URLs/keys
-must not implicitly redirect platform callbacks or reconnects.
-
-For external inference in a managed runtime, set `HYPER_API_BASE` to
-`https://inference.example.com` and supply that provider's `HYPER_API_KEY` in
-`env` or `secrets`; retain the injected platform Agents base and ACP URL. For
-a standalone runtime, also set `HYPER_AGENTS_API_BASE` to the intended control
-endpoint (for example `https://api.agents.hypercli.com` for production).
+A managed agent's runtime receives `HYPER_API_BASE`, `HYPER_AGENTS_API_BASE`,
+the ACP URL, and a scoped `HYPER_AGENTS_API_KEY` from the platform. You may
+override either base, and supply your own `HYPER_API_KEY`, through the launch
+`env` or `secrets`. For what that runtime key may do, see
+[managed agent credentials](/authentication#managed-agent-credentials). For
+external inference and the ACP URL rules, see
+[Runtime defaults and external inference](/ts-sdk/configuration#runtime-defaults-and-external-inference).
 
 ## Diagnosing 401 Errors
 
-A `401` with a server detail such as `API key is inactive` is an authentication
-failure, not a flow or prompt failure. Repeating the render request will not
-repair it.
+A `401` means the resolved credential was rejected. Retrying does not repair
+it, and neither does switching to another key, account, or environment. Stop,
+find which source is winning, and fix it there.
 
-1. Confirm the CLI version and resolved product API base without printing a
-   credential:
+`hyper me` names the two cases:
 
-```bash
-hyper --version
-echo "HYPER_API_BASE=${HYPER_API_BASE:-https://api.hypercli.com (default)}"
-```
+- `API key invalid or expired`: the key was not recognized.
+- `API key recognized but inactive`: the key exists but was deactivated.
+  Retrying cannot reactivate it.
 
-2. Check which credential *names* are present. Do not print their values:
+<Warning>
+Do not switch to x402 payment, another account, or the development
+environment as an automatic fallback. Besides changing the billing identity,
+local flow inputs still need a normal product-authenticated upload.
+</Warning>
 
-```bash
-python - <<'PY'
-import os
-from pathlib import Path
+1. Confirm the CLI version and the product base without printing a credential:
 
-names = ("HYPER_API_KEY", "HYPER_AGENTS_API_KEY")
-print("environment:", [name for name in names if os.environ.get(name)])
-config = Path(os.environ.get("HYPER_HOME", "").strip() or Path.home() / ".hypercli") / "config"
-if config.exists():
-    configured = {
-        line.split("=", 1)[0].strip()
-        for line in config.read_text().splitlines()
-        if "=" in line and not line.lstrip().startswith("#")
-    }
-    print("config file:", [name for name in names if name in configured])
-else:
-    print("config file: absent")
-PY
-```
+   ```bash
+   hyper --version
+   echo "HYPER_API_BASE (environment)=${HYPER_API_BASE:-unset}"
+   grep -s '^HYPER_API_BASE=' "${HYPER_HOME:-$HOME/.hypercli}/config"
+   ```
 
-3. Test the product identity once:
+2. Check which credential names are present. Do not print their values:
 
-```bash
-hyper me --output json
-```
+   ```bash
+   test -n "${HYPER_API_KEY:-}" && echo "HYPER_API_KEY: in the environment" || echo "HYPER_API_KEY: not in the environment"
+   test -n "${HYPER_AGENTS_API_KEY:-}" && echo "HYPER_AGENTS_API_KEY: in the environment" || echo "HYPER_AGENTS_API_KEY: not in the environment"
+   grep -qs '^HYPER_API_KEY=' "${HYPER_HOME:-$HOME/.hypercli}/config" && echo "HYPER_API_KEY: in the config file" || echo "HYPER_API_KEY: not in the config file"
+   ```
 
-Do not paste successful `me` JSON into a public thread; it contains account
-identifiers. If the command fails, report the API base, the source variable or
-file name, HTTP status, and server detail. Never report the credential itself.
+3. Test the identity once:
 
-4. Activate or replace the credential at its highest-priority source. Use
-`hyper configure` for `~/.hypercli/config`; update or unset an environment
-variable when it is the active source. Run `hyper me` once more before retrying
-the original operation.
+   ```bash
+   hyper me --json
+   ```
 
-Do not switch to a wallet, another account, dev, or `--x402` as an automatic
-fallback. Besides changing billing identity, local flow inputs still require a
-normal product-authenticated upload.
+   Do not paste a successful result into a public thread; it contains account
+   identifiers.
+
+4. Fix the winning source: replace or unset an environment key, or run
+   `hyper configure` for the config file. Run `hyper me` once more before
+   retrying the original operation.
+
+When you report the failure, include the API base, the winning source's name,
+the HTTP status, and the server detail. Never include the credential.
+
+A `403` is a different problem: the key is valid but lacks the capability for
+that operation. Read the Capabilities list from `hyper me`, and do not swap in
+a different credential to work around it.

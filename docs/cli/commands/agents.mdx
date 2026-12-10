@@ -3,257 +3,265 @@ title: hyper agents
 description: TypeScript CLI reference for managed agents, sessions, routes, files, and runtime access.
 ---
 
-This page describes `@hypercli.com/cli`. Use `hyper agents --help` for the
-common commands; the sections below also cover routes, archive and restore.
+`hyper agents` creates and operates your managed agents: lifecycle, prompts,
+logs, commands, file copies, harness sign-in, routes, scoped keys, retirement.
 
-## Create, start, and inspect
+`hyper agents --help` prints every listed command in one usage block, and
+`hyper agents <command> --help` prints the same block. Only `login` has its own
+help. `hyper agents routines --help` and `hyper agents routes --help` are usage
+errors (exit 2), because both hidden groups read their first word as the verb.
+Use `hyper agents --help`, or the full verb:
+`hyper agents routines create --help`.
+
+Put `--json` after the subcommand (`hyper agents ls --json`). A flag placed
+before it is read as the command name and fails.
+
+## Commands
+
+Every command is `hyper agents <command>`.
+
+| `<command>` | What it does | Effect | In help |
+| --- | --- | --- | --- |
+| `ls [--state X]` | List agents. `list` is an alias. | Read | Yes |
+| `status <id> [--verbose]` | Show one agent. | Read | Yes |
+| `wait <id> [--state X] [--timeout S] [--interval S]` | Block until a state is reached. | Read | Yes |
+| `create <name> --runtime R [flags]` | Record the agent and provision storage. Starts nothing. | Durable | Yes |
+| `start <id>` | Start the stored configuration. | Takes a slot | Yes |
+| `stop <id> [--yes]` | Stop the runtime. Record and synced files stay. | Frees the slot at `STOPPED` | Yes |
+| `delete <id> [--yes]` | Delete the runtime and the record. | Destructive | Yes |
+| `set runtime <id> <runtime>` | Change the runtime of an agent at rest. | Resets the launch image | Yes |
+| `chat <id> <prompt...> [flags]` | Send one prompt, print the reply. | Spends a turn | Yes |
+| `messages <session-id> [flags]` | Read a session's history. | Read | Yes |
+| `login <id> [flags]` | Change the agent's sign-in state. | Writes credentials there | Yes |
+| `logs <id> [flags]` | Print or follow logs. | Read | Yes |
+| `exec <id> [--] CMD [ARGS...]` | Run one command, non-interactively. | Runs a command | Yes |
+| `shell <id>` | Open an interactive shell. | Broad authority | Yes |
+| `cp <src> <dst>` | Copy one file to or from the agent. | Writes a file | Yes |
+| `activate <code> [--extend-existing]` | Redeem a grant code. | Changes entitlements | Yes |
+| `routines list`, `create`, `delete` | The routines of [`hyper routines`](/cli/commands/routines), with fewer verbs. | See that page | Yes |
+| `routines update <routine-id> [flags]` | Edit a routine in place. | Durable | Hidden |
+| `routes list`, `add`, `remove` | List, add or remove HTTPS routes. `add` takes `<id> <name> --port N`. | Read, or a remote change | Hidden |
+| `archive <id>`, `restore <id>` | Move the agent out of active use, or bring it back stopped. | Remote change | Hidden |
+| `token <id> [--scope S ...]` | Mint a key scoped to the agent. Prints it once. | Secret output | Hidden |
+| `config <id>` | Dump the launch configuration. Same as `config get <id>`. | Read, sensitive | Hidden |
+| `models <id>` | List the agent's model catalog. OpenClaw only. | Read | Hidden |
+
+## Find an agent
 
 ```bash
-hyper agents create docs-demo --runtime opencode --size small
-hyper agents wait docs-demo --state STOPPED --timeout 330
+hyper agents ls
+hyper agents ls --state RUNNING
+hyper agents status docs-demo --verbose
+```
+
+`ls` prints a `total` line and a table of ID, NAME, RUNTIME and STATE. `status`
+prints one agent; `--verbose` appends the full record. `ls --json` returns
+launch configurations, whose `env` values can carry tokens, so prefer tables.
+
+## Create
+
+OpenCode is the recommended runtime and is preselected in the desktop app. The
+CLI has no default: `--runtime` is required, so pass `--runtime opencode`.
+Accepted names are in `hyper agents --help` (`openclaw_acp` and `hermes_acp`
+are unlisted aliases).
+
+```bash
+hyper agents create docs-demo --runtime opencode --dry-run
+hyper agents create docs-demo --runtime opencode
+hyper agents wait docs-demo --state STOPPED
+```
+
+A hosted create settles at `STOPPED` and starts nothing. `--dry-run` prints the
+request and contacts nothing, so it needs no key. It masks `--secret` values and
+the registry password, but prints `--env` values in clear. The coding runtimes
+are `opencode`, `goose`, `codex`, `claude-code`, `kimi-code`, `pi` and `buzz`.
+
+<Warning>
+Pass credentials as `--secret KEY=VALUE`: their values are not returned by
+`status` or `config`. `--env` values stay readable.
+</Warning>
+
+| Flags | Effect | Notes |
+| --- | --- | --- |
+| `--runtime R` | Runtime family. | Required. |
+| `--size S` | Size preset. | Default when omitted. See [sizes](/agents/index#size-presets). |
+| `--plan P` | Label. | Stored as the tag `plan:<P>`. |
+| `--model M` | Model for the runtime's configuration. | Refused at create for `openclaw`. |
+| `--env K=V`, `--secret K=V`, `--param k=v` | Launch environment, launch secret, runtime setting. | Repeatable. `--param` merges into `--env` for `openclaw`. |
+| `--image IMG` | Image override. | See [runtime images](/agents/images). |
+| `--sh SCRIPT` | Run `sh -c SCRIPT` as the agent's command. | Not with `-- CMD`. |
+| `-- CMD [ARGS...]` | Agent command and arguments. | Refused for coding runtimes, which own their boot command. |
+| `--sync-root P`, `--sync-include P`, `--sync-exclude G` | What persists under the sync root. | Include or exclude, not both. See [persistence](/agents/coding-runtimes#selective-sync-contract). |
+| `--registry-url U`, `--registry-username U`, `--registry-password P` | Pull a private `--image`. | Username and password together. |
+| `--restart`, `--no-restart` | Restart policy. | One of the two. |
+| `--runner-tags a,b`, `--runner-id UUID`, `--executor process` or `docker`, `--cwd PATH` | Self-hosted runner placement: tags that all must match, a pinned runner, its executor, and its working directory. | See [runners](/agents/runners#create-and-start-an-agent). |
+| `--dry-run` | Print the request and call nothing. | No key needed. |
+
+## Start, wait, and stop
+
+```bash
 hyper agents start docs-demo
-hyper agents wait docs-demo --state RUNNING --timeout 300
-hyper agents status docs-demo
-hyper agents list --json
+hyper agents wait docs-demo --state RUNNING
+hyper agents stop docs-demo
+hyper agents wait docs-demo --state STOPPED
 ```
 
-Create admits a deployment; start is a separate operation using its stored
-launch configuration. START does not accept image, environment, or desktop
-overrides. Status and list return snapshots; wait uses deployment events to
-wake authoritative REST checks.
+- `start` applies the stored configuration, takes no overrides, and occupies a
+  slot while the agent runs.
+- `wait` confirms the result. `--state` defaults to `RUNNING`, `--timeout` to
+  300 seconds and `--interval` to 5. A wait for any other state fails once the
+  agent is `FAILED`, `DELETED` or `NO_NAMESPACE`; a wait for `RUNNING` also
+  fails on `STOPPED` and `ARCHIVED`.
+- `stop` keeps the record and the synced files. `stopping` means accepted, not
+  finished: wait for `STOPPED` before you reuse the slot.
 
-Runtime choices include `opencode`, `codex`, `claude-code`, `goose`,
-`kimi-code`, `pi`, `buzz`, `openclaw`, `hermes`, and `generic`. Names and
-unambiguous ID prefixes can be used to select agents.
+<Warning>
+`stop` and `delete` ask for confirmation only when stdout is a terminal. With
+`--yes` (or `-y`), with `--json`, or when output goes to a file or a pipe,
+they run immediately.
+</Warning>
 
-Create options include `--image`, `--size`, repeated `--env KEY=VALUE` and
-`--secret KEY=VALUE`, `--sync-root`, `--sync-include` or `--sync-exclude`,
-registry credentials, runner placement, and `--dry-run`. OpenClaw, Hermes and generic
-runtimes accept custom argv after `--`; coding runtimes own their entrypoint.
-See [runtime images](/agents/images) and
-[persistence](/agents/coding-runtimes).
-
-For self-hosted compute, select `--runner-id UUID` or `--runner-tags a,b`
-and specify `--executor process` or `--executor docker`. `--cwd` at create
-time is a path on the runner machine. See [register and use a runner](/agents/runners)
-for an example, prerequisites and how to find the UUID.
+## Send one prompt and read the session
 
 ```bash
-hyper agents create custom --runtime generic --image example/agent:prod \
-  --env LOG_LEVEL=info --dry-run -- /app/agent
-```
-
-`hyper agents set runtime <id> <runtime>` resets the stored launch image to
-that runtime's default. Use it only when intentionally changing the runtime.
-
-## Environment selection
-
-```bash
-HYPER_API_BASE=https://api.dev.hypercli.com hyper agents list
-```
-
-`HYPER_AGENTS_API_BASE` independently selects Agent control. When omitted,
-the Agents endpoint derives from the product base. See
-[configuration](/cli/configuration) for credential precedence.
-
-## Chat and retained messages
-
-```bash
-hyper agents chat docs-demo "Summarize the project" --stream
-hyper agents chat docs-demo "Continue" --session work
+hyper agents chat docs-demo "Summarize the project" --permissions auto
+hyper agents chat docs-demo "Continue" --session work --permissions auto
 hyper agents messages <session-id> --limit 20
-hyper agents messages <session-id> --cursor <cursor>
 ```
 
-Chat uses ACP. `--cwd` supplies a runtime-host working directory;
-`--mcp-servers FILE` supplies session MCP configuration. Permission policy is
-selected with `--permissions auto|none`. Retained messages are platform REST
-history, separate from ACP prompt completion. `messages --follow` emits current
-snapshots rather than a durable event stream.
+`chat` prints the reply on stdout and progress on stderr. It is a real turn
+that spends usage, it starts a stopped agent first, and it supports OpenClaw,
+Hermes and the coding runtimes but not `generic`.
 
-For runtime-native login:
+`-s NAME` (`--session`) resumes that session; without it each run opens a new
+one. `--timeout S` bounds the whole run, 120 seconds by default. `--cwd PATH`
+sets the working directory inside the runtime. `--mcp-servers FILE` is a JSON
+array of session MCP servers, and `-` reads it from stdin. `--stream` prints
+the reply as it arrives; under `--json` the deltas go to stderr.
+
+A new session starts in `ask`, and `chat` cannot answer an `ask` request: the
+request is cancelled and the command fails. Pass `--permissions auto` or
+`none` for a new session. Omitting the flag keeps an existing session's mode;
+an explicit value is set before prompting and persists until changed.
+`--permissions ask` is refused.
+
+The result carries the `session_id`. `messages` reads that session, read-only.
+`--limit N` takes 1 to 200 messages, 20 by default. `--cursor` pages with the
+`nextCursor` of `--json` output. `--follow` (or `-f`) reprints the snapshot when
+it changes, until Ctrl+C. The table lists sequence, message id, role and
+reactions; the text is in the `acp` field of `--json` output.
+
+## Logs, commands, and files
 
 ```bash
-hyper agents login docs-demo
-```
-
-Available login flows depend on the selected runtime.
-
-## Rooms
-
-Create an empty parent with `hyper rooms create --title Triage --json`. Save
-its `id` as `ROOM`; `session_id` is null. Supply your own fresh UUID for each
-grant period. Retry the same issuance with the same period ID.
-
-```sh
-hyper rooms grant rooms "$ROOM" "$MEMBER_PERIOD" agent "$AGENT"
-hyper rooms child-create "$ROOM" "$AGENT" --title Incident --json
-hyper rooms grants rooms "$ROOM" --json
-hyper rooms grants sessions "$CHILD" --json
-hyper rooms update "$ROOM" --token-limit 10000
-hyper rooms session-budget "$CHILD" --token-limit none --agent-turn-limit 0
-hyper rooms message "$CHILD" 'Following up' --reply-to "$MESSAGE_ID"
-```
-
-`CHILD` is the new conversation's `id`. To issue a child member grant, pass
-its current parent membership period as the final argument. Revoke by exact
-period: `hyper rooms revoke sessions "$CHILD" "$CHILD_PERIOD"`. Period lists
-include revoked history. A standalone DM uses `session-budget` with its own
-session ID and has no parent period. `none` clears that field; `0` is explicit.
-
-For a room created with agents, the creation receipt already contains the first
-child's `session_id`. Use the parent ID for `hyper rooms get` and settings, and
-`hyper agents messages "$CHILD" --limit 20` for the child's retained history.
-A message receipt confirms that Backend saved the message. Delivery to agent
-runtimes is best effort.
-
-Each child tracks its turn and token allowances across all of its agents for
-the current human-message epoch. For each limit, an explicit child setting wins,
-then the room default, then the platform default (25 turns, unlimited tokens).
-Changing a limit does not refill the current epoch or cap an in-flight model call.
-
-Adding a person to a room is not a `hyper rooms` command; it is two HTTP API
-calls, made by the room owner:
-
-1. `POST /agents/rooms/{room_id}/members` with body `{"email": "<address>"}`
-   (or `{"user_id": "<id>"}`; exactly one of the two). This enrolls an existing
-   account in the room and returns a receipt with `subject_id` and
-   `member_grant_id`.
-2. `POST /agents/sessions/{session_id}/room/participants` with body
-   `{"user_id": "<subject_id>", "member_grant_id": "<member_grant_id>"}`. This
-   gives the person access to one conversation of the room.
-
-An address that does not match exactly one existing HyperCLI account is
-refused with HTTP 404 `room_person_not_added`; no invitation is created or
-sent.
-
-Room archive preserves readable history and refuses new messages and automatic
-work without stopping agent runtimes. See [desktop rooms](/agents/desktop-app#rooms),
-[Python SDK](/sdk/agents#rooms), and [TypeScript SDK](/ts-sdk/agents#rooms).
-
-## Exec, files, shell, and logs
-
-```bash
+hyper agents logs docs-demo -n 200 -f
 hyper agents exec docs-demo -- uname -a
 hyper agents cp ./local.txt docs-demo:local.txt
 hyper agents cp docs-demo:output.log ./output.log
 hyper agents shell docs-demo
-hyper agents logs docs-demo -n 200 -f
 ```
 
-Copy syntax is `hyper agents cp <src> <dst>` with exactly one remote
-`<agent>:<path>` operand: local-to-remote uploads and remote-to-local downloads.
-Use `agent:relative/path` for the hosted sync root or the runner's assignment
-workspace. Absolute uploads use exec. Absolute downloads use native Files for a
-process runner and exec otherwise. `~/…` is not expanded.
+`logs` shows the last 100 lines (`-n LINES`) and `-f` keeps printing.
+`--source` is `both`, `stdout` or `stderr`. `--generation` is `current` or
+`previous`. `--max-bytes` (1 to 65536) and `--max-lines` (1 to 1000) bound each
+source. `--container` picks the container and is hidden from help. On a
+self-hosted runner, logs are bounded replacement snapshots, not a continuous
+stream; an unavailable capture prints a reason and exits 1.
 
-For the usual hosted launch-debug home (`HYPER_HOME` unset and sync root equal to
-home), context files can be staged and retrieved relative to that root:
+`exec` runs one command and exits with its status. Stdout and stderr are kept
+apart; `--json` returns `exitCode`, `stdout` and `stderr`. Put `--` before the
+command so its flags are not read as `hyper` flags. Piped stdin is forwarded,
+up to 256 KiB. The hidden `--timeout S` is 1 to 300 seconds, 30 by default.
 
 ```bash
-hyper agents cp ./AGENT.md docs-demo:.hypercli/context/AGENT.md
-hyper agents cp docs-demo:.hypercli/context/AGENT.md ./AGENT.downloaded.md
+hyper agents exec docs-demo -- sh -c 'cat > data.json' < payload.json
 ```
 
-Use the actual absolute context path when `HYPER_HOME` overrides the anchor, home
-and sync root differ, or the target is outside the sync root, for example
-`docs-demo:/home/node/.hypercli/context/AGENT.md`. A runner's assignment
-workspace is not necessarily its `HYPER_HOME`; do not guess from the runtime
-name.
+`cp` takes exactly one remote operand, `<id>:<path>`, relative to the agent's
+sync root or absolute. A path starting with `~` is rejected. A download creates
+the local parent directory and overwrites the file.
 
-Captured logs support `--source both|stdout|stderr`,
-`--generation current|previous`, `--max-bytes`, and `--max-lines`. Runner
-captures are replacement snapshots, not a chronological merge of stdout and
-stderr. For example, `hyper agents logs docs-demo --source stderr --generation previous --max-lines 100 --json`
-reads the previous capture. An unavailable capture reports a reason and exits 1.
+`shell` needs a real terminal. `Ctrl+]` disconnects. The hidden `--shell NAME`
+picks the shell program. Logs, exec output, shell transcripts and copied files
+hold whatever the agent wrote, which can include credentials.
 
-## Launch-context debug overrides
-
-For a disposable ordinary Agent or reserved Atlas, the exact opt-in is
-`HYPER_ACP_CONTEXT_DEBUG=1`. While the Agent is STOPPED, set that single key with
-TypeScript [`setEnv`](/ts-sdk/agents#per-key-launch-environment) or Python
-[`set_env`](/sdk/agents#per-key-launch-environment), then START and create a fresh
-session. Existing sessions do not acquire new launch environment. Remove it with
-`deleteEnv`/`delete_env` through the same stopped-only flow.
-
-The context directory is `$HYPER_HOME/context` when nonempty, otherwise
-`$HOME/.hypercli/context`. The supported Backend-content files are `USER.md`,
-`SOUL.md`, selected-persona `PERSONA.md`, `AGENT.md`, `DM.md`, and `MULTI.md`;
-`ROOMS.md` is a separate debug-only Room overlay. Backend resolution/fetch still
-happens first for the six canonical content planes, so a Backend failure is not
-hidden by a local file. Hyper-ACP writes none of these files and reads none when
-the flag is not exactly `1`.
-
-Selected `atlas` effective SOUL is service-assembled `atlas/INDEX.md` from
-`hypercli-personas/atlas/PERSONA.md` followed by `atlas/GUARDRAIL.md`; with no
-selection it is Backend `Agent.meta.soul`. Both include canonical
-`User.meta.profile`. Base guidance comes from `hypercli-base/AGENT.md`, `DM.md`,
-and `MULTI.md` through `/agents/base/AGENT`, `/agents/base/DM`, and
-`/agents/base/MULTI`, respectively, and remains separate from the persona
-artifact. Skills list/inspection reads the Backend catalog, while explicit
-`hyper skills install` copies the CLI snapshot.
-
-Overrides must be nonblank regular UTF-8 files within their byte limits: 16 KiB
-for AGENT/DM/MULTI/ROOMS and 256 KiB for USER/SOUL/PERSONA. Blank, oversized,
-unreadable, invalid UTF-8, symlink, and other non-regular inputs fall back with a
-diagnostic (or insert no ROOMS overlay); the context directory itself must not be
-a symlink.
-There are no standalone `GUARDRAIL.md`, `INDEX.md`, or `SKILL.md` context
-overrides. With a selected persona, `PERSONA.md` replaces the whole effective
-body, so include the complete experimental body and any guardrail customization
-in that file.
-
-For an Atlas experiment, first record the Backend baseline, then stage and read
-back the whole-body file (the relative path shown here assumes the usual hosted
-home/sync-root layout):
+## Sign a harness in
 
 ```bash
-hyper persona get atlas --source live --json
-hyper persona resolve --agent <agent-uuid> --json
-hyper agents cp ./PERSONA.md docs-demo:.hypercli/context/PERSONA.md
-hyper agents cp docs-demo:.hypercli/context/PERSONA.md ./PERSONA.readback.md
-cmp ./PERSONA.md ./PERSONA.readback.md
+hyper agents login docs-demo --flow device-auth
+hyper agents login docs-demo --flow paste-back
+hyper agents login docs-demo --flow host-creds --from-host-creds
 ```
 
-Those public `hyper persona` reads always show Backend state, not the override.
-After START and a fresh session, verify actual use through the Agent-side
-`hyper_soul`/`hyper_persona_resolve` read or CLI fallback and a targeted
-`hypercli-agents context:` log reporting `source=local-override`. File existence
-alone is not ingestion evidence.
+`login` signs a hosted coding harness in without an interactive shell and
+changes the agent's sign-in state. It runs commands inside the agent, so the
+agent must be running.
 
-For cleanup, delete only the experimental file while the runtime is available,
-for example `hyper agents exec docs-demo -- rm -- .hypercli/context/PERSONA.md`,
-then STOP and wait for STOPPED, remove the flag with
-`deleteEnv`/`delete_env`, and START a fresh session. Use the actual absolute
-path when `HYPER_HOME` changes the context anchor; preserve every unrelated file.
+| Runtime | Flows |
+| --- | --- |
+| `codex` | `device-auth` (default): a URL and a one-time code to enter in a browser. `env`: only prints the variable the runtime reads at launch. |
+| `claude-code` | `paste-back` (default): an OAuth URL, then the `code#state` read back. `host-creds`: copies your local Claude Code credentials into the agent. `env`: the advisory only. |
+| Any other | No flow. The error names the runtime's own sign-in path. |
 
-These are per-launch diagnostics, not durable metadata or a per-Agent base
-override. Use [`hyper user`](/cli/commands/user),
-[`hyper agent`](/cli/commands/agent), [`hyper soul`](/cli/commands/soul), and
-[`hyper persona`](/cli/commands/persona) for canonical context. Reserved Atlas
-supports this flow when exact `HYPER_ACP_CONTEXT_DEBUG=1` is the only addition in
-`env` or `secrets`; every other verified-launch constraint remains unchanged.
-Its image, command and `env` stay pinned. Secrets are launched as stored, so
-the owner may replace or remove the stored `HYPER_API_KEY` while stopped; see
-[managed agent credentials](/authentication#managed-agent-credentials). Use the mono
-[Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
-for staging, validation/readback, and cleanup.
+`--flow F` picks a flow. `--from-host-creds` allows `host-creds`, on
+`claude-code` only. `--session SECS` sets the deadline for the interactive
+window, 900 by default. `--provider X` is recorded in the result and changes
+nothing today. `--key-stdin` is not supported yet: it is refused, except on
+`claude-code`, where it prints the `env` advisory.
 
-## Routes
+You complete every browser and consent step yourself. With `--json` or without
+a terminal, the command prints a `{"url":...}` line, then `{"loggedIn": true}`;
+`paste-back` reads the `code#state` from stdin.
+
+<Warning>
+Keep the printed URL, the one-time code and the pasted `code#state` out of
+logs and replies: each leads to your account. The code expires, after 15
+minutes for `device-auth`, and the pasted `code#state` is single-use.
+</Warning>
+
+## Change the runtime, add a route
 
 ```bash
+hyper agents stop docs-demo
+hyper agents set runtime docs-demo codex
+hyper agents start docs-demo
 hyper agents routes list docs-demo
 hyper agents routes add docs-demo web --port 3000
-hyper agents routes add docs-demo public --port 8080 --no-auth --prefix app
 hyper agents routes remove docs-demo web
 ```
 
-Named updates preserve other routes. Authentication is enabled by default.
-Use `--prefix` to specify a route prefix. Desired route configuration
-and resolved `route_statuses` are separate response fields.
+`set runtime` stores the new runtime and resets the launch image to that
+runtime's default. It is refused while the agent is creating, starting,
+running, stopping or restoring, and the error prints this stop, set, start
+sequence.
 
-The base OpenClaw launch has no public route. Desktop access requires explicit
-environment and route configuration; see [remote desktop](/agents/remote-desktop).
+A route publishes one local port of the agent at an HTTPS address. `--port` is
+required, 1 to 65535, and `--prefix` sets the address prefix. Authentication is
+on unless you pass `--no-auth`, which cannot be combined with `--auth`. Adding a
+named route leaves the others unchanged. Each command prints the routes with
+their DNS status, which can lag the configuration.
+
+## Scoped keys, launch configuration, models
+
+```bash
+hyper agents token docs-demo
+hyper agents config docs-demo
+hyper agents models docs-demo
+```
+
+`token` mints a new key scoped to that one agent and prints it once: table
+output is the key alone, and `--json` adds the full record. The key is not
+stored and never refreshes an existing credential, so save it at once and keep
+it out of logs. `--scope S` is repeatable; its values are joined into the key's
+name and do not narrow what the key can reach.
+
+`config` dumps the launch configuration applied at start, with secrets and
+registry credentials removed. `config set` is always refused: change the
+environment with the SDK's per-key calls
+([TypeScript](/ts-sdk/agents#per-key-launch-environment),
+[Python](/sdk/agents#per-key-launch-environment)). `models` lists the per-agent
+model catalog, works while the agent is stopped, and refuses non-OpenClaw
+runtimes. Both outputs are sensitive.
 
 ## Stop, archive, restore, and delete
 
@@ -267,21 +275,108 @@ hyper agents wait docs-demo --state STOPPED
 hyper agents start docs-demo
 ```
 
-Archive and restore do not start the runtime. Lifecycle responses acknowledge
-accepted operations; use wait to confirm the resulting state.
+`archive` and `restore` never start the runtime, never ask for confirmation,
+and keep a restorable record. To delete instead, stop and wait for `STOPPED` as
+above, then run `hyper agents delete docs-demo --yes`. `delete` is permanent.
+It accepts a durable soft deletion, so background cleanup can continue after
+the `deleted` line.
+
+## Redeem a grant code
 
 ```bash
-hyper agents stop docs-demo --yes
-hyper agents wait docs-demo --state STOPPED
-hyper agents delete docs-demo --yes
+hyper agents activate <code> --extend-existing
 ```
 
-Delete is distinct from stop and accepts a durable soft deletion; acceptance
-does not prove background cleanup has completed.
+`activate` redeems a grant code for the current account and prints the plan,
+entitlement window and tags. `--extend-existing` adds the code's duration to
+your latest entitlement for the same plan. The receipt echoes the code, so do
+not paste it into a log. Read the result with `hyper me`.
+
+## Routines
+
+`hyper agents routines list`, `create` and `delete` reach the routines of
+[`hyper routines`](/cli/commands/routines), with no `get` and no `run`.
+`list --agent` takes the full agent id. The hidden `routines update` edits a
+routine in place; its flags are on the routines page.
+
+## Launch-context debug overrides
+
+Canonical context lives in the Backend. To debug an agent's prompt, you can opt
+one launch into local context overrides. While the agent is `STOPPED`, set
+exactly one key, `HYPER_ACP_CONTEXT_DEBUG=1`, with the SDK's per-key launch
+environment, then start it and open a fresh session. Existing sessions do not
+pick the flag up. The context directory is `$HYPER_HOME/context` when
+`HYPER_HOME` is set, and `$HOME/.hypercli/context` otherwise. Stage files there
+with `hyper agents cp`, by a sync-root-relative path, and read them back.
+
+While the flag is exactly `1`, a nonblank regular UTF-8 file there overrides
+one plane: `USER.md`, `SOUL.md` and the selected `PERSONA.md` (256 KiB each),
+`AGENT.md`, `DM.md` and `MULTI.md` (16 KiB each), and the debug-only `ROOMS.md`
+overlay (16 KiB). The Backend value is still fetched first, so a Backend
+failure is never hidden. A file that is blank, oversized, unreadable or not a
+regular UTF-8 file falls back to the Backend with a diagnostic, as does a
+symlinked file or directory. `PERSONA.md` is ignored while no persona is
+selected. There are no standalone `GUARDRAIL.md`, `INDEX.md` or `SKILL.md`
+overrides.
+
+`hyper persona get` and `hyper persona resolve` always show Backend state, not
+the override. File existence is not proof of use: confirm it through the
+agent-side context read, or a `hypercli-agents context:` log line that reports
+`source=local-override`. To clean up, delete the file with
+`hyper agents exec docs-demo -- rm -- .hypercli/context/PERSONA.md`, then stop,
+wait for `STOPPED`, remove the flag with `deleteEnv` or `delete_env`, and start
+a fresh session.
+
+The overrides are per-launch diagnostics, not durable metadata. For canonical
+context use [`hyper user`](/cli/commands/user),
+[`hyper agent`](/cli/commands/agent), [`hyper soul`](/cli/commands/soul) and
+[`hyper persona`](/cli/commands/persona). Reserved Atlas accepts exactly
+`HYPER_ACP_CONTEXT_DEBUG=1` as the only addition to its verified launch; see
+[managed agent credentials](/authentication#managed-agent-credentials).
+
+## Identifiers, states, and exit codes
+
+- `<id>` is a full agent UUID, an exact name, handle or hostname, or a prefix
+  of any of them that matches exactly one agent. The `ls` table shows the first
+  12 characters of each id, which you can pass as that prefix. Ambiguous exits
+  2 and lists up to ten candidates; no match exits 1.
+- `<session-id>` is the `session_id` of a `chat` result, or a room's child
+  session id.
+- States are listed in [lifecycle](/agents/index#lifecycle). Every `-ING`
+  state is a transition, so an acknowledgement is not a finished operation.
+  `STOPPED` frees the slot, `ARCHIVED` keeps a restorable record, and
+  `DELETED`, `FAILED` and `NO_NAMESPACE` are terminal or failure states.
+- Exit codes: 0 success, 1 error, 2 usage error, 130 on Ctrl+C. `exec` exits
+  with the remote command's status.
+
+`HYPER_AGENTS_API_BASE` selects Agent control independently of the product
+base. See [configuration](/cli/configuration).
+
+## When to stop
+
+1. **A response is lost after `create`, `start`, `chat` or `routines create`.**
+   Do not resend. Read with `hyper agents ls` and `hyper agents status` under
+   the same identity. A second `create` makes a second agent, and a second
+   `chat` repeats the work.
+2. **`401` or `403`.** The key is refused, or lacks the scope. Do not retry with
+   another key. Read the grants with `hyper me`; for `401` see
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+3. **`AGENT_SLOT_EXHAUSTED` on `start` or `chat`.** Nothing started. Stop an
+   agent, wait for `STOPPED`, then retry.
+4. **`wait` ends with an error.** Read `status` and `logs` before creating
+   anything.
+5. **This page disagrees with `hyper agents --help`.** Help wins. Follow it.
+
+## Rooms
+
+`hyper rooms` is its own command group: create multiparty rooms, edit their
+brief and budget, grant and revoke access, and post owner messages. See
+[`hyper rooms`](/cli/commands/rooms).
 
 ## Other commands
 
-- `hyper agents activate <code> [--extend-existing]` redeems an activation code.
-- `hyper agents routines` manages scheduled prompts; see [routines](/cli/commands/routines).
-- `hyper websearch "release notes" --count 5` searches through the platform proxy.
-- `hyper agents token <id>` refreshes agent access credentials.
+- [`hyper websearch "<query>"`](/cli/commands/websearch) searches the web
+  through the platform proxy.
+- [`hyper acp attach`](/cli/commands/acp) attaches a local file to a
+  conversation from inside an agent.
+- [`hyper skills`](/cli/skills) lists and reads agent skills.

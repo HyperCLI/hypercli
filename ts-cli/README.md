@@ -7,11 +7,14 @@ and [host publish, connect and exec](https://github.com/HyperCLI/hypercli/blob/m
 ## Agent chat setup
 
 ```sh
-hyper agents chat <agent> 'Use the MCP tools' --cwd /workspace/project --mcp-servers servers.json
-hyper agents chat <agent> 'Continue' --session <session-id> --cwd /workspace/project --mcp-servers servers.json
-cat servers.json | hyper agents chat <agent> 'Use the MCP tools' --mcp-servers -
+hyper agents chat <agent> 'Use the MCP tools' --cwd /workspace/project --mcp-servers servers.json --permissions auto
+hyper agents chat <agent> 'Continue' --session <session-id> --cwd /workspace/project --mcp-servers servers.json --permissions auto
+cat servers.json | hyper agents chat <agent> 'Use the MCP tools' --mcp-servers - --permissions auto
 ```
 
+Pass `--permissions auto` to let the agent act without a prompt, or `none` to
+deny every request. A one-shot chat cannot answer an interactive permission
+request, so a task that needs tools fails without one of them.
 `--cwd` is the working directory on the agent, passed unchanged to ACP session
 setup. `--mcp-servers` reads a local UTF-8 JSON file (or `-` for stdin). Both
 options apply to new sessions and `--session` resume. Omitted options use the

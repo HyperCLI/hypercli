@@ -6,12 +6,32 @@ description: Migrate retired account commands to supported SDK and CLI surfaces.
 The Python CLI has been removed. Install the supported CLI with
 `npm install -g @hypercli.com/cli` (Node.js 22+).
 
-- Use [hyper me](/cli/configuration) for identity and entitlements.
-- Use [hyper agents](/cli/commands/agents) for managed agents and grant redemption.
-- Use [hyper agent](/cli/commands/agent) for canonical soul and role metadata.
-- Use the [Python SDK](/sdk/agents) for plan discovery and account APIs.
-- Purchase capacity in the [plans dashboard](https://agents.hypercli.com/plans).
+`hyper --help` lists every group the supported CLI has. The retired names
+below are not among them, and each now answers `unknown command`.
+
+## Where each retired command went
+
+| Retired command | Use instead |
+| --- | --- |
+| `hyper billing` | [Python billing SDK](/sdk/billing) for balances and transactions; the [plans dashboard](https://agents.hypercli.com/plans) for purchases; `hyper me` for identity and entitlements |
+| `hyper keys` | [Python keys SDK](/sdk/keys) or [TypeScript keys SDK](/ts-sdk/keys) to create, list, and disable keys; [hyper configure](/cli/configuration) to configure an existing key |
+| `hyper wallet` | The [plans dashboard](https://agents.hypercli.com/plans) for account purchases; the [x402 wallet guide](/agents/x402-wallet) and [Python x402 SDK](/sdk/x402) for pay-per-use |
+| `hyper llm` | The [inference quickstart](/inference/quickstart) |
+| `hyper renders` | [`hyper flow`](/cli/commands/flow); the [Python renders SDK](/sdk/renders), [TypeScript renders SDK](/ts-sdk/renders), or [Render API](/render/index) for lower-level jobs |
+| `hyper workspaces` | The [Python Workspace SDK](/sdk/workspaces) or [TypeScript Workspace SDK](/ts-sdk/workspaces) |
+| `hyper instances`, `hyper launch` | [`hyper jobs`](/cli/commands/jobs) for GPU inventory and launching; the [Instances SDK](/sdk/instances) for GPU types, regions, and pricing as data |
+| `hyper comfyui` | [`hyper flow`](/cli/commands/flow) for managed rendering; the [Python ComfyUI SDK](/sdk/comfyui) for your own workflows |
+| The `--tui` job monitor | [`hyper jobs`](/cli/commands/jobs) for job state and streaming logs |
 
 The former onboarding, wallet subscription, local transcription, and embedding
-commands are not supported CLI commands. For inference use the
-[API quickstart](/inference/quickstart).
+commands are not supported CLI commands.
+
+## Account and agent tasks
+
+- Identity and entitlements: [hyper me](/cli/configuration).
+- Managed agents and grant redemption: [hyper agents](/cli/commands/agents).
+  `hyper agents activate <code>` redeems a grant code.
+- Canonical SOUL, persona selection, and role metadata:
+  [hyper agent](/cli/commands/agent).
+- Plan discovery and account APIs: the [Python SDK](/sdk/agents).
+- Inference: the [API quickstart](/inference/quickstart).

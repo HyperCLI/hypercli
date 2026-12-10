@@ -1,47 +1,64 @@
 ---
 title: hyper files
-description: Upload arbitrary files, inspect metadata, resolve download links, and delete files.
+description: Upload files for use as flow inputs, inspect them, get download links, and delete them.
 ---
 
-`hyper files` manages product-scoped files, including archives, documents, and media used by flows. Uploads preserve the original basename and are retained for 30 days.
+`hyper files` stores files in product storage, mainly so managed flows can use them as inputs. An upload keeps its original file name and is kept for 30 days.
 
 ## Commands
 
-```bash
-hyper files upload ./source.png
-hyper files get <file_id>
-hyper files download-url <file_id>
-hyper files delete <file_id>
-```
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper files upload ./source.png` | Uploads one local file and waits until it is usable | Stores a file |
+| `hyper files get <file-id>` | Shows a file's metadata and state | Read-only |
+| `hyper files download-url <file-id>` | Prints a fresh signed download link | Read-only |
+| `hyper files delete <file-id> --yes` | Removes a file permanently | Deletes |
 
-The TypeScript CLI's `upload` performs a multipart upload and waits for
-processing to complete.
+No command is hidden from `hyper files --help`, and there is no `download` command: the CLI prints a link, and you download from it with any HTTP tool. Every command accepts `--json`.
 
-The printed file `URL` is an internal storage reference for HyperCLI renders. It
-is not a public download URL and should not be treated as a shareable asset.
+A file ID is printed by `upload` or returned as a render's `result_file_id`. `get`, `download-url` and `delete` take the full ID.
 
-`get --json` includes `expiresAt`, the retention deadline. `download-url` explicitly prints a signed download URL to stdout (`--json`: `id` and `downloadUrl`). It authenticates `GET /api/files/{id}/download` and returns the redirect target. Download from that URL without a product API key; storage supplies the original filename. Keep signed URLs out of logs.
-
-If `hyper flow wait <render_id> --json` returns a `resultFileId`, use that ID with `hyper files download-url`.
-
-## Flow Inputs
-
-Upload local inputs explicitly before submitting a TypeScript CLI flow:
+## Upload an input
 
 ```bash
 hyper files upload ./source.png
-hyper flow create image-to-video --prompt "slow camera push" --file-ids <file_id> --json
+hyper files get <file-id>
 ```
 
-Uploads use the product credential resolved from `HYPER_API_KEY` or the shared
-config file.
+`upload` reads the whole file, which must exist and be readable, and guesses its content type from the file extension. It returns only once the file has finished processing and can be bound to a render, and it prints the file ID. Pass that ID to a flow as `--media NAME=FILE_ID` (see [hyper flow](/cli/commands/flow)).
 
-## Deletion
+If processing takes longer than a minute, `upload` stops with `did not become ready`. The file still exists: check its `state` with `get` and use it once the state is `done`. A `failed` state carries the reason in `error`.
 
-`delete` prompts on an interactive terminal. Both `--yes` and JSON output
-skip confirmation and permanently remove the uploaded file record. With
-neither option, a noninteractive invocation refuses deletion:
+The `URL` column of `upload` and `get` is an internal storage reference for renders, not a download link.
+
+## Download a file
 
 ```bash
-hyper files delete <file_id> --yes
+hyper files download-url <file-id>
 ```
+
+`download-url` prints one signed link and nothing else; with `--json` it prints `id` and `downloadUrl`. The link is time-limited and anyone who has it can download the file, so keep it out of logs and shared output. Download from it directly: it needs no API key, and the storage service supplies the original file name.
+
+When `hyper flow wait <render-id>` returns a `result_file_id`, pass it to `download-url` to fetch the render result.
+
+## Delete a file
+
+```bash
+hyper files delete <file-id>
+hyper files delete <file-id> --yes
+```
+
+On an interactive terminal, `delete` asks for confirmation. `--yes` (`-y`) skips the question, and so does `--json`. With neither, a non-interactive invocation such as a script refuses to delete. Deleting a file that a pending render still needs can break that render.
+
+`get --json` includes `expiresAt`, the retention deadline. Routine output from `upload` and `get` never includes a download link; only `download-url` prints one.
+
+## When something goes wrong
+
+- **Stop on `401` or `403`.** The key was rejected or lacks access to files. Fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)); retrying does not help.
+- **`cannot read file`.** The path is missing or unreadable. Nothing was uploaded.
+- **`failed to upload`.** The platform refused the upload; the message carries the HTTP status.
+- **`upload <id> did not become ready`.** The file exists remotely. Check it with `get` before uploading it again.
+- **`failed to resolve download`.** The file is missing, expired, or not yours.
+- **`hyper files --help` disagrees with this page.** Follow the help and report the difference.
+
+For durable document storage with search, grants and Markdown projections, use the [Workspace SDK](/sdk/workspaces). `hyper files` is not a document library.

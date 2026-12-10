@@ -3,9 +3,22 @@ title: hyper agent
 description: Read or update canonical Agent SOUL, persona selection, and role metadata.
 ---
 
-The TypeScript CLI exposes durable Agent semantic metadata through
-`PATCH /agents/deployments/{id}` and the corresponding GET reads. These commands
-do not read or write runtime context files or change a launch environment.
+`hyper agent` reads and updates the durable semantic metadata the Backend
+stores for one agent: its default SOUL, the persona it uses, and its role
+identifier. These commands do not read or write runtime context files and do
+not change a launch environment.
+
+`hyper agent --help` prints all three commands.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper agent <id> soul [-f <file>\|-]` | Read the default SOUL, or replace it with a file's content. | Read, or a durable Backend edit |
+| `hyper agent <id> persona [<id> \| --clear]` | Read the selected persona, select one, or clear the selection. | Read, or a durable Backend edit |
+| `hyper agent <id> role [value]` | Read the role identifier, set it, or clear it with an empty string. | Read, or a durable Backend edit |
+
+Every command accepts `--json`.
 
 ## Soul
 
@@ -17,11 +30,13 @@ cat SOUL.md | hyper agent <id> soul -f -
 ```
 
 Reads emit only Markdown on stdout. `-f` replaces canonical `Agent.meta.soul`
-with the file's UTF-8 contents, including empty content. JSON output is
-`{"agent_id":"...","soul":"..."}`. This is default SOUL, not necessarily
-effective SOUL: a selected persona wins. Use
-[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for the
-current effective body and [`hyper soul`](/cli/commands/soul) for the shorthand.
+with the file's UTF-8 contents, including empty content, and `-f -` reads
+stdin. JSON output is `{"agent_id":"...","soul":"..."}`.
+
+This is default SOUL, not necessarily effective SOUL: a selected persona wins.
+Use [`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for
+the current effective body and [`hyper soul`](/cli/commands/soul) for the
+shorthand.
 
 ## Persona selection
 
@@ -32,11 +47,13 @@ hyper agent <id> persona --clear
 hyper agent <id> persona --json
 ```
 
-The value is an exact catalog persona ID stored in `Agent.meta.persona`; `--clear`
-removes the selection and restores default SOUL as effective SOUL. Selection does
-not author persona source, modify default SOUL, or change USER. Discover and
-inspect IDs with [`hyper persona list|get`](/cli/commands/persona#dynamic-discovery).
-JSON output includes `agent_id` and `persona`, with `"persona":null` when unset.
+The value is an exact catalog persona ID, stored in `Agent.meta.persona`.
+`--clear` removes the selection and restores default SOUL as effective SOUL.
+It cannot be combined with a value. Selection does not author persona source,
+modify default SOUL, or change USER. Discover and inspect IDs with
+[`hyper persona list` and `hyper persona get`](/cli/commands/persona#dynamic-discovery).
+JSON output includes `agent_id` and `persona`, with `"persona":null` when
+unset.
 
 ## Role
 
@@ -52,14 +69,37 @@ nonblank, at most 64 characters, and preserved verbatim. An empty-string set
 clears `Agent.meta.role`. An unset role emits zero raw bytes; JSON is
 `{"agent_id":"...","role":null}`.
 
-An Agent runtime key may read its own SOUL, persona selection, and role, but its
-only metadata self-write is role. SOUL and persona writes require Agent owner
-access and, for API keys, `agents:*`; runtime self-writes are denied even with
-wildcard scope, including clears. Other credentials must be authorized for the
-explicit Agent.
+## Identifiers and access
+
+- `<id>` is a full agent UUID, an exact name, handle or hostname, or a prefix
+  that matches exactly one agent.
+- An Agent runtime key may read its own SOUL, persona selection, and role, but
+  its only metadata self-write is role. SOUL and persona writes require Agent
+  owner access and, for API keys, `agents:*`; runtime self-writes are denied
+  even with wildcard scope, including clears. Other credentials must be
+  authorized for the explicit Agent.
 
 These durable Backend edits are distinct from the per-launch
 [context debug overrides](/cli/commands/agents#launch-context-debug-overrides).
-They take effect on later dynamic resolver reads and do not require replacing an
-image or writing `SOUL.md`/`PERSONA.md`. USER remains the owner's account-level
-[`hyper user`](/cli/commands/user) profile, not per-Agent metadata.
+They take effect on later dynamic resolver reads and do not require replacing
+an image or writing `SOUL.md` or `PERSONA.md`. USER remains the owner's
+account-level [`hyper user`](/cli/commands/user) profile, not per-Agent
+metadata.
+
+## When to stop
+
+1. **`401`.** The key is refused. Do not retry with another key. See
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+2. **`403`.** The key is not allowed to write this field on this agent. A
+   runtime key can write only its own role. Read the key's grants with
+   `hyper me`; do not switch credentials.
+3. **`cannot read '<file>'`.** Nothing was sent. The file is read before any
+   request, so fix the path and run the command again.
+4. **A usage error, exit 2.** Nothing changed. The messages are
+   `soul content must be supplied with -f <file> or -f -`,
+   `-f is only valid for soul`, `--clear is only valid for persona`,
+   `--clear cannot be combined with a persona value`, and
+   `unknown agent metadata field`.
+5. **After a SOUL write.** `-f` replaces the whole SOUL. Read it back with
+   `hyper agent <id> soul` before you rely on it.
+6. **This page disagrees with `hyper agent --help`.** Help wins. Follow it.

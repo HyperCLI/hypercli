@@ -3,54 +3,39 @@ title: hyper persona
 description: Discover behavioral personas and resolve current canonical USER plus effective SOUL.
 ---
 
-`hyper persona` is a read-only, dynamic discovery and context-resolution
-surface. Every list, get, and resolve request goes through the authenticated
-Backend/service path at call time. The CLI does not ship or read a generated
-persona catalog, save prompt copies, select a persona, mutate Agent metadata, or
-write `USER.md`/`SOUL.md`.
+`hyper persona` is a read-only surface for personas, the behavior documents the
+platform publishes: see which exist, read one, and find the USER and effective
+SOUL an agent resolves to right now.
+Every list, get, and resolve request goes through the authenticated backend at
+call time. The CLI does not ship or read a generated persona catalog, select a
+persona, mutate agent metadata, or write `USER.md` or `SOUL.md`. Selecting a
+persona is [`hyper agent <id> persona`](/cli/commands/agent#persona-selection).
 
-`atlas` is the sole current canonical product persona ID. The catalog validates
-`hypercli-personas/atlas/PERSONA.md` and `atlas/GUARDRAIL.md`, then assembles
-their bodies in that order, without frontmatter, into generated
-`atlas/INDEX.md`. The source pair—not a hand-edited `INDEX.md`—is canonical.
-Base `AGENT.md`/`DM.md`/`MULTI.md` guidance and the authenticated skills catalog are
-separate delivery planes; see
-[launch-context debug overrides](/cli/commands/agents#launch-context-debug-overrides)
-for the complete source/debug map.
+## Commands
 
-Persona selection is deliberately a separate durable metadata command:
-[`hyper agent <id> persona <persona-id>` and `--clear`](/cli/commands/agent#persona-selection).
-Default SOUL is managed with [`hyper agent <id> soul`](/cli/commands/agent#soul)
-or [`hyper soul`](/cli/commands/soul); account USER is managed with
-[`hyper user`](/cli/commands/user). There is no per-Agent canonical USER or
-per-Agent durable base-document override.
+Three subcommands exist and none is hidden from `--help`. All are read-only.
+
+| Command | What it does |
+| --- | --- |
+| `hyper persona list\|ls [--source live] [--json]` | List the persona catalog |
+| `hyper persona get <id> [--source live] [--json]` | Print one persona's assembled Markdown |
+| `hyper persona resolve [--agent <id>] [--json]` | Print the current USER and effective SOUL of one agent |
+
+`--source` accepts only `live`, the default. Any other value exits 2.
 
 ## Dynamic discovery
 
 ```bash
 hyper persona list
 hyper persona ls --json
-hyper persona get atlas
-hyper persona get atlas --json
+hyper persona get <persona-id>
 ```
 
-The default source is live Backend discovery. `--source live` is accepted as an
-explicit selector; there is no offline, bundled, or cached source:
-
-```bash
-hyper persona list --source live
-hyper persona get atlas --source live
-```
-
-IDs are exact lowercase hyphenated identifiers. There is no prefix, case,
-description, or role-based matching. Human-readable `get` prints only the exact
-service-assembled `INDEX.md` Markdown returned for that request. JSON adds its
-metadata, effective digest, catalog revision, Markdown, and `source: "live"`
-receipt. List JSON also returns the current catalog revision and digest.
-
-An unavailable catalog, unknown ID, integrity failure, or revision mismatch is
-an error. It is never rendered as a valid empty catalog or recovered from a
-local prompt copy.
+`list` prints `NAME`, `DESCRIPTION`, and `SOURCE`. `get` prints only the
+persona's assembled Markdown; `--json` adds its metadata, digest, catalog
+revision, the Markdown, and a `source: "live"` receipt. IDs are exact lowercase
+hyphenated identifiers, at most 64 characters. There is no prefix or case
+matching, so take IDs from `list`, at call time: the catalog is live data.
 
 ## Resolve current context
 
@@ -60,39 +45,26 @@ hyper persona resolve --agent <id>
 hyper persona resolve --agent <id> --json
 ```
 
-Resolution is always live and has no `--source` option. Every call rereads
-current Agent metadata and canonical USER through the same Backend helpers used
-by `hyper soul` and `hyper user`:
+Resolution is always live and has no `--source` option. The output has two
+labeled blocks: `--- USER ---` with the account profile from
+[`hyper user`](/cli/commands/user), and `--- SOUL: ... ---` with either
+`persona <id> @ <digest>` (the selected persona's current Markdown) or
+`canonical default` (the agent's SOUL from
+[`hyper soul`](/cli/commands/soul)).
 
-- An exactly bound Agent runtime key may omit `--agent`. A user-scoped key must
-  pass `--agent <id>`; the CLI never guesses an Agent. `resolve`, `list` and
-  `get` all use the configured default credential and its verified deployment
-  access, on reserved Atlas as on any other agent. A denied lookup is not
-  retried under another credential.
-- A valid exact `Agent.meta.persona` returns the current service-assembled
-  `INDEX.md` as `soul`, together with unchanged canonical `User.meta.profile`
-  as `user`. JSON also returns the artifact identity, revision, and digest.
-- Absent or null `Agent.meta.persona` returns current canonical SOUL plus USER.
-  Top-level `Agent.meta.soul` presence wins, including an empty string; legacy
-  `ui.soul` is read only when the canonical key is absent. This path performs no
-  persona catalog request.
-- A blank, malformed, unknown, forbidden, or unavailable selected persona is an
-  error. The command does not substitute canonical SOUL, a role, another
-  persona, or any static content.
+Omit `--agent` only with a key bound to exactly one agent; any other key must
+pass `--agent <id>`. The CLI never guesses: the command exits 2 and the error
+asks for the flag. Empty USER or SOUL is valid. A blank, unknown, forbidden, or
+unavailable selected persona is an error, and nothing is substituted for it.
+`--json` returns `agent_id`, `user_id`, `user`, `soul`, `persona`, `revision`,
+`digest`, and `source` (`"persona"` or `"canonical"`).
 
-Human output labels the USER and effective SOUL sections. JSON provides
-`agent_id`, `user_id`, `user`, `soul`, `persona`, `revision`, `digest`, and
-`source`. Source is `"persona"` for a selected assembled artifact and
-`"canonical"` for default SOUL. Empty canonical USER or SOUL remains empty; a
-fetch or authorization failure is not converted into empty content.
+## Failures
 
-The CLI itself always returns the Backend-resolved content above. Only the
-in-pod `hypercli-agents` read path has the separate
-[launch-debug override](/cli/commands/agents#launch-context-debug-overrides);
-that experiment does not mutate Agent metadata or this CLI's durable behavior.
-A selected-persona `PERSONA.md` debug file replaces the entire effective body,
-including any guardrail experiment, rather than overriding `INDEX.md` or
-`GUARDRAIL.md` separately. Reserved Atlas supports exact
-`HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`, with every other
-verified-launch constraint unchanged. The linked section provides Backend-first
-validation, file readback, and cleanup steps.
+Stop at the first error; do not retry with another credential. An `HTTP 401`
+means the key was refused; see
+[Diagnosing 401 Errors](/cli/configuration#diagnosing-401-errors). An `HTTP
+403` means the key may not read this agent. An `HTTP 404` means no persona has
+that ID: list the catalog and copy the exact ID. Any other error means the
+catalog is unavailable or the response failed verification; nothing is read
+from a local copy.

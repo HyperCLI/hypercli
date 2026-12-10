@@ -3,19 +3,71 @@ title: hyper acp attach
 description: Publish a local attachment through a running Hyper-ACP host.
 ---
 
+`hyper acp attach` sends one file from the machine it runs on into one
+conversation. It is the command form of the `attach_file` tool: it calls that
+tool on the local `hypercli-agents` MCP server that Hyper-ACP runs beside a
+hosted agent. Run it inside the agent, where that listener and the runtime key
+exist.
+
+`hyper acp --help` prints the single usage line.
+
+## Command
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper acp attach --file PATH [--session-id UUID]` | Attach one local file to one conversation. | Publishes the file to that conversation's audience |
+
+## Attach a file
+
 ```bash
-hyper acp attach --file ./report.pdf --session-id <session-uuid>
+printenv HYPER_SESSION_ID
+hyper acp attach --file /absolute/path/report.pdf --session-id <session-uuid>
+hyper acp attach --file ./report.pdf
 ```
 
-This TypeScript CLI command calls the local host's `attach_file` MCP tool on
-the `hypercli-agents` server.
-It requires a running Hyper-ACP listener and `HYPER_AGENTS_API_KEY` in the
-runtime environment. Omit `--session-id` when `HYPER_SESSION_ID` is already
-set. File paths resolve on the CLI host.
+- `--file` is required. The path is resolved on the machine running the
+  command, so a relative path works. The file must exist and be a regular file
+  within the tool's size limit.
+- `--session-id` is the product conversation UUID. Omit it when
+  `HYPER_SESSION_ID` is set: the command falls back to that value. Use the
+  exact id and never guess one.
 
-The listener is `http://127.0.0.1:18521/mcp` by default. Set
-`HYPER_ACP_MCP_PORT` for a different port. If `HYPER_ACP_MCP_SERVER` is set,
-it must match that loopback endpoint.
+The command prints the tool's result as JSON. It exits 0, or 1 when the tool
+reports an error. A `Copied and shared` result means a new copy of the file
+was published, into the `.outbox/` directory of the session workspace.
 
-An attachment is a host tool operation, not an ACP protocol extension. A
-failed request may have uncertain delivery; do not automatically retry it.
+<Warning>
+The result confirms that the server published the attachment. It does not
+prove that the other participant's client displayed it.
+</Warning>
+
+`~/shared` holds files shared with the agent. It is not a way to deliver a
+file out of the agent; use `hyper acp attach`.
+
+## Requirements
+
+| Variable | Role |
+| --- | --- |
+| `HYPER_AGENTS_API_KEY` | Required. It authenticates the call to the local listener. |
+| `HYPER_SESSION_ID` | Fallback for `--session-id`. |
+| `HYPER_ACP_MCP_PORT` | Port of the local listener. Default `18521`. |
+| `HYPER_ACP_MCP_SERVER` | If set, it must equal `http://127.0.0.1:<port>/mcp`. |
+
+The listener is `http://127.0.0.1:18521/mcp` by default. The attachment is a
+host tool operation, not an ACP protocol extension. See
+[MCP Server](/mcp-server).
+
+## When to stop
+
+1. **`Local attachment request failed; delivery may be uncertain`.** The file
+   may already be in the conversation. Inspect it before retrying: a retry
+   adds another copy, because publication is not deduplicated.
+2. **`HYPER_SESSION_ID or --session-id is required`, or `--file is required`.**
+   A usage error, exit 2. Nothing was sent. Pass the missing value.
+3. **`HYPER_AGENTS_API_KEY is required for the local host`.** You are outside
+   a hosted runtime, or the key is not in the environment.
+4. **`HYPER_ACP_MCP_SERVER must match the loopback listener`, or
+   `Invalid HYPER_ACP_MCP_PORT`.** Fix the variable. The command refuses to call
+   anything but the loopback listener.
+5. **The file holds secrets or private data.** Do not attach it. Every
+   participant of the conversation can read what you attach.

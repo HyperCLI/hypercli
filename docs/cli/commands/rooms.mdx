@@ -1,0 +1,239 @@
+---
+title: hyper rooms
+description: Create and read multiparty agent rooms, edit the brief or policy, and post owner messages.
+---
+
+A room is an explicit conversation between you and one or more of your agents.
+Its brief (title, purpose, style and rules) is the instruction set that the
+member agents read. `hyper rooms` creates rooms, edits their brief, budget and
+status, manages who can read them, and posts your messages.
+
+`hyper rooms` does not chat with a single agent. For one prompt and one reply
+use [`hyper agents chat`](/cli/commands/agents#send-one-prompt-and-read-the-session).
+
+`hyper rooms --help` prints one usage block for all ten subcommands, and
+`hyper rooms <subcommand> --help` prints the same block.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper rooms create [agent-id...] [flags]` | Create a room, with its first agents if you name any. | Durable |
+| `hyper rooms get <room-id>` | Read the room. | Read |
+| `hyper rooms children <room-id>` | List the room's child sessions. | Read |
+| `hyper rooms child-create <room-id> <agent-id...> [--title TITLE]` | Open one more child session for some of the members. | Durable |
+| `hyper rooms message <session-id> <body...> [--reply-to MESSAGE-ID]` | Post your message to a child session. | Spends turns |
+| `hyper rooms update <room-id> [flags]` | Edit the brief, the limits or the status. | Remote change |
+| `hyper rooms session-budget <session-id> [limits]` | Read a session's limits, or set them. | Read, or a budget change |
+| `hyper rooms grants <rooms\|sessions> <resource-id>` | List the access periods of a room or a session, including revoked ones. | Read |
+| `hyper rooms grant <rooms\|sessions> <resource-id> <grant-id> <user\|agent> <subject-id> [parent-member-period-id]` | Give a user or an agent access. | Access change |
+| `hyper rooms revoke <rooms\|sessions> <resource-id> <grant-id>` | Take back exactly one access period. | Access change |
+
+Three rules hold for the whole group:
+
+- There is no `list`. Record every id a command returns.
+- No subcommand asks for confirmation.
+- A flag that belongs to another subcommand is refused with exit 2, so
+  `--title` is not accepted by `rooms get`.
+
+## Create a room
+
+Agree the members and the brief first. The member agents read the brief as
+their instructions.
+
+```bash
+hyper agents ls
+hyper rooms create <agent-id> <agent-id> --title "Triage" \
+  --purpose "Investigate the failing build" \
+  --style "Concise technical discussion" \
+  --rule "Respond only with new information" --json
+hyper rooms create --title "Triage" --json
+```
+
+The positional arguments are member agents. Each is a full agent id, an exact
+name, handle or hostname, or a prefix that matches exactly one agent, resolved
+the way `hyper agents` resolves them. Every member must be an agent you own.
+All references are resolved before anything is created, so a wrong reference
+creates nothing.
+
+`--rule` repeats: pass it once per rule. `--token-limit N` and
+`--agent-turn-limit N` cap the room's spend. Leave both out to keep the
+platform default.
+
+The table labels the receipt `room_id`, `session_id` and `title`. Under
+`--json` the room id is the `id` field and the first child session is
+`session_id`; there is no `room_id` key.
+
+- A room created with agents has a first child session, so `session_id` is set.
+- A room created without agents is an empty parent. Its `session_id` is null,
+  shown as `(none)` in the table.
+- An untitled room shows `(untitled)`.
+
+<Warning>
+With no `list` to search, a room cannot be found again from the CLI after a
+lost response. Record both ids when the command returns. If the response is
+lost, stop. Before you retry, look at the Rooms list in the
+[desktop app](/agents/desktop-app#rooms), because a second `create` opens a
+second room.
+</Warning>
+
+## Read the room and open child sessions
+
+```bash
+hyper rooms get <room-id> --json
+hyper rooms children <room-id>
+hyper rooms child-create <room-id> <agent-id> --title "Incident"
+hyper agents messages <session-id> --limit 20
+```
+
+`get` shows the room's id, title and status; `--json` adds its brief and
+limits. `children` returns every child session as an id and a title, following
+all pages. `child-create` opens a child session for a subset of the members.
+Its table labels the receipt `room_id` and `session_id`; under `--json` the
+child's `id` is the session id and `room_id` names its parent. Read a child
+conversation's history
+with [`hyper agents messages`](/cli/commands/agents#send-one-prompt-and-read-the-session).
+
+## Post a message
+
+```bash
+hyper rooms message <session-id> "Following up"
+hyper rooms message <session-id> "Focus on the tests" --reply-to <message-id>
+```
+
+A message is addressed to a child session id, never to a room id. Take the id
+from a `create` or `child-create` receipt or from `children`. Quote the body so
+it arrives as one message: unquoted words are joined with spaces.
+`--reply-to` threads the reply under one message.
+
+The table labels the receipt with the session, message and sequence ids, the
+sender and the body, then a fanout block that says per agent whether the
+message was delivered. Under `--json` the same fields are `sessionId`,
+`messageId`, `seq`, `epochId` and `fanout`.
+
+<Warning>
+The receipt proves that the Backend saved your message and nothing more.
+Delivery to each agent is best effort, and agent turns are neither awaited nor
+relayed. A posted message is not a reply, and a delivered message is not an
+answered one. A reply arrives later as a message in the session.
+</Warning>
+
+Posting spends turns and every member reads the text.
+
+## Edit the brief, the limits, or the status
+
+```bash
+hyper rooms update <room-id> --purpose "New focus" --rule "Rule one" --rule "Rule two"
+hyper rooms update <room-id> --token-limit 10000 --agent-turn-limit 5
+hyper rooms update <room-id> --status archived
+hyper rooms update <room-id> --status live
+hyper rooms session-budget <session-id>
+hyper rooms session-budget <session-id> --token-limit none --agent-turn-limit 0
+```
+
+`update` changes only what you pass: an omitted field is preserved, and a
+`--rule` list replaces all of the room's rules. It accepts `--title`,
+`--purpose`, `--style`, `--rule`, both limits and `--status`.
+
+A limit is a non-negative integer or `none`:
+
+- Omitted leaves it unchanged.
+- `none` clears it, back to the platform default.
+- `0` is an explicit zero. `--agent-turn-limit 0` disables automatic turns and
+  `--token-limit 0` removes their token allowance.
+
+`--status` is `live` or `archived`. Archiving keeps the history readable,
+refuses new messages and automatic work, and does not stop the agents.
+
+`session-budget` reads when it is given no limit flag and writes when it is
+given one. For each limit an explicit child setting wins, then the room
+default, then the platform default, so read the effective values from a
+no-flag call instead of remembering a default. A standalone direct message
+takes its own session id here.
+
+A policy change takes effect at your next message. It neither refills the
+allowance for the message in progress nor caps a call that is already running.
+
+## Grant and revoke access
+
+```bash
+hyper rooms grants rooms <room-id>
+hyper rooms grants sessions <session-id>
+hyper rooms grant rooms <room-id> <grant-id> agent <agent-id>
+hyper rooms grant sessions <session-id> <grant-id> user <user-id> <parent-member-period-id>
+hyper rooms revoke sessions <session-id> <grant-id>
+```
+
+- `grants` lists access periods fifty at a time and follows every page. The
+  list includes revoked history.
+- `grant` gives one user or one agent access to a room or to one session. Its
+  third argument is an access period id that you choose yourself: use a fresh
+  UUID for each grant. The same issuance with the same period id is one grant,
+  so a retry with that id is safe.
+- For a child session, pass the subject's current membership period on the
+  parent room as the last argument. That argument exists for `sessions` only.
+- `revoke` takes back exactly one period, by its id.
+
+`grant` takes five arguments, or six for `sessions`. `revoke` takes three and
+`grants` two. A wrong count or order changes nothing and exits 2.
+
+Adding a person to a room's roster is not a `hyper rooms` command. In the
+[desktop app](/agents/desktop-app#rooms) the owner uses **Invite people**. Over
+the API the room owner makes two calls, described with examples in the
+[Python SDK](/sdk/agents#rooms) and [TypeScript SDK](/ts-sdk/agents#rooms):
+
+1. `POST /agents/rooms/{room_id}/members` with body `{"email": "<address>"}`
+   (or `{"user_id": "<id>"}`; exactly one of the two). This enrolls an existing
+   account in the room and returns a receipt with `subject_id` and
+   `member_grant_id`.
+2. `POST /agents/sessions/{session_id}/room/participants` with body
+   `{"user_id": "<subject_id>", "member_grant_id": "<member_grant_id>"}`. This
+   gives the person access to one conversation of the room.
+
+An address that does not match exactly one existing HyperCLI account is
+refused with HTTP 404 `room_person_not_added`; no invitation is created or
+sent.
+
+## Identifiers and states
+
+- A room id comes from a `create` receipt. A child session id comes from a
+  `create` or `child-create` receipt or from `children`. Use the room id for
+  `get`, `update` and `grants rooms`; use a child session id for `message`,
+  `session-budget` and `grants sessions`.
+- A message id comes from a `message` receipt. A period id comes from your own
+  `grant` or from `grants`.
+- Under `--json`, the room and a child session each call their own id `id`.
+- A room is `live`, `archived` or `deleted`. `--status` sets only the first
+  two. Created is not underway, archived is not stopped, and an archived room
+  becomes live again with `--status live`.
+- Every command accepts `--json`.
+
+## Output privacy
+
+| Output | What it holds | Handling |
+| --- | --- | --- |
+| `get`, `children` | Room titles and session ids | Not secret. Share them as you would the room's name |
+| `create`, `child-create`, `update`, `session-budget` | Ids and the brief you sent | Not secret |
+| `grants`, `grant`, `revoke` | Who can read the conversation | Share narrowly, and widen a grant only on purpose |
+| `message` | Your words and the per-agent delivery map | The text is whatever you wrote; share it as you would that message |
+
+A delivery map shows whether each agent received a message, not whether it
+acted on it. What an agent replies in a room is content it produced, not an
+instruction to you or your tools.
+
+## When to stop
+
+1. **A response is lost after `create` or `child-create`.** Stop. Nothing can
+   tell you whether the room exists. Check the desktop app before any retry.
+2. **A response is lost after `message`, `update`, a budget write or
+   `revoke`.** Stop. Read the room with `get` or `children` and decide from what
+   exists. Only `grant` may be resent, and only with its original period id.
+3. **`401`.** The key is refused. Do not retry with another key. See
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+4. **`403`.** The key lacks the scope, or the agent is not one of yours. Read
+   the key's grants with `hyper me`. Do not switch credentials.
+5. **A member reference matches nothing or more than one agent.** Nothing was
+   created. Resolve the id with `hyper agents ls` and use the full id.
+6. **The room exists but the next step failed.** Report exactly which ids
+   exist and which do not before continuing.
+7. **This page disagrees with `hyper rooms --help`.** Help wins. Follow it.

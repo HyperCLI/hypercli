@@ -258,8 +258,10 @@
               "cli/commands/renders",
               "cli/commands/role",
               "cli/commands/routines",
+              "cli/commands/rooms",
               "cli/commands/soul",
               "cli/commands/voice",
+              "cli/commands/websearch",
               "cli/commands/user",
               "cli/commands/wallet",
               "cli/commands/workspaces"

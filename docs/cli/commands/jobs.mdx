@@ -1,74 +1,150 @@
 ---
 title: hyper jobs
-description: Create and inspect jobs, stream logs, and execute commands.
+description: Browse live GPU inventory and create, inspect, extend, run commands in, and cancel GPU jobs.
 ---
 
-This page describes the supported TypeScript CLI.
+`hyper jobs` runs GPU jobs. A job is a Docker image and a command that runs on rented GPUs, billed per second until it finishes, you cancel it, or its runtime runs out.
 
-## Create
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper jobs gpus` | Lists GPU configurations with region, price per hour and idle count | Read-only |
+| `hyper jobs create --image <image> -- <command>` | Submits a job | Creates a job and reserves funds |
+| `hyper jobs list` | Lists your jobs (`ls` is a hidden alias) | Read-only |
+| `hyper jobs get <job-id>` | Shows one job's detail | Read-only |
+| `hyper jobs logs <job-id>` | Prints a job's logs | Read-only |
+| `hyper jobs cancel <job-id>` | Stops a job | Ends the job |
+| `hyper jobs extend <job-id> --seconds 7200` | Raises the maximum runtime. Hidden from help | Reserves more funds |
+| `hyper jobs exec <job-id> -- <command>` | Runs one command inside the job's container. Hidden from help | Runs a command |
+
+`hyper jobs --help` lists the first six. Every command accepts `--json` for one JSON value on stdout.
+
+## Choose a GPU
 
 ```bash
 hyper jobs gpus
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
+hyper jobs gpus --gpu <gpu-type>
+hyper jobs gpus --region <region>
 ```
 
-Use `--dry-run` to preview the request locally. It does not check remote inventory or launch a job.
+`hyper jobs gpus` is live: it shows which GPU configurations and regions are available now and what each costs. Run it just before you submit instead of trusting remembered names or prices. The `--gpu` (`-g`) and `--region` (`-r`) filters are hidden from help.
 
-Pass `-f PATH` (or `--dockerfile PATH`) to build a Dockerfile on the job host:
+| Column | Meaning |
+| --- | --- |
+| `GPU_TYPE` | GPU type; a multi-GPU configuration is shown as `<type> x<count>` |
+| `REGION` | Region code to pass to `--region` |
+| `MEM_GB` | Host memory of the instance |
+| `PRICE/HR` | Hourly price: the interruptible (spot) price where one exists, otherwise the on-demand price |
+| `AVAILABLE` | Idle instances for that GPU and region; blank when unknown |
+
+For large-model serving, B200 is the recommended GPU, with 8-GPU B300 and H200 nodes as alternatives. See [GLM-5.3 on 8× B200](/examples/glm-5.3). For ComfyUI image workflows, L40S is the recommended GPU. See [ComfyUI (Image Generation)](/examples/comfyui).
+
+## Create a job
 
 ```bash
-hyper jobs create --image local-build -f Dockerfile --gpu rtxpro6000 --region va -- nvidia-smi
+hyper me
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> --dry-run -- nvidia-smi
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> --runtime 3600 -- nvidia-smi
 ```
 
-`--image` is still required by the API; the built image overrides it. Only the
-Dockerfile is uploaded, not a local build context.
+`hyper me` shows which identity and key the CLI will use. `--image` and the command after `--` are required, with or without `--dry-run`; without either, the CLI exits with a usage error before sending anything.
 
-## list
+`--dry-run` prints the request locally and checks nothing remote: it needs no credential, does not check GPU availability, and creates no job. It shows only what you passed. The defaults are added when you submit: a CLI job is always interruptible (spot), it asks for `l40s` when `--gpu` is omitted, and it uses one GPU when `--count` is omitted.
+
+| Flag | Meaning |
+| --- | --- |
+| `--image IMG` | Required. Docker image to run. |
+| `-- CMD...` | Required. Command to run in the container, written after `--`. |
+| `--gpu TYPE`, `-g` | GPU type as printed by `hyper jobs gpus`. Default `l40s`. |
+| `--count N`, `-n` | Number of GPUs. Default 1. |
+| `--region REGION`, `-r` | Region code. When omitted, the platform picks the cheapest available region. |
+| `--runtime SEC` | Maximum runtime in seconds. When omitted, the platform sets it from your balance. |
+| `--env KEY=VALUE`, `-e` | Environment variable for the container. Repeat for each one. |
+| `--name NAME` | Name shown by `hyper jobs list`. |
+| `--constraint KEY=VALUE` | Placement constraint. Repeat for each one. |
+| `--cpu-vendor VENDOR` | Same as `--constraint cpu_vendor=VENDOR`. |
+| `--dockerfile PATH`, `-f` | Builds the image on the job host from this Dockerfile. |
+| `--dry-run` | Prints the request and exits without creating a job. |
+
+`-f` sends only the Dockerfile, not a build context. `--image` is still required; the built image is used instead.
+
+The CLI submits interruptible (spot) jobs only. It has no on-demand, port, auth or load-balancer flag, so a job started from it has no public endpoint. For those options, launch from the [Python jobs SDK](/sdk/jobs) or the [TypeScript jobs SDK](/ts-sdk/jobs), then use the commands on this page to watch and stop the job.
+
+The platform reserves the cost of the whole runtime when you submit and refunds the unused time when the job ends. Pass `--runtime` to bound what a job can cost. The command prints the job ID: record it.
+
+<Warning>
+A job command crosses two shells: yours, then the job host's. Your shell removes one layer of quoting, the CLI joins the words after `--` back into one string, and the job host splits that string again. A JSON value written in plain single quotes loses its double quotes before your program sees it. For any command with a JSON argument, launch from the [jobs SDK](/sdk/jobs), which sends your command string as written. Plain `KEY=VALUE` settings can go in `--env`, which skips that parsing.
+</Warning>
+
+## Job IDs and states
+
+A job ID is a UUID, printed by `create`. `get`, `logs`, `cancel`, `extend` and `exec` also accept an ID prefix when exactly one of your jobs matches it; otherwise the CLI lists the matches or reports none.
+
+| State | Meaning |
+| --- | --- |
+| `queued` | Waiting for a GPU instance |
+| `assigned` | Placed on an instance, not started yet |
+| `running` | Executing |
+| `succeeded` | Finished with exit code 0 |
+| `terminated` | Started, then stopped: a non-zero exit, a stop, or a lost instance |
+| `failed` | Never started |
+| `canceled` | Canceled by you |
+
+`queued`, `assigned` and `running` are transitional. The other four are final: the job no longer changes or bills. An interruptible job that loses its instance ends as `terminated`.
+
+## Watch a job
 
 ```bash
 hyper jobs list
 hyper jobs list --state running
-hyper jobs list --output json
+hyper jobs get <job-id>
+hyper jobs logs <job-id> --tail 200
+hyper jobs logs <job-id> --follow
 ```
 
-## get
+- `list` prints a count by state and a table. `--state` (`-s`) filters.
+- `get` prints the state, GPU, region, price per hour, runtime, elapsed time, time left and timestamps, plus the hostname once the job is running.
+- `logs` prints the whole log; `--tail N` (`-n N`) prints the last N lines. `--follow` (`-f`) prints new output until you press Ctrl+C (exit status 130). It does not exit when the job ends, so confirm the final state with `get`.
+- GPU metrics are not in the CLI; use the [TypeScript jobs SDK](/ts-sdk/jobs#logs-and-metrics).
+
+## Run a command inside a job
 
 ```bash
-hyper jobs get <job_id>
-hyper jobs get <job_id> --output json
+hyper jobs exec <job-id> -- nvidia-smi
+hyper jobs exec <job-id> --timeout 120 -- python -c 'import torch; print(torch.cuda.device_count())'
 ```
 
-Job IDs can be full UUIDs or recent prefixes when the prefix is unambiguous.
+`exec` runs one command in the running job's container and returns when it exits. `--timeout` (`-t`) bounds the wait: 30 seconds by default, from 1 to 300. The command's arguments are sent as a list, so ordinary shell quoting applies. stderr is printed first, then stdout, and the exit status is the command's own.
 
-## logs
+## Extend a job
 
 ```bash
-hyper jobs logs <job_id>
-hyper jobs logs <job_id> --tail 200
-hyper jobs logs <job_id> --follow
+hyper jobs extend <job-id> --seconds 7200
 ```
 
-For GPU metrics, use the [TypeScript jobs SDK](/ts-sdk/jobs#logs-and-metrics).
+`--seconds` is the new total maximum runtime, not the time to add. It must be greater than the current runtime, and the platform reserves the additional cost.
 
-## exec
+## Cancel a job
 
 ```bash
-hyper jobs exec <job_id> -- nvidia-smi
-hyper jobs exec <job_id> -- python -c 'import torch; print(torch.cuda.device_count())'
+hyper jobs cancel <job-id>
+hyper jobs cancel <job-id> --yes
 ```
 
-Important flag:
+On an interactive terminal, `cancel` asks for confirmation. `--yes` (`-y`) skips the question, and so does `--json`. With neither, a non-interactive invocation such as a script refuses to cancel. The `canceled` message is an acknowledgement: run `hyper jobs get <job-id>` to confirm the job reached the `canceled` state.
 
-- `--timeout`
+## Output that carries secrets
 
-## extend
+- `create --dry-run` prints every `--env` value in plain text.
+- `--json` output from `create`, `list`, `get` and `extend` includes `jobKey`, which authenticates the job's shell and metrics streams. Keep it out of logs and pastes.
+- `logs` and `exec` print whatever the program inside the job prints.
 
-```bash
-hyper jobs extend <job_id> --seconds 7200
-```
+## When something goes wrong
 
-## cancel
-
-```bash
-hyper jobs cancel <job_id>
-```
+- **Stop on `401` or `403`.** `401` means the key was rejected: fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)). `403` means the key lacks access: check `hyper me`. Retrying does not help.
+- **Exit status 2 is a usage error.** Nothing was sent. The usual causes are a missing `--image`, a missing `-- CMD...`, an argument placed before `--`, or an unknown flag.
+- **`create` ended in a timeout or connection error.** The client retries transport failures, so a job may exist. Run `hyper jobs list` before submitting again; one duplicate can bill twice.
+- **`no job in 'hyper jobs list' has an id starting with` or `ambiguous id prefix`.** Use the full job ID.
+- **`failed to create job`.** The platform refused the request, for example because the GPU is unavailable. The message carries the reason, and `hyper jobs gpus` shows what is available.
+- **`hyper jobs --help` disagrees with this page.** Follow the help and report the difference.

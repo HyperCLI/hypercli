@@ -3,7 +3,14 @@ title: API keys
 description: Manage API keys through supported SDKs.
 ---
 
-The former `hyper keys` command was removed with the Python CLI.
-Use the [Python keys SDK](/sdk/keys) or [TypeScript keys SDK](/ts-sdk/keys)
-to create, list, and disable keys. Use [hyper configure](/cli/configuration)
-to configure an existing key for the supported TypeScript CLI.
+The CLI has no command for managing the keys of your account. The former
+`hyper keys` command was removed with the Python CLI.
+
+Where the function lives:
+
+| Need | Use |
+| --- | --- |
+| Create, list, rename, and disable keys | The console's API Keys page, or the [Python keys SDK](/sdk/keys) and the [TypeScript keys SDK](/ts-sdk/keys). See [Managing API Keys](/authentication#managing-api-keys) |
+| Use an existing key with the CLI | `hyper configure --api-key KEY`, or an environment variable; see [Configuration](/cli/configuration) |
+| A new scoped key for one agent | `hyper agents token <agent>`, which is not listed in help. It prints the key once and does not store it. See [hyper agents](/cli/commands/agents) |
+| What a key may do | `hyper me` prints its capabilities and grants; see [Configuration](/cli/configuration) |

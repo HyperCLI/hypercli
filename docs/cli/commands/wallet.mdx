@@ -3,11 +3,18 @@ title: Wallet payments
 description: Supported payment interfaces after retirement of the Python CLI.
 ---
 
-The retired `hyper wallet` command is not part of `@hypercli.com/cli`.
-Use the [plans dashboard](https://agents.hypercli.com/plans) for account purchases,
-the [x402 wallet guide](/agents/x402-wallet) for headless payment tooling,
-or the [Python x402 SDK](/sdk/x402) for programmatic pay-per-use jobs and flows.
+The CLI has no wallet command. The retired `hyper wallet` command is not part
+of `@hypercli.com/cli`, and the CLI's flow commands do not implement wallet
+checkout.
 
-Install the supported CLI with `npm install -g @hypercli.com/cli` (Node.js 22+).
-Its [flow commands](/cli/commands/flow) use configured platform credentials;
-they do not implement wallet checkout.
+Where the function lives:
+
+| Need | Use |
+| --- | --- |
+| Account purchases and plans | The [plans dashboard](https://agents.hypercli.com/plans) |
+| Headless plan payment with USDC | The [x402 wallet guide](/agents/x402-wallet) |
+| Pay-per-use jobs and flows from code | The [Python x402 SDK](/sdk/x402) |
+
+Install the CLI with `npm install -g @hypercli.com/cli` (Node.js 22+). Its
+[flow commands](/cli/commands/flow) run with the key you configure; see
+[Configuration](/cli/configuration).

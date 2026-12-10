@@ -9,8 +9,8 @@ description: Install the CLI, configure credentials, launch jobs, and create and
 npm install -g @hypercli.com/cli
 ```
 
-Requires Node.js 22+. See [CLI](/cli/index) for supported command groups.
-For Python API integrations, use the [Python SDK](/sdk/index).
+Requires Node.js 22+. See [CLI](/cli/index) for every command group. For
+Python API integrations, use the [Python SDK](/sdk/index).
 
 ## Configure Platform Access
 
@@ -18,44 +18,83 @@ For Python API integrations, use the [Python SDK](/sdk/index).
 hyper configure
 ```
 
-Verify:
+In a terminal this prompts for your API key and API URL. Without a terminal:
+
+```bash
+hyper configure --api-key KEY
+```
+
+Verify the key works:
 
 ```bash
 hyper me
 hyper jobs list
 ```
 
-## Launch A GPU Job
+## Check The GPU Catalog
 
 ```bash
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 \
-  --gpu l40s \
-  -- nvidia-smi
+hyper jobs gpus
 ```
 
-Then inspect it:
+GPU types, regions, prices, and availability change. Read them from this
+command rather than from memory or from an example.
+
+## Launch A GPU Job
+
+Preview the request first. A dry run prints the request and launches nothing:
+
+```bash
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> --dry-run -- nvidia-smi
+```
+
+Then submit it once. The real create starts a billable job:
+
+```bash
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> -- nvidia-smi
+```
+
+Use a GPU type from `hyper jobs gpus`. The command prints the job ID. Inspect
+the job and stream its logs:
 
 ```bash
 hyper jobs list
+hyper jobs get <job_id>
 hyper jobs logs <job_id> -f
 ```
 
-Use `hyper jobs gpus` for inventory. Account purchases are available through the
+A job bills until it finishes or its `--runtime` runs out, so cancel it when
+you no longer need it. The command asks for confirmation:
+
+```bash
+hyper jobs cancel <job_id>
+```
+
+`hyper jobs create` submits an interruptible (spot) job. The CLI has no flag
+for on-demand capacity, exposed ports, load-balancer authentication, or a load
+balancer; those launch options are in the
+[TypeScript jobs SDK](/ts-sdk/jobs) and the [Python jobs SDK](/sdk/jobs). See
+[hyper jobs](/cli/commands/jobs) for the full command table.
+
+Account purchases are available through the
 [plans dashboard](https://agents.hypercli.com/plans); programmatic account
 inspection uses the [SDK](/sdk/agents).
 
 ## Create An Agent
 
+`--runtime` is required; the CLI has no default. OpenCode is the recommended
+runtime and is preselected in the desktop app.
+
 ```bash
-hyper agents create docs-demo --runtime openclaw
+hyper agents create docs-demo --runtime opencode
 hyper agents wait docs-demo --state STOPPED
 hyper agents start docs-demo
 hyper agents wait docs-demo --state RUNNING
 hyper agents status docs-demo
 ```
 
-No public route ships on the base image (the pod gateway is loopback-only), and
-desktop is disabled by default. For a browser desktop, see
+No public route ships on the base image (the pod gateway is loopback-only),
+and desktop is disabled by default. For a browser desktop, see
 [Remote Desktop](/agents/remote-desktop).
 
 ## Connect To The Agent
@@ -66,3 +105,9 @@ Shell and logs are backend WebSocket flows:
 hyper agents shell docs-demo
 hyper agents logs docs-demo -f
 ```
+
+## Next Steps
+
+- [Configuration](/cli/configuration): the config file, environment variables, and key precedence
+- [hyper agents](/cli/commands/agents): chat, exec, files, login, and routines
+- [Agents](/agents/index): runtimes, sizes, routes, and self-hosted runners

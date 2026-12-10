@@ -3,17 +3,50 @@ title: hyper role
 description: Read or set the resolved Agent role identifier.
 ---
 
-`hyper role` is a shorthand for `hyper agent <id> role [value]`.
+`hyper role` reads or sets the role identifier of one agent: a short label such
+as `researcher` that the owner sets and the agent reports. It is one line, not
+a document, and it never selects a persona or grants a capability. `hyper role`
+is a shorthand for `hyper agent <id> role`.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper role [--agent <id>] [value] [--json]` | Print the role, set it to `value`, or clear it with an empty `value` | Read-only without a value. With a value: **remote write** |
+
+## Read
 
 ```bash
 hyper role
-hyper role researcher
-hyper role --agent <id> researcher
-hyper role ""
+hyper role --agent <id>
 ```
 
-Role is a nonblank identifier of at most 64 characters, not Markdown or a role
-file. Valid values are preserved verbatim; an empty-string set clears it.
-Unset roles emit zero raw bytes and JSON `null`. Without `--agent`, shorthand
-resolution requires an API key bound to exactly one Agent; user-scoped keys
-must supply `--agent <id>`.
+An unset role prints nothing. `--json` prints `{"agent_id":"...","role":null}`.
+
+## Set or clear
+
+```bash
+hyper role researcher
+hyper role --agent <id> researcher
+hyper role --agent <id> ""
+```
+
+A role is nonblank and at most 64 characters, stored exactly as you give it:
+quote a value with spaces, and trim it yourself if you want it trimmed. An
+empty value clears it, and a second word exits 2. There is no confirmation
+prompt.
+
+## Which agent, and which key
+
+Without `--agent`, the backend names the single agent the key is bound to; any
+other key must pass `--agent <id>` or use `hyper agent <id> role`, else the
+command exits 2. A key bound to exactly one agent may read its own role and set
+it. That is the only metadata field such a key can write on itself.
+
+## Failures
+
+Stop at the first error; do not retry with another key. An `HTTP 401` means the
+key was refused; see
+[Diagnosing 401 Errors](/cli/configuration#diagnosing-401-errors). An
+`HTTP 403` means the key may not read or write this agent. An `HTTP 422` means
+the value was blank or over 64 characters; nothing was written.

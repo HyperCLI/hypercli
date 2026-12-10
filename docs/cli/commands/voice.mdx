@@ -3,21 +3,18 @@ title: hyper voice
 description: Reference voice cloning and speech-to-text commands.
 ---
 
-`hyper voice` contains the TypeScript CLI voice commands.
+`hyper voice` has two commands. `clone` generates speech in the sound of a reference voice, and `transcribe` turns audio into text. Both send your text or audio to the platform's voice API and need a key with voice access (`voice:*`) on an account with the voice entitlement. `hyper me` shows what your key can do.
 
-Remote generation commands use the subscription voice API under
-`/agents/voice/*` or `/ws/voice` and require a key with `voice:*`.
+## Commands
 
-Global output format is controlled by `--json` or `--output json`. File
-destinations use `--out`.
+| Command | What it does |
+| --- | --- |
+| `hyper voice clone "Hello" --file voice.wav --out cloned.mp3` | Generates speech in a reference voice |
+| `hyper voice transcribe speech.wav --out transcript.txt` | Transcribes audio to text |
 
-## Breaking change: reference cloning only
+Neither command is hidden from `hyper voice --help`. Both accept `--json`.
 
-Preset TTS and VoiceDesign commands, SDK methods and HTTP routes have been
-removed. Supply real reference audio to `clone`; there is no preset fallback
-or synthesized reference. Transcription is unchanged.
-
-## clone
+## Clone a voice
 
 ```bash
 hyper voice clone "Hello" --file voice.wav --out cloned.mp3
@@ -25,43 +22,52 @@ hyper voice clone "Hello" --url https://example.com/voice.wav --out cloned.mp3
 hyper voice clone "Hello" --file voice.wav --rest --out cloned.mp3
 ```
 
-Provide exactly one reference source:
+Give exactly one reference source: real audio of the voice to imitate. There is no preset fallback.
 
-- `--file` reads local reference audio.
-- `--url` downloads reference audio client-side, then sends the bytes through
-  the SDK.
+| Flag | Meaning |
+| --- | --- |
+| `--file <audio>` | Reference audio on your disk. The CLI reads it and sends the bytes. |
+| `--url <audio-url>` | Reference audio that the CLI downloads first, then sends. |
+| `--out <file.mp3>` | Where to save the generated audio. |
+| `--rest` | Makes one HTTP request instead of streaming. |
+| `--json` | Prints a JSON record. Requires `--out`. |
 
-The TypeScript CLI accepts only HTTPS reference URLs and rejects localhost plus
-private, link-local, multicast, and reserved IP literal targets. Reference audio
-is capped at 25MiB. Without `--out`, clone writes generated audio bytes to
-stdout; use `--out` with `--json`.
+- Without `--out`, the raw audio bytes go to stdout. Use `--out` in scripts and whenever you pass `--json`.
+- Reference audio is limited to 25 MiB.
+- `--url` must be HTTPS. Localhost and private, link-local, multicast and reserved addresses are refused, including as IP literals, and so is a redirect to one of them. The download must finish within 30 seconds.
+- By default the audio streams over the `/ws/voice` WebSocket. With `--rest`, the CLI posts to `/agents/voice/clone` and receives one assembled response.
+- The result is an MP3. With `--out`, the CLI writes the file and prints its path and size.
 
-By default, clone opens the agents WebSocket `/ws/voice` endpoint and saves the
-collected audio chunks. `--rest` posts to `/agents/voice/clone` and receives one
-assembled audio response instead.
+Preset TTS and VoiceDesign commands were removed. Transcription is unchanged.
 
-Useful options:
-
-- `--file`
-- `--url`
-- `--out`
-- `--rest`
-- `--json`
-
-## transcribe
+## Transcribe audio
 
 ```bash
 hyper voice transcribe speech.wav
-hyper voice transcribe speech.wav --language en
+hyper voice transcribe speech.wav --language en --out transcript.txt
 hyper voice transcribe speech.wav --rest --out transcript.txt --json
 ```
 
-By default, transcription uses the agents WebSocket `/ws/voice/transcribe`.
-`--rest` posts to `/agents/voice/transcribe` instead.
+| Flag | Meaning |
+| --- | --- |
+| `--language <code>` | Spoken language, for example `en`. |
+| `--out <file.txt>` | Writes the transcript to a file instead of stdout. |
+| `--rest` | Posts to `/agents/voice/transcribe` instead of streaming over `/ws/voice/transcribe`. |
+| `--json` | Prints a JSON record with the text. |
 
-Useful options:
+`transcribe` takes a local audio file; it has no `--url`. The transcript is printed on stdout unless `--out` is set.
 
-- `--language`
-- `--rest`
-- `--out`
-- `--json`
+## Output that carries private content
+
+Your text, reference audio and recordings are sent to the platform, and the generated audio and transcripts are written on your machine. Treat all of them as private.
+
+## When something goes wrong
+
+- **Stop on `401` or `403`.** `401` means the key was rejected: fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)). `403` means the account or key has no voice access: check `hyper me`. Retrying does not help.
+- **Exit status 2 is a usage error.** Nothing was sent: no reference source or two of them, `--json` without `--out`, a non-HTTPS or refused URL, or an unknown flag.
+- **`ENOENT` naming an input file.** The reference or audio file is not at that path.
+- **`reference audio exceeds`.** The reference is over 25 MiB. Use a shorter clip.
+- **`failed to fetch reference audio`.** The URL did not download. Nothing was sent to the voice API.
+- **`clone failed` or `transcribe failed`.** The voice API refused or failed; the message carries the status and detail. No output file was written.
+- **`ENOENT` or `EACCES` naming the output path.** `--out` must point into an existing directory you can write to. An existing file is overwritten.
+- **`hyper voice --help` disagrees with this page.** Follow the help and report the difference.

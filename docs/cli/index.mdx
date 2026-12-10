@@ -3,53 +3,93 @@ title: CLI
 description: Install the supported TypeScript CLI and explore its command groups.
 ---
 
+The `hyper` command line runs GPU jobs, managed agents, media flows, voice,
+files, scheduled routines, and provider connections from one binary. This page
+covers installing it, signing in, the flags every command accepts, and where
+each command group is documented.
+
 ## Install
 
 ```bash
 npm install -g @hypercli.com/cli
 ```
 
-Requires Node.js 22+. This package provides `hyper` and reads `~/.hypercli`
-credentials. For Python API integrations, use [hypercli-sdk](/sdk/index).
+Requires Node.js 22+. The package installs one binary, `hyper`. It reads your
+key from the environment or from the config file (`$HYPER_HOME/config`, or
+`~/.hypercli/config` when `HYPER_HOME` is unset). Confirm the version with
+`hyper --version`. For Python API integrations, use [hypercli-sdk](/sdk/index).
+
+## Sign In
+
+```bash
+hyper configure
+hyper me
+```
+
+`hyper configure` prompts for an API key and API URL and saves them to the
+config file. Where there is no terminal, pass the key as a flag with
+`hyper configure --api-key KEY`. `hyper me` then shows the active account, the
+key's capabilities, and your entitlements. Its output includes account
+identifiers, so keep it out of public logs. See
+[Configuration](/cli/configuration).
+
+## Universal Flags
+
+Every command accepts these flags. Put them after the group name, for example
+`hyper agents ls --json`.
+
+| Flag | Effect |
+| --- | --- |
+| `--json` | Print one JSON value on stdout. Progress and diagnostics go to stderr. |
+| `--output FMT`, `-o FMT` | `table` (the default) or `json`. |
+| `--help`, `-h` | Print the usage for that group and exit. Makes no request. |
+| `--version` | Print the installed CLI version and exit. `-v` does the same when it is the first token; help does not list it. |
+
+`hyper` with no arguments prints the same help as `hyper --help`. `--dev` and
+`--prod` are rejected: select another environment with the `HYPER_API_BASE`
+and `HYPER_AGENTS_API_BASE` settings instead. Errors print as
+`error: <message>` on stderr.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | The request failed or was refused |
+| `2` | Usage error: an unknown command or flag, or a missing or bad argument. Normally nothing was sent. |
+| `130` | Interrupted with Ctrl+C |
 
 ## Command Groups
 
-| Command | Purpose | Reference |
+The table lists every group in the order `hyper --help` prints it. Each
+reference page has the command table for its group.
+
+| Group | Use it to | Reference |
 | --- | --- | --- |
-| `hyper configure` | Save credentials and API base | [Configuration](/cli/configuration) |
-| `hyper me` | Inspect identity and entitlements | [Configuration](/cli/configuration) |
-| `hyper agents` | Managed agents, sessions, and access | [agents](/cli/commands/agents) |
-| `hyper rooms` | Create rooms, manage participants and read conversations | [rooms](/cli/commands/agents#rooms) |
-| `hyper host` | Publish an owner-side port or command to one hosted agent | [host](/cli/commands/host) |
-| `hyper websearch` | Platform search proxy | [agents](/cli/commands/agents#other-commands) |
-| `hyper acp attach` | Publish a local file through Hyper-ACP | [ACP](/cli/commands/acp) |
-| `hyper jobs` | GPU inventory and jobs | [jobs](/cli/commands/jobs) |
-| `hyper flow` | Managed media flows | [flow](/cli/commands/flow) |
+| `hyper acp` | Publish a local file to a hosted agent through the local Hyper-ACP host | [acp](/cli/commands/acp) |
+| `hyper me` | Show the active account, key capabilities, and entitlements | [Configuration](/cli/configuration) |
+| `hyper role` | Read or set an agent's role identifier | [role](/cli/commands/role) |
+| `hyper soul` | Read or replace an agent's canonical SOUL | [soul](/cli/commands/soul) |
+| `hyper user` | Read or replace the account profile (USER) | [user](/cli/commands/user) |
+| `hyper persona` | Discover personas and resolve the current USER and effective SOUL | [persona](/cli/commands/persona) |
+| `hyper memory` | Search session memory and read summaries and history | [memory](/cli/commands/memory) |
+| `hyper configure` | Save your API key and API URL on this machine | [Configuration](/cli/configuration) |
+| `hyper skills` | List and inspect live skills; export or install the bundled snapshot | [skills](/cli/skills) |
+| `hyper agents` | Manage hosted agents: lifecycle, chat, shells, logs, files, routines | [agents](/cli/commands/agents) |
+| `hyper host` | Publish one of your ports or commands to one hosted agent | [host](/cli/commands/host) |
+| `hyper agent` | Read or update an agent's SOUL, persona selection, and role by ID | [agent](/cli/commands/agent) |
+| `hyper routines` | Schedule agent prompts and run them on demand | [routines](/cli/commands/routines) |
+| `hyper rooms` | Create and read multiparty agent rooms, edit the brief or policy, and post owner messages | [rooms](/cli/commands/rooms) |
+| `hyper jobs` | Browse the GPU catalog and run GPU jobs | [jobs](/cli/commands/jobs) |
+| `hyper flow` | Run managed media flows | [flow](/cli/commands/flow) |
 | `hyper files` | Upload, inspect, and delete files | [files](/cli/commands/files) |
-| `hyper integrations` | Provider connections and MCP calls | [integrations](/cli/commands/integrations) |
-| `hyper credentials` | Stored provider credentials by name | [credentials](/cli/commands/credentials) |
-| `hyper memory` | Session memory and summaries | [memory](/cli/commands/memory) |
-| `hyper routines` | Scheduled agent prompts | [routines](/cli/commands/routines) |
-| `hyper skills` | Inspect live skills, export locally, or install on an agent | [skills](/cli/skills) |
-| `hyper persona` | Live persona discovery and resolution | [persona](/cli/commands/persona) |
-| `hyper voice` | Voice cloning and transcription | [voice](/cli/commands/voice) |
-| `hyper agent` | Canonical Agent soul and role | [agent](/cli/commands/agent) |
-| `hyper soul` | Read or update canonical SOUL | [soul](/cli/commands/soul) |
-| `hyper role` | Read or set role identifier | [role](/cli/commands/role) |
-| `hyper user` | Canonical account profile | [user](/cli/commands/user) |
+| `hyper integrations` | Connect third-party providers and decide what each agent may use | [integrations](/cli/commands/integrations) |
+| `hyper credentials` | List, search, read, and set stored passwords by name | [credentials](/cli/commands/credentials) |
+| `hyper voice` | Clone speech from a reference clip and transcribe audio | [voice](/cli/commands/voice) |
+| `hyper websearch` | Search the web through the platform | [websearch](/cli/commands/websearch) |
 
-Run `hyper --help` or `hyper <group> --help` for the installed command surface.
-The retired Python CLI's account, wallet, workspace, local-memory import,
-and inference commands are not part of this CLI. Their former reference pages
-link to supported SDK or API alternatives.
+Run `hyper --help` or `hyper <group> --help` for the installed command
+surface. Help prints usage lines only.
 
-## Agent Routes
-
-- `desktop-<host>` is the desktop route when enabled.
-- There is no default `shell-<host>` route.
-- `hyper agents shell` uses backend `/ws/shell/{agent_id}`.
-- `hyper agents logs` uses backend `/ws/logs/{agent_id}`.
-- Desktop/browser launches use the standard OpenClaw image and
-  `HYPER_DESKTOP_ENABLED=1`.
-
-Start with the [CLI quickstart](/cli/quickstart) and [configuration](/cli/configuration).
+The retired Python CLI's account, wallet, workspace, local-memory import, and
+inference commands are not part of this CLI. Their former reference pages link
+to supported SDK or API alternatives. Start with the
+[CLI quickstart](/cli/quickstart).

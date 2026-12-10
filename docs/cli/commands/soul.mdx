@@ -3,31 +3,51 @@ title: hyper soul
 description: Read or update canonical default Agent SOUL.
 ---
 
+`hyper soul` reads or replaces the canonical SOUL of one agent, its default
+behavior document in Markdown. A selected persona overrides it as the
+effective SOUL, which
+[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) shows.
 `hyper soul` is a shorthand for `hyper agent <id> soul`.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper soul [--agent <id>] [-f <file>\|-] [--json]` | Print the canonical SOUL, or replace it from a file or stdin | Read-only without `-f`. With `-f`: **remote, durable write** |
+
+## Read
 
 ```bash
 hyper soul
 hyper soul --agent <id>
-hyper soul -f SOUL.md
-cat SOUL.md | hyper soul -f -
 ```
 
-Without `--agent`, the CLI asks the Backend which single Agent the presented
-API key is bound to. A user-scoped or otherwise unbound key cannot infer an
-Agent and requires `--agent <id>`. Raw output is Markdown only; `--json`
-returns `{"agent_id":"...","soul":"..."}`. No environment-variable or
-runtime-file fallback is used.
+Output is the Markdown only; `--json` prints `{"agent_id":"...","soul":"..."}`.
+No environment variable or runtime file is used as a fallback.
 
-This command reads and writes default `Agent.meta.soul`. A selected persona takes
-priority for effective SOUL; use
-[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for the
-effective body and [`hyper agent <id> persona`](/cli/commands/agent#persona-selection)
-to set or clear that selection. SOUL/persona writes require Agent owner access
-and, for API keys, `agents:*`. An exactly bound runtime key may read its own SOUL
-but cannot update it, even with wildcard scope; its only metadata self-write is
-role.
+## Replace
 
-Durable SOUL edits do not write runtime files or require the launch-debug restart
-flow. A local `SOUL.md` is only a
-[per-launch debug override](/cli/commands/agents#launch-context-debug-overrides),
-not a canonical SOUL update.
+```bash
+hyper soul --agent <id> -f SOUL.md
+cat SOUL.md | hyper soul --agent <id> -f -
+```
+
+`-f` writes the file's exact UTF-8 contents, an empty file included. The SOUL
+may hold up to 32,768 characters. There is no confirmation prompt and no dry
+run. The write changes backend metadata only: nothing is written inside the
+agent and no restart is needed.
+
+## Which agent, and which key
+
+Without `--agent`, the backend names the single agent the key is bound to; any
+other key must pass `--agent <id>` or use `hyper agent <id> soul`, else the
+command exits 2. Writes need agent owner access and, for API keys, `agents:*`.
+A key bound to exactly one agent may read its own SOUL but cannot update it.
+
+## Failures
+
+Stop at the first error; do not retry with another key. Exit 1 with
+`cannot read ...` means the file was unreadable and nothing was sent. An
+`HTTP 401` means the key was refused; see
+[Diagnosing 401 Errors](/cli/configuration#diagnosing-401-errors). An
+`HTTP 403` means the key may not read or write this agent.

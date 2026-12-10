@@ -3,17 +3,28 @@ title: GPU inventory and jobs
 description: Discover GPU capacity and launch jobs with supported interfaces.
 ---
 
-Use [hyper jobs](/cli/commands/jobs) from `@hypercli.com/cli`:
+There is no `hyper instances` command. GPU inventory is `hyper jobs gpus` and launching a job is `hyper jobs create`. Both are documented on the [hyper jobs](/cli/commands/jobs) page.
 
 ```bash
 npm install -g @hypercli.com/cli
 hyper jobs gpus
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> --dry-run -- nvidia-smi
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> -- nvidia-smi
 ```
 
-Node.js 22+ is required. The former `hyper instances` and `hyper launch`
-commands have been removed with the Python CLI.
+Node.js 22 or later is required. The former `hyper instances` and `hyper launch` commands were removed with the Python CLI.
 
-For detailed GPU types, regions, prices, and capacity, use the
-[Python instances SDK](/sdk/instances). For load balancers and other advanced
-launch options, use the [jobs SDK](/sdk/jobs).
+## Choose a GPU
+
+`hyper jobs gpus` is the source of truth for which GPUs and regions are available and what they cost. Availability and prices change, so run it right before you launch.
+
+- For large-model serving, B200 is the recommended GPU, with 8-GPU B300 and H200 nodes as alternatives. See [GLM-5.3 on 8× B200](/examples/glm-5.3).
+- For ComfyUI image workflows, L40S is the recommended GPU. See [ComfyUI (Image Generation)](/examples/comfyui).
+
+## When the CLI is not enough
+
+A job created from the CLI is always interruptible (spot) and has no published port. For on-demand capacity, a public endpoint, or private-registry credentials, use an SDK:
+
+- [Python jobs SDK](/sdk/jobs) and [TypeScript jobs SDK](/ts-sdk/jobs) for the launch options.
+- [Instances SDK](/sdk/instances) for GPU types, regions and pricing as data.
+- [GPU Instances](/instances/index) for an overview of instance types and the pricing model.
