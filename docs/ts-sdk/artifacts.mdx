@@ -301,6 +301,44 @@ This app-password example is not an OAuth or device-code flow. Use
 `OAuthHandoffArtifact` or `DeviceCodeSignInArtifact` only when a real provider
 flow supplies their required fields.
 
+## Example: protected password handoff
+
+Use `CredentialHandoffArtifact` when an app has a real protected handoff for a
+password or similar credential:
+
+```ts
+import { CredentialHandoffArtifact } from "@hypercli.com/sdk";
+
+const credentialHandoff = new CredentialHandoffArtifact(
+  {
+    provider: "mail-provider",
+    purpose: "Provide one app password through the protected credential handoff.",
+    can: ["Store the app password in the credential store"],
+    cannot: [
+      "Read or print the password in chat",
+      "Reuse the password for another provider",
+    ],
+    handoffUrl: "https://credentials.example.test/handoffs/mail",
+  },
+  { title: "Provide an app password securely" },
+);
+```
+
+The payload contains only `provider`, `purpose`, `can`, `cannot`, and
+`handoffUrl`. It has no password, form-value, vault, session, or credential
+fields. The URL must be HTTPS and cannot contain userinfo or credential-bearing
+query or fragment keys. Use a real provider/broker URL in production; this
+`example.test` URL is only illustrative.
+
+A real app can bind its protected-handoff action to this model. The external
+provider or broker owns authentication and credential handling. A preview,
+click, or answered artifact receipt alone does not prove one-time use, password
+disposal, credential storage, or a completed connection. Report those outcomes
+only from an actual correlated provider result.
+
+This is a separate integration pattern, not a claim that the email setup skill
+currently uses a credential broker.
+
 ## Generate a preview
 
 Every artifact exposes `htmlPreview()`. Non-overriding subclasses inherit the
