@@ -66,6 +66,21 @@ describe('VoiceTranscriptionSession', () => {
     expect(events[2]).toMatchObject({ text: 'hello world' });
   });
 
+  it('sends the credential as both ?token= and an Authorization header in Node', async () => {
+    let authorization: string | undefined;
+    await startServer(() => {});
+    server.on('connection', (_ws, request) => {
+      authorization = request.headers.authorization;
+    });
+
+    const session = new VoiceTranscriptionSession({ wsUrl: url, credential: 'hyper_api_test' });
+    await session.open();
+    session.close();
+
+    expect(new URL(requestUrl, url).searchParams.get('token')).toBe('hyper_api_test');
+    expect(authorization).toBe('Bearer hyper_api_test');
+  });
+
   it('reuses one socket for ordered incremental/cumulative deltas and one final per turn', async () => {
     let commits = 0;
     await startServer((ws, raw) => {

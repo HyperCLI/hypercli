@@ -134,7 +134,8 @@ export class VoiceSession {
 
   async open(): Promise<this> {
     if (this.ws) return this;
-    const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
+    const isNode = typeof process !== 'undefined' && typeof process.versions?.node === 'string';
+    const useBrowserSocket = !isNode && 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
 
     await new Promise<void>((resolve, reject) => {
       if (useBrowserSocket) {

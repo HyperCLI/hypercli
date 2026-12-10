@@ -157,7 +157,8 @@ export class VoiceTranscriptionSession {
     this.usedIds.clear();
     this.owners.clear(); this.checkpoints.clear();
     this.turn = undefined;
-    const useBrowserSocket = 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
+    const isNode = typeof process !== 'undefined' && typeof process.versions?.node === 'string';
+    const useBrowserSocket = !isNode && 'localStorage' in globalThis && typeof WebSocket !== 'undefined';
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
