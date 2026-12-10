@@ -291,11 +291,11 @@ const handoff = new Artifact({}, {
 
 After the ordinary exact-revision resolution, `decision` can be `answered` and
 `receipt.optionId` can be `confirm_signin`. That proves only that the owner
-answered this request. It does **not** prove that Google sign-in completed, a provider is
-connected, or an app password was captured or stored. Verify those facts through
-the real workflow before reporting them. The `drive-browser` skill uses
-`confirm_signin` as permission for one capture attempt, then separately verifies
-nonsecret credential metadata.
+answered this request. It does **not** prove that Google sign-in completed, a
+provider is connected, or an app password was captured or stored. Verify those
+facts through the real workflow before reporting them. The `drive-browser` skill
+uses `confirm_signin` as permission for one capture attempt, then separately
+verifies nonsecret credential metadata.
 
 This app-password example is not an OAuth or device-code flow. Use
 `OAuthHandoffArtifact` or `DeviceCodeSignInArtifact` only when a real provider
