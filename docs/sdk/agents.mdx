@@ -22,7 +22,7 @@ The Python SDK exposes two HyperCLI-related namespaces:
 from hypercli import HyperCLI
 
 client = HyperCLI(
-    api_key="hyper_...",
+    api_key="hyper_api_...",
     agent_api_key="hyper_api_...",
 )
 ```
@@ -378,8 +378,9 @@ Prefer these methods over whole-`env` replacement for one-key experiments. Do no
 print stored launch configuration, environment, or secret values as a setup step.
 Reserved Atlas accepts exact `HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`;
 all other verified-launch constraints remain unchanged. Its image, command and
-`env` stay pinned. Secrets are launched as stored, so the owner may replace or
-remove the stored `HYPER_API_KEY` while stopped; see
+`env` stay pinned. START re-applies the generation-derived `HYPER_API_KEY`
+and `HYPER_ATLAS_PARTICIPANT_KEY`, so replacing or removing a stored copy does
+not change the credential; see
 [managed agent credentials](/authentication#managed-agent-credentials). Follow the mono
 [Agent Debug Runbook](https://github.com/HyperCLI/hypercli-mono/blob/main/docs/AGENT-DEBUG.md)
 for staging, validation/readback, and cleanup.
@@ -506,7 +507,7 @@ appropriate ACP URL, and platform `HYPER_AGENTS_API_KEY`.
 Customers may override either base in launch `env` or `secrets` and may
 supply `HYPER_API_KEY` in either map. That canonical key is preserved and wins
 over the default runtime key on ordinary deployments; broader rights belong to
-the supplied key. Reserved Atlas holds an Orchestra-issued product key as
+the supplied key. Reserved Atlas holds its own product key as
 its stored `HYPER_API_KEY` launch secret. Clients use
 an explicit canonical credential, environment `HYPER_API_KEY`, the configured
 canonical key, then `HYPER_AGENTS_API_KEY` as the final fallback. The launch
@@ -545,8 +546,8 @@ agent = client.deployments.create_agent(
 ## Lifecycle
 
 Canonical lifecycle snapshots use `CREATING`, `STARTING`, `RESTORING`,
-`RUNNING`, `STOPPING`, `STOPPED`, `ARCHIVING`, `ARCHIVED`, `FAILED`, and
-`DELETED`. `CREATING` is fresh admission, `STARTING` resumes a warm retained
+`RUNNING`, `STOPPING`, `STOPPED`, `ARCHIVING`, `ARCHIVED`, `FAILED`,
+`NO_NAMESPACE`, and `DELETED`. `CREATING` is fresh admission, `STARTING` resumes a warm retained
 agent, and `RESTORING` hydrates a cold agent from its exact archive checkpoint.
 These values remain forward-compatible strings; clients should render them and
 wait for authoritative transitions rather than reproducing the server state
@@ -556,7 +557,9 @@ machine.
 the service creates and verifies an exact archive. `ARCHIVED` is the
 Backend-persisted cold-restorable terminal projection after Lagoon drops its
 agent task, namespace, PVC, and local S3 copy. `DELETED` is Backend-only,
-terminal, and normally absent from user reads.
+terminal, and normally absent from user reads. `NO_NAMESPACE` is also
+Backend-authored: a completed namespace scan found the agent's namespace
+missing, and only an explicit restore or delete leaves the state.
 
 ```python
 agents = client.deployments.list()

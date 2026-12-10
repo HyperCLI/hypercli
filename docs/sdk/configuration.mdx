@@ -108,7 +108,7 @@ Path:
 Example:
 
 ```bash
-HYPER_API_KEY=hyper_...
+HYPER_API_KEY=hyper_api_...
 HYPER_API_BASE=https://api.hypercli.com
 ```
 
@@ -117,8 +117,8 @@ Use the SDK helper to write it:
 ```python
 from hypercli import configure
 
-configure("hyper_...")
-configure("hyper_...", "https://api.dev.hypercli.com")
+configure("hyper_api_...")
+configure("hyper_api_...", "https://api.dev.hypercli.com")
 ```
 
 ## Constructor Overrides
@@ -127,7 +127,7 @@ configure("hyper_...", "https://api.dev.hypercli.com")
 from hypercli import HyperCLI
 
 client = HyperCLI(
-    api_key="hyper_...",
+    api_key="hyper_api_...",
     api_url="https://api.hypercli.com",
 )
 ```

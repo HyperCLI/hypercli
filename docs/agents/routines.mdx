@@ -4,10 +4,10 @@ description: Scheduled prompts that run on an agent — one-shot or recurring.
 ---
 
 A routine is a prompt the platform runs on an agent on a schedule. Routines
-execute server-side, so they fire without your desktop app being open. A run
-replays the prompt over the agent's chat bridge: the agent must be running and
-on a supported runtime: Buzz Agent, OpenCode, Codex, Claude Code, Goose,
-Kimi Code, Pi, OpenClaw ACP or Hermes ACP.
+execute server-side, so they fire without your desktop app being open. A
+scheduled run replays the prompt over the agent's chat bridge: the agent must
+be running and on a supported runtime: Buzz Agent, OpenCode, Codex, Claude
+Code, Goose, Kimi Code, Pi, OpenClaw ACP or Hermes ACP.
 
 ## Manage Routines
 
@@ -47,5 +47,14 @@ hyper routines list --agent my-agent
 hyper routines run <routine-id> --wait
 hyper routines delete <routine-id> --yes
 ```
+
+`hyper routines run` replays the prompt from your machine over ACP and works
+only on the coding runtimes (Buzz Agent, OpenCode, Codex, Claude Code, Goose,
+Kimi Code, Pi). Routines on OpenClaw ACP and Hermes ACP agents still run on
+their schedule; only the on-demand `run` command refuses them.
+
+`--yes` skips the delete confirmation. `hyper routines delete` prompts only
+when stdout is a terminal, so from a script it deletes immediately; `--json`
+also skips the prompt.
 
 See [`hyper routines`](/cli/commands/routines) for the full command surface.

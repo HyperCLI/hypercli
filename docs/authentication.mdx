@@ -261,15 +261,17 @@ Typical meaning:
 
 Each user has one reserved Atlas slot. Atlas is an ordinary agent holding that
 slot: it gets the same per-START `HYPER_AGENTS_API_KEY` runtime key as any
-agent, which the platform uses for ACP, plus one normal Orchestra-issued
+agent, which the platform uses for ACP, plus one
 product key with tags exactly `["*:*", "agent:<atlas id>"]` within its owner's
 account. The `agent:<atlas id>` tag identifies Atlas on self lookups; it does
 not narrow the `*:*` grant. The product key is stored in the Atlas launch
-secrets as `HYPER_API_KEY`, never in the public environment. CREATE and Reset
-mint it through Orchestra's regular admin issue endpoint; DELETE and Reset
-deactivate it. There is no separate Atlas credential and no Atlas-specific key
-prefix or format. While Atlas is stopped, the owner can replace or remove that
-secret through the secret routes; the next START uses exactly what is stored.
+secrets as `HYPER_API_KEY`, never in the public environment, and carries the
+Atlas-specific `hyper_api_atlas_` prefix. A second launch secret,
+`HYPER_ATLAS_PARTICIPANT_KEY`, identifies Atlas only on persona, session and
+artifact routes; it cannot act as the account. CREATE and Reset mint one fresh
+generation for both credentials, and the previous pair stops verifying. STOP
+and START never rotate them: START re-applies the current generation over any
+stored copy. DELETE retires the generation.
 
 An ordinary managed runtime has `agents:none`. Its runtime binding, checked
 against the live Agent on every request, provides implicit self access:
@@ -331,6 +333,7 @@ Model access may be narrowed by the backend using model-scoped checks, but the s
 Subscription voice routes are:
 
 - `POST /agents/voice/clone`
+- `POST /agents/voice/transcribe`
 
 Use `voice:*` for broad access. The current user-facing contract does not require narrower `voice=<name>` selectors in docs.
 
@@ -349,8 +352,8 @@ One important distinction:
 ### Getting Your API Key
 
 1. Visit the [console](https://console.hypercli.com)
-2. Navigate to the API Keys section
-3. Click "Generate New API Key"
+2. Open [API Keys](https://console.hypercli.com/keys)
+3. Click **Create key**
 4. Copy and securely store your API key
 
 ### Authentication Methods
@@ -422,8 +425,11 @@ hyper configure
 
 # Use CLI commands
 hyper jobs list
-hyper jobs create --image pytorch/pytorch:2.0.0 --gpu l40s -- nvidia-smi
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 ```
+
+`hyper jobs create` submits an interruptible (spot) job; the CLI has no
+on-demand flag. For an on-demand job use the jobs SDK with `interruptible=False`.
 
 #### Direct API Requests
 
@@ -450,9 +456,12 @@ When multiple authentication methods are configured, the priority is:
 3. `HYPER_API_KEY` in `$HYPER_HOME/config` (default `~/.hypercli/config`)
 4. Environment `HYPER_AGENTS_API_KEY`, as the final fallback
 
-The retired names `HYPERCLI_API_KEY`, `HYPERCLI_API_URL`, and `HYPERCLI_WS_URL`
-are not read by current SDKs; `hyper configure` prunes them from the config
-file on write.
+The retired names `HYPERCLI_API_KEY`, `HYPERCLI_API_URL`, `HYPERCLI_WS_URL`,
+`AGENTS_API_BASE_URL`, and `AGENTS_WS_URL` are not read by the current CLI or
+SDKs. When `hyper configure` writes the config file it removes
+`HYPERCLI_API_KEY`, `HYPERCLI_API_URL`, `AGENTS_API_BASE_URL`, and
+`AGENTS_WS_URL`, and leaves `HYPERCLI_WS_URL` in place. The Python SDK's
+`configure()` helper removes all five.
 
 The shared client uses this fallback for product and agent APIs; the selected
 key's scopes determine which operations are allowed. See [CLI
@@ -572,6 +581,9 @@ Deleting an API key immediately revokes access. Update your applications before 
 
 ### API Key Issues
 
-- **Invalid API key** - Verify the key is correct and hasn't been deleted
+`hyper me` reports two different 401 responses, and each has its own remedy:
+
+- **API key invalid or expired** - The key was not recognized. Run `hyper configure` to set a valid key
+- **API key recognized but inactive** - The key exists but is deactivated. Reactivate or replace the key at its source, then run `hyper me` again
 - **API key not found** - Set the environment variable or config file correctly
-- **Permission denied** - Ensure the API key has the required permissions
+- **Permission denied (403)** - The key is valid but its tags do not grant that operation. Run `hyper me` to read the key's capabilities and tags; do not swap credentials to work around it

@@ -20,45 +20,44 @@ hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- n
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --count 8 -- nvidia-smi
 ```
 
+Both commands submit interruptible (spot) jobs. The CLI has no on-demand
+flag; for an on-demand job use the jobs SDK with `interruptible=False`.
+
 ## Instance Types
 
-| GPU | VRAM | Architecture | Tier |
-|-----|------|--------------|------|
-| B300 | 260GB HBM3e | Blackwell | High-end |
-| B200 | 180GB HBM3e | Blackwell | High-end |
-| H200 | 140GB HBM3e | Hopper | High-end |
-| H100 | 80GB HBM3 | Hopper | High-end |
-| RTX PRO 6000 | 96GB GDDR7 | Blackwell | Mid-range |
-| A100 80GB | 80GB HBM2e | Ampere | Mid-range |
-| A100 40GB | 40GB HBM2e | Ampere | Mid-range |
-| L40S | 48GB GDDR6 | Ada Lovelace | Mid-range |
-| A6000 | 48GB GDDR6 | Ampere | Cost-effective |
-| L4 | 24GB GDDR6 | Ada Lovelace | Cost-effective |
-| V100 | 32GB HBM2 | Volta | Cost-effective |
+Memory sizes match the GPU `description` returned by `GET /instances/types`.
+The table is a reference, not a promise of capacity: run `hyper jobs gpus`
+for the GPUs and regions available right now, and `hyper jobs gpus --json`
+for full records with spot and on-demand prices.
+
+| GPU | VRAM | Architecture |
+|-----|------|--------------|
+| B300 | 288GB HBM3e | Blackwell |
+| B200 | 180GB HBM3e | Blackwell |
+| H200 | 141GB HBM3e | Hopper |
+| H100 | 80GB HBM3 | Hopper |
+| RTX PRO 6000 | 96GB GDDR7 | Blackwell |
+| A100 80GB | 80GB HBM2e | Ampere |
+| A100 40GB | 40GB HBM2e | Ampere |
+| L40S | 48GB GDDR6 | Ada Lovelace |
+| A6000 | 48GB GDDR6 | Ampere |
+| L4 | 24GB GDDR6 | Ada Lovelace |
 
 ## Regions
 
-| Code | Location |
-|------|----------|
-| se | Sweden 🇸🇪 |
-| fi | Finland 🇫🇮 |
-| is | Iceland 🇮🇸 |
-| va | Virginia, US 🇺🇸 |
-| oh | Ohio, US 🇺🇸 |
-| or | Oregon, US 🇺🇸 |
-| ga | Georgia, US 🇺🇸 |
-| br | Brazil 🇧🇷 |
-| kr | South Korea 🇰🇷 |
-| ae | UAE 🇦🇪 |
-| uk | United Kingdom 🇬🇧 |
+Available regions differ by GPU and change as capacity is added or removed,
+so this page does not keep a list. `hyper jobs gpus` lists each GPU and region
+that is available right now.
 
 ## Pricing Model
 
 - **Spot instances** (default): Lower cost, may be preempted
 - **On-demand instances**: Higher cost, guaranteed availability
 
-Use the [jobs SDK](/sdk/jobs) `interruptible` option to select spot (`True`)
-or on-demand (`False`). Query current pricing with the
+`hyper jobs create` submits spot jobs only; the CLI has no on-demand flag. To
+select on-demand, use the [jobs SDK](/sdk/jobs) `interruptible` option: spot is
+`True` (the default) and on-demand is `False`. Query current pricing with
+`hyper jobs gpus` (spot and on-demand prices under `--json`) or the
 [instances SDK](/sdk/instances).
 
 ## API Endpoints

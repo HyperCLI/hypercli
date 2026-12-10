@@ -11,7 +11,7 @@ description: Checkout and account API for HyperCLI inference
 | Inference (Anthropic Messages) | `https://api.hypercli.com` |
 | Agents, plans, and plan billing | `https://api.hypercli.com/agents` |
 | Orchestra account, jobs, and balance | `https://api.hypercli.com/api` |
-| Product UI | `https://agents.hypercli.com` |
+| Product UI | `https://console.hypercli.com` |
 
 <Note>
 In production, routes are served under `/agents` (for example `/agents/stripe/{plan_id}` and `/agents/x402/{plan_id}`).
@@ -88,10 +88,10 @@ List plans:
 curl https://api.hypercli.com/agents/plans
 ```
 
-Current paid contracts are Solo (`solo`, $39, 25M pooled tokens/day, one small
-slot), Team (`team`, $79, 50M pooled tokens/day, three medium slots), and Pro
-(`pro`, $149, 100M pooled tokens/day, three large slots). The catalog response
-is authoritative for checkout availability and features.
+The catalog lists each paid plan by `id` and `name` with its `price`,
+`token_budget`, `slot_grants`, and features. Read prices and allowances from
+that response rather than from this page; it is authoritative for checkout
+availability and features.
 
 Get current plan (JWT required):
 
@@ -114,8 +114,8 @@ curl -X POST https://api.hypercli.com/agents/stripe/solo \
   -H "Authorization: Bearer <jwt>" \
   -H "Content-Type: application/json" \
   -d '{
-    "success_url": "https://agents.hypercli.com/plans?session_id={CHECKOUT_SESSION_ID}",
-    "cancel_url": "https://agents.hypercli.com/plans?cancelled=true",
+    "success_url": "https://console.hypercli.com/plans?checkout=success&session_id={CHECKOUT_SESSION_ID}",
+    "cancel_url": "https://console.hypercli.com/plans?checkout=cancelled",
     "quantity": 1
   }'
 ```
@@ -134,8 +134,8 @@ curl -X POST https://api.hypercli.com/agents/stripe/trial \
   -H "Authorization: Bearer <jwt>" \
   -H "Content-Type: application/json" \
   -d '{
-    "success_url": "https://agents.hypercli.com/dashboard/agents?checkout=success&session_id={CHECKOUT_SESSION_ID}",
-    "cancel_url": "https://agents.hypercli.com/dashboard/agents?checkout=cancelled"
+    "success_url": "https://console.hypercli.com/plans?checkout=success&session_id={CHECKOUT_SESSION_ID}",
+    "cancel_url": "https://console.hypercli.com/plans?checkout=cancelled"
   }'
 ```
 

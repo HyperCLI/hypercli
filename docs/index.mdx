@@ -67,7 +67,9 @@ using newly added APIs; a version in source is not a published release.
     icon="square-terminal"
     href="/cli/index"
   >
-    Use the CLI for launches, billing, agents, flows, and x402 workflows.
+    Use the CLI for GPU jobs, flows, agents, files, voice, session memory, and
+    provider credentials. Billing, API-key management, and x402 checkout have
+    no CLI command; use an SDK or the API.
   </Card>
   <Card
     title="App Developers"
@@ -142,7 +144,7 @@ hyper configure
 Or set the API key directly:
 
 ```bash
-export HYPER_API_KEY=hyper_...
+export HYPER_API_KEY=hyper_api_...
 ```
 
 ## Quick Examples
@@ -158,3 +160,6 @@ hyper flow describe qwen21 image_qwen_image_2_1_t2i
 # Inspect identity and entitlements
 hyper me
 ```
+
+`hyper jobs create` submits an interruptible (spot) job; the CLI has no
+on-demand flag. For an on-demand job use the jobs SDK with `interruptible=False`.

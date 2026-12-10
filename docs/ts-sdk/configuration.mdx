@@ -117,7 +117,7 @@ Path:
 Format:
 
 ```bash
-HYPER_API_KEY=hyper_...
+HYPER_API_KEY=hyper_api_...
 HYPER_API_BASE=https://api.hypercli.com
 ```
 
@@ -126,8 +126,8 @@ HYPER_API_BASE=https://api.hypercli.com
 ```ts
 import { configure } from "@hypercli.com/sdk";
 
-configure("hyper_...");
-configure("hyper_...", "https://api.dev.hypercli.com");
+configure("hyper_api_...");
+configure("hyper_api_...", "https://api.dev.hypercli.com");
 ```
 
 ## Runtime Helpers
@@ -151,7 +151,7 @@ Constructor values win over env vars and the config file.
 
 ```ts
 const client = new HyperCLI({
-  apiKey: "hyper_...",
+  apiKey: "hyper_api_...",
   apiUrl: "https://api.hypercli.com",
   timeout: 30_000,
 });

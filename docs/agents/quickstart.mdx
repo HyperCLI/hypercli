@@ -1,6 +1,6 @@
 ---
 title: Agents Quickstart
-description: Create and control an OpenClaw managed runtime in a few commands.
+description: Create and control a managed OpenCode agent in a few commands.
 ---
 
 ## Prerequisites
@@ -29,8 +29,12 @@ workstation or server you own, follow [Self-hosted runners](/agents/runners).
 
 ## Create An Agent With The CLI
 
+`--runtime` is required; the CLI has no default. OpenCode is the recommended
+runtime and is preselected in the desktop app. OpenClaw and Hermes remain
+available with `--runtime openclaw` and `--runtime hermes`.
+
 ```bash
-hyper agents create my-agent --runtime openclaw --size small
+hyper agents create my-agent --runtime opencode --size small
 hyper agents wait my-agent --state STOPPED --timeout 330
 hyper agents start my-agent
 hyper agents wait my-agent --state RUNNING --timeout 300
@@ -40,6 +44,16 @@ hyper agents shell my-agent
 hyper agents chat my-agent "Hello"
 hyper agents stop my-agent --yes
 ```
+
+<Warning>
+`--yes` skips the confirmation prompt. `hyper agents stop`, `hyper agents
+delete`, `hyper agents routines delete` and `hyper routines delete` prompt
+only when stdout is a terminal, so from a script they run immediately. `hyper
+jobs cancel`, `hyper flow cancel` and `hyper files delete` do the opposite:
+when stdin is not a terminal they refuse unless you pass `--yes` or `--json`.
+`--json` skips the prompt in every family, so never add it to a destructive
+command for cleaner output alone.
+</Warning>
 
 <Tip>
 The CLI supports names and unambiguous ID prefixes.
@@ -53,7 +67,7 @@ from hypercli import HyperCLI
 client = HyperCLI()
 
 agent = client.deployments.create_agent(
-    "openclaw_acp",
+    "opencode",
     name="my-agent",
     size="small",
 )

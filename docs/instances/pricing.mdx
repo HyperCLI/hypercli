@@ -19,39 +19,25 @@ hyper jobs gpus
 hyper jobs gpus --json
 ```
 
-## Pricing Tiers
+## GPU Memory And Typical Use
 
-### High-End GPUs
+Memory per GPU is taken from the `description` returned by
+`GET /instances/types`. The order is alphabetical, not a ranking: choose by
+the memory your workload needs, then confirm the GPU is available at a price
+you accept with `hyper jobs gpus`.
 
-Best for large-scale training and inference:
-
-| GPU | VRAM | Use Case |
-|-----|------|----------|
-| B300 | 260GB | Largest models, multi-node training |
-| B200 | 180GB | Large language models |
-| H200 | 140GB | High-memory workloads |
-| H100 | 80GB | Production inference, training |
-
-### Mid-Range GPUs
-
-Balanced performance and cost:
-
-| GPU | VRAM | Use Case |
-|-----|------|----------|
-| RTX PRO 6000 | 96GB | High-VRAM inference |
-| A100 80GB | 80GB | Training, fine-tuning |
+| GPU | VRAM | Typical use |
+|-----|------|-------------|
 | A100 40GB | 40GB | Medium models |
-| L40S | 48GB | Inference, rendering |
-
-### Cost-Effective GPUs
-
-Budget-friendly options:
-
-| GPU | VRAM | Use Case |
-|-----|------|----------|
+| A100 80GB | 80GB | Training, fine-tuning |
 | A6000 | 48GB | Development, testing |
+| B200 | 180GB | Large language models |
+| B300 | 288GB | Largest models, multi-node training |
+| H100 | 80GB | Production inference, training |
+| H200 | 141GB | High-memory workloads |
 | L4 | 24GB | Small models, inference |
-| V100 | 32GB | Legacy workloads |
+| L40S | 48GB | Inference, rendering |
+| RTX PRO 6000 | 96GB | High-VRAM inference |
 
 ## Spot vs On-Demand
 
@@ -59,6 +45,10 @@ Budget-friendly options:
 |------|--------------|------|
 | Spot | May be preempted | Lower |
 | On-demand | Guaranteed | Higher |
+
+`hyper jobs create` submits spot jobs only; the CLI has no on-demand flag. To
+select on-demand, use the [jobs SDK](/sdk/jobs) `interruptible` option with
+`False`.
 
 ```bash
 # Compare priceSpot and priceOnDemand; the table displays only one price

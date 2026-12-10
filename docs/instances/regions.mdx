@@ -12,51 +12,25 @@ curl https://api.hypercli.com/instances/regions \
 
 ## Available Regions
 
-### Europe
+Regions differ by GPU and change as capacity is added or removed, so this
+page does not keep a list. Each row of `hyper jobs gpus` is one GPU and region
+that is available right now, with its price and idle count:
 
-| Code | Location | Flag |
-|------|----------|------|
-| se | Sweden | 🇸🇪 |
-| fi | Finland | 🇫🇮 |
-| is | Iceland | 🇮🇸 |
-| uk | United Kingdom | 🇬🇧 |
-
-### North America
-
-| Code | Location | Flag |
-|------|----------|------|
-| va | Virginia | 🇺🇸 |
-| oh | Ohio | 🇺🇸 |
-| or | Oregon | 🇺🇸 |
-| ga | Georgia | 🇺🇸 |
-
-### South America
-
-| Code | Location | Flag |
-|------|----------|------|
-| br | Brazil | 🇧🇷 |
-
-### Asia Pacific
-
-| Code | Location | Flag |
-|------|----------|------|
-| kr | South Korea | 🇰🇷 |
-
-### Middle East
-
-| Code | Location | Flag |
-|------|----------|------|
-| ae | United Arab Emirates | 🇦🇪 |
+```bash
+hyper jobs gpus
+hyper jobs gpus --json
+```
 
 ## Region Selection
 
-Specify region when creating jobs:
+Specify region when creating jobs. Replace the code with one that
+`hyper jobs gpus` lists for that GPU:
 
 ```bash
-# Create in Sweden
+# se is Sweden
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s --region se -- nvidia-smi
 
-# Create in Virginia
+# va is Virginia
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --region va -- nvidia-smi
 ```
 

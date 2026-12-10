@@ -95,6 +95,10 @@ hyper agents stop runner-demo --yes
   Add `--dry-run` to inspect the CLI payload without contacting the backend;
   it does not check the machine or launch anything.
 
+`--yes` skips the stop confirmation. `hyper agents stop` prompts only when
+stdout is a terminal, so from a script it stops immediately; `--json` also
+skips the prompt.
+
 ## If the agent does not start
 
 | What you see | What to check |

@@ -5,22 +5,24 @@ description: HyperCLI plans, checkout options, and access tiers for inference
 
 Inference pricing is managed by HyperCLI plans.
 
-- Plans dashboard: [https://agents.hypercli.com/plans](https://agents.hypercli.com/plans)
+- Plans dashboard: [https://console.hypercli.com/plans](https://console.hypercli.com/plans)
 - Paid-plan catalog API: `GET https://api.hypercli.com/agents/plans`
 
 ## Current Plans
 
-| Plan ID | Price | Pooled inference | Included running slots |
-| --- | ---: | ---: | --- |
-| `solo` | $39/month | 25M tokens/day | 1 small agent |
-| `team` | $79/month | 50M tokens/day | 3 medium agents |
-| `pro` | $149/month | 100M tokens/day | 3 large agents |
+Prices, pooled-inference allowances, and included slots are plan
+configuration, so this page does not repeat them. The public catalog returns
+each plan's `id`, `name`, `price`, `token_budget`, `slot_grants`, and
+features:
 
-Each subscription quantity materializes that many plan entitlements. A Solo
-entitlement has one small slot; a Team entitlement has three medium slots; a
-Pro entitlement has three large slots. An available larger-tier slot can run
-an agent requesting a smaller size. Inference is always pooled across all active
-entitlements on the account.
+```bash
+curl https://api.hypercli.com/agents/plans
+```
+
+Each subscription quantity materializes that many plan entitlements. Each
+paid plan grants a fixed number of slots of one size, and an available
+larger-tier slot can run an agent requesting a smaller size. Inference is
+always pooled across all active entitlements on the account.
 
 Pro is part of the billing and capacity contract. Model availability is a
 separate live catalog; query `GET /v1/models` instead of inferring a model from

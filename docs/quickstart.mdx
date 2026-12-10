@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Get started with HyperCLI jobs, flows, plans, and OpenClaw agents.
+description: Get started with HyperCLI jobs, flows, plans, and agents.
 ---
 
 ## 1. Install
@@ -30,6 +30,9 @@ hyper me
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 ```
 
+`hyper jobs create` submits an interruptible (spot) job; the CLI has no
+on-demand flag. For an on-demand job use the jobs SDK with `interruptible=False`.
+
 ## 5. Run A Flow
 
 ```bash
@@ -49,10 +52,14 @@ OpenAI-compatible client at `https://api.hypercli.com/v1` with your API
 key, or use the Anthropic Messages route at `https://api.hypercli.com`.
 See [Inference](/inference/index) for the current model lineup.
 
-## 7. OpenClaw Agents
+## 7. Agents
+
+`--runtime` is required; the CLI has no default. OpenCode is the recommended
+runtime and is preselected in the desktop app. OpenClaw and Hermes remain
+available with `--runtime openclaw` and `--runtime hermes`.
 
 ```bash
-hyper agents create my-agent --runtime openclaw
+hyper agents create my-agent --runtime opencode
 hyper agents wait my-agent --state STOPPED
 hyper agents start my-agent
 hyper agents wait my-agent --state RUNNING
@@ -61,3 +68,14 @@ hyper agents shell my-agent
 
 That example uses managed compute. See [Agents](/agents/index) for runtimes
 and sizes, or [Self-hosted runners](/agents/runners) to use your own machine.
+
+<Warning>
+`--yes` skips a confirmation prompt, and the two command families behave
+differently without it. `hyper agents stop`, `hyper agents delete`,
+`hyper agents routines delete` and `hyper routines delete` prompt only when
+stdout is a terminal, so from a script they run immediately. `hyper jobs
+cancel`, `hyper flow cancel` and `hyper files delete` do the opposite: when
+stdin is not a terminal they refuse unless you pass `--yes` or `--json`.
+`--json` skips the prompt in every family, so never add it to a destructive
+command for cleaner output alone.
+</Warning>

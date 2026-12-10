@@ -94,9 +94,15 @@ restore → RESTORING → STOPPED
 | `ARCHIVED`    | Cold-restorable archive retained                            |
 | `DELETED`     | Terminal deletion tombstone, normally hidden from reads      |
 | `FAILED`      | Lifecycle operation failed with diagnostics                |
+| `NO_NAMESPACE` | A completed namespace scan found the agent's namespace missing; Backend-authored, and sticky until an explicit restore or delete |
 
 These are operation examples, not a closed client-side state machine. State
 strings are forward-compatible; always use authoritative REST snapshots.
+
+`hyper agents wait` treats `NO_NAMESPACE` as a failure state. A wait for any
+state other than `RUNNING` ends with an error as soon as the agent reaches
+`FAILED`, `DELETED` or `NO_NAMESPACE`; a wait for `RUNNING` also ends early on
+`STOPPED` and `ARCHIVED`.
 
 Do not treat `STOPPING` as stopped: cleanup is still active and its deployment
 slot remains occupied. Stopped agents retain warm local storage and can be

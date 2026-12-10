@@ -65,9 +65,17 @@ See [x402 Top-Ups and Flow Checkout](/flows/x402).
 ## CLI Usage
 
 ```bash
+# Discover families and templates
+hyper flow catalog
+hyper flow describe qwen21 image_qwen_image_2_1_t2i
+
 # Uses included access or account billing according to the access check
-hyper flow create text-to-image --prompt "a cinematic portrait"
+hyper flow submit qwen21 image_qwen_image_2_1_t2i --input 'prompt=a cinematic portrait'
 ```
+
+`hyper flow create` is the compatibility command for the older flow types
+(`text-to-image`, `text-to-video`, `image-to-video`, `image-to-image`,
+`speaking-video`). Prefer `submit` for current templates.
 
 See [hyper flow command](/cli/commands/flow).
 For wallet-based pay-per-use checkout, use the [Python x402 SDK](/sdk/x402).

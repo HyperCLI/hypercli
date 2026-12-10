@@ -36,7 +36,7 @@ The Python SDK has two distinct halves:
 from hypercli import HyperCLI
 
 client = HyperCLI(
-    api_key="hyper_...",      # main HyperCLI API key
+    api_key="hyper_api_...",         # main HyperCLI API key
     agent_api_key="hyper_api_...",   # optional agent-scoped key
 )
 ```
@@ -98,7 +98,7 @@ environment `HYPER_API_KEY`, the configured canonical key, then environment
 ```python
 from hypercli import HyperCLI, build_openclaw_desktop_route
 
-client = HyperCLI(api_key="hyper_...")
+client = HyperCLI(api_key="hyper_api_...")
 
 agent = client.deployments.create_agent(
     "openclaw_acp",
