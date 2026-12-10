@@ -213,6 +213,92 @@ Questions begin `pending` and settle once as `answered`, `dismissed`, or
 `expired`; the optional receipt records the durable human outcome. Artifact
 resolution is not an ACP permission callback and never starts a native turn.
 
+## Example: email setup
+
+This example maps a four-panel email setup flow to the existing models. It uses
+illustrative Gmail setup copy, not a live provider connection:
+
+| Panel | SDK model | What it establishes |
+| --- | --- | --- |
+| App-password choice | Generic `Artifact` with `ReplyInteraction` | The owner selected a setup path. |
+| Connect Gmail request | `IntegrationRequestArtifact` | The authored purpose, allowed actions, and limits. It grants no access. |
+| Desktop sign-in handoff | Generic `Artifact` with `ReplyInteraction` | The owner explicitly said they finished the desktop step. |
+| Confirmation receipt | `ArtifactRevision.receipt` | The durable answer to the exact artifact revision, not provider verification. |
+
+### 1. Offer the setup choices
+
+Use a generic reply because these are setup paths, not a provider picker:
+
+```ts
+import { Artifact, ReplyInteraction } from "@hypercli.com/sdk";
+
+const choice = new Artifact({}, {
+  title: "How would you like to set up email?",
+  interaction: new ReplyInteraction([
+    { id: "owner_supplies", label: "I'll provide the app password" },
+    { id: "agent_drives", label: "Drive my browser" },
+  ]),
+});
+
+const publication = choice.toJSON();
+```
+
+Publication still requires the exact current product `targetSessionId` and a
+fresh `requestId`. A pending or timed-out wait is not a selection.
+
+### 2. Describe the connection and its limits
+
+```ts
+import { IntegrationRequestArtifact } from "@hypercli.com/sdk";
+
+const request = new IntegrationRequestArtifact(
+  {
+    provider: "gmail",
+    purpose: "Set up this agent's email provider using a Google app password.",
+    can: [
+      "Set up IMAP/SMTP with your app password",
+      "Read your Gmail when you ask",
+      "Send email after you confirm each message",
+    ],
+    cannot: [
+      "Request your Google password, 2FA code, or passkey",
+      "Read or send email without an explicit request",
+      "Store credentials in chat or local files",
+    ],
+  },
+  { title: "Connect Gmail" },
+);
+```
+
+This emits `hypercli.connection-request` with `reason` set to `purpose`. The
+`can` and `cannot` lists are authored evidence, not enforcement. Host and
+connection requests reject generic interactions; any real connection control
+belongs to its actual product surface.
+
+### 3. Ask for explicit desktop confirmation
+
+```ts
+const confirmation = new Artifact(
+  { provider: "gmail", step: "desktop-sign-in" },
+  {
+    title: "Finish sign-in on your desktop",
+    interaction: new ReplyInteraction([
+      { id: "finished", label: "I've finished logging in" },
+    ]),
+  },
+);
+```
+
+After the ordinary exact-revision resolution, `decision` can be `answered` and
+`receipt.optionId` can be `finished`. That proves only that the owner answered
+this request. It does **not** prove that Google sign-in completed, a provider is
+connected, or an app password was captured or stored. Verify those facts through
+the real workflow before reporting them.
+
+This app-password example is not an OAuth or device-code flow. Use
+`OAuthHandoffArtifact` or `DeviceCodeSignInArtifact` only when a real provider
+flow supplies their required fields.
+
 ## Generate a preview
 
 Every artifact exposes `htmlPreview()`. Non-overriding subclasses inherit the
