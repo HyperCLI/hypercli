@@ -8,7 +8,7 @@
 #   /opt/hypercli/lib/cli-skills — JSON used only for explicit export/install
 #   /opt/hypercli/sdk         — importable @hypercli.com/sdk + production deps
 
-ARG NODE_IMAGE=docker.io/library/node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+ARG NODE_IMAGE=docker.io/library/node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 FROM ${NODE_IMAGE} AS builder
 

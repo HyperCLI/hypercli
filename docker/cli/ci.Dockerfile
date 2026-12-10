@@ -9,7 +9,7 @@
 #
 # `COPY --exclude` (1.7-labs) keeps a runner checkout's stale node_modules /
 # dist out of the image so the in-image `npm ci` result is what gets tested.
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 # Test-only process supervisor, also used by the mounted unit gate scripts.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 \

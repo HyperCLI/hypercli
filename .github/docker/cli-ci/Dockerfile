@@ -9,7 +9,7 @@
 #
 # `COPY --exclude` (1.7-labs) keeps a runner checkout's stale node_modules /
 # dist out of the image so the in-image `npm ci` result is what gets tested.
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 # ts-sdk first (ts-cli depends on it via file:../ts-sdk).
 COPY ts-sdk/package*.json /opt/ts-sdk/

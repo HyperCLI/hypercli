@@ -58,7 +58,7 @@ jobs:
       - run: python tools/run_host_relay_turn.py --fixture
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - run: npm ci --prefix ts-sdk
       - run: npm --prefix ts-sdk run build
       - run: python tools/run_host_relay_turn.py --fixture --sdk node
@@ -94,7 +94,7 @@ jobs:
           ref: ${{ inputs.sha || 'main' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - name: Install and build ts-sdk
         run: |
           npm ci --prefix ts-sdk
@@ -116,7 +116,7 @@ jobs:
           ref: ${{ inputs.sha || 'main' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - name: Install and build ts-sdk
         run: |
           npm ci --prefix ts-sdk
@@ -160,7 +160,7 @@ jobs:
           ref: ${{ inputs.sha || 'main' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - name: Install and build ts-sdk and ts-cli
         run: |
           npm ci --prefix ts-sdk
@@ -206,7 +206,7 @@ jobs:
           ref: ${{ inputs.sha || 'main' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - name: Install and build ts-sdk and ts-cli
         run: |
           npm ci --prefix ts-sdk
@@ -231,7 +231,7 @@ jobs:
           ref: ${{ inputs.sha || 'main' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - name: Install and build ts-sdk
         run: |
           npm ci --prefix ts-sdk
@@ -289,7 +289,7 @@ jobs:
         run: docker build -f docker/cli/Dockerfile -t hypercli-cli-runtime:${{ github.sha }} .
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
       - name: Publish and consume a command with the exported runtime CLI
         run: |
           mkdir -p "$RUNNER_TEMP/host-cli"
