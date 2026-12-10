@@ -1,0 +1,280 @@
+---
+title: GLM-5.3 on 8× B200
+description: Serve the full GLM-5.3 with a 1M-token context on 8× B200 with vLLM, with 8× B300 and 8× H200 alternatives.
+---
+
+# Deploying GLM-5.3 on 8× B200
+
+Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run this recipe.
+See [jobs SDK](/sdk/jobs) for launch options and [hyper jobs](/cli/commands/jobs)
+for command-line monitoring. After launch,
+[set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job)
+before using the examples.
+
+[GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) is served here in full from the
+official Z.ai FP8 checkpoint by vLLM, on one 8× B200 node with a 1M-token context
+(1,048,576 tokens). The job runs `vllm serve` directly: no wrapper script and no
+image build. B200 is the recommended GPU for large-model serving. An 8× B300 node
+and an 8× H200 node are the alternatives, with launch recipes below.
+
+## Requirements
+
+- **8× B200** on one node. Run `hyper jobs gpus` first: it shows where `b200 x8`
+  is available right now and what it costs. Availability and prices are live, so
+  don't rely on remembered numbers.
+- **`vllm/vllm-openai:v0.34.0`**, the stock vLLM image every configuration on this
+  page was measured on.
+- **An authenticated public endpoint.** `ports={"lb": 8000}` publishes vLLM at
+  `https://{job hostname}`, and `auth=True` makes the load balancer require the
+  job's service token. Without the load balancer the job can boot and get a
+  hostname, yet the public route answers `404 page not found`.
+
+## Quick Launch
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:v0.34.0",
+    gpu_type="b200", gpu_count=8, runtime=7200,
+    interruptible=True, auth=True, ports={"lb": 8000},
+    env={"VLLM_USE_RUST_FRONTEND": "0", "HF_HUB_DISABLE_XET": "1",
+         "HF_HUB_DOWNLOAD_TIMEOUT": "120", "HF_HUB_ETAG_TIMEOUT": "60"},
+    command=("vllm serve zai-org/GLM-5.3 --revision ba32f8c19c8738e2c57c71798c601d477a7bf844 "
+             "--tensor-parallel-size 8 --decode-context-parallel-size 8 --dcp-comm-backend ag_rs "
+             "--kv-cache-dtype fp8 --max-model-len 1048576 --gpu-memory-utilization 0.95 "
+             "--enable-chunked-prefill --enable-prefix-caching --max-num-seqs 8 "
+             "--kv-transfer-config '{\"kv_connector\":\"SimpleCPUOffloadConnector\",\"kv_role\":\"kv_both\","
+             "\"kv_connector_extra_config\":{\"cpu_bytes_to_use_per_rank\":208305913856,\"lazy_offload\":false}}' "
+             "--served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice "
+             "--reasoning-parser glm47 --host 0.0.0.0 --port 8000"),
+)
+print(job.job_id)
+```
+
+A run of this exact configuration reported this line at startup:
+
+```text
+GPU KV cache size: 11,243,008 tokens, Maximum concurrency for 1,048,576 tokens per request: 10.72x
+```
+
+That is the engine's capacity estimate, the GPU KV pool divided by the request
+length: room for ten whole 1M-token contexts in GPU memory. The scheduler is
+capped at 8 active sequences, and ten simultaneous 1M-token requests were not
+tested.
+
+<Note>
+Cold start is slow. The H200 reference run took about 44 minutes to start up,
+including the download. Wait at least that long before deciding a job has
+failed, and watch its logs for the `GPU KV cache size` line.
+</Note>
+
+### On 8× B300 (NVFP4 weights)
+
+For the largest measured KV pool (32.08× at 1M), serve NVIDIA's NVFP4 checkpoint
+on one 8× B300 node. The KV cache stays FP8 with decode context parallelism
+across 8 ranks (DCP8), GPU memory utilization rises to 0.97, and the scheduler
+allows 10 active sequences.
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:v0.34.0",
+    gpu_type="b300", gpu_count=8, runtime=7200,
+    interruptible=True, auth=True, ports={"lb": 8000},
+    env={"VLLM_USE_RUST_FRONTEND": "0", "HF_HUB_DISABLE_XET": "1",
+         "HF_HUB_DOWNLOAD_TIMEOUT": "120", "HF_HUB_ETAG_TIMEOUT": "60"},
+    command=("vllm serve nvidia/GLM-5.3-NVFP4 --revision e3b8f9f2fad29727dfa95e766c5cac18ea1414bf "
+             "--tensor-parallel-size 8 --decode-context-parallel-size 8 --dcp-comm-backend ag_rs "
+             "--kv-cache-dtype fp8 --max-model-len 1048576 --gpu-memory-utilization 0.97 "
+             "--enable-chunked-prefill --enable-prefix-caching --max-num-seqs 10 "
+             "--kv-transfer-config '{\"kv_connector\":\"SimpleCPUOffloadConnector\",\"kv_role\":\"kv_both\","
+             "\"kv_connector_extra_config\":{\"cpu_bytes_to_use_per_rank\":208305913856,\"lazy_offload\":false}}' "
+             "--served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice "
+             "--reasoning-parser glm47 --host 0.0.0.0 --port 8000"),
+)
+print(job.job_id)
+```
+
+### On 8× H200 (FP8 weights)
+
+The same checkpoint, image and serve command run unchanged on 8× H200. It
+measured 5.00× at 1M: room for five whole 1M-token contexts, versus ten on B200.
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:v0.34.0",
+    gpu_type="h200", gpu_count=8, runtime=7200,
+    interruptible=True, auth=True, ports={"lb": 8000},
+    env={"VLLM_USE_RUST_FRONTEND": "0", "HF_HUB_DISABLE_XET": "1",
+         "HF_HUB_DOWNLOAD_TIMEOUT": "120", "HF_HUB_ETAG_TIMEOUT": "60"},
+    command=("vllm serve zai-org/GLM-5.3 --revision ba32f8c19c8738e2c57c71798c601d477a7bf844 "
+             "--tensor-parallel-size 8 --decode-context-parallel-size 8 --dcp-comm-backend ag_rs "
+             "--kv-cache-dtype fp8 --max-model-len 1048576 --gpu-memory-utilization 0.95 "
+             "--enable-chunked-prefill --enable-prefix-caching --max-num-seqs 8 "
+             "--kv-transfer-config '{\"kv_connector\":\"SimpleCPUOffloadConnector\",\"kv_role\":\"kv_both\","
+             "\"kv_connector_extra_config\":{\"cpu_bytes_to_use_per_rank\":208305913856,\"lazy_offload\":false}}' "
+             "--served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice "
+             "--reasoning-parser glm47 --host 0.0.0.0 --port 8000"),
+)
+print(job.job_id)
+```
+
+## Measured Capacity
+
+Each row is one eight-GPU node with tensor parallelism 8. Capacity is the
+engine's estimate: the GPU KV pool vLLM reports at startup, divided by the
+configured request length. 1M is 1,048,576 tokens.
+
+| GPU | Weights | KV cache | DCP | `--gpu-memory-utilization` | `--max-num-seqs` | GPU KV tokens | Capacity at 1M |
+|---|---|---:|---:|---:|---:|---:|---:|
+| B200 | FP8 (Z.ai) | FP8 | 8 | 0.95 | 8 | 11,243,008 | 10.72× |
+| B300 | NVFP4 (NVIDIA) | FP8 | 8 | 0.97 | 10 | 33,641,472 | 32.08× |
+| H200 | FP8 (Z.ai) | FP8 | 8 | 0.95 | 8 | 5,242,880 | 5.00× |
+
+<Warning>
+Capacity is not concurrency. `--max-num-seqs` caps the scheduler at 8 active
+sequences on B200 and H200 and at 10 on B300, so each pool has room for more
+full 1M-token contexts than the server runs at once. The pool is a memory
+estimate, not measured simultaneous requests or a long-context quality score,
+and RAM offload is not counted in it.
+</Warning>
+
+What was tested: on every run, a manual completion for `The capital of France is`
+began with ` Paris.`, and on H200, `GET /v1/models` listed `glm-53` with a
+`max_model_len` of 1048576. What was not: ten simultaneous 1M-token requests on
+B200, five concurrent 1M-token requests or long-context accuracy on H200, and more
+than ten active sequences on B300.
+
+## Parameter Reference
+
+### vLLM Arguments
+
+| Parameter | Value | Description |
+|---|---|---|
+| `--tensor-parallel-size 8` | 8 | Shards the model across all 8 GPUs |
+| `--decode-context-parallel-size 8` | 8 | Decode context parallelism (DCP) across 8 ranks |
+| `--dcp-comm-backend ag_rs` | `ag_rs` | Communication backend for DCP |
+| `--kv-cache-dtype fp8` | `fp8` | FP8 KV cache. The H200 reference run logged it as `fp8_ds_mla` |
+| `--max-model-len 1048576` | 1048576 | 1M-token context limit |
+| `--gpu-memory-utilization` | `0.95` (B300: `0.97`) | Share of GPU memory vLLM may reserve |
+| `--enable-chunked-prefill` | — | Splits long prefills into chunks |
+| `--enable-prefix-caching` | — | Reuses KV cache for shared prompt prefixes |
+| `--max-num-seqs` | `8` (B300: `10`) | Scheduler cap on active sequences |
+| `--kv-transfer-config` | `SimpleCPUOffloadConnector` | Eager CPU offload with a 194 GiB budget per rank. RAM offload is not counted in the GPU KV pool |
+| `--served-model-name glm-53` | `glm-53` | Model name exposed via `/v1/models` |
+| `--tool-call-parser glm47` | — | Parses GLM tool calls for the OpenAI-compatible API |
+| `--enable-auto-tool-choice` | — | Lets the model decide when to call a tool |
+| `--reasoning-parser glm47` | — | Parses GLM reasoning output |
+| `--host 0.0.0.0 --port 8000` | — | Listens on container port 8000, the port `ports={"lb": 8000}` publishes |
+| `--revision` | commit SHA | Pins each checkpoint to the commit that was measured |
+
+Keep the single quotes around the `--kv-transfer-config` JSON, and keep the
+JSON free of spaces. Together they deliver it to vLLM as one argument. If
+Hugging Face asks you to accept the model's terms, add
+`"HF_TOKEN": os.environ["HF_TOKEN"]` to `env`.
+
+### Environment Variables
+
+| Variable | Value | Description |
+|---|---|---|
+| `VLLM_USE_RUST_FRONTEND` | `0` | Disables vLLM's Rust frontend. Kept at `0` in every measured run |
+| `HF_HUB_DISABLE_XET` | `1` | Downloads weights without Hugging Face's Xet storage path |
+| `HF_HUB_DOWNLOAD_TIMEOUT` | `120` | Hugging Face download timeout, in seconds |
+| `HF_HUB_ETAG_TIMEOUT` | `60` | Hugging Face metadata timeout, in seconds |
+
+## Querying the Model
+
+The load balancer requires the job's service token. After
+[setting `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job),
+list the model and send the request the runs above were verified with:
+
+```bash
+curl "https://$JOB_HOST/v1/models" \
+  -H "Authorization: Bearer $JOB_TOKEN"
+
+curl "https://$JOB_HOST/v1/completions" \
+  -H "Authorization: Bearer $JOB_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"glm-53","prompt":"The capital of France is","max_tokens":8}'
+```
+
+### Chat Completions
+
+vLLM exposes an OpenAI-compatible API, so any OpenAI client works with `glm-53`:
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["JOB_TOKEN"],
+    base_url=f"https://{os.environ['JOB_HOST']}/v1",
+    timeout=120
+)
+
+response = client.chat.completions.create(
+    model="glm-53",
+    messages=[
+        {"role": "system", "content": [{"type": "text", "text": "You are a helpful assistant."}]},
+        {"role": "user", "content": [{"type": "text", "text": "What is the sum of the first 100 prime numbers?"}]}
+    ],
+    max_tokens=4096
+)
+
+print(response.choices[0].message.content)
+```
+
+The launch command turns on tool calling and reasoning parsing with vLLM's
+`glm47` parsers. Chat completions, tool calls and reasoning were not part of the
+measured verification, which used `/v1/completions`.
+
+## Watch It Start
+
+```bash
+hyper jobs logs "$JOB_ID" --follow
+```
+
+Wait for the `GPU KV cache size` line, then for vLLM to announce that it is
+listening on port 8000. `hyper jobs get "$JOB_ID"` shows the job's `hostname`
+once it is running. A running job can still be downloading weights.
+
+## Stop The Job
+
+```bash
+hyper jobs cancel "$JOB_ID"
+```
+
+`hyper jobs cancel` asks for confirmation before it stops the job, and from a
+script it refuses unless you pass `--yes`. The job also stops on its own when
+its runtime runs out: `runtime=7200` is a two-hour maximum, billed per second.
+To raise it while the job runs, set a new total with
+`HyperCLI().jobs.extend(os.environ["JOB_ID"], 10800)` for three hours.
+
+## From The CLI
+
+`hyper jobs create` in CLI 0.15.2 submits interruptible (spot) jobs and has no
+on-demand flag or load-balancer flag, so a job started from the CLI has no
+public endpoint. To serve requests, launch with the SDK above.
+
+The usual CLI spelling of this command also fails on quoting. Your shell removes
+the single quotes around the `--kv-transfer-config` JSON, the CLI rejoins the
+words after `--` into one string, and the job host splits that string again, so
+vLLM receives the JSON without its double quotes and refuses it. The SDK sends
+your command string unchanged, quotes included.
+
+## Choosing A GPU
+
+- **B200** is recommended for large-model serving. With the Z.ai FP8 checkpoint
+  it measured 10.72× at 1M: room for ten whole 1M-token contexts.
+- **B300** is the alternative when you need more KV capacity. With NVIDIA's
+  NVFP4 checkpoint it measured 32.08× at 1M: room for 32 full contexts.
+- **H200** runs the same command with the same checkpoint as B200, and measured
+  5.00× at 1M.
+
+Run `hyper jobs gpus` to see current availability and price for each GPU type and
+region. The recipes on this page leave `region` unset, so the system selects a
+region based on availability and pricing; set `region` to pin one.

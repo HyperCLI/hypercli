@@ -70,10 +70,12 @@
             "pages": [
               "examples/index",
               "examples/minimax-m2-5",
+              "examples/glm-5.3",
               "examples/speaches",
               "examples/whisper",
               "examples/qwen3-tts",
-              "examples/embeddings"
+              "examples/embeddings",
+              "examples/comfyui"
             ]
           }
         ]
