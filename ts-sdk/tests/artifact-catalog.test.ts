@@ -215,6 +215,33 @@ describe('complete inventory registry and constructors', () => {
   });
 });
 
+describe('public artifacts documentation', () => {
+  const guide = readFileSync(new URL('../../docs/ts-sdk/artifacts.mdx', import.meta.url), 'utf8');
+  const reference = readFileSync(new URL('../../docs/ts-sdk/reference.mdx', import.meta.url), 'utf8');
+
+  it('lists every registered wire type and public model class', () => {
+    for (const dataType of Object.keys(ARTIFACT_REGISTRY)) {
+      expect(guide).toContain(`\`${dataType}\``);
+    }
+    for (const fixture of FIXTURES) {
+      expect(guide).toContain(`\`${fixture.model.name}\``);
+    }
+    expect(guide).toContain('`HostRequestArtifact`');
+    expect(guide).toContain('`ConnectionRequestArtifact`');
+    expect(guide).toContain('`IntegrationRequestArtifact`');
+  });
+
+  it('documents derivation, exact reads, resolutions, and the public guide link', () => {
+    for (const symbol of [
+      'deriveLinkArtifact', 'deriveLinkArtifactsFromText', 'artifactRevision',
+      'readArtifactReference', 'resolveArtifact', 'artifactRevisionFromSessionEvent',
+    ]) {
+      expect(guide).toContain(symbol);
+    }
+    expect(reference).toContain('[Artifacts and semantic HTML previews](/ts-sdk/artifacts)');
+  });
+});
+
 describe('interaction models and parser fallback', () => {
   it('constructs multi-select with exact unique options and authored order', () => {
     const interaction = new MultiSelectInteraction([{ id: 'risks', label: 'Open risks' }, { id: 'status', label: 'Current status' }]);

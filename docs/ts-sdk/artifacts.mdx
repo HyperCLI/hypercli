@@ -21,6 +21,80 @@ const html = artifact.htmlPreview();     // derive inert semantic HTML for previ
 `HtmlArtifact` class and no HTML-specific `data.type`. Calling the preview method
 never adds HTML to the publication envelope.
 
+## Registry and authoring catalog
+
+`ARTIFACT_REGISTRY` maps all 47 canonical `data.type` values to their exact JSON
+Schema and a `fromData(data, options?)` factory. Use it when the type is selected
+programmatically instead of constructing a class directly:
+
+```ts
+import { ARTIFACT_REGISTRY } from "@hypercli.com/sdk";
+
+const image = ARTIFACT_REGISTRY["hypercli.image"].fromData({
+  url: "https://example.test/chart.png",
+  alt: "Two failed checks and eight passed checks",
+});
+```
+
+<Accordion title="Browse all 47 registered artifact types">
+  | Class | `data.type` | Authoring |
+  | --- | --- | --- |
+  | `HostRequestArtifact` | `hypercli.host-request` | Host request |
+  | `ConnectionRequestArtifact`<br />`IntegrationRequestArtifact` | `hypercli.connection-request` | Direct |
+  | `TableArtifact` | `hypercli.table` | Direct |
+  | `ExcerptArtifact` | `hypercli.excerpt` | Direct |
+  | `LinkArtifact` | `hypercli.link` | Direct |
+  | `AssumptionsArtifact` | `hypercli.assumptions` | Direct |
+  | `ActivityProgressArtifact` | `hypercli.activity-progress` | Direct |
+  | `RecoveryArtifact` | `hypercli.recovery` | Direct |
+  | `ScopedDraftPermissionArtifact` | `hypercli.scoped-draft-permission` | Direct |
+  | `ActionApprovalArtifact` | `hypercli.action-approval` | Direct |
+  | `RecurringActionApprovalArtifact` | `hypercli.recurring-action-approval` | Direct |
+  | `CompletionReceiptArtifact` | `hypercli.completion-receipt` | Direct |
+  | `FindingsSummaryArtifact` | `hypercli.findings-summary` | Direct |
+  | `ScenarioChartArtifact` | `hypercli.scenario-chart` | Direct |
+  | `BeforeAfterComparisonArtifact` | `hypercli.before-after-comparison` | Direct |
+  | `ResearchArtifact` | `hypercli.research` | Direct |
+  | `DocumentPreviewArtifact` | `hypercli.document-preview` | Direct |
+  | `ChecklistArtifact` | `hypercli.checklist` | Direct |
+  | `PatchArtifact` | `hypercli.patch` | Direct |
+  | `PullRequestArtifact` | `hypercli.pull-request` | Direct |
+  | `FileExportArtifact` | `hypercli.file-export` | Direct |
+  | `CiInvestigationArtifact` | `hypercli.ci-investigation` | Direct |
+  | `IncidentTimelineArtifact` | `hypercli.incident-timeline` | Direct |
+  | `CashRunwayArtifact` | `hypercli.cash-runway` | Direct |
+  | `ReceivablesDraftArtifact` | `hypercli.receivables-draft` | Direct |
+  | `DevOpsRecipeArtifact` | `hypercli.devops-recipe` | Direct |
+  | `FinanceRecipeArtifact` | `hypercli.finance-recipe` | Direct |
+  | `ConnectionSequenceArtifact` | `hypercli.connection-sequence` | Direct |
+  | `IntegrationPickerArtifact` | `hypercli.integration-picker` | Direct |
+  | `OAuthHandoffArtifact` | `hypercli.oauth-handoff` | Direct |
+  | `DeviceCodeSignInArtifact` | `hypercli.device-code-sign-in` | Direct |
+  | `CredentialHandoffArtifact` | `hypercli.credential-request` | Direct |
+  | `ScopePickerArtifact` | `hypercli.scope-picker` | Direct |
+  | `SecretUseReceiptArtifact` | `hypercli.secret-use-receipt` | Direct |
+  | `IncrementalAuthorizationArtifact` | `hypercli.incremental-authorization` | Direct |
+  | `ExpiredConnectionArtifact` | `hypercli.expired-connection` | Direct |
+  | `RevokeConnectionArtifact` | `hypercli.revoke-connection` | Direct |
+  | `ConnectionHealthArtifact` | `hypercli.connection-health` | Direct |
+  | `UserAddedArtifact` | `hypercli.user-added` | Direct |
+  | `AgentAddedArtifact` | `hypercli.agent-added` | Direct |
+  | `ApprovalNeededArtifact` | `hypercli.approval-needed` | Direct |
+  | `AccessGrantedArtifact` | `hypercli.access-granted` | Direct |
+  | `ConnectionCompleteArtifact` | `hypercli.connection-complete` | Direct |
+  | `WebsiteArtifact` | `hypercli.website` | Direct |
+  | `ImageArtifact` | `hypercli.image` | Direct |
+  | `VideoArtifact` | `hypercli.video` | Direct |
+  | `PdfArtifact` | `hypercli.pdf` | Direct |
+</Accordion>
+
+`HostRequestArtifact` is reference-only for agent authoring: Hyper-ACP constructs
+it inside `host_request`. Host and connection requests reject interactions.
+`IntegrationRequestArtifact` requires `purpose`, emits it as `reason`, and shares
+`hypercli.connection-request`; there is no separate integration-request wire type.
+See [Validate and parse](#validate-and-parse) for the complete packaged schemas
+and validated examples.
+
 ## Construct a typed artifact
 
 Pass constructor data without `type`; the model supplies its exact registered
@@ -89,6 +163,55 @@ When publishing from a HyperCLI agent, pass this object as the `artifact` input 
 the existing `materialize_artifact` MCP tool, together with the exact current
 product `targetSessionId` and a fresh `requestId`. Publication creates immutable
 revision 1. It does not mean the user answered or that a native turn occurred.
+
+## Read and resolve published artifacts
+
+An authenticated `HyperCLI` client exposes artifact operations through
+`client.sessions`:
+
+| API | Purpose |
+| --- | --- |
+| `artifactRevision(sessionId, artifactId, rev)` | Read one exact immutable `ArtifactRevision`. |
+| `readArtifactReference(sessionId, text)` | Read a matching artifact URI from the tool text's final line, or return `null`. It accepts only this client's HTTPS API origin and revision 1. |
+| `resolveArtifact(sessionId, artifactId, request)` | Submit the authenticated human DM owner's deliberate product answer or dismissal. |
+| `artifactRevisionFromSessionEvent(event)` | Narrow a committed product `sessionMessage` event to its full artifact revision, or return `null` for other events. |
+
+Resolve only a pending question using its displayed `revision.rev`. This example
+chooses the first offered reply option:
+
+```ts
+const revision = await client.sessions.artifactRevision(sessionId, artifactId, 1);
+const interaction = revision.artifact.interaction;
+
+if (revision.decision === "pending" && interaction?.kind === "reply") {
+  const optionId = interaction.options[0]?.id;
+  if (optionId) {
+    const resolved = await client.sessions.resolveArtifact(sessionId, artifactId, {
+      v: 1,
+      rev: revision.rev,
+      requestId: `resolve-${crypto.randomUUID()}`,
+      intent: "choose",
+      optionId,
+    });
+    console.log(resolved.decision, resolved.receipt);
+  }
+}
+```
+
+`ArtifactResolutionRequest` is a closed union:
+
+| `intent` | Answer fields |
+| --- | --- |
+| `"choose"` | One offered `optionId` for a reply, or a nonempty distinct `optionIds` set for multi-select. Use `canonicalOptionIds()` for authored-order multi-select input. |
+| `"answer"` | Trimmed, nonempty `text` within the interaction's effective limit. `TextInteraction.normalizeAnswer()` applies that limit. |
+| `"dismiss"` | No `optionId`, `optionIds`, or `text` field. |
+
+`requestId` is a nonblank, valid-Unicode idempotency key of at most 128 code
+points. Retry an uncertain submission only with the same complete request body.
+The server validates the exact offered values and returns the current revision.
+Questions begin `pending` and settle once as `answered`, `dismissed`, or
+`expired`; the optional receipt records the durable human outcome. Artifact
+resolution is not an ACP permission callback and never starts a native turn.
 
 ## Generate a preview
 
@@ -200,6 +323,41 @@ the app's card title.
 There is deliberately no `htmlCard()` helper. The app owns card borders, title,
 internal scrolling, and light/dark CSS. One bounded iframe remains mounted while
 its shell switches between inline and expanded modal layouts.
+
+## Derive link previews without network requests
+
+`deriveLinkArtifact(value, observed?)` turns a recognized, credential-free HTTPS
+link into an inert `WebsiteArtifact`, `ImageArtifact`, `VideoArtifact`, or
+`PdfArtifact`, or returns `null`. `deriveLinkArtifactsFromText(text, options?)`
+returns at most four unique derivations in first-observed order, deduplicated by
+canonical URL while preserving the first authored spelling.
+
+```ts
+import {
+  deriveLinkArtifact,
+  deriveLinkArtifactsFromText,
+} from "@hypercli.com/sdk";
+
+const pdf = deriveLinkArtifact("https://cdn.example.test/report.pdf");
+// pdf?.status is "ready"; pdf.artifact is a PdfArtifact.
+
+const previews = deriveLinkArtifactsFromText(replyText, {
+  observations: {
+    "https://agent.hypercli.app/report": {
+      contentType: "text/html; charset=utf-8",
+    },
+    "https://cdn.example.test/silent.mp4": { audio: false },
+  },
+});
+```
+
+A non-obvious `hypercli.app` URL without an observed content type returns status
+`website-needs-content-type` with a website model. Supply only metadata your app
+already observed; the helpers never fetch it. Video `audio` is serialized only
+when explicitly known: `false` means no audio, while omission means unknown.
+These app-local derivations create no artifact ID, URI, session, revision,
+publication, or receipt. Opening or loading the model remains a separate
+explicit action.
 
 ## Keep actions separate from content
 
@@ -378,6 +536,17 @@ const typed = Artifact.fromJSON(partnerEnvelope); // generic Artifact for unknow
 const readable = parseArtifact(partnerEnvelope);  // Artifact | null
 const dataOnly = parseArtifactData(partnerEnvelope.data);
 ```
+
+- `Artifact.fromJSON(value)` strictly decodes a v1 envelope. It returns the
+  registered class for valid known data and a generic `Artifact` for unknown
+  `data.type`; malformed known data and unsupported interactions throw
+  `TypeError`.
+- `parseArtifact(value)` tolerantly returns `Artifact | null`. Malformed known
+  data falls back to readable generic evidence. Unsupported interactions are
+  retained as inert `InertInteraction` values, not active controls.
+- `parseArtifactData(value)` parses data without an envelope title. Unknown or
+  malformed registered data becomes generic evidence; non-object input returns
+  `null`.
 
 `ARTIFACT_REGISTRY` contains the 47 canonical `data.type` values. The 48 public
 classes include the intentional `IntegrationRequestArtifact` /
