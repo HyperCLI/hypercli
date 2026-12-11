@@ -41,8 +41,6 @@ Or create the same endpoint with an authenticated load balancer through the
 Python SDK:
 
 ```python
-import os
-
 from hypercli import HyperCLI
 
 job = HyperCLI().jobs.create(
@@ -61,25 +59,9 @@ print(job.job_id)
 
 ### L4 alternative
 
-For a smaller 24 GB Ada GPU, replace the GPU type with `l4`:
-
-```bash
-hyper jobs create \
-  --gpu l4 \
-  --count 1 \
-  --runtime 3600 \
-  --name qwen3-embedding-4b-l4 \
-  --image vllm/vllm-openai:v0.20.0-cu130 \
-  --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
-  -- vllm serve Qwen/Qwen3-Embedding-4B \
-    --host 0.0.0.0 \
-    --port 8000 \
-    --served-model-name qwen3-embedding-4b \
-    --trust-remote-code \
-    --runner pooling
-```
-
-For Python, use `gpu_type="l4"` with the same image, environment, and command.
+For a smaller 24 GB Ada GPU, replace `--gpu l40s` with `--gpu l4` in the CLI
+command above. For Python, use `gpu_type="l4"` with the same image,
+environment, and command.
 L4 is a launch candidate, not a locally validated default: readiness, driver
 compatibility, and throughput still need a live check.
 

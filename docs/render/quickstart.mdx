@@ -16,14 +16,10 @@ included access uses your entitlement; otherwise it uses the account-billed rout
 If the access check fails, submission stops. `hyper flow create` is the compatibility
 command. For wallet checkout, see the [Python x402 SDK](/sdk/x402).
 
-The other managed templates are:
-
-| Template | What it renders | Required media |
-| --- | --- | --- |
-| `image_qwen_image_2_1_image_edit` | Image editing | `images.image_1`; up to nine more optional images |
-| `video_ltx2_3_t2v` | Video from text | None |
-| `video_ltx2_3_i2v` | Video from a first-frame image | `input` |
-| `video_ltx2_3_ia2v` | Video from an image and audio | `input` and `audio` |
+The other managed choices are Qwen image editing, LTX text-to-video,
+image-to-video, and image+audio-to-video. See
+[Templates](/render/templates) for every template's required media and output
+type.
 
 Upload the media with `hyper files upload` to obtain owned file IDs, then bind
 those IDs by their published input names:

@@ -20,8 +20,8 @@ create billable jobs when you run them; no job is started by this page. Set
 ## Full GLM-5.3 on 8× RTX PRO 6000
 
 The smoke-tested stock recipe uses `Inferact/GLM-5.3-NVFP4` with FP8 KV and
-TP8 plus expert parallelism. It is not the packed-NVFP4-KV keylabs lane, which
-requires a separate fork and shim and is outside this page's scope.
+TP8 plus expert parallelism. It needs no custom runtime fork, writer shim, or
+DCP configuration.
 
 Use `vllm/vllm-openai:v0.32.0` for this exact command. Newer images can change
 tokenizer and frontend requirements; do not substitute them blindly.
@@ -85,7 +85,6 @@ job = HyperCLI().jobs.create(
 )
 print(job.job_id)
 ```
-
 ### Verify a real completion
 
 A running job can still be loading weights. Inspect logs before sending
@@ -118,9 +117,8 @@ not a throughput, capacity, or long-context qualification.
   KV-capacity validation.
 - Vision, concurrency, tool calling, streaming, and maximum-context retrieval
   were not qualified by that experiment.
-- The older experiment is recorded in
-  `docs/agents/upstream-deploy/vllm-recipes-rtxpro6000-2026-10-29.md` and
-  `keylabs-deploy/gpu-operator/RTXPRO6000-RECIPES.md`.
+- See the [Inferact GLM-5.3 NVFP4 checkpoint](https://huggingface.co/Inferact/GLM-5.3-NVFP4)
+  for the weights used by this stock recipe.
 
 ## GLM-5.3-Flash on 4× RTX PRO 6000
 
@@ -172,7 +170,6 @@ job = HyperCLI().jobs.create(
 )
 print(job.job_id)
 ```
-
 Startup resolved the native 1,048,576-token context in the source test. Text
 and image-understanding requests passed through both OpenAI and Anthropic
 APIs. Video, full-context requests, and concurrency were not tested.
@@ -180,9 +177,3 @@ APIs. Video, full-context requests, and concurrency were not tested.
 Use `glm53-flash` as the `model` in a chat request. The old
 `vllm/vllm-openai:glm53-flash` tag had an SM120 NoPE cache-writer failure; do
 not substitute it for this pinned v0.32 recipe.
-
-<Note>
-LIL Flash variants with NVFP4 KV also exist. Their 256K pool measurements are
-experimental, with quality and concurrency gates outstanding. They are not
-presented here as production-ready defaults.
-</Note>

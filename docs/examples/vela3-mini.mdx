@@ -20,7 +20,10 @@ is `python3 /opt/vela/serve.py`. It is not a `vllm serve` launch.
 <Note>
 Registry access is required for this private image. The Python example passes
 `registry_auth`; the CLI example assumes the job host already has access. The
-server also requires `VLLM_API_KEY` for the decision API.
+server also requires `VLLM_API_KEY` for the decision API. The load balancer is
+left unauthenticated so that same native key can authorize requests; enabling
+its separate `JOB_TOKEN` check would require a distinct backend-auth forwarding
+configuration not covered here.
 </Note>
 
 ## Launch with the CLI
@@ -68,7 +71,7 @@ job = HyperCLI().jobs.create(
     gpu_count=1,
     runtime=1800,
     interruptible=True,
-    auth=True,
+    auth=False,
     ports={"lb": 8000},
     env={
         "VLLM_API_KEY": os.environ["VLLM_API_KEY"],
@@ -89,13 +92,14 @@ For a public L40S alternative, choose an available region from
 
 ## Ask for a structured decision
 
-After setting `JOB_HOST` and `JOB_TOKEN` with the
-[connection steps](/examples/index#connect-to-a-launched-job), send the
-evidence and the exact allowed labels to `/v1/systemone`:
+After setting `JOB_HOST` with the
+[connection steps](/examples/index#connect-to-a-launched-job), use the native
+`VLLM_API_KEY` from the launch environment and send the evidence and exact
+allowed labels to `/v1/systemone`:
 
 ```bash
 curl "https://${JOB_HOST}/v1/systemone" \
-  -H "Authorization: Bearer ${JOB_TOKEN}" \
+  -H "Authorization: Bearer ${VLLM_API_KEY}" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "decision",
