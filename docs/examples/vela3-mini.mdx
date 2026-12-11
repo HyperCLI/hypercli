@@ -52,8 +52,10 @@ and wait for application readiness.
 
 ## Launch with the Python SDK
 
-This variant supplies private-registry credentials and an authenticated load
-balancer. Set `REGISTRY_USERNAME`, `REGISTRY_PASSWORD`, and `VLLM_API_KEY` in
+This variant supplies private-registry credentials and a public load
+balancer whose upstream application still requires native `VLLM_API_KEY`.
+No second authentication layer is added. Set `REGISTRY_USERNAME`,
+`REGISTRY_PASSWORD`, and `VLLM_API_KEY` in
 the environment; do not put their values in source.
 
 ```python
@@ -92,10 +94,18 @@ For a public L40S alternative, choose an available region from
 
 ## Ask for a structured decision
 
-After setting `JOB_HOST` with the
-[connection steps](/examples/index#connect-to-a-launched-job), use the native
-`VLLM_API_KEY` from the launch environment and send the evidence and exact
-allowed labels to `/v1/systemone`:
+Set `JOB_ID` to the printed job ID, then read its hostname without creating a
+job token. This recipe uses `auth=False`, so `jobs.token` is not available and
+is not needed. The public load balancer passes the native `VLLM_API_KEY`
+through to the application.
+
+```bash
+export JOB_ID
+export JOB_HOST=$(python -c 'import os; from hypercli import HyperCLI; print(HyperCLI().jobs.get(os.environ["JOB_ID"]).hostname)')
+```
+
+Use the native `VLLM_API_KEY` from the launch environment and send the evidence
+and exact allowed labels to `/v1/systemone`:
 
 ```bash
 curl "https://${JOB_HOST}/v1/systemone" \

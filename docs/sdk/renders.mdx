@@ -26,15 +26,9 @@ and required media. Submit only writable inputs. Labels are display text, not
 aliases. Strings such as `"42"`, `False` and `0` retain their types. Media must
 be caller-owned file IDs obtained from file uploads, not URLs, paths or inline data.
 
-The standard catalog contains exactly five templates:
+The standard catalog contains exactly five templates.
 
-| Template | Required media | Output |
-| --- | --- | --- |
-| `image_qwen_image_2_1_t2i` | None | `IMAGE` |
-| `image_qwen_image_2_1_image_edit` | `images.image_1` | `IMAGE` |
-| `video_ltx2_3_t2v` | None | `VIDEO` |
-| `video_ltx2_3_i2v` | `input` (first frame) | `VIDEO` |
-| `video_ltx2_3_ia2v` | `input` (first frame), `audio` | `VIDEO` |
+See [Templates](/render/templates) for required media and output types.
 
 Qwen edit accepts up to ten images. See [Templates](/render/templates) for
 default dimensions, steps, duration, and frame rates.
