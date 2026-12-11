@@ -24,15 +24,9 @@ Preserve strings such as `"42"`, booleans such as `false`, and numbers such as `
 Media bindings require file IDs owned by the caller, obtained from file uploads;
 URLs, local paths and inline media are not canonical submission inputs.
 
-The standard catalog contains exactly five templates:
+The standard catalog contains exactly five templates.
 
-| Template | Required media | Output |
-| --- | --- | --- |
-| `image_qwen_image_2_1_t2i` | None | `IMAGE` |
-| `image_qwen_image_2_1_image_edit` | `images.image_1` | `IMAGE` |
-| `video_ltx2_3_t2v` | None | `VIDEO` |
-| `video_ltx2_3_i2v` | `input` (first frame) | `VIDEO` |
-| `video_ltx2_3_ia2v` | `input` (first frame), `audio` | `VIDEO` |
+See [Templates](/render/templates) for required media and output types.
 
 Qwen edit accepts up to ten images. See [Templates](/render/templates) for
 default dimensions, steps, duration, and frame rates.
