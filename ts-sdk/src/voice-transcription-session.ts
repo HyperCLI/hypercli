@@ -13,15 +13,62 @@ export type VoiceTranscriptionSessionState = 'closed' | 'ready' | 'streaming' | 
 export type TalkControlAction = 'supersede' | 'silence' | 'end' | 'discard';
 export type TalkCause = 'host_dual_timeout' | 'app_quiet_end' | 'app_explicit_end' | 'model_admit';
 export type TalkControlPosition = { streamId?: string; basisSeq?: number; cause?: 'app_quiet_end' | 'app_explicit_end'; recent?: readonly string[] };
-export type TalkEvent = { type: 'talk.sealRequested'; event: 'talk.sealRequested'; streamId: string; basisSeq: number; action: 'silence' | 'end' } | ({ streamId: string; seq: number } & (
-  | { type: 'talk.assessment'; event: 'talk.assessment'; phase: 'started' | 'finished' | 'failed' | 'superseded'; route?: string; confidence?: number; rawRoute?: string; scope?: 'preview' | 'silence' | 'end'; superseded?: boolean; reason?: string }
-  | { type: 'talk.update'; event: 'talk.update'; action: string; basisSeq?: number; segment?: number; text?: string; segments?: number; through?: string | null; turn_id?: string; recent?: string[]; cause?: TalkCause; confidence?: number; language?: string; noSpeechProbability?: number }
-  | { type: 'talk.editResult'; event: 'talk.editResult'; status: 'stale' }
-  | { type: 'talk.submission'; event: 'talk.submission'; status: 'pending' | 'failed' | 'uncertain'; cause?: TalkCause; stage?: 'awaiting_finals' | 'awaiting_commit'; reason?: string; route?: string }
-  | { type: 'talk.outcome'; event: 'talk.outcome'; route: string; messageId?: string; committedSeq?: number; cause?: TalkCause; confidence?: number; rawRoute?: string; detail?: string }
-  | ({ type: 'talk.terminal'; event: 'talk.terminal'; messageId: string; committedSeq: number } &
-      ({ stopReason: string; error?: never } | { error: 'native_turn_failed'; stopReason?: never }))
-));
+/** Granular Turn event shapes. `TalkEvent` is the union consumers receive. */
+export type TalkPosition = { streamId: string; seq: number };
+export type TalkSealRequested = { type: 'talk.sealRequested'; event: 'talk.sealRequested'; streamId: string; basisSeq: number; action: 'silence' | 'end' };
+export type TalkAssessment = TalkPosition & {
+  type: 'talk.assessment';
+  event: 'talk.assessment';
+  phase: 'started' | 'finished' | 'failed' | 'superseded';
+  route?: string;
+  confidence?: number;
+  rawRoute?: string;
+  scope?: 'preview' | 'silence' | 'end';
+  superseded?: boolean;
+  reason?: string;
+};
+export type TalkUpdate = TalkPosition & {
+  type: 'talk.update';
+  event: 'talk.update';
+  action: string;
+  basisSeq?: number;
+  segment?: number;
+  text?: string;
+  segments?: number;
+  through?: string | null;
+  turn_id?: string;
+  recent?: string[];
+  cause?: TalkCause;
+  confidence?: number;
+  language?: string;
+  noSpeechProbability?: number;
+};
+export type TalkEditResult = TalkPosition & { type: 'talk.editResult'; event: 'talk.editResult'; status: 'stale' };
+export type TalkSubmission = TalkPosition & {
+  type: 'talk.submission';
+  event: 'talk.submission';
+  status: 'pending' | 'failed' | 'uncertain';
+  cause?: TalkCause;
+  stage?: 'awaiting_finals' | 'awaiting_commit';
+  reason?: string;
+  route?: string;
+};
+export type TalkOutcome = TalkPosition & {
+  type: 'talk.outcome';
+  event: 'talk.outcome';
+  route: string;
+  messageId?: string;
+  committedSeq?: number;
+  cause?: TalkCause;
+  confidence?: number;
+  rawRoute?: string;
+  detail?: string;
+};
+export type TalkTerminal = TalkPosition & { type: 'talk.terminal'; event: 'talk.terminal'; messageId: string; committedSeq: number };
+export type TalkTerminalStopped = TalkTerminal & { stopReason: string; error?: never };
+export type TalkTerminalFailed = TalkTerminal & { error: 'native_turn_failed'; stopReason?: never };
+export type TalkEvent = TalkSealRequested | TalkAssessment | TalkUpdate | TalkEditResult | TalkSubmission | TalkOutcome
+  | TalkTerminalStopped | TalkTerminalFailed;
 
 export interface VoiceTranscriptionSessionOptions extends TranscriptionStartOptions {
   /** Agents WS base, e.g. wss://api.agents.hypercli.com/ws */

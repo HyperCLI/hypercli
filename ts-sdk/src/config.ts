@@ -42,8 +42,11 @@ export {
 export const WS_LOGS_PATH = '/orchestra/ws/logs'; // WebSocket path for job logs
 
 // GHCR images
-const GHCR_IMAGES = 'ghcr.io/compute3ai/images';
+export const GHCR_IMAGES = 'ghcr.io/compute3ai/images';
 export const COMFYUI_IMAGE = `${GHCR_IMAGES}/comfyui`;
+
+/** Default product WebSocket URL (the WS counterpart of {@link DEFAULT_API_URL}). */
+export const DEFAULT_WS_URL = 'wss://api.hypercli.com';
 
 /**
  * Load config from the active HyperCLI data directory.

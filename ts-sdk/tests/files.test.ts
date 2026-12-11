@@ -53,6 +53,31 @@ describe('product file contract', () => {
       fetch.mockRestore();
     }
   });
+
+  it('uploads base64 content for backend-side decoding', async () => {
+    const wire = { id: 'b64-1', filename: 'image.png', file_size: null, content_type: 'image/png',
+      state: 'processing', download_url: null, expires_at: null, url: null };
+    const post = vi.spyOn(http, 'post').mockResolvedValueOnce(wire);
+    const payload = Buffer.from('png-bytes').toString('base64');
+    const file = await files.uploadB64(payload, 'image.png', 'image/png', 'renders/0001');
+    expect(post).toHaveBeenCalledWith('/api/files/b64', {
+      data: payload,
+      filename: 'image.png',
+      content_type: 'image/png',
+      path: 'renders/0001',
+    });
+    expect(file).toMatchObject({ id: 'b64-1', state: 'processing', contentType: 'image/png' });
+    post.mockRestore();
+  });
+
+  it('omits optional b64 fields unless supplied', async () => {
+    const wire = { id: 'b64-2', filename: 'blob.bin', file_size: null, content_type: null,
+      state: 'processing', download_url: null, expires_at: null, url: null };
+    const post = vi.spyOn(http, 'post').mockResolvedValueOnce(wire);
+    await files.uploadB64('AAAA', 'blob.bin');
+    expect(post).toHaveBeenCalledWith('/api/files/b64', { data: 'AAAA', filename: 'blob.bin' });
+    post.mockRestore();
+  });
 });
 
 describe('Files API', () => {
