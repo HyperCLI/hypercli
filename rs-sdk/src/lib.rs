@@ -20,6 +20,7 @@ mod gpu;
 pub mod host_access;
 mod instances;
 mod integrations;
+pub mod job;
 mod job_shell;
 mod jobs;
 mod keys;
