@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Jobs } from '../src/jobs.js';
+import { Jobs, TERMINAL_JOB_STATES } from '../src/jobs.js';
 import type { HTTPClient } from '../src/http.js';
 import { BaseJob } from '../src/job/base.js';
 
@@ -431,3 +431,9 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
   }
   expect(predicate()).toBe(true);
 }
+
+describe('terminal job states', () => {
+  it('exports the consumed-runtime job state set', () => {
+    expect(TERMINAL_JOB_STATES).toEqual(['succeeded', 'failed', 'terminated', 'canceled', 'cancelled']);
+  });
+});

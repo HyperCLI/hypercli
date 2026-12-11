@@ -1,4 +1,6 @@
-const TERMINAL_JOB_STATES = new Set(['succeeded', 'failed', 'terminated', 'canceled', 'cancelled']);
+/** Job states after which the job will not consume more runtime (mirror of rs `TERMINAL_JOB_STATES`). */
+export const TERMINAL_JOB_STATES: readonly string[] = ['succeeded', 'failed', 'terminated', 'canceled', 'cancelled'];
+const TERMINAL_JOB_STATE_SET = new Set(TERMINAL_JOB_STATES);
 
 export interface Job {
   jobId: string;
@@ -105,7 +107,7 @@ function deriveRuntimeFields(data: any): { elapsed: number; timeLeft: number } {
   const completedAt = parseTimestampSeconds(data?.completed_at);
 
   let anchor = startedAt;
-  if (anchor === null && (state === 'running' || completedAt !== null || TERMINAL_JOB_STATES.has(state))) {
+  if (anchor === null && (state === 'running' || completedAt !== null || TERMINAL_JOB_STATE_SET.has(state))) {
     anchor = createdAt;
   }
 
@@ -115,7 +117,7 @@ function deriveRuntimeFields(data: any): { elapsed: number; timeLeft: number } {
 
   const endTime = completedAt ?? (Date.now() / 1000);
   const elapsed = Math.max(Math.trunc(endTime - anchor), 0);
-  if (completedAt !== null || TERMINAL_JOB_STATES.has(state)) {
+  if (completedAt !== null || TERMINAL_JOB_STATE_SET.has(state)) {
     return { elapsed, timeLeft: 0 };
   }
   return { elapsed, timeLeft: Math.max(runtimeSeconds - elapsed, 0) };

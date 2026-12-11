@@ -82,6 +82,7 @@ export {
   findByHostname,
   findByIp,
   isUuid,
+  TERMINAL_JOB_STATES,
 } from './jobs.js';
 
 // Instances API

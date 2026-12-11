@@ -14,6 +14,7 @@ import {
   type JobListPage,
   type JobMetrics,
 } from './job-codecs.js';
+export { TERMINAL_JOB_STATES } from './job-codecs.js';
 import { GpuJob, VllmJob, vllmCommand, vllmRecipe } from './job/gpu.js';
 import type {
   CreateVllmJobOptions,
