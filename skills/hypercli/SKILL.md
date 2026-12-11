@@ -104,7 +104,7 @@ configuration; its secret-output and approval rules apply there. Read
 - `acp`: https://docs.hypercli.com/cli/commands/acp
 - `host`: https://docs.hypercli.com/cli/commands/host
 - `routines`: https://docs.hypercli.com/cli/commands/routines
-- `rooms`: https://docs.hypercli.com/cli/commands/agents (the Rooms section)
+- `rooms`: https://docs.hypercli.com/cli/commands/rooms
 - `jobs`: https://docs.hypercli.com/cli/commands/jobs
 - `flow`: https://docs.hypercli.com/cli/commands/flow
 - `files`: https://docs.hypercli.com/cli/commands/files

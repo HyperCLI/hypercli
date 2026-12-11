@@ -256,9 +256,9 @@ To raise it while the job runs, set a new total with
 
 ## From The CLI
 
-`hyper jobs create` in CLI 0.15.2 submits interruptible (spot) jobs and has no
-on-demand flag or load-balancer flag, so a job started from the CLI has no
-public endpoint. To serve requests, launch with the SDK above.
+`hyper jobs create` submits interruptible (spot) jobs and has no on-demand or
+load-balancer flag, so a job started from the CLI has no public endpoint. To
+serve requests, launch with the SDK above.
 
 The usual CLI spelling of this command also fails on quoting. Your shell removes
 the single quotes around the `--kv-transfer-config` JSON, the CLI rejoins the

@@ -389,8 +389,7 @@ all other verified-launch constraints remain unchanged. Its image, command and
 `env` stay pinned. START re-applies the generation-derived `HYPER_API_KEY`
 and `HYPER_ATLAS_PARTICIPANT_KEY`, so replacing or removing a stored copy does
 not change the credential; see
-[managed agent credentials](/authentication#managed-agent-credentials). Stage the credential, validate
-it by readback, and clean it up, in that order.
+[managed agent credentials](/authentication#managed-agent-credentials).
 
 Hosted Slack attaches through the relay on an existing agent (see
 [Slack App](/agents/slack)): the relay persists the scoping markers and
@@ -607,8 +606,9 @@ const running = await client.deployments.waitForState(
 
 Canonical lifecycle snapshots use `CREATING`, `STARTING`, `RESTORING`,
 `RUNNING`, `STOPPING`, `STOPPED`, `ARCHIVING`, `ARCHIVED`, `FAILED`,
-`NO_NAMESPACE`, and `DELETED`. `CREATING` is fresh admission, `STARTING` resumes a warm retained
-agent, and `RESTORING` hydrates a cold agent from its exact archive checkpoint.
+`NO_NAMESPACE`, and `DELETED`. `CREATING` is fresh admission, `STARTING` resumes
+a warm retained agent, and `RESTORING` hydrates a cold agent from its exact
+archive checkpoint.
 `AgentState` remains forward-compatible so clients can display future server
 states without implementing their own lifecycle machine.
 

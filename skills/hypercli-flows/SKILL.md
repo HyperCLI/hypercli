@@ -5,7 +5,8 @@ description: >
   families today). Use for hyper flow catalog and describe discovery,
   hyper files upload for owned render-input media IDs, exact-input
   submit-once rendering, and tracking renders with status, wait, list, and
-  gated cancel to completed, failed, or cancelled terminal states. Not for durable file storage or shared knowledge workspaces;
+  gated cancel to completed, failed, or cancelled terminal states. Not for
+  durable file storage or shared knowledge workspaces;
   that is the hypercli-knowledge surface.
 commands:
   - hyper flow --help
