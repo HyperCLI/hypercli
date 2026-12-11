@@ -317,8 +317,7 @@ export function removeConfigValuesInDataDir(dataDir: string, keys: readonly stri
       if (separator === -1) return true;
       return !forbidden.has(trimmed.slice(0, separator).trim());
     });
-    if (!remaining.length) return;
-    fs.writeFileSync(file, `${remaining.join('\n')}\n`, 'utf-8');
+    fs.writeFileSync(file, remaining.length ? `${remaining.join('\n')}\n` : '', 'utf-8');
   });
 }
 
