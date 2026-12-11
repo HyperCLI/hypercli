@@ -92,15 +92,42 @@ class SessionReactionGroup:
     actors_complete: bool
 
 
-@dataclass
-class SessionMessageMeta:
-    """Current product metadata on an existing session message, never ACP metadata."""
+class SessionMessageMeta(dict):
+    """Current product metadata on an existing session message, never ACP metadata.
 
-    reactions: dict[str, SessionReactionGroup]
-    reaction_support: str
-    reactions_complete: bool
-    # Canonical UTC, six fractional digits. Compare strings, not parsed times.
-    reaction_updated_at: str | None = None
+    The mapping is the wire envelope verbatim: its keys and values are the
+    canonical wire form, so ``dataclasses.asdict`` of a session message
+    equals the raw public DTO byte for byte. The typed reaction views
+    (``reaction_support``, ``reactions_complete``, ``reaction_updated_at`` and
+    the ``reactions`` group views) are read-only projections over that
+    mapping.
+    """
+
+    @property
+    def reaction_support(self) -> Any:
+        return self["reactionSupport"]
+
+    @property
+    def reactions_complete(self) -> Any:
+        return self["reactionsComplete"]
+
+    @property
+    def reaction_updated_at(self) -> str | None:
+        # Canonical UTC, six fractional digits. Compare strings, not parsed times.
+        return self.get("reactionUpdatedAt")
+
+    @property
+    def reactions(self) -> dict[str, SessionReactionGroup]:
+        return {key: _wire_group(value) for key, value in self["reactions"].items()}
+
+
+def _wire_group(group: dict[str, Any]) -> SessionReactionGroup:
+    """A typed view over one canonical wire group."""
+    actors: dict[str, SessionReactionMember] = {}
+    for actor_id, member in group["actors"].items():
+        actors[actor_id] = SessionReactionMember(
+            member["isBot"], member.get("receipt") if isinstance(member.get("receipt"), str) else None)
+    return SessionReactionGroup(group["count"], actors, group["actorsComplete"])
 
 
 class SessionReactionError(ValueError):
@@ -196,6 +223,17 @@ def _parse_timestamp(stamp: object) -> str | None:
     return stamp
 
 
+def _reaction_groups(reactions: dict[str, Any]) -> None:
+    """Validate the canonical dictionary-of-groups shape in place."""
+    for key, group in reactions.items():
+        if not isinstance(key, str) or ":" not in key:
+            _fail()
+        kind, _, reaction = key.partition(":")
+        if not _reaction_key_valid(kind, reaction):
+            _fail()
+        _parse_group(group)
+
+
 def session_message_meta_from_wire(value: object, *, legacy_read: bool = True) -> SessionMessageMeta:
     """Strictly validate the persisted session-message reaction metadata.
 
@@ -216,15 +254,8 @@ def session_message_meta_from_wire(value: object, *, legacy_read: bool = True) -
         if meta["reactionSupport"] != "supported" and meta["reactionsComplete"]:
             _fail()
         stamp = _parse_timestamp(meta.get("reactionUpdatedAt"))
-        groups: dict[str, SessionReactionGroup] = {}
-        for key, group in reactions.items():
-            if not isinstance(key, str) or ":" not in key:
-                _fail()
-            kind, _, reaction = key.partition(":")
-            if not _reaction_key_valid(kind, reaction):
-                _fail()
-            groups[key] = _parse_group(group)
-        return SessionMessageMeta(groups, meta["reactionSupport"], meta["reactionsComplete"], stamp)
+        _reaction_groups(reactions)
+        return SessionMessageMeta(dict(meta))
 
     if not legacy_read:
         _fail()
