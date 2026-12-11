@@ -632,11 +632,10 @@ describe('hyper credentials against an older facade', () => {
     expect(json.stdout).not.toContain('updatedAt');
   });
 
-  it('set --json against an unstamped answer prints what it printed before', async () => {
+  it('set --json against an unstamped answer retains the summary without updatedAt', async () => {
     readFile.mockResolvedValue(JSON.stringify(DOCUMENT));
     fetchMock.mockImplementation(routing(async () => response({ detail: 'Connection name not found' }, 404), async () => response({ connection: ROW })));
     const result = await run(['set', 'work-router', '--file', '/synthetic.json'], 'json');
-    // The same keys, in the same order, as before the stamp existed.
     expect(JSON.parse(result.stdout)).toEqual(SUMMARY);
     expect(result.stdout).not.toContain('updatedAt');
   });
