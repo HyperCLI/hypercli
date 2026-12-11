@@ -109,6 +109,9 @@ for the connected server's authoritative names, descriptions, and input schemas:
 | `hyper_user` | Read canonical account profile Markdown (read-only) |
 | `hyper_soul` | Read canonical Agent soul, with optional explicit `agent_id` (read-only) |
 | `hyper_role` | Read canonical Agent role identifier, with optional explicit `agent_id` (read-only) |
+| `create_room` | Create a multi-participant agent room scoped to the authenticated owner; the Backend resolves and authorizes the owner and every selected agent |
+| `room_invite` | Enroll one existing account into a room by its sign-in email (owner, human authentication only); one best-effort invite mail per fresh enrollment |
+| `room_participant_add` | Add one enrolled parent member to a child room session by email (owner, human authentication only); the child grant sends no invite mail |
 
 The [Models page](/inference/models#decision-model) explains which model powers
 `decide` and shows the equivalent inference API call.
