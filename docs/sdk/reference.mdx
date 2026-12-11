@@ -95,9 +95,21 @@ Major methods:
 - `subscriptions()`
 - `subscription_summary()`
 - `entitlements()`
-- `entitlement_instances()`
 - `update_subscription(subscription_id, plan_id=..., quantity=1)`
 - `cancel_subscription(subscription_id)`
+- `agent_types()` — public agent type catalog: size presets and plan mapping
+- `usage()` — high-level 30-day usage summary
+- `usage_history(*, days=7)` — daily token usage breakdown (1-30 days)
+- `key_usage(*, days=7)` — per-key token usage (1-30 days)
+- `agent_usage(*, days=1)` — usage attributed to each Agent runtime key (1-30 days)
+- `usage_report(*, days=7)` — tolerant combined view over the three calls above; each section degrades to `None` on failure and `days` is clamped to 1-90
+- `billing_info()` — company billing info shown on invoices
+- `billing_profile()` / `update_billing_profile(profile=..., **fields)` — the account's billing profile
+- `billing_payments(*, limit=50, provider=None, status=None)` — list payment records
+- `billing_payment(payment_id)` — one payment record by id
+- `billing_history()` — whether the account has any subscription or payment history
+- `create_stripe_checkout(plan_id, *, success_url=None, cancel_url=None, quantity=None)` — Stripe Checkout session for a plan subscription
+- `create_stripe_billing_portal_session(*, return_url, flow_data=None)` — Stripe Billing Portal session
 - `create_stripe_trial_checkout(*, success_url=None, cancel_url=None)`
 - `models()`
 
