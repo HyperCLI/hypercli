@@ -210,10 +210,12 @@ function encodeFrame(payload: Buffer): Buffer {
  * unmasked. Ping/pong/close frames close the bridge like the Rust pumps.
  */
 async function pump(leg: Channel, stream: Socket): Promise<void> {
+  let pending: Buffer = EMPTY;
   const toRelayClosed = (async () => {
     for (;;) {
-      const message = await readMessage(stream);
+      const [message, rest] = await readMessage(stream, pending);
       if (message === null) return;
+      pending = rest;
       await leg.send(message);
     }
   })();
@@ -230,53 +232,64 @@ async function pump(leg: Channel, stream: Socket): Promise<void> {
   leg.close();
 }
 
-/** Decode one complete WebSocket message from a masked client stream. */
-async function readMessage(stream: Socket): Promise<Buffer | null> {
+/**
+ * Decode one complete WebSocket message from a masked client stream. The
+ * parser keeps leftover bytes for the next message: one TCP segment may
+ * carry several frames, including FIN markers and exit records together.
+ */
+async function readMessage(stream: Socket, initial: Buffer): Promise<[Buffer | null, Buffer]> {
+  const immediate = parseFrame(initial);
+  if (immediate) return immediate;
   return new Promise((resolve, reject) => {
-    let buffer: Buffer = EMPTY;
+    let buffer = initial;
     const fail = (error: Error) => { cleanup(); reject(error); };
     const cleanup = () => { stream.removeListener('data', onData); stream.removeListener('error', fail); stream.removeListener('close', onClose); };
-    const onClose = () => { cleanup(); resolve(null); };
+    const settle = (result: [Buffer | null, Buffer]) => { cleanup(); resolve(result); };
+    const onClose = () => settle([null, buffer]);
     const onData = (chunk: Buffer) => {
       buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-      for (;;) {
-        if (buffer.length < 2) return;
-        const opcode = buffer[0] & 0x0f;
-        const masked = (buffer[1] & 0x80) !== 0;
-        const length7 = buffer[1] & 0x7f;
-        let offset = 2;
-        let length = length7;
-        if (length7 === 126) {
-          if (buffer.length < 4) return;
-          length = buffer.readUInt16BE(2);
-          offset = 4;
-        } else if (length7 === 127) {
-          if (buffer.length < 10) return;
-          length = Number(buffer.readBigUInt64BE(2));
-          offset = 10;
-        }
-        const maskLength = masked ? 4 : 0;
-        if (length > STREAM_LIMIT_BYTES) { cleanup(); fail(new Error('Helper stream frame is too large')); return; }
-        if (buffer.length < offset + maskLength + length) return;
-        const maskKey = masked ? buffer.subarray(offset, offset + 4) : undefined;
-        const payloadStart = offset + maskLength;
-        const payload = buffer.subarray(payloadStart, payloadStart + length);
-        if (maskKey) {
-          for (let index = 0; index < payload.length; index += 1) payload[index] ^= maskKey[index & 3];
-        }
-        buffer = buffer.subarray(payloadStart + length);
-        // Ping/pong frames are noise on this private bridge; skip them.
-        if (opcode === 0x9 || opcode === 0xA) continue;
-        if (opcode === 0x2) { cleanup(); resolve(Buffer.from(payload)); return; }
-        // Close frames or unexpected opcodes end the bridge like the Rust pumps.
-        cleanup();
-        if (opcode === 0x8) resolve(null);
-        else reject(new Error('Helper stream sent an unexpected frame'));
-        return;
-      }
+      const parsed = parseFrame(buffer);
+      if (parsed) settle(parsed);
     };
     stream.on('data', onData);
     stream.on('error', fail);
     stream.once('close', onClose);
   });
+}
+
+/** Return [payload, leftover] once a full frame is buffered, else null. */
+function parseFrame(buffer: Buffer): [Buffer, Buffer] | [null, Buffer] | null {
+  while (buffer.length >= 2) {
+    const opcode = buffer[0] & 0x0f;
+    const masked = (buffer[1] & 0x80) !== 0;
+    const length7 = buffer[1] & 0x7f;
+    let offset = 2;
+    let length = length7;
+    if (length7 === 126) {
+      if (buffer.length < 4) return null;
+      length = buffer.readUInt16BE(2);
+      offset = 4;
+    } else if (length7 === 127) {
+      if (buffer.length < 10) return null;
+      length = Number(buffer.readBigUInt64BE(2));
+      offset = 10;
+    }
+    if (length > STREAM_LIMIT_BYTES) throw new Error('Helper stream frame is too large');
+    const maskLength = masked ? 4 : 0;
+    if (buffer.length < offset + maskLength + length) return null;
+    const maskKey = masked ? buffer.subarray(offset, offset + 4) : undefined;
+    const payloadStart = offset + maskLength;
+    const payload = Buffer.from(buffer.subarray(payloadStart, payloadStart + length));
+    if (maskKey) {
+      for (let index = 0; index < payload.length; index += 1) payload[index] ^= maskKey[index & 3];
+    }
+    buffer = Buffer.from(buffer.subarray(payloadStart + length));
+    // Ping/pong frames are noise on this private bridge; skip and keep parsing.
+    if (opcode === 0x9 || opcode === 0xA) continue;
+    // Close frames and unexpected opcodes end the bridge like the Rust pumps.
+    if (opcode === 0x8) return [null, buffer];
+    if (opcode !== 0x2) throw new Error('Helper stream sent an unexpected frame');
+    return [payload, buffer];
+  }
+  return null;
 }
