@@ -40,7 +40,36 @@ from .voice_transcription import (
     TalkAssessment, TalkControlAction, TalkControlPosition, TalkEvent, TalkOutcome, TalkSealRequested,
     TalkEditResult, TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
 )
-from .sessions import TalkCause, TalkReceipt
+from .sessions import (
+    RoomAgent,
+    RoomAttachment,
+    RoomAttachmentDelivery,
+    RoomMessage,
+    RoomReaction,
+    RoomRecord,
+    SessionMessage,
+    SessionMessageEvent,
+    SessionMessageMeta,
+    SessionMessagePage,
+    SessionMessagesWindow,
+    SessionPage,
+    SessionReactionError,
+    SessionReactionGroup,
+    SessionReactionMember,
+    SessionReactionOperation,
+    SessionRecord,
+    SessionSetup,
+    SessionTranscriptHit,
+    SessionTranscriptPage,
+    TalkCause,
+    TalkReceipt,
+    apply_session_reaction_operation,
+    newer_session_message_meta,
+    parse_session_reaction_operation,
+    session_message_meta_from_wire,
+    session_reaction_display,
+)
+from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
 from .models import Model, ModelsAPI
 from .keys import ApiKey, KeysAPI, issue_api_key_from_jwt
 from .workspaces import (
@@ -57,7 +86,6 @@ from .workspaces import (
     WorkspacesAPI,
 )
 from .routines import Routine, RoutinesAPI
-from .sessions import RoomAgent, RoomMessage, RoomRecord, SessionPage, SessionRecord, SessionSetup, SessionMessage, SessionMessagePage, SessionMessageEvent
 from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
 from .x402 import X402Client, X402JobLaunch, X402FlowCreate, FlowCatalogItem
 from .files import File
@@ -98,7 +126,10 @@ from .agents import (
     DEFAULT_CODING_AGENT_IMAGES,
     DEFAULT_CODING_AGENT_SYNC_INCLUDES,
     DeploymentEvent,
+    DeploymentEventStreamError,
     Deployments,
+    RoomCreatedEvent,
+    RunnerPresenceEvent,
     ExecResult,
     RuntimeAuthClient,
     RuntimeAuthMethod,
@@ -181,7 +212,10 @@ __all__ = [
     "build_chat_integration_config",
     "HyperCLI",
     "RoomAgent",
+    "RoomAttachment",
+    "RoomAttachmentDelivery",
     "RoomMessage",
+    "RoomReaction",
     "RoomRecord",
     "SessionPage",
     "SessionRecord",
@@ -189,6 +223,19 @@ __all__ = [
     "SessionMessage",
     "SessionMessagePage",
     "SessionMessageEvent",
+    "SessionMessageMeta",
+    "SessionMessagesWindow",
+    "SessionReactionError",
+    "SessionReactionGroup",
+    "SessionReactionMember",
+    "SessionReactionOperation",
+    "SessionTranscriptHit",
+    "SessionTranscriptPage",
+    "apply_session_reaction_operation",
+    "newer_session_message_meta",
+    "parse_session_reaction_operation",
+    "session_message_meta_from_wire",
+    "session_reaction_display",
     "configure",
     "get_api_key",
     "get_agent_api_key",
@@ -310,6 +357,9 @@ __all__ = [
     "is_agent_runtime_inactive_state",
     "Deployments",
     "DeploymentEvent",
+    "DeploymentEventStreamError",
+    "RoomCreatedEvent",
+    "RunnerPresenceEvent",
     "Agent",
     "AgentAccessIdentity",
     "AgentCapacity",

@@ -121,11 +121,17 @@ async def subscribe_session(
                                 leases = [(now + a["expiresInMs"] / 1000, {"id": a["id"], "kind": a["kind"]}) for a in actors]
                                 await callback(on_room_activity, [actor for _, actor in leases])
                                 continue
-                            if frame.get("sessionId") != session_id:
-                                raise ValueError("Invalid session observer event")
-                            if frame.get("type") == "sessionSubscriptionError":
+                            frame_type = frame.get("type")
+                            if frame_type == "sessionSubscriptionError":
+                                # A canonical server rejection stays terminal.
+                                if frame.get("sessionId") != session_id:
+                                    raise ValueError("Invalid session observer event")
                                 raise ValueError(frame.get("message") or "Session subscription rejected")
-                            if frame.get("type") != "sessionMessage":
+                            if frame_type != "sessionMessage":
+                                # An unknown product frame is not an exception on this
+                                # observer: skip it without touching the transport.
+                                continue
+                            if frame.get("sessionId") != session_id:
                                 raise ValueError("Invalid session observer event")
                             message = SessionMessage.from_dict(frame.get("message"))
                             if message.session_id != session_id:

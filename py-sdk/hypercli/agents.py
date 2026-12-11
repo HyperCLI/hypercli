@@ -47,7 +47,22 @@ from .config import (
     _default_agents_ws_url,
 )
 from .http import HTTPClient, APIError
-from .sessions import RoomMessage, RoomRecord, SessionPage, SessionRecord, SessionSetup, SessionMessagePage, SessionMessageEvent
+from .sessions import (
+    RoomAttachment,
+    RoomMessage,
+    RoomReaction,
+    RoomRecord,
+    SessionMessagesWindow,
+    SessionPage,
+    SessionRecord,
+    SessionSetup,
+    SessionMessagePage,
+    SessionMessageEvent,
+    SessionReactionError,
+    SessionReactionOperation,
+    SessionTranscriptPage,
+    parse_session_reaction_operation,
+)
 
 
 class SessionBudgets(TypedDict):
@@ -1749,6 +1764,40 @@ class AgentSlot:
 
 
 @dataclass(frozen=True)
+class RunnerPresenceEvent:
+    """Runner presence edge on the deployment event stream (product frame)."""
+
+    type: str
+    runner_id: str
+    presence: str
+    at: str | None = None
+
+    @property
+    def agent_id(self) -> None:
+        # Presence addresses a runner, never a deployment.
+        return None
+
+
+@dataclass(frozen=True)
+class RoomCreatedEvent:
+    """Room creation fanout on the deployment event stream (product frame)."""
+
+    type: str
+    room_id: str
+    session_id: str | None = None
+    title: str | None = None
+
+    @property
+    def agent_id(self) -> None:
+        # Room fanout is addressed by room identity, not the deployment.
+        return None
+
+
+class DeploymentEventStreamError(ValueError):
+    """A known product frame failed validation on the deployment event stream."""
+
+
+@dataclass(frozen=True)
 class DeploymentEvent:
     """One user-facing deployment event received from Backend."""
 
@@ -2229,6 +2278,61 @@ class Agent:
 #    use ``Agent`` in place of ``CodingAgent``. Kept importable as a pure
 #    alias, mirroring ts-sdk ``export type CodingAgent = Agent``.
 CodingAgent = Agent
+
+
+def _deployment_event_frame(frame: Any):
+    """Match, validate and project one deployment event-stream frame.
+
+    Follows the product event wire: ``deployment.transition``/``import_status``
+    and the product frames (``roomCreated``, ``roomReaction``,
+    ``addReaction``, ``removeReaction``, ``runner.presence``) validate and
+    deliver; anything unknown is ignored without teardown. A matched reaction
+    frame must carry a fully valid current metadata snapshot, so a malformed
+    known product frame fails the stream instead of the handler.
+    """
+    if not isinstance(frame, dict):
+        return None
+    frame_type = frame.get("type")
+    if frame_type in ("deployment.transition", "deployment.import_status"):
+        event = DeploymentEvent.from_dict(frame)
+        return event if event.agent_id else None
+    if frame_type == "runner.presence":
+        runner_id = frame.get("runner_id")
+        if not isinstance(runner_id, str) or not runner_id:
+            return None
+        presence = frame.get("presence")
+        at = frame.get("at")
+        return RunnerPresenceEvent(
+            type="runner.presence",
+            runner_id=runner_id,
+            presence=presence if isinstance(presence, str) else "",
+            at=at if isinstance(at, str) else None,
+        )
+    if frame_type == "roomCreated":
+        room_id = frame.get("room_id")
+        session_id = frame.get("session_id")
+        title = frame.get("title")
+        if (not isinstance(room_id, str) or not room_id
+                or not (session_id is None or (isinstance(session_id, str) and session_id))
+                or not (title is None or isinstance(title, str))):
+            return None
+        return RoomCreatedEvent(type="roomCreated", room_id=room_id,
+                                session_id=session_id, title=title)
+    if frame_type == "roomReaction":
+        session_id, message_id = frame.get("session_id"), frame.get("message_id")
+        if not (isinstance(session_id, str) and session_id
+                and isinstance(message_id, str) and message_id):
+            return None
+        return parse_session_reaction_operation(frame)
+    if frame_type in ("addReaction", "removeReaction"):
+        seq = frame.get("seq")
+        if not all(isinstance(frame.get(name), str) and frame[name]
+                   for name in ("agent_id", "session_id", "message_id")):
+            return None
+        if type(seq) is not int or isinstance(seq, bool) or not 0 < seq < 2 ** 53:
+            return None
+        return parse_session_reaction_operation(frame)
+    return None
 
 
 @dataclass
@@ -3391,18 +3495,22 @@ class Deployments:
                             )
                         except asyncio.TimeoutError:
                             continue
-                        event = DeploymentEvent.from_dict(json.loads(raw))
-                        if (
-                            event.type
-                            not in {"deployment.transition", "deployment.import_status"}
-                            or not event.agent_id
-                        ):
+                        frame = json.loads(raw)
+                        if not isinstance(frame, dict):
+                            raise DeploymentEventStreamError("Invalid deployment event")
+                        event = _deployment_event_frame(frame)
+                        if event is None:
+                            # An unknown product frame is ignored, never teardown.
                             continue
                         result = handler(event)
                         if inspect.isawaitable(result):
                             await result
             except asyncio.CancelledError:
                 raise
+            except (DeploymentEventStreamError, SessionReactionError) as exc:
+                # A malformed KNOWN product frame fails the stream; retrying it
+                # would silently drop a product projection session.
+                raise DeploymentEventStreamError(str(exc)) from exc
             except APIError as exc:
                 if exc.status_code in {401, 403}:
                     raise
@@ -4216,18 +4324,25 @@ class Deployments:
 
     def create_room_message(
         self, session_id: str, body: str, *, reply_to: str | None = None, message_id: str | None = None,
+        mentions: Sequence[str] | None = None, attachment_ids: Sequence[str] | None = None,
     ) -> RoomMessage:
         """Commit one authenticated human message; fanout stays backend-owned.
 
         The response carries the canonical message identity, its epoch, and
         the backend's per-agent delivery map. Automatic agent turns are not
-        awaited or relayed here.
+        awaited or relayed here. ``mentions`` name agent ids and
+        ``attachment_ids`` reference room attachments; neither is sent unless
+        non-empty.
         """
         payload: dict[str, Any] = {"body": body}
         if message_id is not None:
             payload["message_id"] = message_id
         if reply_to is not None:
             payload["reply_to"] = reply_to
+        if mentions:
+            payload["mentions"] = [str(agent) for agent in mentions]
+        if attachment_ids:
+            payload["attachment_ids"] = [str(attachment) for attachment in attachment_ids]
         receipt = self._post(f"/sessions/{quote(session_id, safe='')}/room/messages", json=payload)
         try:
             message = RoomMessage.from_dict(receipt)
@@ -4238,6 +4353,137 @@ class Deployments:
         except ValueError as exc:
             raise ValueError("Outcome unknown: invalid room message receipt") from exc
         return message
+
+    def add_room_reaction(self, session_id: str, message_id: str, emoji: str) -> RoomReaction:
+        """Add the caller's reaction (product REST; never an ACP command).
+
+        The reply carries the message's refreshed session-style reaction
+        metadata snapshot.
+        """
+        receipt = self._post(
+            f"/sessions/{quote(session_id, safe='')}/room/messages/{quote(message_id, safe='')}/reactions",
+            json={"emoji": emoji},
+        )
+        return RoomReaction.from_dict(receipt)
+
+    def remove_room_reaction(self, session_id: str, message_id: str, emoji: str) -> RoomReaction:
+        """Remove the caller's reaction (product REST; never an ACP command)."""
+        receipt = self._delete(
+            f"/sessions/{quote(session_id, safe='')}/room/messages/{quote(message_id, safe='')}/reactions"
+            f"?emoji={quote(emoji, safe='')}"
+        )
+        return RoomReaction.from_dict(receipt)
+
+    def enroll_room_member(self, room_id: str, *, email: str | None = None, user_id: str | None = None) -> dict:
+        """Enroll an existing account in the parent room.
+
+        Exactly one of ``email`` or ``user_id`` is accepted. Returns the
+        membership period receipt; enrollment does not grant access to any
+        child session.
+        """
+        if (email is None) == (user_id is None):
+            raise ValueError("Provide exactly one of email or user_id")
+        target: dict[str, str] = {"email": email} if email is not None else {"user_id": user_id}
+        receipt = self._post(f"/rooms/{quote(room_id, safe='')}/members", json=target)
+        if (not isinstance(receipt, dict)
+                or not isinstance(receipt.get("room_id"), str)
+                or not isinstance(receipt.get("subject_id"), str)
+                or not isinstance(receipt.get("member_grant_id"), str)
+                or (user_id is not None and receipt["subject_id"] != user_id)):
+            raise ValueError("Invalid membership receipt")
+        return receipt
+
+    def add_participant(self, session_id: str, user_id: str, *, member_grant_id: str | None = None) -> RoomRecord:
+        """Grant one current parent member access to this child session only.
+
+        Pass the enrollment receipt's ``member_grant_id`` to require that
+        exact membership period.
+        """
+        payload: dict[str, str] = {"user_id": user_id}
+        if member_grant_id is not None:
+            payload["member_grant_id"] = member_grant_id
+        return RoomRecord.from_dict(
+            self._post(f"/sessions/{quote(session_id, safe='')}/room/participants", json=payload)
+        )
+
+    def add_participant_by_email(self, session_id: str, email: str) -> RoomRecord:
+        """Add one parent member to this child session by account email.
+
+        The address must resolve to exactly one existing account; anything
+        else gets the backend's 404 ``room_person_not_added`` and no
+        invitation is sent. The caller must be the room owner; agent runtime
+        keys are refused.
+        """
+        return RoomRecord.from_dict(
+            self._post(f"/sessions/{quote(session_id, safe='')}/room/participants",
+                       json={"email": email.strip()})
+        )
+
+    def upload_room_attachment(self, session_id: str, data: bytes, name: str, mime_type: str) -> RoomAttachment:
+        """Upload one room attachment: raw octet-stream bytes in, identity and
+        the backend-owned per-agent delivery report out. Delivery is not awaited."""
+        path = (f"/sessions/{quote(session_id, safe='')}/room/attachments"
+                f"?name={quote(name, safe='')}&mime_type={quote(mime_type, safe='')}")
+        headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/octet-stream"}
+        with httpx.Client(timeout=self._timeout) as client:
+            resp = client.post(f"{self._api_base}{path}", headers=headers, content=data)
+        if resp.status_code >= 400:
+            try:
+                detail = resp.json().get("detail", resp.text)
+            except Exception:
+                detail = resp.text
+            raise APIError(resp.status_code, detail)
+        return RoomAttachment.from_dict(resp.json())
+
+    def get_messages_around(self, session_id: str, seq: int, *, radius: int | None = None) -> SessionMessagesWindow:
+        """One ascending window of durable messages around ``seq``.
+
+        For landing a search jump on history the caller has not loaded.
+        Never advances the read receipt.
+        """
+        params: dict[str, Any] = {"seq": seq}
+        if radius is not None:
+            params["radius"] = radius
+        return SessionMessagesWindow.from_dict(
+            self._get(f"/sessions/{quote(session_id, safe='')}/messages/around", params=params),
+            requested_session_id=session_id, requested_seq=seq,
+        )
+
+    def search_transcript(self, query: str, *, session_id: str | None = None,
+                          cursor: str | None = None, limit: int | None = None) -> SessionTranscriptPage:
+        """Full-text search over durable transcript payloads.
+
+        Read-only; no read-receipt effect. Feed ``next_cursor`` back to walk
+        further results.
+        """
+        params: dict[str, Any] = {"q": query}
+        if session_id is not None:
+            params["session_id"] = session_id
+        if cursor is not None:
+            params["cursor"] = cursor
+        if limit is not None:
+            params["limit"] = limit
+        return SessionTranscriptPage.from_dict(self._get("/sessions/search", params=params))
+
+    def get_discovery_status(self, agent_id: str) -> dict:
+        """Read native catalog discovery evidence for one agent."""
+        return self._get("/sessions/discovery", params={"agent_id": agent_id})
+
+    def request_discovery(self, agent_id: str) -> dict:
+        """Explicitly request native catalog discovery for one agent.
+
+        Unsupported runtimes remain unsupported.
+        """
+        return self._post(f"/sessions/discovery?agent_id={quote(agent_id, safe='')}")
+
+    def set_mode(self, platform_session_id: str, mode: str) -> SessionRecord:
+        """Persist one product permission mode on a session.
+
+        A 503 can follow persistence; :meth:`get_session` reads it back.
+        """
+        if mode not in ("ask", "auto", "none"):
+            raise ValueError("mode must be one of ask, auto, none")
+        return self.update_session(platform_session_id, mode=mode)
 
     def redeem_grant_code(self, code: str, *, extend_existing: bool | None = None) -> dict:
         """Redeem a promo/activation grant code via POST /billing/grants/redeem.

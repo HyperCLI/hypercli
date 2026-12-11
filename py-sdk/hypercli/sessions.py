@@ -1,7 +1,11 @@
 """Backend session catalog types. Source is descriptive, forward-open provenance."""
 
+from __future__ import annotations
+
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime
+import re
 from typing import Any, Literal, TypedDict
 
 from acp import schema
@@ -27,7 +31,7 @@ class SessionMessage:
     role: str
     acp: dict[str, Any]
     message_id: str | None = None
-    meta: dict[str, Any] | None = None
+    meta: SessionMessageMeta | None = None
     stop_reason: str | None = None
     created_at: str | None = None
     delivered_at: str | None = None
@@ -58,7 +62,370 @@ class SessionMessage:
                 or not (data.get("message_id") is None or isinstance(data["message_id"], str))
                 or not isinstance(data.get("acp"), dict)):
             raise ValueError("Invalid session message")
-        return cls(**{key: deepcopy(data[key]) for key in cls.__dataclass_fields__ if key in data})
+        meta = None
+        if "meta" in data:
+            # The authoritative current snapshot at full validity; a malformed
+            # projection fails the read instead of fabricating reaction state.
+            meta = session_message_meta_from_wire(data["meta"])
+        row = {key: deepcopy(data[key]) for key in cls.__dataclass_fields__ if key in data}
+        row["meta"] = meta
+        return cls(**row)
+
+
+@dataclass
+class SessionReactionMember:
+    """One reacting identity: bot flag plus its opaque native delivery receipt."""
+
+    is_bot: bool
+    receipt: str | None
+
+
+@dataclass
+class SessionReactionGroup:
+    """One reaction key's current evidence.
+
+    ``count`` counts known actors only; ``None`` means unknown, not zero.
+    """
+
+    count: int | None
+    actors: dict[str, SessionReactionMember]
+    actors_complete: bool
+
+
+@dataclass
+class SessionMessageMeta:
+    """Current product metadata on an existing session message, never ACP metadata."""
+
+    reactions: dict[str, SessionReactionGroup]
+    reaction_support: str
+    reactions_complete: bool
+    # Canonical UTC, six fractional digits. Compare strings, not parsed times.
+    reaction_updated_at: str | None = None
+
+
+class SessionReactionError(ValueError):
+    """Malformed reaction metadata; never coerced into a fabricated projection."""
+
+
+# The reference grammar shared with the backend: a scoped ``kind:opaque`` pair
+# with bounded bytes and no control/space characters.
+_REFERENCE = re.compile(r"[a-z0-9-]+:.+", re.DOTALL)
+_UNSAFE_CHARS = re.compile(
+    r"[\s\x00-\x20\x7f\u0085\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_UNICODE_UNSAFE = re.compile(r"[\s\x00-\x20\x7f\u0085]")
+_TIMESTAMP = re.compile(r"(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z")
+_META_FIELDS = frozenset({"reactions", "reactionSupport", "reactionsComplete"})
+_META_OPTIONAL = frozenset({"reactionUpdatedAt"})
+_GROUP_FIELDS = frozenset({"count", "actors", "actorsComplete"})
+_MEMBER_FIELDS = frozenset({"isBot", "receipt"})
+_SUPPORT_STATES = frozenset({"supported", "unsupported", "unknown"})
+
+
+def _reference(value: object) -> bool:
+    if not isinstance(value, str) or _REFERENCE.fullmatch(value) is None:
+        return False
+    if len(value.encode("utf-8")) > 1024 or _UNSAFE_CHARS.search(value):
+        return False
+    return True
+
+
+def _fail() -> None:
+    raise SessionReactionError("Invalid session reaction metadata")
+
+
+def _closed(value: object, keys: frozenset[str], optional: frozenset[str] = frozenset()) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        _fail()
+    present = set(value)
+    if not keys <= present or not present <= keys | optional:
+        _fail()
+    return value
+
+
+def _reaction_key_valid(kind: str, reaction: object) -> bool:
+    if not isinstance(reaction, str) or not reaction or len(reaction) > 1024:
+        return False
+    if kind == "custom":
+        return _reference(reaction)
+    return kind == "unicode" and _UNICODE_UNSAFE.search(reaction) is None
+
+
+def _parse_group(group: object) -> SessionReactionGroup:
+    _closed(group, _GROUP_FIELDS)
+    assert isinstance(group, dict)
+    actors = group["actors"]
+    actors_complete = group["actorsComplete"]
+    if not isinstance(actors, dict) or type(actors_complete) is not bool:
+        _fail()
+    count = group["count"]
+    size = len(actors)
+    if count is not None:
+        if type(count) is not int or isinstance(count, bool) or count < size or count >= 2 ** 64:
+            _fail()
+    if actors_complete and count != size:
+        _fail()
+    members: dict[str, SessionReactionMember] = {}
+    for actor_id, member in actors.items():
+        if not _reference(actor_id):
+            _fail()
+        _closed(member, _MEMBER_FIELDS)
+        if not isinstance(member, dict):
+            _fail()
+        receipt = member["receipt"]
+        if type(member["isBot"]) is not bool or not (
+                receipt is None
+                or (isinstance(receipt, str) and 0 < len(receipt) <= 4096)):
+            _fail()
+        members[str(actor_id)] = SessionReactionMember(member["isBot"], receipt)
+    return SessionReactionGroup(count, members, actors_complete)
+
+
+def _parse_timestamp(stamp: object) -> str | None:
+    if stamp is None:
+        return None
+    if not isinstance(stamp, str) or _TIMESTAMP.fullmatch(stamp) is None:
+        _fail()
+    try:
+        moment = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        _fail()
+    # Canonical round-trip: the first 23 characters (zero-padded fields, three
+    # fraction digits) must be the plain rendering the calendar produces.
+    if stamp[:23] != moment.strftime("%Y-%m-%dT%H:%M:%S.%f")[:23]:
+        _fail()
+    return stamp
+
+
+def session_message_meta_from_wire(value: object, *, legacy_read: bool = True) -> SessionMessageMeta:
+    """Strictly validate the persisted session-message reaction metadata.
+
+    ``legacy_read`` accepts the rollout's original array-of-groups shape and
+    normalizes it to the dictionary proof at this one read boundary; new
+    operations already carry dictionary metadata.
+    """
+    if value is None:
+        _fail()
+    meta = _closed(value, _META_FIELDS, _META_OPTIONAL)
+    assert isinstance(meta, dict)
+    reactions = meta["reactions"]
+    if not isinstance(reactions, list):
+        if not isinstance(reactions, dict):
+            _fail()
+        if meta["reactionSupport"] not in _SUPPORT_STATES or type(meta["reactionsComplete"]) is not bool:
+            _fail()
+        if meta["reactionSupport"] != "supported" and meta["reactionsComplete"]:
+            _fail()
+        stamp = _parse_timestamp(meta.get("reactionUpdatedAt"))
+        groups: dict[str, SessionReactionGroup] = {}
+        for key, group in reactions.items():
+            if not isinstance(key, str) or ":" not in key:
+                _fail()
+            kind, _, reaction = key.partition(":")
+            if not _reaction_key_valid(kind, reaction):
+                _fail()
+            groups[key] = _parse_group(group)
+        return SessionMessageMeta(groups, meta["reactionSupport"], meta["reactionsComplete"], stamp)
+
+    if not legacy_read:
+        _fail()
+    seen_keys: set[str] = set()
+    converted: dict[str, dict[str, Any]] = {}
+    for group in reactions:
+        _closed(group, frozenset({"reaction", "count", "actors", "actorsComplete"}))
+        if not isinstance(group, dict) or not isinstance(group["reaction"], dict) \
+                or not isinstance(group["reaction"].get("value"), str) \
+                or not isinstance(group["actors"], list):
+            _fail()
+        key = f"{group['reaction'].get('kind')}:{group['reaction']['value']}"
+        if key in seen_keys:
+            _fail()
+        seen_keys.add(key)
+        actors: dict[str, SessionReactionMember] = {}
+        actor_keys: set[str] = set()
+        for member in group["actors"]:
+            _closed(member, frozenset({"actor", "receipt"}))
+            if not isinstance(member, dict):
+                _fail()
+            actor = _closed(member["actor"], frozenset({"id", "isBot"}))
+            if not isinstance(actor, dict) or not isinstance(actor.get("id"), str) or actor["id"] in actor_keys:
+                _fail()
+            actor_keys.add(actor["id"])
+            actors[actor["id"]] = SessionReactionMember(
+                actor["isBot"], member["receipt"] if isinstance(member["receipt"], str) else None)
+        converted[key] = {
+            "count": group["count"],
+            "actors": {
+                key: {"isBot": member.is_bot, "receipt": member.receipt} for key, member in actors.items()
+            },
+            "actorsComplete": group["actorsComplete"],
+        }
+    return session_message_meta_from_wire({
+        **meta,
+        "reactionUpdatedAt": meta.get("reactionUpdatedAt"),
+        "reactions": converted,
+    })
+
+
+def newer_session_message_meta(current: SessionMessageMeta | None,
+                               incoming: SessionMessageMeta | None) -> SessionMessageMeta | None:
+    """Retain the freshest current projection; equal timestamps preserve identity."""
+    if incoming is None:
+        return current
+    if current is None:
+        return incoming
+    if current.reaction_updated_at is not None and (
+            incoming.reaction_updated_at is None
+            or incoming.reaction_updated_at <= current.reaction_updated_at):
+        return current
+    return incoming
+
+
+@dataclass
+class SessionReactionOperation:
+    """One confirmed product reaction event, or one room reaction tick.
+
+    ``target``, ``actor`` and ``reaction`` are opaque product payloads; only
+    the identity fields and the reflected ``meta`` snapshot are structural.
+    ``seq`` is absent on the read-only ``roomReaction`` tick.
+    """
+
+    type: str
+    session_id: str
+    message_id: str
+    meta: SessionMessageMeta
+    agent_id: str | None = None
+    seq: int | None = None
+    target: dict[str, Any] | None = None
+    actor: dict[str, Any] | None = None
+    reaction: dict[str, Any] | None = None
+    receipt: str | None = None
+
+
+def parse_session_reaction_operation(frame: object) -> SessionReactionOperation:
+    """Validate one confirmed product reaction event or room reaction tick."""
+    if not isinstance(frame, dict) or type(frame.get("type")) is not str or not frame["type"]:
+        _fail()
+    if frame["type"] == "roomReaction":
+        session_id, message_id = frame.get("session_id"), frame.get("message_id")
+        if not isinstance(session_id, str) or not session_id or not isinstance(message_id, str) or not message_id:
+            _fail()
+        return SessionReactionOperation(
+            type="roomReaction", agent_id=None, session_id=session_id, seq=None,
+            message_id=message_id, target=None, actor=None, reaction=None, receipt=None,
+            meta=session_message_meta_from_wire(frame.get("meta"), legacy_read=False),
+        )
+    if frame["type"] not in ("addReaction", "removeReaction"):
+        _fail()
+    seq = frame.get("seq")
+    for required in ("agent_id", "session_id", "message_id"):
+        if not isinstance(frame.get(required), str) or not frame[required]:
+            _fail()
+    if type(seq) is not int or isinstance(seq, bool) or seq <= 0:
+        _fail()
+    return SessionReactionOperation(
+        type=frame["type"], agent_id=frame["agent_id"], session_id=frame["session_id"],
+        seq=seq, message_id=frame["message_id"], target=frame.get("target"),
+        actor=frame.get("actor"), reaction=frame.get("reaction"),
+        receipt=frame.get("receipt"),
+        meta=session_message_meta_from_wire(frame.get("meta"), legacy_read=False),
+    )
+
+
+def apply_session_reaction_operation(rows, event: SessionReactionOperation) -> list:
+    """Apply the resulting snapshot, never increment counts or replay actor deltas."""
+    for index, row in enumerate(rows):
+        if row.session_id != event.session_id or row.message_id != event.message_id:
+            continue
+        if event.type != "roomReaction" and row.seq != event.seq:
+            continue
+        meta = newer_session_message_meta(getattr(row, "meta", None), event.meta)
+        if meta is getattr(row, "meta", None):
+            return rows
+        updated = list(rows)
+        updated[index] = type(row)(**{**row.__dict__, "meta": meta})
+        return updated
+    return rows
+
+
+def session_reaction_display(key: str) -> str:
+    if key.startswith("unicode:"):
+        return key[len("unicode:"):]
+    return f"Custom reaction {key[len('custom:'):]}"
+
+
+@dataclass
+class SessionMessagesWindow:
+    """One ascending window of durable messages around a target seq."""
+
+    session_id: str
+    focus_seq: int
+    items: list[SessionMessage]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], *, requested_session_id: str,
+                  requested_seq: int) -> "SessionMessagesWindow":
+        if not isinstance(data, dict):
+            raise ValueError("Invalid session messages window")
+        session_id = data.get("session_id")
+        if not isinstance(session_id, str):
+            session_id = requested_session_id
+        raw_focus = data.get("focus_seq")
+        try:
+            focus_seq = int(raw_focus) if raw_focus is not None else requested_seq
+        except (TypeError, ValueError):
+            raise ValueError("Invalid session messages window") from None
+        items = data.get("items")
+        if not isinstance(items, list):
+            raise ValueError("Invalid session messages window")
+        return cls(session_id, focus_seq,
+                   [SessionMessage.from_dict(row) for row in items if isinstance(row, dict)])
+
+
+@dataclass
+class SessionTranscriptHit:
+    """One durable transcript search result."""
+
+    session_id: str
+    seq: int
+    role: str
+    agent_id: str | None
+    title: str | None
+    message_id: str | None
+    excerpt: str
+    score: float | None
+
+
+@dataclass
+class SessionTranscriptPage:
+    """One keyset page of transcript search results."""
+
+    items: list[SessionTranscriptHit]
+    next_cursor: str | None = None
+    has_more: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "SessionTranscriptPage":
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError("Invalid transcript search page")
+        hits: list[SessionTranscriptHit] = []
+        for row in data["items"]:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid transcript search page")
+            seq = row.get("seq") or 0
+            hits.append(SessionTranscriptHit(
+                session_id=str(row.get("session_id") or ""),
+                seq=int(seq) if isinstance(seq, int) else int(str(seq) or 0),
+                role=row["role"] if isinstance(row.get("role"), str) else "assistant",
+                agent_id=row["agent_id"] if isinstance(row.get("agent_id"), str) else None,
+                title=row["title"] if isinstance(row.get("title"), str) else None,
+                message_id=row["message_id"] if isinstance(row.get("message_id"), str) else None,
+                excerpt=row["excerpt"] if isinstance(row.get("excerpt"), str) else "",
+                score=row["score"] if isinstance(row.get("score"), (int, float)) else None,
+            ))
+        next_cursor = data.get("next_cursor")
+        return cls(hits,
+                   next_cursor if isinstance(next_cursor, str) else None,
+                   data.get("has_more") is True)
 
 
 @dataclass
@@ -302,6 +669,7 @@ class RoomMessage:
     sender_name: str
     body: str
     reply_to: str | None = None
+    mentions: list[str] = field(default_factory=list)
     created_at: str | None = None
     fanout: dict[str, bool] = field(default_factory=dict)
 
@@ -311,6 +679,7 @@ class RoomMessage:
         seq = data.get("seq") if isinstance(data, dict) else None
         reply_to = data.get("reply_to") if isinstance(data, dict) else None
         created_at = data.get("created_at") if isinstance(data, dict) else None
+        mentions = data.get("mentions") if isinstance(data, dict) else None
         if (not isinstance(data, dict)
                 or not isinstance(data.get("session_id"), str)
                 or not isinstance(data.get("message_id"), str)
@@ -321,6 +690,8 @@ class RoomMessage:
                 or not isinstance(data.get("sender_name"), str)
                 or not isinstance(data.get("body"), str)
                 or not (reply_to is None or isinstance(reply_to, str))
+                or not (mentions is None or (isinstance(mentions, list)
+                        and all(isinstance(mention, str) for mention in mentions)))
                 or not (created_at is None or isinstance(created_at, str))
                 or not (isinstance(fanout, dict)
                         and all(isinstance(key, str) and isinstance(value, bool)
@@ -336,6 +707,77 @@ class RoomMessage:
             sender_name=data["sender_name"],
             body=data["body"],
             reply_to=reply_to,
+            mentions=list(mentions or []),
             created_at=created_at,
             fanout=dict(fanout),
         )
+
+
+@dataclass
+class RoomAttachmentDelivery:
+    """Per-agent delivery evidence for one room attachment upload."""
+
+    agent_id: str
+    delivered: bool
+    reason: str | None
+
+
+@dataclass
+class RoomAttachment:
+    """One uploaded room attachment with the backend's per-agent delivery report."""
+
+    attachment_id: str
+    name: str
+    mime_type: str
+    size: int
+    deliveries: list[RoomAttachmentDelivery]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoomAttachment":
+        def invalid() -> ValueError:
+            return ValueError("Invalid room attachment response")
+
+        size = data.get("size") if isinstance(data, dict) else None
+        deliveries = data.get("deliveries") if isinstance(data, dict) else None
+        if (not isinstance(size, int) or isinstance(size, bool) or size < 0
+                or not isinstance(deliveries, list)):
+            raise invalid()
+        parsed: list[RoomAttachmentDelivery] = []
+        for entry in deliveries:
+            if not isinstance(entry, dict):
+                raise invalid()
+            agent_id = entry.get("agent_id")
+            reason = entry.get("reason")
+            if (not isinstance(agent_id, str) or type(entry.get("delivered")) is not bool
+                    or not (reason is None or isinstance(reason, str))):
+                raise invalid()
+            parsed.append(RoomAttachmentDelivery(agent_id, entry["delivered"], reason))
+        attachment_id = data.get("attachment_id") if isinstance(data, dict) else None
+        name = data.get("name") if isinstance(data, dict) else None
+        mime_type = data.get("mime_type") if isinstance(data, dict) else None
+        if (not isinstance(attachment_id, str) or not isinstance(name, str)
+                or not isinstance(mime_type, str)):
+            raise invalid()
+        return cls(attachment_id, name, mime_type, size, parsed)
+
+
+@dataclass
+class RoomReaction:
+    """The room reactions endpoints reply with the message's refreshed session
+    reaction metadata, in the same shape as session messages."""
+
+    message_id: str
+    meta: SessionMessageMeta
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoomReaction":
+        def invalid() -> ValueError:
+            return ValueError("Invalid room reaction response")
+
+        if not isinstance(data, dict) or not isinstance(data.get("message_id"), str):
+            raise invalid()
+        try:
+            meta = session_message_meta_from_wire(data.get("meta"))
+        except SessionReactionError as exc:
+            raise invalid() from exc
+        return cls(data["message_id"], meta)
