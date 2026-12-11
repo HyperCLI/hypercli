@@ -133,7 +133,7 @@ Pass typed constructor data **without** `type`; the model supplies its exact
 `IntegrationRequestArtifact` is a purpose-requiring authoring specialization of
 `ConnectionRequestArtifact`: it emits `reason:purpose` on the shared
 `hypercli.connection-request` type and has no `hypercli.integration-request`
-alias. `ARTIFACT_REGISTRY` has exactly 47 unique canonical types and maps each to
+alias. `ARTIFACT_REGISTRY` has exactly 50 unique canonical types and maps each to
 `{dataType,schema,authoring,example?,fromData(data,options?)}`; the integration
 specialization is not registered twice. `schema` is exact full-data JSON Schema with
 a required discriminator, and `example` is a constructor-validated full v1 dictionary.
@@ -144,7 +144,7 @@ three interaction schemas/examples. `artifactAuthoringCatalogJSON()` emits stabl
 pretty JSON. The same catalog is packaged as
 `@hypercli.com/sdk/artifact-authoring-catalog.json` and served by Hyper-ACP at
 `hypercli://artifacts/authoring-catalog`; the MCP tool references it instead of
-embedding a 47-type oneOf. Generated parity is tested and checked at prepack.
+embedding a 50-type oneOf. Generated parity is tested and checked at prepack.
 
 | API | Exact behavior |
 | --- | --- |
@@ -372,7 +372,7 @@ The SDK schema objects also generate `ARTIFACT_AUTHORING_CATALOG`,
 `hypercli://artifacts/authoring-catalog` resource. Every direct-authoring entry has
 exact JSON Schema plus a constructor-validated full v1 example. Host carries only a
 `host_request` reference marker and no direct example. The model tool points to this
-catalog instead of embedding a 47-type oneOf. SDK tests and generated parity validate
+catalog instead of embedding a 50-type oneOf. SDK tests and generated parity validate
 all examples and both JSON copies. `J` remains arbitrary JSON; there is no deep
 keyword blacklist. Closed fields, explicit credential guards, and URL policy supply
 the actual restrictions. Host/connection evidence interactions are rejected by the
@@ -409,6 +409,10 @@ fields:
 | `ScopeCapability` | `{id:S,label:S,description?:S}`; IDs are unique across required and optional capabilities. |
 | `RecipeStep` | `{type:S,title:S,description?:string,role?:string}`; description/role are presentation-only. |
 | `RecipeAlternative` | `{name:S,steps:RecipeStep[]}`; a named inert alternative sequence uses only known steps from its recipe. |
+| `JobDescriptor` | `{jobId:S,state:S,image:S,gpuType:S,gpuCount:integer≥1,region:string,runtimeSeconds:integer,elapsedSeconds:integer,timeLeftSeconds:integer,pricePerHour:number≥0,interruptible:boolean,hostname?:S,createdAt?:Time,startedAt?:Time}`. Credential-free current/supplied job evidence; state remains open to future Backend values. |
+| `GpuMetric` | `{index:integer,name:string,utilization:number,memoryUsed:number≥0,memoryTotal:number≥0,temperature:number,powerDraw:number≥0}`. |
+| `SystemMetric` | `{cpuPercent:number,cpuCores:number≥0,cpuUnixPercent:number,memoryUsed:number≥0,memoryLimit:number≥0}`. |
+| `GpuMetricHistorySample` | `{at:Time,gpus:{index:integer,utilization:number,memoryPercent:number,powerDraw:number≥0}[]}`; a sparse observed capture, never an interpolated row. |
 
 The complete `hypercli.*` registry implied by the inventory is:
 
@@ -461,6 +465,9 @@ The complete `hypercli.*` registry implied by the inventory is:
 | `ImageArtifact` | `hypercli.image` | `{url:Url,alt:S,width?:integer,height?:integer,sizeBytes?:integer,mediaType?:S,downloadUrl?:Url}`. Dimensions are positive and sizeBytes nonnegative when present; mediaType is only a hint, and alt text is the always-available fallback. |
 | `VideoArtifact` | `hypercli.video` | `{url:Url,description:S,audio?:boolean,durationSeconds?:number,mediaType?:S,captions?:{label:S,language:S,url:Url}[],posterUrl?:Url,downloadUrl?:Url,sizeBytes?:integer}`. `audio` is optional: omission means audio availability is unknown, `false` means explicit **No audio**, and `true` means known audio. Safe link derivation preserves unknown rather than guessing. `durationSeconds` is nonnegative and finite when present. Description is the text fallback; `mediaType` is a nonblank hint and caption/poster sources obey the same URL policy. |
 | `PdfArtifact` | `hypercli.pdf` | `{url:Url,textFallback:string,pageCount?:integer,downloadUrl?:Url,sizeBytes?:integer}`. `textFallback` is literal supplied text for an accessible disclosure, never a text URL or fetched source. Page count is positive when present; empty fallback text is shown explicitly as unavailable text, never as a successful extraction. |
+| `JobLaunchArtifact` | `hypercli.job-launch` | `{job:JobDescriptor,command:string,dryRun:boolean}`; command is NUL-free exact supplied text. A dry run is only preflight evidence and never claims a job launched. |
+| `VllmRecipeArtifact` | `hypercli.vllm-recipe` | `{job?:JobDescriptor,image:S,model:S,servedName:S,port:integer,gpuType:S,gpuCount:integer≥1,region:string,runtimeSeconds:integer≥1,interruptible:boolean,args:string[],steps:RecipeStep[1..]}`. Port is 1–65535 and arguments are NUL-free. The recipe is inert and contains no environment values, registry authentication, job key, tags, or authenticated URL. |
+| `JobStatusArtifact` | `hypercli.job-status` | `{job:JobDescriptor,capturedAt:Time,metrics?:{gpus:GpuMetric[],system?:SystemMetric,smiRaw?:string,history?:GpuMetricHistorySample[]},vllm?:{model:S,running?:integer,waiting?:integer,kvCacheUsagePercent?:number≥0,promptTokens?:integer,generationTokens?:integer,successfulRequests?:integer},canCancel:boolean,canExtend:boolean,canViewLogs:boolean}`. Unknown counters and captures stay absent rather than zero; history remains sparse. SMI raw text may be disclosed beside its summary. There is no raw vLLM/Prometheus artifact. Action flags are presentation hints only; the app supplies any Jobs callback, cancellation requires confirmation, and no action runs on render. |
 
 Rich sources remain inert until deliberate app Load/Open. Only the HyperCLI-reviewed
 viewer may embed, and only with exact-origin CSP and its sandbox; there is no general

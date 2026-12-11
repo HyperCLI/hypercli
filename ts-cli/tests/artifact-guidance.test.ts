@@ -15,10 +15,10 @@ const registeredTypes = [...source.matchAll(/static readonly dataType = '([^']+)
 const artifactModels = [...source.matchAll(/export class (\w+Artifact) extends/g)].map(match => match[1]);
 
 describe('public artifact guidance', () => {
-  it('documents every one of the 47 canonical registry types in both agent-facing documents', () => {
-    expect(registeredTypes).toHaveLength(47);
-    expect(new Set(registeredTypes).size).toBe(47);
-    expect(artifactModels).toHaveLength(48); // IntegrationRequest shares connection-request.
+  it('documents every one of the 50 canonical registry types in both agent-facing documents', () => {
+    expect(registeredTypes).toHaveLength(50);
+    expect(new Set(registeredTypes).size).toBe(50);
+    expect(artifactModels).toHaveLength(51); // IntegrationRequest shares connection-request.
 
     for (const [name, document] of Object.entries({ skill, readme, generated: generated.markdown })) {
       for (const type of registeredTypes) expect(document, `${name} missing ${type}`).toContain(type);
