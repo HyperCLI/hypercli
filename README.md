@@ -34,7 +34,9 @@ The TypeScript CLI ships the `hyper` binary and reads `~/.hypercli` credentials.
 To let one hosted agent reach a local service or run one command on your
 machine, see [Host ports and commands](docs/cli/commands/host.mdx).
 The [Node SDK](ts-sdk/README.md#host-access-node-only) and
-[Rust SDK](rs-sdk/README.md#host-access) expose the same operations.
+[Rust SDK](rs-sdk/README.md#host-access) expose the same operations, except
+the `hyper-proxy` helper binary and its local owner-control CLI surface,
+which are Rust-only.
 
 ## Documentation
 
