@@ -732,7 +732,7 @@ mod tests {
         let meta = session_message_meta_from_wire(&legacy, true).unwrap();
         let group = &meta.reactions["custom:teams:heart"];
         assert_eq!(group.count, None);
-        assert_eq!(group.actors_complete, false);
+        assert!(!group.actors_complete);
         assert_eq!(
             group.actors["teams:user"],
             SessionReactionActor {

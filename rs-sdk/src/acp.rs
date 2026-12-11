@@ -58,6 +58,7 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
+use crate::session_opening::SessionOpeningMetadata;
 use crate::{HyperCliClient, HyperCliError};
 
 // Host/backend envelope: 25,000,000 decoded image bytes need 33,333,336
@@ -500,13 +501,40 @@ impl AcpClient {
         cwd: &str,
         mcp_servers: &[Value],
     ) -> Result<String, AcpError> {
+        self.new_session_inner(cwd, mcp_servers, None).await
+    }
+
+    /// Create a session attached to the sole approved product correlation
+    /// record ([`SESSION_OPENING_META_KEY`]).
+    ///
+    /// Restricted to a deliberate fresh-DM opening: the same record must be
+    /// reused for this session's single opening [`Self::prompt_with_opening`]
+    /// call, and the peer treats it as opaque metadata. Reuse of the record
+    /// across sessions or prompts is caller misuse.
+    pub async fn new_session_with_opening(
+        &self,
+        cwd: &str,
+        mcp_servers: &[Value],
+        opening: &SessionOpeningMetadata,
+    ) -> Result<String, AcpError> {
+        self.new_session_inner(cwd, mcp_servers, Some(opening)).await
+    }
+
+    async fn new_session_inner(
+        &self,
+        cwd: &str,
+        mcp_servers: &[Value],
+        opening: Option<&SessionOpeningMetadata>,
+    ) -> Result<String, AcpError> {
         self.require_connection()?;
-        let result = self
-            .request(
-                "session/new",
-                json!({"cwd": cwd, "mcpServers": mcp_servers}),
-            )
-            .await?;
+        let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
+        if let Some(opening) = opening {
+            let Value::Object(map) = &mut params else {
+                unreachable!("new_session params are always an object");
+            };
+            crate::session_opening::merge_session_opening_meta(map, opening);
+        }
+        let result = self.request("session/new", params).await?;
         let session_id = result
             .get("sessionId")
             .and_then(Value::as_str)
@@ -673,22 +701,64 @@ impl AcpClient {
             .await
     }
 
+    /// Submit the session's single opening text with the correlation record
+    /// attached (the same [`SessionOpeningMetadata`] used on
+    /// [`Self::new_session_with_opening`]); no other prompt of the session may
+    /// carry it. Awaits the native terminal response.
+    pub async fn prompt_with_opening(
+        &self,
+        session_id: &str,
+        text: &str,
+        opening: &SessionOpeningMetadata,
+    ) -> Result<AcpPromptResult, AcpError> {
+        self.submit_prompt_with_opening(
+            session_id,
+            vec![json!({"type":"text", "text":text})],
+            opening,
+        )
+        .await
+    }
+
     /// Submit original blocks once and await the native terminal response.
     pub async fn submit_prompt(
         &self,
         session_id: &str,
         blocks: Vec<Value>,
     ) -> Result<AcpPromptResult, AcpError> {
+        self.submit_prompt_inner(session_id, blocks, None).await
+    }
+
+    /// The opening-prompt form of [`Self::submit_prompt`]: original blocks with
+    /// the session-opening correlation record attached, mirroring the
+    /// `session/new` attachment.
+    pub async fn submit_prompt_with_opening(
+        &self,
+        session_id: &str,
+        blocks: Vec<Value>,
+        opening: &SessionOpeningMetadata,
+    ) -> Result<AcpPromptResult, AcpError> {
+        self.submit_prompt_inner(session_id, blocks, Some(opening))
+            .await
+    }
+
+    async fn submit_prompt_inner(
+        &self,
+        session_id: &str,
+        blocks: Vec<Value>,
+        opening: Option<&SessionOpeningMetadata>,
+    ) -> Result<AcpPromptResult, AcpError> {
         self.require_connection()?;
-        let result = self
-            .request(
-                PROMPT_METHOD,
-                json!({
-                    "sessionId": session_id,
-                    "prompt": blocks,
-                }),
-            )
-            .await?;
+        let mut params = json!({
+            "sessionId": session_id,
+            "prompt": blocks,
+        });
+        if let Some(opening) = opening {
+            let Value::Object(map) = &mut params else {
+                unreachable!("prompt params are always an object");
+            };
+            crate::session_opening::merge_session_opening_meta(map, opening);
+        }
+        let result = self.request(PROMPT_METHOD, params).await?;
         let stop_reason = result["stopReason"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -2017,6 +2087,93 @@ mod tests {
         client.list_sessions(None, None).await.unwrap();
         server.await.unwrap();
         client.close();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn session_new_and_its_single_opening_prompt_carry_the_correlation_record() {
+        let (url, server) = start_server(|mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            // The approved record on session/new, exactly five fields.
+            let new = read_frame(&mut socket).await;
+            assert_eq!(new["method"], "session/new");
+            let record = &new["params"]["_meta"]["com.hypercli/session-opening"];
+            assert_eq!(
+                record,
+                &json!({
+                    "app": "hypercli", "version": "9.9.9-test",
+                    "requestId": "123e4567-e89b-42d3-a456-426614174000",
+                    "agentId": "agent-7", "runner": true,
+                }),
+            );
+            send_frame(
+                &mut socket,
+                respond(new["id"].as_u64().unwrap(), json!({"sessionId": "opening-session"})),
+            )
+            .await;
+            let prompt = read_frame(&mut socket).await;
+            assert_eq!(prompt["method"], "session/prompt");
+            assert_eq!(prompt["params"]["prompt"], json!([{"type":"text","text":"Session opened."}]));
+            assert_eq!(
+                prompt["params"]["_meta"]["com.hypercli/session-opening"], *record,
+                "the opening prompt reuses the session/new record verbatim"
+            );
+            send_frame(
+                &mut socket,
+                respond(
+                    prompt["id"].as_u64().unwrap(),
+                    json!({"stopReason": "end_turn"}),
+                ),
+            )
+            .await;
+            // Ordinary turns stay vanilla: no _meta key at all.
+            let ordinary = read_frame(&mut socket).await;
+            assert_eq!(ordinary["method"], "session/prompt");
+            assert!(ordinary["params"].get("_meta").is_none());
+            send_frame(
+                &mut socket,
+                respond(
+                    ordinary["id"].as_u64().unwrap(),
+                    json!({"stopReason": "end_turn"}),
+                ),
+            )
+            .await;
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        let opening = crate::SessionOpeningMetadata::new(
+            "agent-7",
+            true,
+            Some("9.9.9-test"),
+            Some("123e4567-e89b-42d3-a456-426614174000"),
+        )
+        .unwrap();
+        let session_id = client
+            .new_session_with_opening("/runtime/project", &[], &opening)
+            .await
+            .unwrap();
+        assert_eq!(session_id, "opening-session");
+        client
+            .prompt_with_opening(&session_id, "Session opened.", &opening)
+            .await
+            .unwrap();
+        // Reader fn reconstructs the record from the retained params.
+        assert!(crate::session_opening::session_opening_of(&json!({
+            "_meta": {"com.hypercli/session-opening": {
+                "app": "hypercli", "version": "9.9.9-test",
+                "requestId": "123e4567-e89b-42d3-a456-426614174000",
+                "agentId": "agent-7", "runner": true }}
+        }))
+        .is_some());
+        let later = client.prompt(&session_id, "Follow-up turn").await.unwrap();
+        assert_eq!(later.stop_reason.as_deref(), Some("end_turn"));
+        client.close();
+        server.await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

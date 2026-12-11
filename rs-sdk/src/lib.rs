@@ -27,6 +27,7 @@ mod routines;
 mod runners;
 mod runtime_auth;
 mod sessions;
+mod session_opening;
 /// Bound voice admission over the product Talk socket.
 pub mod talk;
 pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole, TalkSession};
@@ -100,6 +101,10 @@ pub use runners::{Runner, RunnerPlatform, RunnerRegisterRequest, RunnersClient};
 pub use runtime_auth::{
     NativeRuntime, RuntimeAuthError, RuntimeAuthMethod, RuntimeAuthStatus, RuntimeLoginChallenge,
     RuntimeLoginResult, RuntimeLoginSession, RuntimeShellToken,
+};
+pub use session_opening::{
+    session_opening_meta, session_opening_of, SessionOpeningError, SessionOpeningMetadata,
+    SESSION_OPENING_META_KEY,
 };
 pub use sessions::{
     SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions, SessionMessage,
