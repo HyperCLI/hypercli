@@ -25,12 +25,14 @@ use crate::types::BUZZ_DEPLOYMENT_TAG;
 use crate::{
     parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentDirectoryListing,
     AgentFileEntry, AgentInferenceTargetInput, AgentInferenceTargetList,
-    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame, AgentPromptResolution,
+    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame, AgentSize,
+    AgentPromptResolution,
     AgentsMe, ApiKey, AuthMe, ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest,
     CreateDeploymentRequest, DeleteDeploymentResponse, Deployment, DeploymentAccessToken,
     DeploymentEnvironment, DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters,
-    AtlasCreateResult, DeploymentLogsToken, DeploymentProfileImageResponse, DeploymentRoutes,
-    DeploymentSecret, DeploymentSecretNames, ExecDeploymentRequest, ExecDeploymentResponse,
+    AtlasCreateResult, DeploymentLogsRead, DeploymentLogsReadOptions, DeploymentLogsToken,
+    DesktopUrl, DeploymentProfileImageResponse, DeploymentLaunchConfig, DeploymentRoutes,
+    DeploymentSecret, DeploymentSecretNames, ManagedRuntime, ExecDeploymentRequest, ExecDeploymentResponse,
     HyperAgentAgentUsage,
     HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
     HyperAgentCurrentPlan, HyperAgentEntitlement, HyperAgentEntitlementsSummary,
@@ -367,6 +369,44 @@ fn deployment_event_ws_url(raw_url: &str, token: &str) -> Result<Url, HyperCliEr
     Ok(url)
 }
 
+/// Signed one-call browser URL for a VNC desktop (ts
+/// `buildBrowserDesktopUrl`): the desktop base plus `/_jwt_auth`, with the
+/// minted JWT and a relative redirect path. The token is a credential
+/// embedded in the URL; callers must treat the result as one.
+pub fn build_browser_desktop_url(
+    desktop_base_url: &str,
+    token: &str,
+    redirect: Option<&str>,
+) -> Result<String, HyperCliError> {
+    let jwt = token.trim();
+    if jwt.is_empty() {
+        return Err(HyperCliError::InvalidResponse(
+            "Desktop token is required".into(),
+        ));
+    }
+    let invalid_redirect = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
+    let default = "vnc_lite.html";
+    let redirect = redirect.unwrap_or(default).trim();
+    let redirect = if redirect.is_empty() { default } else { redirect };
+    if redirect.contains('\\') || redirect.starts_with('/') || redirect.contains("://") {
+        return invalid_redirect("Desktop redirect must be a relative path");
+    }
+    if redirect.split('/').any(|segment| segment.is_empty() && redirect.contains("//"))
+        || redirect.split('/').any(|segment| segment == "." || segment == "..")
+    {
+        return invalid_redirect("Desktop redirect must be a relative path");
+    }
+    if redirect.contains('?') || redirect.contains('#') {
+        return invalid_redirect("Desktop redirect must be a relative path");
+    }
+    let mut url = Url::parse(desktop_base_url)
+        .and_then(|base| base.join("_jwt_auth"))
+        .map_err(|_| HyperCliError::InvalidResponse("invalid desktop base url".into()))?;
+    url.query_pairs_mut().append_pair("jwt", jwt);
+    url.query_pairs_mut().append_pair("redirect", redirect);
+    Ok(url.to_string())
+}
+
 /// The minted logs locator is valid only for `/{ws}/logs/{agent_id}` with
 /// no credentials, query, or fragment: the returned URL is used verbatim
 /// with the short-lived token attached, so a locator that points anywhere
@@ -571,8 +611,7 @@ fn encode_reef_path(path: &str) -> String {
         .join("/")
 }
 
-fn reef_file_url(token: &FileToken, path: &str) -> Result<(Url, String), HyperCliError> {
-    let path = reef_relative_path(path, false)?;
+fn reef_file_url(token: &FileToken, path: &str) -> Result<(Url, String), HyperCliError> {    let path = reef_relative_path(path, false)?;
     let mut url = reef_base_url(token)?;
     url.set_path(&format!("/_reef/files/{}", encode_reef_path(&path)));
     Ok((url, path))
@@ -773,7 +812,7 @@ impl HyperCliClient {
         .map_err(|_| HyperCliError::Transport("operation timed out".into()))?
     }
 
-    fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HyperCliError> {
+    pub(crate) fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HyperCliError> {
         let url = self.endpoint(path);
         let builder = self
             .http
@@ -2442,6 +2481,110 @@ impl HyperCliClient {
         self.send_json("update_deployment", "PATCH", &url, request_trace, builder)
     }
 
+    /// Resize a deployment to one exact size; a thin convenience over
+    /// [`Self::update_deployment`], mirroring the sibling SDKs' `resize`.
+    pub fn resize_deployment(
+        &self,
+        deployment_id: &str,
+        size: &AgentSize,
+    ) -> Result<Deployment, HyperCliError> {
+        self.update_deployment(
+            deployment_id,
+            &UpdateDeploymentRequest {
+                size: Some(*size),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Reset a deployment back to this runtime's platform defaults:
+    /// the PATCH carries the runtime, `reset_image: true`, and an empty
+    /// `launch_config` (the backend treats `{}` as "clear every mutable
+    /// launch setting" while preserving protected launch identity and
+    /// retained-storage fields). Returns the reset deployment; runtime-
+    /// family file/env hygiene stays the caller's business (the Rust SDK
+    /// does not choose runtime images and carries no runtime table).
+    pub fn reset_runtime_defaults(
+        &self,
+        deployment_id: &str,
+        runtime: &ManagedRuntime,
+    ) -> Result<Deployment, HyperCliError> {
+        let request = UpdateDeploymentRequest {
+            runtime: Some(*runtime),
+            reset_image: Some(true),
+            launch_config: Some(DeploymentLaunchConfig::default()),
+            ..Default::default()
+        };
+        self.update_deployment(deployment_id, &request)
+    }
+
+    /// One bounded display/capture read of a deployment's logs over REST
+    /// (`GET /deployments/{id}/logs`). The hosted transport returns merged
+    /// container text; runner placements return the captured-logs snapshot
+    /// with per-source provenance. Streaming lives at
+    /// [`Self::subscribe_deployment_logs`]; this is the bounded snapshot read.
+    pub fn get_deployment_logs(
+        &self,
+        deployment_id: &str,
+        options: &DeploymentLogsReadOptions,
+    ) -> Result<DeploymentLogsRead, HyperCliError> {
+        let url = self.endpoint(&format!("deployments/{deployment_id}/logs"));
+        let builder = self
+            .http
+            .get(&url)
+            .bearer_auth(self.api_key.expose_secret())
+            .query(options);
+        self.send_json::<Value>("get_deployment_logs", "GET", &url, None, builder)
+            .and_then(|value| DeploymentLogsRead::from_value(&value))
+    }
+
+    /// Signed one-call URL for a deployment's VNC desktop (ts `desktopUrl`).
+    /// Requires a RUNNING deployment with the `desktop` route enabled.
+    /// The returned URL embeds a freshly minted agent-scoped token; treat it
+    /// as a credential (it is redacted from traces, not printed).
+    pub fn desktop_deployment_url(
+        &self,
+        deployment_id: &str,
+        redirect: Option<&str>,
+    ) -> Result<DesktopUrl, HyperCliError> {
+        let deployment = self.get_deployment(deployment_id)?;
+        let token = self.refresh_deployment_token(deployment_id)?;
+        let jwt = token.token.trim();
+        if jwt.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "Desktop token is missing".into(),
+            ));
+        }
+        if !deployment.state.eq_ignore_ascii_case("RUNNING") {
+            return Err(HyperCliError::InvalidResponse(
+                "Start the agent to open its desktop".into(),
+            ));
+        }
+        let hostname = deployment
+            .hostname
+            .clone()
+            .ok_or_else(|| HyperCliError::InvalidResponse("Desktop route is not enabled for this agent".into()))?;
+        let routes = self.get_deployment_routes(deployment_id)?;
+        let prefix = match routes.routes.get("desktop") {
+            Some(route) => match route.prefix.as_deref() {
+                Some("") | None => "desktop",
+                Some(prefix) => prefix,
+            },
+            None => "desktop",
+        };
+        let base = if prefix.is_empty() {
+            format!("https://{hostname}")
+        } else {
+            format!("https://{prefix}-{hostname}")
+        };
+        let url = build_browser_desktop_url(&base, jwt, redirect)?;
+        Ok(DesktopUrl {
+            url,
+            expires_at: Some(token.expires_at).filter(|stamp| !stamp.is_empty()),
+            viewport: token.desktop_viewport,
+        })
+    }
+
     /// Resolve the authoritative file transport. Credentials stay internal.
     fn deployment_file_token(&self, deployment_id: &str) -> Result<FileAccess, HyperCliError> {
         let url = self.endpoint(&format!("deployments/{deployment_id}/files/token"));
@@ -3670,12 +3813,229 @@ fn append_trace(path: &Path, event: &impl Serialize) {
     }
 }
 
+
+
+
 #[cfg(test)]
 #[path = "file_transport_tests.rs"]
 mod file_transport_tests;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn deployment_extras_update_resize_reset_logs_and_desktop_url() {
+        let mut server = mockito::Server::new();
+        let deployment_body = json!({
+            "id": "123e4567-e89b-12d3-a456-426614174000",
+            "state": "RUNNING",
+            "name": "worker",
+            "hostname": "worker.agent.example",
+            "runtime": "openclaw",
+            "runner": null,
+            "routes": {"desktop": {"port": 5901, "auth": true, "prefix": "vnc"}},
+        });
+        let resize = server
+            .mock("PATCH", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .match_body(mockito::Matcher::PartialJson(json!({"size": "medium"})))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(deployment_body.to_string())
+            .expect(1)
+            .create();
+        let tri_state_update = server
+            .mock("PATCH", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "soul": "curious", "persona": null, "role": "helper",
+                "ui": {"theme": "dark"}, "reset_image": true, "runtime": "openclaw_acp",
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(deployment_body.to_string())
+            .expect(1)
+            .create();
+        let reset = server
+            .mock("PATCH", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "runtime": "openclaw_acp", "reset_image": true, "launch_config": {},
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(deployment_body.to_string())
+            .expect(1)
+            .create();
+        let hosted_logs = server
+            .mock("GET", mockito::Matcher::Regex(r"^/agents/deployments/[^/]+/logs".to_owned()))
+            .match_query(mockito::Matcher::AllOf(vec![
+                mockito::Matcher::UrlEncoded("source".into(), "stdout".into()),
+                mockito::Matcher::UrlEncoded("generation".into(), "previous".into()),
+                mockito::Matcher::UrlEncoded("max_bytes".into(), "512".into()),
+                mockito::Matcher::UrlEncoded("max_lines".into(), "20".into()),
+            ]))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"agent_id": "123e4567-e89b-12d3-a456-426614174000", "logs": "boot\nready"}).to_string())
+            .expect(1)
+            .create();
+        let captured_logs = server
+            .mock("GET", mockito::Matcher::Regex(r"^/agents/deployments/[^/]+/logs".to_owned()))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({
+                "agent_id": "123e4567-e89b-12d3-a456-426614174000",
+                "transport": "runner",
+                "logs": "captured text",
+                "unavailable": null,
+                "captures": [{
+                    "assignment_id": "assignment-1",
+                    "source": "stdout",
+                    "generation": "current",
+                    "file_generation": null,
+                    "launch_epoch": 7,
+                    "content_base64": "Ym9vdA==",
+                    "truncated": false,
+                    "unavailable": null,
+                    "capture": {"state": "complete", "dropped_bytes": 0},
+                    "diagnostics_dropped": 0,
+                    "runner_version": "9.9.9",
+                    "runner_revision": null,
+                    "executable_sha256": null,
+                }],
+            }).to_string())
+            .expect(1)
+            .create();
+        let detail = server
+            .mock("GET", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(deployment_body.to_string())
+            .expect(1)
+            .create();
+        let routes = server
+            .mock("GET", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000/routes")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({
+                "agent_id": "123e4567-e89b-12d3-a456-426614174000",
+                "routes": {"desktop": {"port": 5901, "auth": true, "prefix": "vnc"}},
+            }).to_string())
+            .expect(1)
+            .create();
+        let token = server
+            .mock("GET", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000/token")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({
+                "agent_id": "123e4567-e89b-12d3-a456-426614174000",
+                "token": "jwt-secret",
+                "expires_at": "2026-12-31T23:59:59Z",
+                "desktop_viewport": {"width": 1280, "height": 720},
+            }).to_string())
+            .expect(1)
+            .create();
+        let client = HyperCliClient::new(ClientConfig {
+            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_key: SecretString::from("test-credential"),
+            trace_file: None,
+            timeout: None,
+        })
+        .unwrap();
+        let deployment_id = "123e4567-e89b-12d3-a456-426614174000";
+        let soul: crate::Nullable<String> = crate::Nullable::Value("curious".into());
+        let persona: crate::Nullable<String> = crate::Nullable::Null;
+        let role: crate::Nullable<String> = crate::Nullable::Value("helper".into());
+        let ui: crate::Nullable<serde_json::Map<String, serde_json::Value>> = crate::Nullable::Value(
+            json!({"theme": "dark"}).as_object().unwrap().clone(),
+        );
+        assert_eq!(
+            client
+                .resize_deployment(deployment_id, &AgentSize::Medium)
+                .unwrap()
+                .state,
+            "RUNNING"
+        );
+        client
+            .update_deployment(
+                deployment_id,
+                &UpdateDeploymentRequest {
+                    soul: Some(soul),
+                    persona: Some(persona),
+                    role: Some(role),
+                    ui: Some(ui),
+                    reset_image: Some(true),
+                    runtime: Some(ManagedRuntime::OpenclawAcp),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        client
+            .reset_runtime_defaults(deployment_id, &ManagedRuntime::OpenclawAcp)
+            .unwrap();
+        match client
+            .get_deployment_logs(
+                deployment_id,
+                &DeploymentLogsReadOptions {
+                    source: Some("stdout".into()),
+                    generation: Some("previous".into()),
+                    max_bytes: Some(512),
+                    max_lines: Some(20),
+                },
+            )
+            .unwrap()
+        {
+            DeploymentLogsRead::HostedLogs { agent_id, logs } => {
+                assert_eq!(agent_id, deployment_id);
+                assert_eq!(logs, "boot\nready");
+            }
+            other => panic!("expected hosted logs, got {other:?}"),
+        }
+        match client
+            .get_deployment_logs(deployment_id, &DeploymentLogsReadOptions::default())
+            .unwrap()
+        {
+            DeploymentLogsRead::Captured(snapshot) => {
+                assert_eq!(snapshot.logs.as_deref(), Some("captured text"));
+                assert_eq!(snapshot.captures.len(), 1);
+                assert_eq!(snapshot.captures[0].launch_epoch, Some(7));
+                assert_eq!(
+                    snapshot.captures[0]
+                        .capture
+                        .as_ref()
+                        .map(|capture| capture.state.as_str()),
+                    Some("complete")
+                );
+            }
+            other => panic!("expected captured snapshot, got {other:?}"),
+        }
+        let desktop = client.desktop_deployment_url(deployment_id, None).unwrap();
+        assert_eq!(
+            desktop.url,
+            format!("https://vnc-worker.agent.example/_jwt_auth?jwt=jwt-secret&redirect=vnc_lite.html"),
+            "route prefix and default redirect are the ts buildBrowserDesktopUrl contract"
+        );
+        assert_eq!(desktop.expires_at.as_deref(), Some("2026-12-31T23:59:59Z"));
+        assert_eq!(desktop.viewport.as_ref().map(|view| view.width), Some(1280));
+        assert!(build_browser_desktop_url("https://vnc.example", "", None).is_err());
+        assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("https://evil.test")).is_err());
+        // An encoded traversal stays a single literal segment on the
+        // redirect path, exactly like the ts URL-parse check.
+        assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("..%2Fx")).is_ok());
+        assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("../x")).is_err());
+        assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("a?b")).is_err());
+        assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("a/b.html")).is_ok());
+        for mock in [
+            resize,
+            tri_state_update,
+            reset,
+            hosted_logs,
+            captured_logs,
+            detail,
+            routes,
+            token,
+        ] {
+            mock.assert();
+        }
+    }
     use super::*;
     use crate::{AgentSize, ManagedRuntime};
     use mockito::{Matcher, Server};
@@ -4003,8 +4363,7 @@ mod tests {
         let error = client
             .is_atlas_slot_used()
             .await
-            .err()
-            .expect("a used flag without a canonical deployment id is invalid");
+            .expect_err("a used flag without a canonical deployment id is invalid");
         assert!(
             format!("{error:?}").contains("Invalid Atlas slot response"),
             "{error:?}"
@@ -4019,8 +4378,7 @@ mod tests {
         let error = client
             .create_atlas()
             .await
-            .err()
-            .expect("receipts without an identifying deployment are invalid");
+            .expect_err("receipts without an identifying deployment are invalid");
         assert!(
             format!("{error:?}").contains("Invalid Atlas create response"),
             "{error:?}"

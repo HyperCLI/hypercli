@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use crate::HyperCliError;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -944,6 +945,155 @@ pub struct DeploymentAccessToken {
     pub token: String,
     #[serde(default)]
     pub expires_at: String,
+    /// Desktop viewport the runtime reported for the `desktop` route.
+    #[serde(default)]
+    pub desktop_viewport: Option<DesktopViewport>,
+}
+
+/// Signed desktop access result: the URL (embeds the token credential),
+/// the token expiry, and the runtime-reported viewport.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesktopUrl {
+    pub url: String,
+    pub expires_at: Option<String>,
+    pub viewport: Option<DesktopViewport>,
+}
+
+/// Reported desktop viewport dimensions.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct DesktopViewport {
+    #[serde(default)]
+    pub width: u64,
+    #[serde(default)]
+    pub height: u64,
+}
+
+/// Options for the bounded captured-logs read
+/// (`GET /deployments/{id}/logs`). Omitted values use the backend defaults.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct DeploymentLogsReadOptions {
+    /// `both` (default), `stdout` or `stderr`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// `current` (default) or `previous` generation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<String>,
+    /// Per-source byte bound, 1..=65536.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u32>,
+    /// Per-source line bound, 1..=1000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_lines: Option<u32>,
+}
+
+/// One captured runner-file log source projection.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AgentLogCapture {
+    #[serde(default)]
+    pub assignment_id: String,
+    /// `stdout` or `stderr`.
+    #[serde(default)]
+    pub source: String,
+    /// `current` or `previous`.
+    #[serde(default)]
+    pub generation: String,
+    #[serde(default)]
+    pub file_generation: Option<String>,
+    #[serde(default)]
+    pub launch_epoch: Option<u64>,
+    /// Exact bytes. An empty string is an available empty file; null is
+    /// unavailable.
+    #[serde(default)]
+    pub content_base64: Option<String>,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub unavailable: Option<String>,
+    #[serde(default)]
+    pub capture: Option<AgentLogCaptureState>,
+    #[serde(default)]
+    pub diagnostics_dropped: u64,
+    #[serde(default)]
+    pub runner_version: String,
+    #[serde(default)]
+    pub runner_revision: Option<String>,
+    #[serde(default)]
+    pub executable_sha256: Option<String>,
+}
+
+/// Capture state of one runner log file at read time.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AgentLogCaptureState {
+    /// `unknown`, `capturing`, `complete` or `unavailable`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub dropped_bytes: u64,
+}
+
+/// Runner-transport snapshot returned by the bounded log read: a lossy
+/// UTF-8 display projection (stdout then stderr, not chronological), plus
+/// per-source capture provenance.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AgentCapturedLogsSnapshot {
+    #[serde(default)]
+    pub agent_id: String,
+    /// `runner`.
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub logs: Option<String>,
+    #[serde(default)]
+    pub unavailable: Option<String>,
+    #[serde(default)]
+    pub captures: Vec<AgentLogCapture>,
+}
+
+/// The bounded log read replies with one of two shapes: the hosted
+/// pre-existing-logs body, or the runner captured-logs snapshot. Dispatch is
+/// manual and exact on the `transport` tag ("runner"), never left to serde's
+/// permissive fallback ordering.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub enum DeploymentLogsRead {
+    /// Runner captured-logs snapshot: a lossy UTF-8 display projection
+    /// (stdout then stderr) plus per-source capture provenance.
+    Captured(AgentCapturedLogsSnapshot),
+    /// Hosted log read: the merged container log text.
+    HostedLogs {
+        #[serde(default)]
+        agent_id: String,
+        #[serde(default)]
+        logs: String,
+    },
+}
+
+impl DeploymentLogsRead {
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HyperCliError> {
+        match value.get("transport").and_then(Value::as_str) {
+            Some("runner") => serde_json::from_value::<AgentCapturedLogsSnapshot>(value.clone())
+                .map(Self::Captured)
+                .map_err(|error| {
+                    HyperCliError::InvalidResponse(format!(
+                        "error decoding response body: {error}"
+                    ))
+                }),
+            None => Ok(Self::HostedLogs {
+                agent_id: value
+                    .get("agent_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                logs: value
+                    .get("logs")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            Some(other) => Err(HyperCliError::InvalidResponse(format!(
+                "unknown deployment logs transport {other:?}"
+            ))),
+        }
+    }
 }
 
 /// Short-lived log-streaming credential
@@ -1382,6 +1532,36 @@ pub struct RunnerTargetSpec {
     pub runner_id: Option<String>,
 }
 
+/// Seconds a hosted Agent must have been in STOPPING before an owner DELETE
+/// is worth offering; presentation only, never a permission or a promise.
+pub const AGENT_STOPPING_DELETE_OFFER_SECONDS: u64 = 300;
+
+/// Whether an owner DELETE is worth offering for this Agent
+/// (`isAgentDeleteOfferable`). Presentation only: the Backend admits every
+/// DELETE and Lagoon decides one from STOPPING, whatever the age. STOPPED
+/// keeps its ordinary eligibility, and a hosted STOPPING Agent is offered
+/// only once its observed age reaches [`AGENT_STOPPING_DELETE_OFFER_SECONDS`];
+/// unknown age is never offered, and zero is never fabricated from an
+/// absent value. Runner-placed Agents are offered only for STOPPED.
+pub fn is_agent_delete_offerable(
+    state: &str,
+    runner: Option<&RunnerTargetSpec>,
+    since_seconds: Option<u64>,
+) -> bool {
+    let state = state.to_ascii_uppercase();
+    let hosted = runner.is_none();
+    if state == "STOPPED" {
+        return true;
+    }
+    if !hosted {
+        return false;
+    }
+    if state != "STOPPING" {
+        return matches!(state.as_str(), "FAILED" | "ARCHIVED" | "NO_NAMESPACE");
+    }
+    since_seconds.is_some_and(|age| age >= AGENT_STOPPING_DELETE_OFFER_SECONDS)
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CreateDeploymentRequest {
     /// Public creation metadata (UI and explicit integration enablement).
@@ -1811,6 +1991,10 @@ pub struct Deployment {
     pub secret_names: Vec<String>,
     #[serde(default)]
     pub launch_epoch: u64,
+    /// Seconds since the row's last write. Absent on older Backends and null
+    /// when no write is known: both mean "age unknown", never zero.
+    #[serde(default)]
+    pub since_seconds: Option<u64>,
     /// Persisted launch settings. This can contain runtime credentials, so its
     /// `Debug` implementation is always redacted even though authenticated
     /// clients may inspect and patch individual fields deliberately.
@@ -2370,6 +2554,76 @@ impl DeploymentLaunchConfig {
         values.remove("registry_auth");
         Self(values)
     }
+
+    /// Validate the optional runner executor selection ("process" or
+    /// "docker"). An absent executor stays absent: the backend treats
+    /// pre-existing runner rows without one as docker.
+    pub fn validate_executor(value: &Value) -> Result<(), HyperCliError> {
+        match value {
+            Value::Null => Ok(()),
+            Value::String(executor) if executor == "process" || executor == "docker" => Ok(()),
+            _ => Err(HyperCliError::InvalidResponse(
+                "launch_config executor must be 'process' or 'docker'".into(),
+            )),
+        }
+    }
+}
+
+/// Runner-docker bind-mount cap (the backend's `AssignmentDockerOptions`
+/// wire model).
+pub const MAX_DOCKER_VOLUMES: usize = 64;
+
+/// Validate the optional runner-docker launch options (Compose-shape bind
+/// volumes). `None` and an empty volumes list both normalize to `None`:
+/// an empty list declares no extra mounts and clears stored options in a
+/// replacement contract.
+pub fn validate_docker_launch_options(
+    docker: Option<&Value>,
+) -> Result<Option<Value>, HyperCliError> {
+    let invalid = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
+    let Some(docker) = docker else {
+        return Ok(None);
+    };
+    let Some(options) = docker.as_object() else {
+        return invalid("docker accepts only a volumes list");
+    };
+    if !options.keys().all(|key| key == "volumes") {
+        return invalid("docker accepts only a volumes list");
+    }
+    let Some(volumes) = options.get("volumes").and_then(Value::as_array) else {
+        return invalid("docker volumes must be a list of strings");
+    };
+    if volumes.len() > MAX_DOCKER_VOLUMES {
+        return invalid("docker volumes accept at most 64 entries");
+    }
+    for volume in volumes {
+        let Some(volume) = volume.as_str() else {
+            return invalid("docker volumes must be a list of strings");
+        };
+        if volume.starts_with('\0') || volume.contains('\0') {
+            return invalid("docker volume paths must be non-empty and NUL-free");
+        }
+        let segments: Vec<&str> = volume.split(':').collect();
+        if segments.len() != 2 && segments.len() != 3 {
+            return invalid("docker volume must be source:target[:ro]");
+        }
+        let (source, target, mode) = (segments[0], segments[1], segments.get(2));
+        if source.is_empty() || target.is_empty() {
+            return invalid("docker volume paths must be non-empty and NUL-free");
+        }
+        if !source.starts_with('/') || !target.starts_with('/') {
+            return invalid("docker volume source and target must be absolute");
+        }
+        if let Some(mode) = mode {
+            if *mode != "ro" {
+                return invalid("docker volume mode must be ro or omitted");
+            }
+        }
+    }
+    if volumes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(docker.clone()))
 }
 
 impl From<CompleteDeploymentLaunchConfig> for DeploymentLaunchConfig {
@@ -2405,6 +2659,23 @@ pub struct UpdateDeploymentRequest {
     /// intentional empty prompt. Backend permits owner writes only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<Nullable<String>>,
+    /// Identifying personality fields accepted by the backend's closed
+    /// update model; same tri-state as `prompt`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soul: Option<Nullable<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<Nullable<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<Nullable<String>>,
+    /// Public UI projection field; `Some(Nullable::Null)` clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Nullable<serde_json::Map<String, Value>>>,
+    /// Switch the managed runtime (backend-validated); absent preserves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<ManagedRuntime>,
+    /// Revert the image override back to the runtime's default image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset_image: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2693,6 +2964,61 @@ impl AgentCapacity {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn delete_offerable_and_launch_option_validators_match_the_contract() {
+        use super::*;
+        use serde_json::json;
+        assert!(is_agent_delete_offerable("STOPPED", None, Some(0),));
+        assert!(is_agent_delete_offerable("stopped", Some(&RunnerTargetSpec::default()), None));
+        assert!(is_agent_delete_offerable("FAILED", None, Some(0)));
+        assert!(is_agent_delete_offerable("ARCHIVED", None, Some(0)));
+        assert!(is_agent_delete_offerable("NO_NAMESPACE", None, None));
+        assert!(!is_agent_delete_offerable("RUNNING", None, None));
+        // Hosted STOPPING is offered only with a real, old-enough age.
+        assert!(!is_agent_delete_offerable("STOPPING", None, None));
+        assert!(!is_agent_delete_offerable("STOPPING", None, Some(0)));
+        assert!(!is_agent_delete_offerable("STOPPING", None, Some(299)));
+        assert!(is_agent_delete_offerable("STOPPING", None, Some(AGENT_STOPPING_DELETE_OFFER_SECONDS)));
+        assert!(!is_agent_delete_offerable("STOPPING", Some(&RunnerTargetSpec::default()), Some(10_000)));
+
+        assert!(DeploymentLaunchConfig::validate_executor(&json!("process")).is_ok());
+        assert!(DeploymentLaunchConfig::validate_executor(&json!("docker")).is_ok());
+        assert!(DeploymentLaunchConfig::validate_executor(&json!(null)).is_ok());
+        assert!(DeploymentLaunchConfig::validate_executor(&json!("vm")).is_err());
+
+        assert_eq!(validate_docker_launch_options(None).unwrap(), None);
+        assert_eq!(
+            validate_docker_launch_options(Some(&json!({"volumes": []}))).unwrap(),
+            None,
+            "an empty volumes list clears stored options"
+        );
+        assert_eq!(
+            validate_docker_launch_options(Some(&json!({"volumes": ["/src:/dst"]}))).unwrap(),
+            Some(json!({"volumes": ["/src:/dst"]})),
+        );
+        assert_eq!(
+            validate_docker_launch_options(Some(&json!({"volumes": ["/src:/dst:ro", "/a:/b"]})))
+                .unwrap(),
+            Some(json!({"volumes": ["/src:/dst:ro", "/a:/b"]})),
+        );
+        for invalid in [
+            json!({"volumes": "nope"}),
+            json!({"volumes": ["relative:/dst"]}),
+            json!({"volumes": ["/src:dst"]}),
+            json!({"volumes": ["/src:/dst:rw"]}),
+            json!({"volumes": ["/src:/dst:ro:extra"]}),
+            json!({"volumes": [":/dst"]}),
+            json!({"extra": ["/src:/dst"]}),
+            json!({"volumes": ["/src:/dst\u{0}"]}),
+            json!({"volumes": (0..MAX_DOCKER_VOLUMES + 1).map(|_| json!("/a:/b")).collect::<Vec<_>>()}),
+        ] {
+            assert!(
+                validate_docker_launch_options(Some(&invalid)).is_err(),
+                "{invalid} must be rejected"
+            );
+        }
+    }
     use super::*;
 
     #[test]

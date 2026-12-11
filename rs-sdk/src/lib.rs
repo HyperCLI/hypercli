@@ -44,6 +44,7 @@ pub use acp::{
 pub use billing::{Balance, BillingClient, Transaction};
 pub use chat_integrations::{build_chat_integration_config, ChatIntegrationLaunchConfig};
 pub use client::{
+    build_browser_desktop_url,
     DeploymentLogsSubscribeOptions, FileApiReadyOptions, HyperCliClient, HyperCliError,
     AGENT_FILE_READ_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, DEFAULT_HOSTNAME_SETTLE_DELAY,
     DEFAULT_REQUEST_TIMEOUT, RUNNER_FILE_MAX_BYTES,
@@ -139,7 +140,10 @@ pub use types::{
     DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus, DeploymentProfileImageResponse,
     DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DeploymentSize,
     DeploymentTransitionEvent, EntitlementsSummary, ExecDeploymentRequest, ExecDeploymentResponse,
-    AtlasCreateResult,
+    AtlasCreateResult, AgentLogCapture, AgentLogCaptureState, AgentCapturedLogsSnapshot,
+    DesktopUrl, DeploymentLogsRead, DeploymentLogsReadOptions, DesktopViewport,
+    MAX_DOCKER_VOLUMES, validate_docker_launch_options, is_agent_delete_offerable,
+    AGENT_STOPPING_DELETE_OFFER_SECONDS,
     HyperAgentAgentUsage, HyperAgentAgentUsageEntry, HyperAgentBillingInfo,
     HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse, HyperAgentBillingUser,
     HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,
@@ -159,7 +163,7 @@ pub use types::{
     BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG,
     DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
 };
-pub use user::{ApiUser, UserClient};
+pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserUpdate};
 pub use workspaces::{
     derive_workspaces_api_base, CreateWorkspaceGrantRequest, CreateWorkspaceRequest,
     DownloadWorkspaceFileOptions, EnsureWorkspaceOptions, EnsureWorkspaceResult,
