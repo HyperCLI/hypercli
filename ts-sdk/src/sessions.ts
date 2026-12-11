@@ -1237,6 +1237,9 @@ export class SessionsAPI {
   /**
    * Enroll an existing account in the parent (`POST /rooms/{room_id}/members`).
    * Returns its current membership period; does not grant access to any child.
+   * A fresh enrollment sends one best-effort `room_invite` email to the
+   * account address (the typed address when enrolling by email); unverified
+   * account emails are skipped, and a retried enrollment never re-sends.
    */
   async enrollRoomMember(roomId: string, target: {email:string} | {user_id:string}) {
     if (!this.http.post) throw new Error('Room enrollment requires a writable HTTP client');
@@ -1262,7 +1265,8 @@ export class SessionsAPI {
    * Adds an existing parent member to this child by account email
    * (`POST /sessions/{session_id}/room/participants` with `email`). The address must
    * resolve to exactly one existing HyperCLI account; anything else gets the
-   * backend's single 404 `room_person_not_added`, and no invitation is sent.
+   * backend's single 404 `room_person_not_added`. The invitation email belongs
+   * to the parent enrollment (`enrollRoomMember`): this child grant sends none.
    * The authenticated caller must be the room owner; agent runtime keys are
    * refused.
    */
