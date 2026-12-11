@@ -51,7 +51,7 @@ const verifyRes = await fetch(`${API_BASE}/auth/wallet/login`, {
   })
 });
 
-const { token, expires_in, user_id } = await verifyRes.json();
+const { token, expires_in } = await verifyRes.json();
 ```
 
 ### API Endpoints
@@ -71,9 +71,12 @@ Request a challenge message to sign.
 ```json
 {
   "timestamp": 1732136789,
-  "message": "Sign in to HyperCLI\n\nTimestamp: 1732136789\nWallet: 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb"
+  "message": "Sign in\n\nTimestamp: 1732136789\nWallet: 0x742d35cc6634c0532925a3b844bc9e7595f0beb"
 }
 ```
+
+The client must sign the exact message text returned by this endpoint: the
+wallet address in the message is the lowercase form of the requested address.
 
 #### POST /api/auth/wallet/login
 
@@ -92,11 +95,12 @@ Verify the signed message and get JWT token.
 ```json
 {
   "token": "eyJ...",
-  "expires_in": 2592000,
-  "user_id": "uuid",
-  "tier": "free"
+  "expires_in": 2592000
 }
 ```
+
+Login responses contain exactly `token` and `expires_in`; profile fields such
+as user ID are not part of this response.
 
 ### Security Notes
 
@@ -208,6 +212,8 @@ Examples:
 - `agents:self`
 - `models:*`
 - `voice:*`
+- `web:*`
+- `workspaces:*`
 - `user:self`
 - `api:self`
 - `team=dev`
@@ -226,7 +232,7 @@ Resources also carry tags. The contract is allowlist-oriented:
 For example:
 
 - key tags: `jobs:none`, `team=dev`
-- resource tags: `owner=<user>`, `job=<id>`, `team=dev`
+- resource tags: `job=<id>`, `team=dev`
 
 That key can still access the resource because the selector tag `team=dev` matches exactly.
 
@@ -243,6 +249,8 @@ The current user-facing families are:
 - `agents:* | agents:self | agents:none`
 - `models:* | models:none`
 - `voice:* | voice:none`
+- `web:* | web:none`
+- `workspaces:* | workspaces:none`
 
 Typical meaning:
 
@@ -256,6 +264,8 @@ Typical meaning:
 - `agents:*` grants broad agent access
 - `models:*` grants model discovery and broad inference access
 - `voice:*` grants voice compatibility access
+- `web:*` lets a key call agent web search; without it the web-search surface rejects the key
+- `workspaces:*` grants workspace access; agent-scoped child keys carry it
 
 ### Managed agent credentials
 
@@ -585,5 +595,4 @@ Deleting an API key immediately revokes access. Update your applications before 
 
 - **API key invalid or expired** - The key was not recognized. Run `hyper configure` to set a valid key
 - **API key recognized but inactive** - The key exists but is deactivated. Reactivate or replace the key at its source, then run `hyper me` again
-- **API key not found** - Set the environment variable or config file correctly
 - **Permission denied (403)** - The key is valid but its tags do not grant that operation. Run `hyper me` to read the key's capabilities and tags; do not swap credentials to work around it
