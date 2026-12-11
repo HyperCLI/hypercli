@@ -15,9 +15,9 @@ commands:
 Load the `hypercli` router, `hypercli-agents` for the managed runtime, and
 `hypercli-auth` before any remote work. Load this skill whenever an artifact
 is authored, not only when a reply is expected. The artifact SDK owns
-construction and validation; the agent
-must choose a real model and pass its `toJSON()` result to `materialize_artifact`.
-Never hand-assemble a visualization from whichever fields happen to seem useful.
+construction and validation; the agent must choose a real model and pass its
+`toJSON()` result to `materialize_artifact`. Never hand-assemble a
+visualization from whichever fields happen to seem useful.
 
 Every direct-authoring model has exact JSON Schema and a constructor-validated
 full v1 example in the SDK-generated catalog. Read it before using a model:

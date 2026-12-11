@@ -462,12 +462,13 @@ describe('hyper credentials set without --file', () => {
     expect(stdin.reads).toBe(1);
   });
 
-  it('an empty --file value counts as omitted', async () => {
+  it('an explicitly empty --file is a usage error and never reads stdin', async () => {
     fetchMock.mockImplementation(createStore());
     const result = await run(['set', 'work-router', '--file', '']);
-    expect(result).toMatchObject({ code: 0, stdout: 'created work-router  pw-1\n' });
-    expect(stdin.reads).toBe(1);
+    expect(result).toMatchObject({ code: 2, stdout: '', message: '--file is required; use - for stdin' });
+    expect(stdin.reads).toBe(0);
     expect(readFile).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('a usage error never reads stdin', async () => {

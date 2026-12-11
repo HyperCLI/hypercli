@@ -104,7 +104,9 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
   const { name, id } = selector(parsed, usageLine);
   // --file names the document. Without it the document is stdin, unless stdin is a
   // terminal: reading one echoes what is typed, so that is still refused unread.
-  const source = stringOption(parsed.values.file) || (process.stdin.isTTY ? '' : '-');
+  // An explicitly empty value is a script's unset variable, not a request for stdin.
+  const given = stringOption(parsed.values.file);
+  const source = given !== undefined ? given : process.stdin.isTTY ? '' : '-';
   if (!source) throw new UsageError('--file is required; use - for stdin');
   const tags = tagsOption(parsed.values.tag);
   const providerName = stringOption(parsed.values.provider) ?? DEFAULT_PROVIDER;

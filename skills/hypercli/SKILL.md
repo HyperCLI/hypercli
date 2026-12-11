@@ -111,6 +111,11 @@ configuration; its secret-output and approval rules apply there. Read
 - `voice`: https://docs.hypercli.com/cli/commands/voice
 - `credentials`: https://docs.hypercli.com/cli/commands/credentials
 - `integrations`: https://docs.hypercli.com/cli/commands/integrations
+- `agent`: https://docs.hypercli.com/cli/commands/agent
+- `soul`: https://docs.hypercli.com/cli/commands/soul
+- `user`: https://docs.hypercli.com/cli/commands/user
+- `persona`: https://docs.hypercli.com/cli/commands/persona
+- `memory`: https://docs.hypercli.com/cli/commands/memory
 
 If the docs site is unreachable, rely on command help rather than
 inventing a contract.
