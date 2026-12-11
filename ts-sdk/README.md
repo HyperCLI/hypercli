@@ -1197,6 +1197,16 @@ for an end-to-end example.
 - `client.agent` - hosted inference API
 - `client.personas` - dynamic persona discovery and Backend context resolution
 - `client.deployments` - hosted agent lifecycle, exec, metrics, and shell
+- `client.sessions` - session catalog and history reads
+- `client.workspaces` - shared knowledge workspaces
+- `client.routines` - scheduled agent routines
+- `client.runners` - runner registration and presence
+- `client.memory` - session memory summaries and search
+- `client.integrations` - provider OAuth connections
+- `client.feedback` - bug reports and feedback
+- `client.voice` - voice clones and transcription
+- `client.skills` - the agent skill catalog
+- `client.models` - available models
 
 ### Job Helpers
 
