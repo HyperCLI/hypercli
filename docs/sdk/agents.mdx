@@ -716,7 +716,7 @@ Agent supplies its own ID.
 ## Metrics, Exec, Files, Copy
 
 ```python
-result = agent.exec("uname -a", timeout=30)
+result = agent.exec(["uname", "-a"], timeout=30)
 print(result.stdout, result.stderr, result.exit_code)
 
 metrics = client.deployments.metrics(agent.id)

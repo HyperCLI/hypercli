@@ -732,7 +732,7 @@ Important methods:
 ## Metrics, Exec, And Files
 
 ```ts
-const result = await agent.exec("uname -a", { timeout: 30 });
+const result = await agent.exec(["uname", "-a"], { timeout: 30 });
 console.log(result.stdout, result.exitCode);
 
 const metrics = await client.deployments.metrics(agent.id);
