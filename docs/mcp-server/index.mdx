@@ -89,6 +89,11 @@ for the connected server's authoritative names, descriptions, and input schemas:
 | `decide_spans`, `decide_box` | Extract labeled text spans or locate an approximate image region on supported deployments |
 | `render_catalog` | Discover published families, templates and writable inputs |
 | `render_submit` | Submit `{family, template, inputs}` |
+| `flow_text_to_image` | Generate an image from a prompt |
+| `flow_image_to_image` | Edit an owned image with a prompt |
+| `flow_text_to_video` | Generate video from a prompt |
+| `flow_image_to_video` | Animate an owned image with a prompt |
+| `flow_speaking_video` | Generate video from an owned image and audio |
 | `flow_get_render` | Get an owned render result |
 | `flow_get_render_status` | Check an owned render's state and progress |
 | `flow_cancel_render` | Cancel an owned render |
@@ -115,6 +120,14 @@ upload/download tools and cannot read paths on your machine. A `flows:*` key can
 bind already-owned ready media; uploading requires separate files permissions.
 Active render entitlement includes all published templates. Restricted credentials
 remain restricted, and submission failures never authorize a paid retry.
+
+The current catalog is `image_qwen_image_2_1_t2i` and
+`image_qwen_image_2_1_image_edit` (Qwen), plus `video_ltx2_3_t2v`,
+`video_ltx2_3_i2v`, and `video_ltx2_3_ia2v` (LTX). Qwen edit requires
+`images.image_1` and accepts up to ten images. LTX I2V requires `input` as the
+first frame; IA2V additionally requires `audio`. See
+[Templates](/render/templates) for output types and default dimensions,
+duration, and frame rates.
 
 ## Transport
 

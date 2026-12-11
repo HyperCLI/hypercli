@@ -29,6 +29,27 @@ curl https://api.hypercli.com/flows
 curl https://api.hypercli.com/flows/text-to-image
 ```
 
+## Managed templates
+
+The current managed catalog contains these five templates. Required media are
+bound to owned file IDs; no URL or local path is a media input.
+
+| Template | Required media | Output | Current defaults |
+| --- | --- | --- | --- |
+| `image_qwen_image_2_1_t2i` | None | `IMAGE` | 1024×1024, 25 steps, CFG 1 |
+| `image_qwen_image_2_1_image_edit` | `images.image_1` | `IMAGE` | 1024×1024, 25 steps, CFG 1; up to ten images |
+| `video_ltx2_3_t2v` | None | `VIDEO` | 1280×720, 5 seconds, 25 FPS |
+| `video_ltx2_3_i2v` | `input` (first frame) | `VIDEO` | 1280×720, 5 seconds, 25 FPS |
+| `video_ltx2_3_ia2v` | `input` (first frame), `audio` | `VIDEO` | 1280×720, 9 seconds, 24 FPS |
+
+Qwen supports an optional negative prompt, seed, thinking, and prompt
+refinement. LTX image-to-video disables prompt enhancement by default; the
+other LTX templates enable it. IA2V's `value` is the prompt and `value_4` is
+the duration. See [Templates](/render/templates) for exact input behavior.
+
+The public `/flows` endpoint also exposes legacy `audio-to-text` and
+`text-to-speech` types alongside the older image/video flow types.
+
 ## Flow Price Examples
 
 | Flow | Price (USD) |
