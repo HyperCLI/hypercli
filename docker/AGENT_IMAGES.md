@@ -229,8 +229,12 @@ the in-pod hyper-acp loopback inference listener (`http://127.0.0.1:18522`,
 `hyper-acp/coding`, `hyper-acp/default`, and `hyper-acp/decision`. The
 listener proxies `/v1/chat/completions`, `/v1/messages`, and `/v1/systemone`
 to `HYPER_INFERENCE_BASE` (defaulting to `HYPER_API_BASE`), rewriting each
-slot to the platform model (`coding-anthropic`, `default-anthropic`,
-`decision`), and streams responses through without any proxy-side timeout.
+slot to its platform alias for that wire (`coding-anthropic` /
+`default-anthropic` on `/v1/messages`, the bare name on
+`/v1/chat/completions`; `decision`, or `d3-mini` on the dev gateways), and
+streams responses through without any proxy-side timeout. The listener asks
+for no inbound credential — it is reachable only inside the pod — and puts
+the lane's configured key, else the runtime key, on the upstream request.
 A per-slot retarget comes from the Backend inference-target CRUD via
 `HYPER_INFERENCE_*_URL`, `HYPER_INFERENCE_*_MODEL`, and `HYPER_INFERENCE_*_KEY`.
 Because the seeded provider points at the loopback listener and nothing else,
