@@ -20,14 +20,38 @@ export class CodingAgentAcpUnavailableError extends Error {
     super(`${capability} is not available: ${detail}`);
     this.name = 'CodingAgentAcpUnavailableError';
   }
+  /** Capability-gated refusals are terminal protocol failures. */
+  isRetryable(): boolean { return false; }
+  /** Capability-gated refusals are terminal protocol failures. */
+  isAmbiguousDelivery(): boolean { return false; }
 }
+/**
+ * Transport-level ACP failure with retry-safety classification. Methods
+ * `isRetryable`/`isAmbiguousDelivery` decide whether an operation may be
+ * restarted from scratch: pre-prompt transport failures are safe to retry;
+ * once a `session/prompt` frame was issued, delivery is uncertain and the
+ * turn may still reach the agent, so resending risks duplicate execution.
+ */
 export class CodingAgentAcpConnectionError extends Error {
   public readonly code: number | null;
-  constructor(message: string, options: { code?: number | null; cause?: unknown } = {}) {
+  /** True when this failure followed an issued `session/prompt` frame. */
+  public readonly promptInFlight: boolean;
+  constructor(message: string, options: { code?: number | null; cause?: unknown; promptInFlight?: boolean } = {}) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'CodingAgentAcpConnectionError';
     this.code = options.code ?? null;
+    this.promptInFlight = options.promptInFlight === true;
   }
+  /**
+   * True when no `session/prompt` frame was ever sent by this failure, so
+   * restarting the whole operation from scratch cannot duplicate agent work.
+   */
+  isRetryable(): boolean { return !this.promptInFlight; }
+  /**
+   * True when a `session/prompt` frame may have reached the agent. Never
+   * auto-retry on this; reconcile the session state first.
+   */
+  isAmbiguousDelivery(): boolean { return this.promptInFlight; }
 }
 export class CodingAgentAcpRequestError extends Error {
   constructor(public readonly method: string, public readonly code: number, message: string,
@@ -35,6 +59,9 @@ export class CodingAgentAcpRequestError extends Error {
     super(message, cause === undefined ? undefined : { cause });
     this.name = 'CodingAgentAcpRequestError';
   }
+  /** JSON-RPC error responses are terminal protocol failures. */
+  isRetryable(): boolean { return false; }
+  isAmbiguousDelivery(): boolean { return false; }
 }
 /** Product startup refusal: the associated native operation was not forwarded. */
 export class CodingAgentSessionStartupError extends Error {
@@ -43,6 +70,9 @@ export class CodingAgentSessionStartupError extends Error {
     super(message);
     this.name = 'CodingAgentSessionStartupError';
   }
+  /** Startup refusals were not forwarded; they are terminal for this attempt. */
+  isRetryable(): boolean { return false; }
+  isAmbiguousDelivery(): boolean { return false; }
 }
 
 // SDK 1.5.0 has no public single-waiter rejection API. Reuse its owned waiter
@@ -63,6 +93,12 @@ export class CodingAgentAcpAttachmentError extends Error {
     super(`ACP session ${sessionId} could not be reattached: ${detail}`, options);
     this.name = 'CodingAgentAcpAttachmentError';
   }
+  /**
+   * Attachment failures are session-setup failures that precede any prompt,
+   * so restarting the whole operation from scratch cannot duplicate agent work.
+   */
+  isRetryable(): boolean { return true; }
+  isAmbiguousDelivery(): boolean { return false; }
 }
 export type CodingAgentAcpStage = 'connect' | 'initialize' | 'cwd' | 'new' | 'list' | 'resume' | 'prompt';
 export interface CodingAgentAcpDiagnosticError {
@@ -373,9 +409,29 @@ export class CodingAgentAcpClient {
   async unstableSetProvider(params: acp.SetProviderRequest): Promise<unknown> { return this.request('providers/set', params); }
   async unstableDisableProvider(params: acp.DisableProviderRequest): Promise<unknown> { return this.request('providers/disable', params); }
   async request<T = unknown>(method: string, params?: unknown): Promise<T> {
-    try { return await this.context().request<T>(method, params); }
-    catch (error) {
+    // `context()` throws before any frame is issued; such failures are
+    // classified as pre-send (retryable) exactly like rs `require_connection`.
+    const context = this.context();
+    try {
+      return await context.request<T>(method, params);
+    } catch (error) {
       if (error instanceof acp.RequestError) throw new CodingAgentAcpRequestError(method, error.code, error.message, error.data, error);
+      const classified = error instanceof CodingAgentAcpConnectionError || error instanceof CodingAgentSessionStartupError
+        || error instanceof CodingAgentAcpAttachmentError || error instanceof CodingAgentAcpUnavailableError;
+      // Once `session/prompt` was issued, a transport failure cannot prove the
+      // frame was not delivered; classify delivery as uncertain. Other issued
+      // requests fail pre-prompt from the caller's perspective and stay
+      // retryable, mirroring rs's Retryable/AmbiguousDelivery split.
+      if (error instanceof Error && !classified) {
+        throw new CodingAgentAcpConnectionError(error.message, {
+          promptInFlight: method === 'session/prompt',
+          ...(error instanceof CodingAgentAcpConnectionError ? { code: error.code } : {}),
+          ...(error.cause === undefined ? {} : { cause: error }),
+        });
+      }
+      if (error instanceof CodingAgentAcpConnectionError && method === 'session/prompt' && !error.promptInFlight) {
+        throw new CodingAgentAcpConnectionError(error.message, { code: error.code, promptInFlight: true, cause: error });
+      }
       throw error;
     }
   }
