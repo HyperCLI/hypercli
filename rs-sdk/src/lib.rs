@@ -31,6 +31,7 @@ mod runtime_auth;
 mod sessions;
 mod session_observer;
 mod session_opening;
+mod skills_catalog;
 /// Bound voice admission over the product Talk socket.
 pub mod talk;
 pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole, TalkSession};
@@ -126,6 +127,10 @@ pub use session_observer::{
 pub use session_opening::{
     session_opening_meta, session_opening_of, SessionOpeningError, SessionOpeningMetadata,
     SESSION_OPENING_META_KEY,
+};
+pub use skills_catalog::{
+    CatalogArtifactBody, CatalogSkill, CatalogSkillArtifact, CatalogSkillDocument,
+    CatalogSkillList, SkillCatalogClient,
 };
 pub use sessions::{
     RoomReactionReceipt, SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions,
