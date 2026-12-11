@@ -10,7 +10,8 @@
  * publisher.
  */
 import { createServer, connect, type Socket } from 'node:net';
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, unlinkSync } from 'node:fs';
+
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { HostResource } from './operation.js';
@@ -41,9 +42,10 @@ function isUuidLike(value: unknown): value is string {
   return typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 }
 
+/** Parse one snake-case wire review into the public camelCase shape. */
 function pendingFromWire(value: Record<string, unknown>): PendingApproval {
   if (!isUuidLike(value.id) || !isUuidLike(value.request_id) || !isUuidLike(value.agent)
-    || !isUuidLike(value.session_id) || !value.operation || typeof value.operation !== 'object') {
+    || !isUuidLike(value.session_id)) {
     throw new Error('Invalid pending approval');
   }
   return {
@@ -51,12 +53,48 @@ function pendingFromWire(value: Record<string, unknown>): PendingApproval {
     requestId: value.request_id as string,
     agent: value.agent as string,
     sessionId: value.session_id as string,
-    operation: value.operation as HostResource,
+    operation: operationFromWire(value.operation, 'operation'),
   };
 }
 
+/** Serialize one review exactly as the Rust CLI prints it. */
 function pendingToWire(pending: PendingApproval): Record<string, unknown> {
-  return { id: pending.id, request_id: pending.requestId, agent: pending.agent, session_id: pending.sessionId, operation: pending.operation };
+  return {
+    id: pending.id,
+    request_id: pending.requestId,
+    agent: pending.agent,
+    session_id: pending.sessionId,
+    operation: operationToWire(pending.operation),
+  };
+}
+
+/** The wire operation is the Resource serde shape (rs parity):
+ * {kind:'connect',port} | {kind:'exec',argv,cwd?,timeout,piped_stdin}. */
+function operationToWire(operation: HostResource): Record<string, unknown> {
+  if (operation.kind === 'connect') return { kind: 'connect', port: operation.port };
+  return {
+    kind: 'exec',
+    argv: operation.argv,
+    ...(operation.cwd !== undefined ? { cwd: operation.cwd } : {}),
+    timeout: operation.timeoutSeconds ?? 30,
+    piped_stdin: operation.pipedStdin ?? false,
+  };
+}
+
+function operationFromWire(value: unknown, path: string): HostResource {
+  if (!value || typeof value !== 'object') throw new Error(`Invalid pending approval: ${path}`);
+  const wire = value as Record<string, unknown>;
+  if (wire.kind === 'connect' && typeof wire.port === 'number') return { kind: 'connect', port: wire.port };
+  if (wire.kind === 'exec' && Array.isArray(wire.argv) && wire.argv.every(a => typeof a === 'string')) {
+    return {
+      kind: 'exec',
+      argv: [...wire.argv as string[]],
+      ...(typeof wire.cwd === 'string' ? { cwd: wire.cwd } : {}),
+      ...(typeof wire.timeout === 'number' ? { timeoutSeconds: wire.timeout } : {}),
+      ...(typeof wire.piped_stdin === 'boolean' ? { pipedStdin: wire.piped_stdin } : {}),
+    };
+  }
+  throw new Error(`Invalid pending approval: ${path}`);
 }
 
 async function writeFrame(socket: Socket, value: unknown): Promise<void> {
@@ -100,19 +138,42 @@ function readFrame(socket: Socket, limit: number): Promise<Record<string, unknow
   });
 }
 
-function unixUserRoot(): string {
+function unixUid(): number {
   if (process.platform === 'win32' || typeof process.getuid !== 'function') {
     throw new Error('Owner control is available on Unix in the Node SDK; use the Rust SDK on Windows');
   }
-  return `${ROOT_DIR}/hypercli-owner-${process.getuid()}`;
+  return process.getuid();
 }
 
-/** Directory birth enforces the same-user boundary (0700, current uid). */
+function unixUserRoot(): string {
+  return `${ROOT_DIR}/hypercli-owner-${unixUid()}`;
+}
+
+/**
+ * Mirror of the Rust reference's `directory()` (rs host_access/owner_unix.rs):
+ * `/tmp` is the OS sticky directory and the per-uid root is guessable, so a
+ * foreign local user can pre-seed it. Never follow a pre-planted symlink and
+ * never repair a loose mode: create-if-missing only, then refuse on any
+ * mismatch of directory-ness, current-uid ownership or a 0700-tight mode.
+ * Validated on EVERY access — serve and dial alike — never once at construction.
+ */
+function secureUserRoot(): string {
+  const root = unixUserRoot();
+  try { mkdirSync(root, { recursive: true, mode: 0o700 }); } catch { /* raced into existence; validated below */ }
+  assertSecureDirectory(root);
+  return root;
+}
+
+/** Create-if-missing, then refuse anything pre-planted (symlink, foreign uid, loose mode). */
 function secureDirectory(path: string): void {
-  mkdirSync(path, { recursive: true, mode: 0o700 });
-  try { chmodSync(path, 0o700); } catch { /* platform modes */ }
+  try { mkdirSync(path, { recursive: true, mode: 0o700 }); } catch { /* raced into existence; validated below */ }
+  assertSecureDirectory(path);
+}
+
+/** Validate ONLY. `lstat` never follows a symlink; rs parity refuses instead of repairing. */
+function assertSecureDirectory(path: string): void {
   const meta = lstatSync(path);
-  const ownerAllowed = meta.uid === process.getuid?.();
+  const ownerAllowed = meta.uid === unixUid();
   const modeAllowed = (meta.mode & 0o077) === 0;
   if (!meta.isDirectory() || !ownerAllowed || !modeAllowed) {
     throw new Error(`Unsafe publisher directory: ${path}`);
@@ -134,9 +195,18 @@ export class OwnerControl {
     return new OwnerControl(instance.toLowerCase());
   }
 
+  /** Root + instance directory, both revalidated on every access (rs parity).
+   * Used by serve and dial alike: a directory swap between accesses can never
+   * keep a trusted endpoint. */
+  private socketDirectory(): string {
+    const root = secureUserRoot();
+    const directory = `${root}/${this.instance.replace(/-/g, '')}`;
+    secureDirectory(directory);
+    return directory;
+  }
+
   private get socketPath(): string {
-    secureDirectory(`${unixUserRoot()}/${this.instance.replace(/-/g, '')}`);
-    return `${unixUserRoot()}/${this.instance.replace(/-/g, '')}/control`;
+    return `${this.socketDirectory()}/control`;
   }
 
   /** The publisher's currently pending, prepared operations. */
@@ -179,13 +249,24 @@ export class OwnerControl {
     if (process.platform === 'win32') {
       throw new Error('Serving the owner control endpoint is available on Unix in the Node SDK; use the Rust SDK on Windows');
     }
-    const path = this.socketPath;
+    // Validated now, and again after the bind: every access re-checks the
+    // per-uid root and the instance directory (owner uid, mode 0700, real
+    // directory; symlinks refused) so a mid-flight leaf or root swap can
+    // never keep a served endpoint.
+    const directory = this.socketDirectory();
+    const path = `${directory}/control`;
     // The endpoint file must be a current-user socket; anything else is unsafe.
     const existing = lstatSync(path, { throwIfNoEntry: false });
     if (existing) {
       if (!existing.isSocket() || existing.uid !== process.getuid?.()) throw new Error(`Unsafe publisher socket: ${path}`);
-      // A live listener keeps the endpoint; only dead socket files are stale.
-      // (rs reconciles with an flock on the instance directory; Node probes.)
+      // Full rs parity posture at the bind: rs serializes bind and stale
+      // cleanup with an flock on the instance directory and verifies
+      // SO_PEERCRED uids on every accept and connect. Node offers neither
+      // here, so this port instead (a) re-probes socket liveness — a still
+      // bound file means a live publisher and refuses this bind — and
+      // (b) re-validates the /tmp/hypercli-owner-<uid> root and instance
+      // directory on every serve and dial access, and once more right after
+      // the bind, closing the swap window around the await-bearing listen.
       if (await socketAlive(path)) throw new Error(`Publisher endpoint already served: ${path}`);
       unlinkSync(path);
     }
@@ -215,7 +296,13 @@ export class OwnerControl {
         }
       })();
     });
-    server.once('close', () => { try { unlinkSync(path); } catch { /* already removed */ } });
+    // Only remove the endpoint file when it is still our own socket file.
+    server.once('close', () => {
+      const meta = lstatSync(path, { throwIfNoEntry: false });
+      if (meta && meta.isSocket() && meta.uid === process.getuid?.()) {
+        try { unlinkSync(path); } catch { /* already removed */ }
+      }
+    });
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => {
         server.close(() => undefined);
@@ -229,6 +316,16 @@ export class OwnerControl {
         resolve();
       });
     });
+    // Post-bind revalidation: the tree can legally change during the awaited
+    // listen, so re-check the root and instance directory before trusting it.
+    try {
+      assertSecureDirectory(unixUserRoot());
+      assertSecureDirectory(directory);
+    } catch (error) {
+      server.close(() => undefined);
+      for (const socket of sockets) socket.destroy();
+      throw error;
+    }
     return {
       close() {
         server.close(() => undefined);
