@@ -221,6 +221,7 @@ async fn revoke_webhook_deletes_by_encoded_id() {
     let mut server = mockito::Server::new_async().await;
     let encoded = server
         .mock("DELETE", "/agents/deployments/agent-1/webhooks/wh%20%231")
+        .match_header("authorization", "Bearer test-key")
         .with_status(204)
         .expect(1)
         .create_async()
