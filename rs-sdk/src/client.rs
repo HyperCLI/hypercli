@@ -29,8 +29,9 @@ use crate::{
     AgentsMe, ApiKey, AuthMe, ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest,
     CreateDeploymentRequest, DeleteDeploymentResponse, Deployment, DeploymentAccessToken,
     DeploymentEnvironment, DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters,
-    DeploymentLogsToken, DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret,
-    DeploymentSecretNames, ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage,
+    AtlasCreateResult, DeploymentLogsToken, DeploymentProfileImageResponse, DeploymentRoutes,
+    DeploymentSecret, DeploymentSecretNames, ExecDeploymentRequest, ExecDeploymentResponse,
+    HyperAgentAgentUsage,
     HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
     HyperAgentCurrentPlan, HyperAgentEntitlement, HyperAgentEntitlementsSummary,
     HyperAgentGrantRedemption, HyperAgentKeyUsage, HyperAgentPayment, HyperAgentPaymentsResponse,
@@ -1719,6 +1720,23 @@ impl HyperCliClient {
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
     }
 
+    async fn async_post_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HyperCliError> {
+        let response = self
+            .async_http
+            .post(self.endpoint(path))
+            .bearer_auth(self.api_key.expose_secret())
+            .send()
+            .await
+            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+        if !response.status().is_success() {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
+    }
+
     async fn create_deployment_event_token(
         &self,
     ) -> Result<DeploymentEventTokenResponse, HyperCliError> {
@@ -2246,6 +2264,74 @@ impl HyperCliClient {
                 ))
             }
         }
+    }
+
+    /// Whether this owner's Atlas slot is designated
+    /// (`GET /deployments/atlas/slot`), independent of runtime state;
+    /// anything but an exact boolean-with-identity reply is an error.
+    pub async fn is_atlas_slot_used(&self) -> Result<bool, HyperCliError> {
+        let status: Value = self.async_get_json("deployments/atlas/slot").await?;
+        let Some(object) = status.as_object() else {
+            return Err(HyperCliError::InvalidResponse(
+                "Invalid Atlas slot response: expected a boolean used flag and matching deployment_id"
+                    .into(),
+            ));
+        };
+        let used = object.get("used").and_then(Value::as_bool);
+        let deployment_id_is_null = matches!(object.get("deployment_id"), None | Some(Value::Null));
+        let Some(deployment_id) = object.get("deployment_id").and_then(Value::as_str) else {
+            if used == Some(false) && deployment_id_is_null {
+                return Ok(false);
+            }
+            return Err(HyperCliError::InvalidResponse(
+                "Invalid Atlas slot response: expected a boolean used flag and matching deployment_id"
+                    .into(),
+            ));
+        };
+        let shape = deployment_id.len() == 36
+            && [8, 13, 18, 23]
+                .iter()
+                .all(|dash| deployment_id.as_bytes()[*dash] == b'-')
+            && deployment_id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if used == Some(true) && shape {
+            Ok(true)
+        } else {
+            Err(HyperCliError::InvalidResponse(
+                "Invalid Atlas slot response: expected a boolean used flag and matching deployment_id"
+                    .into(),
+            ))
+        }
+    }
+
+    /// Create-or-retrieve the owner's reserved Atlas deployment
+    /// (`POST /deployments/atlas`). Requires Backend support; does not start
+    /// the deployment. The reply must identify the created-or-existing
+    /// deployment; anything else is an error.
+    pub async fn create_atlas(&self) -> Result<AtlasCreateResult, HyperCliError> {
+        let result: Value = self.async_post_json("deployments/atlas").await?;
+        let invalid = || {
+            HyperCliError::InvalidResponse(
+                "Invalid Atlas create response: expected created and a deployment with id and state"
+                    .to_owned(),
+            )
+        };
+        let Some(created) = result.get("created").and_then(Value::as_bool) else {
+            return Err(invalid());
+        };
+        let Some(deployment) = result.get("deployment").and_then(Value::as_object) else {
+            return Err(invalid());
+        };
+        for key in ["id", "state"] {
+            let value = deployment.get(key).and_then(Value::as_str).unwrap_or("");
+            if value.trim().is_empty() {
+                return Err(invalid());
+            }
+        }
+        let deployment: Deployment = serde_json::from_value(Value::Object(deployment.clone()))
+            .map_err(|_| invalid())?;
+        Ok(AtlasCreateResult { created, deployment })
     }
 
     /// Wait for RUNNING using WebSocket wakeups and REST confirmation.
@@ -3849,6 +3935,108 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn atlas_slot_and_create_validate_their_receipts() {
+        let mut server = mockito::Server::new_async().await;
+        let slot_free = server
+            .mock("GET", "/agents/deployments/atlas/slot")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"used": false, "deployment_id": null}).to_string())
+            .create_async()
+            .await;
+        let slot_used = server
+            .mock("GET", "/agents/deployments/atlas/slot")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"used": true, "deployment_id": "123e4567-e89b-12d3-a456-426614174000"})
+                    .to_string(),
+            )
+            .create_async()
+            .await;
+        let slot_invalid = server
+            .mock("GET", "/agents/deployments/atlas/slot")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"used": true, "deployment_id": "not-a-deployment"}).to_string())
+            .create_async()
+            .await;
+        let create = server
+            .mock("POST", "/agents/deployments/atlas")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "created": true,
+                    "deployment": {"id": "123e4567-e89b-12d3-a456-426614174000", "state": "RUNNING"},
+                })
+                .to_string(),
+            )
+            .create_async()
+            .await;
+        let create_invalid = server
+            .mock("POST", "/agents/deployments/atlas")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"created": true, "deployment": {"id": "  ", "state": "RUNNING"}}).to_string())
+            .create_async()
+            .await;
+        let api_base = Url::parse(&format!("{}/agents", server.url())).unwrap();
+        let client = tokio::task::spawn_blocking(move || {
+            HyperCliClient::new(ClientConfig {
+                api_base,
+                api_key: SecretString::from("test-credential"),
+                trace_file: None,
+                timeout: None,
+            })
+            .unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(!client.is_atlas_slot_used().await.unwrap());
+        assert!(client.is_atlas_slot_used().await.unwrap());
+        let error = client
+            .is_atlas_slot_used()
+            .await
+            .err()
+            .expect("a used flag without a canonical deployment id is invalid");
+        assert!(
+            format!("{error:?}").contains("Invalid Atlas slot response"),
+            "{error:?}"
+        );
+        let result = client.create_atlas().await.unwrap();
+        assert!(result.created);
+        assert_eq!(
+            result.deployment.id,
+            "123e4567-e89b-12d3-a456-426614174000"
+        );
+        assert_eq!(result.deployment.state, "RUNNING");
+        let error = client
+            .create_atlas()
+            .await
+            .err()
+            .expect("receipts without an identifying deployment are invalid");
+        assert!(
+            format!("{error:?}").contains("Invalid Atlas create response"),
+            "{error:?}"
+        );
+        for mock in [
+            slot_free,
+            slot_used,
+            slot_invalid,
+            create,
+            create_invalid,
+        ] {
+            mock.assert_async().await;
+        }
+        tokio::task::spawn_blocking(move || drop(server))
+            .await
+            .unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

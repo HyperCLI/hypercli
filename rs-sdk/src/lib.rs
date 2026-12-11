@@ -139,6 +139,7 @@ pub use types::{
     DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus, DeploymentProfileImageResponse,
     DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DeploymentSize,
     DeploymentTransitionEvent, EntitlementsSummary, ExecDeploymentRequest, ExecDeploymentResponse,
+    AtlasCreateResult,
     HyperAgentAgentUsage, HyperAgentAgentUsageEntry, HyperAgentBillingInfo,
     HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse, HyperAgentBillingUser,
     HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,

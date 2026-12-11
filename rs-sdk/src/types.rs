@@ -1891,6 +1891,14 @@ impl AgentPromptResolution {
 
 /// Deployment state transition projection
 /// (`deployment.transition`), mirroring the backend's `DeploymentTransition`.
+/// Result of a create-or-retrieve Atlas request: whether this call created
+/// the deployment, and the deployment itself (created or pre-existing).
+#[derive(Clone, Debug, Deserialize)]
+pub struct AtlasCreateResult {
+    pub created: bool,
+    pub deployment: Deployment,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct DeploymentTransitionEvent {
     pub agent_id: String,
