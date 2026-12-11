@@ -176,6 +176,9 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "RetryableACPError",
         "Routine",
         "RoutinesAPI",
+        # Webhooks API
+        "Webhook",
+        "WebhooksAPI",
         "Runner",
         "RunnerMeta",
         "RunnerUiMeta",
