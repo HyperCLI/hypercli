@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -22,6 +22,14 @@ import {
   DEFAULT_API_URL,
   DEFAULT_AGENTS_API_BASE_URL,
   DEFAULT_AGENTS_WS_URL,
+  API_KEY_CONFIG_KEYS,
+  readConfigValuesInDataDir,
+  removeConfigApiKeys,
+  removeConfigValuesInDataDir,
+  runnerApiBaseFromControlUrl,
+  saveApiBaseInDataDir,
+  saveApiKeyInDataDir,
+  writeConfigValues,
 } from '../src/config.js';
 
 describe('clean source consumer configuration', () => {
@@ -498,5 +506,87 @@ describe('Config', () => {
     expect(getAgentsAdminApiBaseUrlFromProductBase('https://api.dev.hypercli.com/agents')).toBe('https://api.agents.dev.hypercli.com');
     expect(getAgentsAdminApiBaseUrlFromProductBase('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
     expect(getAgentsAdminApiBaseUrlFromProductBase('http://127.0.0.1:8787/api')).toBe('http://127.0.0.1:8787');
+  });
+});
+
+describe('Data-directory config writer and remover family', () => {
+  const tempDirs: string[] = [];
+
+  function tempDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'hypercli-config-write-'));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('upserts values and preserves unrelated lines', () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, 'config'), '# unrelated comment\nKEEP=me\nHYPER_API_KEY=old\nexport HYPER_AGENTS_API_KEY=legacy\n');
+    writeConfigValues(dataDir, { HYPER_API_KEY: 'hyper_api_new', FRESH: 'plain' });
+
+    const content = readFileSync(join(dataDir, 'config'), 'utf-8');
+    expect(content).toBe(
+      '# unrelated comment\nKEEP=me\nexport HYPER_AGENTS_API_KEY=legacy\nHYPER_API_KEY=hyper_api_new\nFRESH=plain\n',
+    );
+    if (process.platform !== 'win32') {
+      expect(statSync(join(dataDir, 'config')).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it('saves and reads back keys with the shared parse rules', () => {
+    const dataDir = tempDir();
+    saveApiKeyInDataDir(dataDir, '  hyper_api_trimmed  ');
+    expect(readConfigValuesInDataDir(dataDir)).toEqual({ HYPER_API_KEY: 'hyper_api_trimmed' });
+
+    writeConfigValues(dataDir, { QUOTED: '"value with spaces"', EXPORTED: 'export LOOKING=raw' });
+    expect(readConfigValuesInDataDir(dataDir).QUOTED).toBe('value with spaces');
+    expect(readConfigValuesInDataDir(dataDir).EXPORTED).toBe('export LOOKING=raw');
+  });
+
+  it('removes every api-key entry and the legacy agent-key.json credential', () => {
+    const dataDir = tempDir();
+    mkdirSync(join(dataDir, '.hypercli'), { recursive: true });
+    writeFileSync(join(dataDir, 'config'),
+      'HYPER_API_KEY=hyper_api_a\nHYPER_AGENTS_API_KEY=hyper_api_b\nHYPERCLI_API_KEY=removed\nOTHER=line\n');
+    writeFileSync(join(dataDir, 'agent-key.json'), '{"key": "legacy"}');
+
+    expect(API_KEY_CONFIG_KEYS).toEqual(['HYPER_API_KEY', 'HYPER_AGENTS_API_KEY']);
+    removeConfigApiKeys(dataDir);
+
+    expect(readFileSync(join(dataDir, 'config'), 'utf-8')).toBe('OTHER=line\n');
+    expect(existsSync(join(dataDir, 'agent-key.json'))).toBe(false);
+  });
+
+  it('removes selected keys only, keeping unrelated and non-kv lines', () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, 'config'), 'HYPER_API_BASE=https://a.example\nHYPER_HTTP_TRACE_FILE=/tmp/t\nplain note\n');
+    removeConfigValuesInDataDir(dataDir, ['HYPER_API_BASE']);
+    expect(readFileSync(join(dataDir, 'config'), 'utf-8'))
+      .toBe('HYPER_HTTP_TRACE_FILE=/tmp/t\nplain note\n');
+    // A missing data directory is not an error.
+    expect(() => removeConfigValuesInDataDir(join(dataDir, 'absent'), ['HYPER_API_KEY'])).not.toThrow();
+  });
+
+  it('saves an api base override and an empty base removes the line', () => {
+    const dataDir = tempDir();
+    saveApiBaseInDataDir(dataDir, ' https://stage.example ');
+    expect(readConfigValuesInDataDir(dataDir)).toEqual({ HYPER_API_BASE: 'https://stage.example' });
+    saveApiBaseInDataDir(dataDir, '');
+    expect(existsSync(join(dataDir, 'config'))).toBe(true);
+    expect(readConfigValuesInDataDir(dataDir)).toEqual({});
+  });
+
+  it('derives the REST base on the same plane as a runner control URL', () => {
+    expect(runnerApiBaseFromControlUrl('wss://api.agents.hypercli.com/ws/runners?token=inline%26key#fragment'))
+      .toBe('https://api.hypercli.com/agents');
+    expect(runnerApiBaseFromControlUrl('wss://api.agents.dev.hypercli.com/ws/runners'))
+      .toBe('https://api.dev.hypercli.com/agents');
+    expect(runnerApiBaseFromControlUrl('ws://127.0.0.1:1234/prefix/ws/runners'))
+      .toBe('http://127.0.0.1:1234/prefix/agents');
+    expect(runnerApiBaseFromControlUrl('wss://custom.test/control')).toBe('https://custom.test/agents');
+    expect(() => runnerApiBaseFromControlUrl('https://not-a-ws-url.example')).toThrow(/Invalid runner control URL/);
   });
 });

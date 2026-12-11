@@ -70,17 +70,8 @@ function loadConfigFile(): Record<string, string> {
     }
 
     const content = readFileSync(paths.configFile, 'utf-8');
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim();
-      if (trimmed && !trimmed.startsWith('#') && trimmed.includes('=')) {
-        const normalized = trimmed.startsWith('export ') ? trimmed.slice('export '.length).trim() : trimmed;
-        const [key, ...valueParts] = normalized.split('=');
-        const value = valueParts.join('=').trim();
-        config[key.trim()] = (
-          (value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'"))
-        ) ? value.slice(1, -1) : value;
-      }
+    for (const [key, value] of parseConfigEntries(content)) {
+      config[key] = value;
     }
   } catch {
     // Ignore read errors
@@ -231,4 +222,155 @@ export function configure(
   } catch {
     // Ignore permission errors (Windows doesn't support chmod)
   }
+}
+
+/** Current API-key config keys; a logout must clear every entry that could be set. */
+export const API_KEY_CONFIG_KEYS: readonly string[] = ['HYPER_API_KEY', 'HYPER_AGENTS_API_KEY'];
+const REMOVED_API_KEY_CONFIG_KEYS: readonly string[] = ['HYPERCLI_API_KEY'];
+
+/**
+ * Read every KEY=VALUE pair from a config file's text with the shared parse
+ * rules: lines are trimmed, blanks and `#` comments are skipped, a leading
+ * `export ` is allowed, the first `=` splits key from value, and one pair of
+ * surrounding quotes is stripped.
+ */
+function parseConfigEntries(content: string): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const normalized = line.startsWith('export ') ? line.slice('export '.length).trim() : line;
+    const separator = normalized.indexOf('=');
+    if (separator === -1) continue;
+    const key = normalized.slice(0, separator).trim();
+    const rawValue = normalized.slice(separator + 1).trim();
+    const quoted = (rawValue.length > 1
+      && ((rawValue.startsWith('"') && rawValue.endsWith('"')) || (rawValue.startsWith("'") && rawValue.endsWith("'"))))
+      ? rawValue.slice(1, -1)
+      : rawValue;
+    entries.push([key, quoted]);
+  }
+  return entries;
+}
+
+function withNodeConfigFs<T>(run: (fs: typeof import('fs'), path: typeof import('path')) => T): T {
+  const req = getNodeRequire();
+  if (!req) throw new Error('config writes are only available in Node.js environments');
+  return run(req('fs') as typeof import('fs'), req('path') as typeof import('path'));
+}
+
+/**
+ * Upsert KEY=VALUE lines in `<dataDir>/config` (written 0600 on Unix),
+ * preserving unrelated lines. Values are written verbatim; callers need not
+ * pre-quote them.
+ */
+export function writeConfigValues(dataDir: string, values: Record<string, string>): void {
+  withNodeConfigFs((fs, path) => {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const file = path.join(dataDir, 'config');
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : '';
+    const existingLines = existing.split('\n');
+    if (existingLines.length && existingLines[existingLines.length - 1] === '') existingLines.pop(); // `.lines()` semantics.
+    const lines = existingLines.filter(line => {
+      const trimmed = line.trim();
+      const separator = trimmed.indexOf('=');
+      if (separator === -1) return true;
+      return !(trimmed.slice(0, separator).trim() in values);
+    });
+    for (const [key, value] of Object.entries(values)) lines.push(`${key}=${value}`);
+    fs.writeFileSync(file, `${lines.join('\n')}\n`, 'utf-8');
+    try { fs.chmodSync(file, 0o600); } catch { /* Windows has no Unix modes. */ }
+  });
+}
+
+/** Persist an API key as `HYPER_API_KEY` in `<dataDir>/config`. */
+export function saveApiKeyInDataDir(dataDir: string, apiKey: string): void {
+  writeConfigValues(dataDir, { HYPER_API_KEY: apiKey.trim() });
+}
+
+/**
+ * Read every KEY=VALUE pair from `<dataDir>/config`; a missing file reads as
+ * an empty map. Uses the same parse rules as normal config discovery.
+ */
+export function readConfigValuesInDataDir(dataDir: string): Record<string, string> {
+  return withNodeConfigFs((fs, path) => {
+    const file = path.join(dataDir, 'config');
+    if (!fs.existsSync(file)) return {};
+    return Object.fromEntries(parseConfigEntries(fs.readFileSync(file, 'utf-8')));
+  });
+}
+
+/**
+ * Remove the `KEY=...` lines for `keys` from `<dataDir>/config`, preserving
+ * every other line. A missing file is not an error.
+ */
+export function removeConfigValuesInDataDir(dataDir: string, keys: readonly string[]): void {
+  withNodeConfigFs((fs, path) => {
+    const file = path.join(dataDir, 'config');
+    if (!fs.existsSync(file)) return;
+    const forbidden = new Set(keys);
+    const existingLines = fs.readFileSync(file, 'utf-8').split('\n');
+    if (existingLines.length && existingLines[existingLines.length - 1] === '') existingLines.pop(); // `.lines()` semantics.
+    const remaining = existingLines.filter(line => {
+      const trimmed = line.trim();
+      const separator = trimmed.indexOf('=');
+      if (separator === -1) return true;
+      return !forbidden.has(trimmed.slice(0, separator).trim());
+    });
+    if (!remaining.length) return;
+    fs.writeFileSync(file, `${remaining.join('\n')}\n`, 'utf-8');
+  });
+}
+
+/**
+ * Remove every API-key entry from `<dataDir>/config`, preserving other lines,
+ * and delete the legacy `agent-key.json` credential so a logout is complete.
+ */
+export function removeConfigApiKeys(dataDir: string): void {
+  withNodeConfigFs((fs, path) => {
+    removeConfigValuesInDataDir(dataDir, [...API_KEY_CONFIG_KEYS, ...REMOVED_API_KEY_CONFIG_KEYS]);
+    try { fs.rmSync(path.join(dataDir, 'agent-key.json'), { force: true }); } catch { /* missing is fine */ }
+  });
+}
+
+/**
+ * Persist a backend-base override as `HYPER_API_BASE` in `<dataDir>/config`.
+ * An empty value removes the line instead, returning discovery to the
+ * env-then-default rule.
+ */
+export function saveApiBaseInDataDir(dataDir: string, apiBase: string): void {
+  const trimmed = apiBase.trim();
+  if (!trimmed) {
+    removeConfigValuesInDataDir(dataDir, ['HYPER_API_BASE']);
+    return;
+  }
+  writeConfigValues(dataDir, { HYPER_API_BASE: trimmed });
+}
+
+/**
+ * REST base on the same plane as an explicit runner control URL. Standard
+ * prod/dev control hosts use their gateways; custom origins keep their path
+ * prefix. Nonstandard control paths use the origin's /agents. Query and
+ * fragment never reach the returned base.
+ */
+export function runnerApiBaseFromControlUrl(raw: string): string {
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error('Invalid runner control URL'); }
+  const scheme = url.protocol === 'wss:' ? 'https:' : url.protocol === 'ws:' ? 'http:' : undefined;
+  if (!scheme) throw new Error('Invalid runner control URL');
+  url.protocol = scheme;
+  const trimmedPath = url.pathname.replace(/\/+$/, '');
+  const prefix = trimmedPath.endsWith('/ws/runners') ? trimmedPath.slice(0, -'/ws/runners'.length) : '';
+  url.pathname = `${prefix}/agents`;
+  if (url.pathname === '/agents' && !url.port) {
+    const gatewayed: Record<string, string> = {
+      'api.agents.hypercli.com': 'api.hypercli.com',
+      'api.agents.dev.hypercli.com': 'api.dev.hypercli.com',
+    };
+    const gateway = gatewayed[url.hostname];
+    if (gateway) url.hostname = gateway;
+  }
+  url.search = '';
+  url.hash = '';
+  return url.toString().replace(/\/$/, '');
 }
