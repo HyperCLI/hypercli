@@ -22,6 +22,7 @@ mod mcp;
 mod memory;
 mod models;
 mod openclaw;
+mod personas;
 mod reactions;
 mod renders;
 mod rooms;
@@ -106,6 +107,12 @@ pub use rooms::{
     RoomMemberTarget, RoomMessage, RoomMessageOptions, RoomPage, RoomParent, RoomRecord,
     RoomGrantSubject, RoomUpdateOptions, RoomUser, RoomsClient, SessionBudgets,
     SessionBudgetPatch,
+};
+pub use personas::{
+    assert_persona_id, canonical_soul, persona_artifact_from_value, persona_catalog_entry_from_value,
+    persona_catalog_from_value, persona_resolution_from_value, PersonaApiError, PersonaArtifact,
+    PersonaCatalog, PersonaCatalogEntry, PersonaCatalogMetadata, PersonaError, PersonaErrorCode,
+    PersonaResolution, PersonaResolutionSource, PersonaSourceDigest, PersonasClient,
 };
 pub use renders::{
     AudioToTextRequest, CreateRenderRequest, ImageToImageRequest, ImageToVideoRequest, Render,
