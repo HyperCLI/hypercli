@@ -889,6 +889,109 @@ describe('Workspaces SDK', () => {
     vi.unstubAllGlobals();
   });
 
+  it('invites a user subject by email without sending a subject id', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'grant-2',
+          workspace_id: 'workspace-1',
+          subject_type: 'user',
+          subject_id: 'email:bob@example.com',
+          subject_email: 'bob@example.com',
+          role: 'contributor',
+          expires_at: null,
+          revoked_at: null,
+          email_sent: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = new WorkspacesAPI('key', { apiBase: 'http://workspaces.test/workspaces' });
+    const grant = await api.grant('team knowledge', {
+      subjectType: 'user',
+      subjectEmail: 'bob@example.com',
+      role: 'contributor',
+    });
+
+    expect(grant.subjectId).toBe('email:bob@example.com');
+    expect(grant.subjectEmail).toBe('bob@example.com');
+    expect(grant.emailSent).toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toBe('http://workspaces.test/workspaces/team%20knowledge/grants');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      subject_type: 'user',
+      subject_email: 'bob@example.com',
+      role: 'contributor',
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps subject_email and email_sent absent fields honest on id grants', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'grant-3',
+          workspace_id: 'workspace-1',
+          subject_type: 'user',
+          subject_id: 'user-9',
+          role: 'viewer',
+          expires_at: null,
+          revoked_at: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = new WorkspacesAPI('key', { apiBase: 'http://workspaces.test/workspaces' });
+    const grant = await api.grant('team knowledge', { subjectType: 'user', subjectId: 'user-9' });
+
+    expect(grant.subjectEmail).toBeNull();
+    expect(grant.emailSent).toBe(false);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      subject_type: 'user',
+      subject_id: 'user-9',
+      role: 'viewer',
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('updates the caller display alias through the display route', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'grant-4',
+          workspace_id: 'workspace-1',
+          subject_type: 'user',
+          subject_id: 'user-9',
+          role: 'contributor',
+          display_name: 'Team Docs',
+          display_slug: 'team-docs',
+          expires_at: null,
+          revoked_at: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = new WorkspacesAPI('key', { apiBase: 'http://workspaces.test/workspaces' });
+    const grant = await api.updateDisplay('team knowledge', {
+      displayName: 'Team Docs',
+      displaySlug: 'team-docs',
+    });
+
+    expect(grant.displayName).toBe('Team Docs');
+    expect(grant.displaySlug).toBe('team-docs');
+    expect(fetchMock.mock.calls[0][0]).toBe('http://workspaces.test/workspaces/team%20knowledge/display');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'PATCH',
+      body: JSON.stringify({ display_name: 'Team Docs', display_slug: 'team-docs' }),
+    });
+    vi.unstubAllGlobals();
+  });
+
   it('lists and revokes workspace grants', async () => {
     const fetchMock = vi
       .fn()

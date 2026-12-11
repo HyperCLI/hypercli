@@ -57,12 +57,16 @@ export interface WorkspaceGrant {
   workspaceId: string;
   subjectType: string;
   subjectId: string;
+  /** Pending email invites carry `email:<address>` ids; this is the address. Also populated for user grants when the backend knows the subject's email. */
+  subjectEmail: string | null;
   role: string;
   displayName: string | null;
   displaySlug: string | null;
   isOwner: boolean;
   expiresAt: string | null;
   revokedAt: string | null;
+  /** Present when the backend reports it (email-invite grant creation): whether the invite email was sent. */
+  emailSent: boolean;
 }
 
 export type WorkspaceAccessVisibility = 'all-direct-access' | 'current-access-only';
@@ -190,12 +194,14 @@ function grantFromDict(data: any): WorkspaceGrant {
     workspaceId: String(data?.workspace_id || data?.workspaceId || ''),
     subjectType: data?.subject_type || data?.subjectType || '',
     subjectId: data?.subject_id || data?.subjectId || '',
+    subjectEmail: data?.subject_email ?? data?.subjectEmail ?? null,
     role: data?.role || '',
     displayName: data?.display_name ?? data?.displayName ?? null,
     displaySlug: data?.display_slug ?? data?.displaySlug ?? null,
     isOwner: Boolean(data?.is_owner ?? data?.isOwner ?? false),
     expiresAt: data?.expires_at ?? data?.expiresAt ?? null,
     revokedAt: data?.revoked_at ?? data?.revokedAt ?? null,
+    emailSent: Boolean(data?.email_sent ?? data?.emailSent ?? false),
   };
 }
 
@@ -580,7 +586,10 @@ export class WorkspacesAPI {
     workspaceRef: string,
     body: {
       subjectType: 'user' | 'agent';
-      subjectId: string;
+      /** Subject id. Omit when inviting a user by email instead. */
+      subjectId?: string;
+      /** Invite a user subject by email address (user subjects only); the backend enforces exactly-one of subjectId/subjectEmail. */
+      subjectEmail?: string;
       role?: 'viewer' | 'contributor' | 'admin';
       displayName?: string;
       displaySlug?: string;
@@ -590,7 +599,8 @@ export class WorkspacesAPI {
   ): Promise<WorkspaceGrant> {
     const data = await this.request('POST', `/${encodeRef(workspaceRef)}/grants`, subject, {
       subject_type: body.subjectType,
-      subject_id: body.subjectId,
+      ...(body.subjectId !== undefined ? { subject_id: body.subjectId } : {}),
+      ...(body.subjectEmail !== undefined ? { subject_email: body.subjectEmail } : {}),
       role: body.role ?? 'viewer',
       ...(body.displayName !== undefined ? { display_name: body.displayName } : {}),
       ...(body.displaySlug !== undefined ? { display_slug: body.displaySlug } : {}),
@@ -620,6 +630,29 @@ export class WorkspacesAPI {
       {
         ...(body.role !== undefined ? { role: body.role } : {}),
         ...(body.expiresAt !== undefined ? { expires_at: body.expiresAt } : {}),
+      },
+    );
+    return grantFromDict(data);
+  }
+
+  /**
+   * Update the caller's own display alias for a workspace
+   * (`PATCH /workspaces/{ref}/display`). Subject-local: it rewrites the
+   * display_name/display_slug recorded on the caller's own grant, never
+   * another subject's.
+   */
+  async updateDisplay(
+    workspaceRef: string,
+    body: { displayName?: string; displaySlug?: string },
+    subject: WorkspaceSubjectOptions = {},
+  ): Promise<WorkspaceGrant> {
+    const data = await this.request(
+      'PATCH',
+      `/${encodeRef(workspaceRef)}/display`,
+      subject,
+      {
+        ...(body.displayName !== undefined ? { display_name: body.displayName } : {}),
+        ...(body.displaySlug !== undefined ? { display_slug: body.displaySlug } : {}),
       },
     );
     return grantFromDict(data);
