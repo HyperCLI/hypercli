@@ -10,6 +10,7 @@ mod acp;
 mod billing;
 mod channels;
 mod chat_integrations;
+mod comfyui;
 mod client;
 mod config;
 mod feedback;
@@ -71,6 +72,10 @@ pub use client::{
     DeploymentLogsSubscribeOptions, FileApiReadyOptions, HyperCliClient, HyperCliError,
     AGENT_FILE_READ_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, DEFAULT_HOSTNAME_SETTLE_DELAY,
     DEFAULT_REQUEST_TIMEOUT, RUNNER_FILE_MAX_BYTES,
+};
+pub use comfyui::{
+    apply_graph_modes, apply_params, expand_subgraphs, find_node, find_nodes,
+    graph_to_api, value_matches_type, ComfyWorkflowParams,
 };
 pub use config::{
     agents_admin_base_url_from_product_base, agents_ws_url_from_product_base,
