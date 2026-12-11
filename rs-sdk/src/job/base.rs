@@ -89,6 +89,16 @@ impl<'client> BaseJob<'client> {
         self.client.jobs()
     }
 
+    /// The jobs surface handle, shared with wrappers like GradioJob.
+    pub(crate) fn jobs_handle(&self) -> JobsClient<'client> {
+        self.client.jobs()
+    }
+
+    /// The parent platform credential, shared with wrappers.
+    pub(crate) fn platform_key(&self) -> &secrecy::SecretString {
+        &self.client.api_key
+    }
+
     /// Wait for the job to reach the `running` state through API polling.
     /// Callers must not touch the hostname before this returns true: an
     /// early lookup can cache a transient NXDOMAIN.
