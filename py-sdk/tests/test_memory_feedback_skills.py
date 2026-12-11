@@ -214,17 +214,17 @@ def test_feedback_surfaces_backend_rejections(monkeypatch):
     ("https://api.hypercli.com", "https://api.hypercli.com/integrations"),
     ("https://api.hypercli.com/integrations", "https://api.hypercli.com/integrations"),
     ("https://api.dev.hypercli.com/agents/", "https://api.dev.hypercli.com/integrations"),
-])
-def test_derive_integrations_api_base(agents_base, expected):
+], ids=["agents-base", "bare-host", "explicit-namespace", "trailing-slash"])
+def test_derive_facade_api_base(agents_base, expected):
     assert derive_integrations_api_base(agents_base) == expected
 
 
-def test_integrations_requires_an_api_key():
+def test_facade_requires_an_api_key():
     with pytest.raises(ValueError, match="API key required"):
         IntegrationsAPI("", api_base="https://integrations.test/integrations")
 
 
-def test_integrations_proxy_passes_connection_header_and_query(monkeypatch):
+def test_facade_proxy_passes_connection_header_and_query(monkeypatch):
     captured = {}
 
     def send(self, request, **kwargs):
@@ -244,7 +244,7 @@ def test_integrations_proxy_passes_connection_header_and_query(monkeypatch):
     assert captured["headers"]["nango-proxy-notion-version".lower()] == "2022-06-28"
 
 
-def test_integrations_disconnect_encodes_the_connection_selector(monkeypatch):
+def test_facade_disconnect_encodes_the_connection_selector(monkeypatch):
     captured = {}
 
     def send(self, request, **kwargs):
@@ -260,7 +260,7 @@ def test_integrations_disconnect_encodes_the_connection_selector(monkeypatch):
                                "?connection_id=owned%2Fconnection")
 
 
-def test_integrations_credentials_and_import_wires(monkeypatch):
+def test_facade_credentials_and_import_wires(monkeypatch):
     native = {"type": "OAUTH1", "oauth_token": "synthetic", "oauth_token_secret": "synthetic"}
     seen = []
 
@@ -286,7 +286,7 @@ def test_integrations_credentials_and_import_wires(monkeypatch):
     assert str(seen[-1].url).endswith("/connections/fourth/import")
 
 
-def test_integrations_preserves_multiple_connections(monkeypatch):
+def test_facade_preserves_multiple_connections(monkeypatch):
     def send(self, request, **kwargs):
         return httpx.Response(200, json={"connections": {"fourth": {
             "connected": True, "connection": None,
@@ -302,7 +302,7 @@ def test_integrations_preserves_multiple_connections(monkeypatch):
     assert rows[0].provider.name == "fourth"
 
 
-def test_integrations_label_patch_selector(monkeypatch):
+def test_facade_label_patch_selector(monkeypatch):
     seen = []
 
     def send(self, request, **kwargs):
@@ -320,7 +320,7 @@ def test_integrations_label_patch_selector(monkeypatch):
     assert json.loads(seen[1].content) == {"label": None}
 
 
-def test_integrations_tag_search_requires_tag_metadata(monkeypatch):
+def test_facade_tag_search_requires_tag_metadata(monkeypatch):
     def send(self, request, **kwargs):
         return httpx.Response(200, json={"connections": {"password": {
             "connected": True, "backend_available": True,
@@ -334,7 +334,7 @@ def test_integrations_tag_search_requires_tag_metadata(monkeypatch):
     assert error.value.status_code == 503
 
 
-def test_integrations_mint_token_maps_snake_fields(monkeypatch):
+def test_facade_mint_token_maps_snake_fields(monkeypatch):
     def send(self, request, **kwargs):
         assert request.method == "POST"
         return httpx.Response(200, json={"provider": "github", "access_token": "gho_secret",
