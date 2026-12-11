@@ -23,6 +23,7 @@ mod models;
 mod openclaw;
 mod reactions;
 mod renders;
+mod rooms;
 mod routines;
 mod runners;
 mod runtime_auth;
@@ -88,6 +89,14 @@ pub use reactions::{
     SessionMessageMeta, SessionReactionActor, SessionReactionActorId, SessionReactionDelivery,
     SessionReactionGroup, SessionReactionKey, SessionReactionOpKind, SessionReactionOperation,
     SessionReactionTarget,
+};
+pub use rooms::{
+    canonical_uuid, room_attachment_from_wire, room_message_from_wire, room_parent_from_wire,
+    room_record_from_wire, GrantPeriod, GrantResource, RoomAgent, RoomAttachment,
+    RoomAttachmentDelivery, RoomChild, RoomCreated, RoomCreateOptions, RoomEnrollmentReceipt,
+    RoomMemberTarget, RoomMessage, RoomMessageOptions, RoomPage, RoomParent, RoomRecord,
+    RoomGrantSubject, RoomUpdateOptions, RoomUser, RoomsClient, SessionBudgets,
+    SessionBudgetPatch,
 };
 pub use renders::{
     AudioToTextRequest, CreateRenderRequest, ImageToImageRequest, ImageToVideoRequest, Render,

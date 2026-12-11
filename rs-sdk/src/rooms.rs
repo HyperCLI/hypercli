@@ -1,0 +1,1321 @@
+//! Explicit multiparty rooms (docs/MULTIPARTY.md): catalog records, session
+//! budgets, messages, members and grant periods, over REST. No lifecycle
+//! authority: room turns stay backend-owned.
+
+use std::collections::BTreeMap;
+
+use reqwest::Method;
+use secrecy::ExposeSecret;
+use serde_json::{json, Map, Value};
+
+use crate::{HyperCliClient, HyperCliError};
+
+/// One verified human roster entry on a room read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomUser {
+    pub user_id: String,
+    pub name: String,
+    pub role: String,
+}
+
+/// One agent-roster entry on a room read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomAgent {
+    pub agent_id: String,
+    pub internal_session_id: Option<String>,
+    pub name: String,
+}
+
+/// Explicit multiparty room as the product API reads it: the child session's
+/// durable record; the shared parent is [`Self::room_id`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomRecord {
+    /// Child session UUID.
+    pub id: String,
+    /// Parent room UUID.
+    pub room_id: String,
+    /// Always `id`: room records stay addressable by their child session.
+    pub session_id: String,
+    /// Always `room`; - future shapes never decode as this type.
+    pub kind: String,
+    pub title: Option<String>,
+    pub purpose: String,
+    pub style: String,
+    pub rules: Vec<String>,
+    pub owner_id: String,
+    pub agents: Vec<RoomAgent>,
+    /// Humans on the roster, owner first (absent on rooms without the
+    /// roster feature).
+    pub users: Vec<RoomUser>,
+    /// Aggregate per-epoch token budget; None means unlimited.
+    pub token_limit: Option<u64>,
+    /// Effective turn allowance the backend enforces (product default 25).
+    pub agent_turn_limit: u64,
+    /// The explicitly configured knob; None when this session inherits.
+    pub configured_token_limit: Option<u64>,
+    /// The explicitly configured knob; None when this session inherits.
+    pub configured_agent_turn_limit: Option<u64>,
+    pub status: String,
+    pub setup_revision: u64,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Session-level budget knobs and their effective values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionBudgets {
+    pub agent_turn_limit: Option<u64>,
+    pub token_limit: Option<u64>,
+    /// Effective allowance after session override, then parent, then the
+    /// platform default; never null on the wire.
+    pub effective_agent_turn_limit: u64,
+    pub effective_token_limit: Option<u64>,
+}
+
+/// Parent-room catalog record (the room itself, without child listings),
+/// normalized from the wire by [`room_parent_from_wire`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomParent {
+    pub id: String,
+    /// Null when the room is untitled.
+    pub title: Option<String>,
+    pub purpose: String,
+    pub style: String,
+    pub rules: Vec<String>,
+    /// `live` or `archived` on the parent surface.
+    pub status: String,
+    pub created_at: Option<String>,
+    /// Aggregate per-epoch token budget; None means unlimited.
+    pub token_limit: Option<u64>,
+    pub agent_turn_limit: Option<u64>,
+}
+
+/// Room-creation receipt: the parent record plus its created child session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomCreated {
+    pub parent: RoomParent,
+    /// Created child session; None when no agent roster was requested.
+    pub session_id: Option<String>,
+}
+
+/// One child-session catalog entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomChild {
+    pub id: String,
+    pub room_id: String,
+    pub title: Option<String>,
+    pub token_limit: Option<u64>,
+    pub agent_turn_limit: Option<u64>,
+}
+
+/// One canonical room message committed by the authenticated owner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomMessage {
+    pub session_id: String,
+    pub message_id: String,
+    pub seq: u64,
+    pub epoch_id: String,
+    pub sender_id: String,
+    /// The REST surface commits authenticated owner messages only: `user`.
+    pub sender_kind: String,
+    pub sender_name: String,
+    pub body: String,
+    pub reply_to: Option<String>,
+    /// Agent ids the message explicitly names.
+    pub mentions: Vec<String>,
+    pub created_at: Option<String>,
+    /// Backend-owned per-agent delivery evidence, keyed by agent UUID.
+    pub fanout: BTreeMap<String, bool>,
+}
+
+/// One uploaded room attachment with the backend's per-agent delivery report.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomAttachment {
+    pub attachment_id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+    pub deliveries: Vec<RoomAttachmentDelivery>,
+}
+
+/// One agent's attachment-delivery evidence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomAttachmentDelivery {
+    pub agent_id: String,
+    pub delivered: bool,
+    pub reason: Option<String>,
+}
+
+/// One grant issuance period, including its revocation evidence when closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GrantPeriod {
+    pub id: String,
+    pub room_id: Option<String>,
+    pub session_id: Option<String>,
+    pub subject_type: String,
+    pub subject_id: String,
+    pub role: String,
+    pub created_at: String,
+    pub created_by_type: String,
+    pub created_by_id: String,
+    pub revoked_at: Option<String>,
+    pub revoked_by_type: Option<String>,
+    pub revoked_by_id: Option<String>,
+    pub member_grant_id: Option<String>,
+    pub issued_under_room_grant_id: Option<String>,
+    pub revoked_under_room_grant_id: Option<String>,
+    pub removed_with_member_grant_id: Option<String>,
+}
+
+/// One page of a cursor-paginated room catalog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomPage<T> {
+    pub items: Vec<T>,
+    /// Opaque server cursor for the next page; None when exhausted.
+    pub next_cursor: Option<String>,
+}
+
+/// Room creation brief: the complete initial roster plus the two policy knobs.
+#[derive(Clone, Debug, Default)]
+pub struct RoomCreateOptions {
+    /// None leaves the room untitled.
+    pub title: Option<String>,
+    pub purpose: Option<String>,
+    pub style: Option<String>,
+    pub rules: Vec<String>,
+    /// None leaves the token knob unconfigured; `Some(0)` removes the
+    /// automatic-turn token allowance.
+    pub token_limit: Option<u64>,
+    /// None leaves the knob unconfigured; `Some(0)` disables automatic turns.
+    pub agent_turn_limit: Option<u64>,
+}
+
+/// Owner edits for one room. Omitted fields preserve stored values; explicit
+/// `Some(None)` clears brief text and restores a policy knob's product
+/// default.
+#[derive(Clone, Debug, Default)]
+pub struct RoomUpdateOptions {
+    pub title: Option<Option<String>>,
+    pub purpose: Option<Option<String>>,
+    pub style: Option<Option<String>>,
+    pub rules: Option<Vec<String>>,
+    pub status: Option<String>,
+    pub token_limit: Option<u64>,
+    pub agent_turn_limit: Option<u64>,
+}
+
+fn optional_string(value: Option<Option<&str>>) -> Option<Value> {
+    match value {
+        Some(None) => Some(Value::Null),
+        Some(Some(text)) => Some(json!(text)),
+        None => None,
+    }
+}
+
+fn optional_some(value: &Option<Option<String>>) -> Option<Option<&str>> {
+    match value {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(text)) => Some(Some(text.as_str())),
+    }
+}
+
+impl RoomCreateOptions {
+    fn creation_body(&self, agents: &[String]) -> Value {
+        json!({
+            "title": self.title,
+            "purpose": self.purpose.clone().unwrap_or_default(),
+            "style": self.style.clone().unwrap_or_default(),
+            "rules": self.rules,
+            "agents": agents,
+            "token_limit": self.token_limit,
+            "agent_turn_limit": self.agent_turn_limit,
+        })
+    }
+}
+
+pub(crate) fn identity_or_self(value: &str) -> String {
+    canonical_uuid(value).unwrap_or_else(|| value.to_owned())
+}
+
+/// Compare UUID identity without changing the caller's spelling on the wire:
+/// compact (32 hex) or canonical dashed lowercase-hex forms normalize to the
+/// canonical dashed form; anything else is not a UUID identity.
+pub fn canonical_uuid(value: &str) -> Option<String> {
+    let dashed_positions = [8usize, 13, 18, 23];
+    let dash_count = value.bytes().filter(|byte| *byte == b'-').count();
+    let compact = dash_count == 0 && value.len() == 32;
+    let dashed = dash_count == 4
+        && value.len() == 36
+        && dashed_positions
+            .iter()
+            .all(|position| value.as_bytes()[*position] == b'-');
+    if !(compact || dashed)
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    {
+        return None;
+    }
+    let hex: String = value
+        .bytes()
+        .filter(|byte| *byte != b'-')
+        .map(|byte| (byte as char).to_ascii_lowercase())
+        .collect();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32],
+    ))
+}
+
+fn nullable_limit(value: &Value, detail: &'static str) -> Result<Option<u64>, HyperCliError> {
+    match value {
+        Value::Null => Ok(None),
+        value => Ok(Some(
+            value
+                .as_u64()
+                .ok_or_else(|| HyperCliError::InvalidResponse(detail.to_owned()))?,
+        )),
+    }
+}
+
+fn checked_limits(token_limit: &Value, agent_turn_limit: &Value) -> Result<(), HyperCliError> {
+    nullable_limit(token_limit, "Invalid required budget field")?;
+    nullable_limit(agent_turn_limit, "Invalid required budget field")?;
+    Ok(())
+}
+
+fn validated_rule_list(rules: &Value) -> Option<Vec<String>> {
+    rules
+        .as_array()?
+        .iter()
+        .map(|rule| rule.as_str().map(str::to_owned))
+        .collect()
+}
+
+pub fn room_parent_from_wire(record: &Map<String, Value>) -> Result<RoomParent, HyperCliError> {
+    let invalid = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
+    fn field<'row>(row: &'row Map<String, Value>, key: &str) -> Option<&'row Value> {
+        row.get(key)
+    }
+    let Some(id) = field(record, "id").and_then(Value::as_str) else {
+        return invalid("Invalid room record response");
+    };
+    let Some(rules) = validated_rule_list(field(record, "rules").unwrap_or(&Value::Null)) else {
+        return invalid("Invalid room record response");
+    };
+    let Some(status) = field(record, "status").and_then(Value::as_str) else {
+        return invalid("Invalid room record response");
+    };
+    checked_limits(
+        field(record, "token_limit").unwrap_or(&Value::Null),
+        field(record, "agent_turn_limit").unwrap_or(&Value::Null),
+    )?;
+    Ok(RoomParent {
+        id: id.to_owned(),
+        title: field(record, "title").and_then(Value::as_str).map(str::to_owned),
+        purpose: field(record, "purpose")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        style: field(record, "style")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        rules,
+        status: status.to_owned(),
+        created_at: field(record, "created_at").and_then(Value::as_str).map(str::to_owned),
+        token_limit: nullable_limit(field(record, "token_limit").unwrap_or(&Value::Null), "Invalid room record response")?,
+        agent_turn_limit: nullable_limit(field(record, "agent_turn_limit").unwrap_or(&Value::Null), "Invalid room record response")?,
+    })
+}
+
+
+fn room_users_from_wire(users: &Value) -> Vec<RoomUser> {
+    let Some(users) = users.as_array() else {
+        return Vec::new();
+    };
+    users
+        .iter()
+        .filter_map(|user| user.as_object())
+        .map(|user| RoomUser {
+            user_id: user
+                .get("user_id")
+                .or_else(|| user.get("userId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            name: user
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            role: match user.get("role").and_then(Value::as_str) {
+                Some("owner") => "owner".to_owned(),
+                _ => "user".to_owned(),
+            },
+        })
+        .collect()
+}
+
+fn room_agents_from_wire(agents: &Value) -> Result<Vec<RoomAgent>, HyperCliError> {
+    let Some(agents) = agents.as_array() else {
+        return Err(HyperCliError::InvalidResponse(
+            "Invalid room record response".into(),
+        ));
+    };
+    let parsed = agents
+        .iter()
+        .filter_map(|agent| agent.as_object())
+        .map(|agent| RoomAgent {
+            agent_id: agent
+                .get("agent_id")
+                .or_else(|| agent.get("agentId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            internal_session_id: agent
+                .get("internal_session_id")
+                .or_else(|| agent.get("internalSessionId"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            name: agent
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        })
+        .collect();
+    Ok(parsed)
+}
+
+/// Normalize one backend room record; refuses non-room payloads the way the
+/// sibling SDKs do (`roomFromWire`).
+pub fn room_record_from_wire(record: &Map<String, Value>) -> Result<RoomRecord, HyperCliError> {
+    let invalid = |detail: &str| {
+        Err(HyperCliError::InvalidResponse(detail.to_owned()))
+    };
+    let field = |key: &str| record.get(key);
+    let id = field("id").and_then(Value::as_str).unwrap_or("");
+    let room_id = field("room_id").and_then(Value::as_str).unwrap_or("");
+    let session_id = field("session_id").and_then(Value::as_str).unwrap_or("");
+    if field("kind").and_then(Value::as_str) != Some("room")
+        || room_id.is_empty()
+        || session_id.is_empty()
+        || session_id != id
+        || room_id == session_id
+    {
+        return invalid("Invalid room record response");
+    }
+    let Some(rules) = validated_rule_list(field("rules").unwrap_or(&Value::Null)) else {
+        return invalid("Invalid room record response");
+    };
+    let Some(status) = field("status").and_then(Value::as_str) else {
+        return invalid("Invalid room record response");
+    };
+    // Required policy facts: defaulting them would fabricate policy (0
+    // disables turns), so missing or negative values are rejections.
+    let agent_turn_limit = field("agent_turn_limit")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            HyperCliError::InvalidResponse("Invalid room record response".to_owned())
+        })?;
+    let setup_revision = field("setup_revision")
+        .or_else(|| field("setupRevision"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            HyperCliError::InvalidResponse("Invalid room record response".to_owned())
+        })?;
+    let agents = room_agents_from_wire(field("agents").unwrap_or(&Value::Null))?;
+    Ok(RoomRecord {
+        id: id.to_owned(),
+        room_id: room_id.to_owned(),
+        session_id: session_id.to_owned(),
+        kind: "room".to_owned(),
+        title: field("title")
+            .and_then(Value::as_str)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned),
+        purpose: field("purpose")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        style: field("style")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        rules,
+        owner_id: field("owner_id")
+            .or_else(|| field("ownerId"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        agents,
+        users: room_users_from_wire(field("users").unwrap_or(&Value::Null)),
+        token_limit: nullable_limit(
+            field("token_limit").unwrap_or(&Value::Null),
+            "Invalid room record response",
+        )?,
+        agent_turn_limit,
+        configured_token_limit: nullable_limit(
+            field("configured_token_limit").unwrap_or(&Value::Null),
+            "Invalid room record response",
+        )?,
+        configured_agent_turn_limit: nullable_limit(
+            field("configured_agent_turn_limit").unwrap_or(&Value::Null),
+            "Invalid room record response",
+        )?,
+        status: status.to_owned(),
+        setup_revision,
+        created_at: field("created_at")
+            .or_else(|| field("createdAt"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        updated_at: field("updated_at")
+            .or_else(|| field("updatedAt"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    })
+}
+
+
+/// One room-reaction participant-identity kind.
+fn room_response_object(value: &Value) -> Option<&Map<String, Value>> {
+    value.as_object()
+}
+
+fn checked_budgets(record: &Map<String, Value>) -> Result<SessionBudgets, HyperCliError> {
+    let invalid = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
+    let field = |key: &str| record.get(key);
+    checked_limits(
+        field("token_limit").unwrap_or(&Value::Null),
+        field("agent_turn_limit").unwrap_or(&Value::Null),
+    )?;
+    Ok(SessionBudgets {
+        agent_turn_limit: nullable_limit(field("agent_turn_limit").unwrap_or(&Value::Null), "Invalid required budget field")?,
+        token_limit: nullable_limit(field("token_limit").unwrap_or(&Value::Null), "Invalid required budget field")?,
+        effective_agent_turn_limit: match field("effective_agent_turn_limit") {
+            Some(Value::Null) | None => return invalid("Invalid effective turn limit"),
+            Some(value) => value.as_u64().ok_or_else(|| {
+                HyperCliError::InvalidResponse("Invalid effective turn limit".to_owned())
+            })?,
+        },
+        effective_token_limit: nullable_limit(field("effective_token_limit").unwrap_or(&Value::Null), "Invalid required budget field")?,
+    })
+}
+
+/// Validate a committed room message receipt (`roomMessageFromWire`).
+pub fn room_message_from_wire(
+    record: &Map<String, Value>,
+    session_id: &str,
+    message_id: &str,
+) -> RoomMessage {
+    let field = |key: &str| record.get(key).and_then(Value::as_str);
+    let fanout = record
+        .get("fanout")
+        .and_then(Value::as_object)
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|(agent, delivered)| (agent.clone(), delivered == &Value::Bool(true)))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .unwrap_or_default();
+    RoomMessage {
+        session_id: session_id.to_owned(),
+        message_id: message_id.to_owned(),
+        seq: record.get("seq").and_then(Value::as_u64).unwrap_or(0),
+        epoch_id: field("epoch_id").unwrap_or_default().to_owned(),
+        sender_id: field("sender_id").unwrap_or_default().to_owned(),
+        // The REST surface commits authenticated owner messages only.
+        sender_kind: "user".to_owned(),
+        sender_name: field("sender_name").unwrap_or_default().to_owned(),
+        body: field("body").unwrap_or_default().to_owned(),
+        reply_to: field("reply_to").map(str::to_owned),
+        mentions: record
+            .get("mentions")
+            .and_then(Value::as_array)
+            .map(|mentions| mentions.iter().filter_map(|m| m.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default(),
+        created_at: field("created_at").map(str::to_owned),
+        fanout,
+    }
+}
+
+/// Validate an uploaded-attachment receipt (`roomAttachmentFromWire`).
+pub fn room_attachment_from_wire(
+    record: &Map<String, Value>,
+) -> Result<RoomAttachment, HyperCliError> {
+    let invalid = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
+    let Some(size) = record.get("size").and_then(Value::as_u64) else {
+        return invalid("Invalid room attachment response");
+    };
+    let Some(deliveries) = record.get("deliveries").and_then(Value::as_array) else {
+        return invalid("Invalid room attachment response");
+    };
+    let mut parsed = Vec::new();
+    for delivery in deliveries {
+        let Some(delivery) = room_response_object(delivery) else {
+            return invalid("Invalid room attachment response");
+        };
+        let Some(agent_id) = delivery
+            .get("agent_id")
+            .or_else(|| delivery.get("agentId"))
+            .and_then(Value::as_str)
+        else {
+            return invalid("Invalid room attachment response");
+        };
+        let Some(delivered) = delivery.get("delivered").and_then(Value::as_bool) else {
+            return invalid("Invalid room attachment response");
+        };
+        let reason: Option<String> = match delivery.get("reason") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| {
+                        HyperCliError::InvalidResponse(
+                            "Invalid room attachment response".into(),
+                        )
+                    })?
+                    .to_owned(),
+            ),
+        };
+        parsed.push(RoomAttachmentDelivery {
+            agent_id: agent_id.to_owned(),
+            delivered,
+            reason,
+        });
+    }
+    Ok(RoomAttachment {
+        attachment_id: record
+            .get("attachment_id")
+            .or_else(|| record.get("attachmentId"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        name: record
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        mime_type: record
+            .get("mime_type")
+            .or_else(|| record.get("mimeType"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        size,
+        deliveries: parsed,
+    })
+}
+
+
+/// The grant-bearing resource a grant period belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantResource {
+    /// Explicit multiparty rooms.
+    Rooms,
+    /// Child sessions.
+    Sessions,
+}
+
+impl GrantResource {
+    pub(crate) fn as_segment(self) -> &'static str {
+        match self {
+            Self::Rooms => "rooms",
+            Self::Sessions => "sessions",
+        }
+    }
+}
+
+/// Enrollment target for [`RoomsClient::enroll_room_member`]: an existing
+/// account by id, or its typed address.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RoomMemberTarget {
+    /// Existing account UUID.
+    UserId(String),
+    /// Typed account email address.
+    Email(String),
+}
+
+/// Enrollment receipt: the current membership period's identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomEnrollmentReceipt {
+    pub room_id: String,
+    pub subject_id: String,
+    pub member_grant_id: String,
+}
+
+/// Typed budget patch: `None` preserves the stored knob; `Some(None)`
+/// explicitly clears it back to the product default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionBudgetPatch {
+    pub agent_turn_limit: Option<Option<u64>>,
+    pub token_limit: Option<Option<u64>>,
+}
+
+/// Rooms surface over the agents REST gateway.
+#[derive(Clone, Copy)]
+pub struct RoomsClient<'client> {
+    client: &'client HyperCliClient,
+}
+
+impl HyperCliClient {
+    /// The multiparty-room surface rooted at this client's agents base.
+    pub fn rooms(&self) -> RoomsClient<'_> {
+        RoomsClient { client: self }
+    }
+}
+
+impl RoomsClient<'_> {
+    fn request(
+        &self,
+        method: Method,
+        segments: &[&str],
+    ) -> Result<reqwest::RequestBuilder, HyperCliError> {
+
+        if segments
+            .iter()
+            .any(|segment| matches!(*segment, "" | "." | ".."))
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "session path segment must not be empty or a dot segment".into(),
+            ));
+        }
+        let mut url = self.client.api_base.clone();
+        url.set_query(None);
+        url.set_fragment(None);
+        url.path_segments_mut()
+            .map_err(|_| HyperCliError::InvalidResponse("invalid agents API base".into()))?
+            .pop_if_empty()
+            .extend(segments.iter().copied());
+        Ok(self
+            .client
+            .async_http
+            .request(method, url)
+            .bearer_auth(self.client.api_key.expose_secret()))
+    }
+
+    async fn read(request: reqwest::RequestBuilder) -> Result<Value, HyperCliError> {
+        let response = request
+            .send()
+            .await
+            .map_err(|error| HyperCliError::Transport(error.without_url().to_string()))?;
+        if !response.status().is_success() {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|error| HyperCliError::InvalidResponse(error.without_url().to_string()))
+    }
+
+    async fn read_object(
+        request: reqwest::RequestBuilder,
+    ) -> Result<Map<String, Value>, HyperCliError> {
+        match Self::read(request).await? {
+            Value::Object(record) => Ok(record),
+            _ => Err(HyperCliError::InvalidResponse(
+                "room endpoints reply with objects".into(),
+            )),
+        }
+    }
+}
+
+
+impl RoomsClient<'_> {
+    /// Create an explicit multiparty room (`POST /rooms`); with a non-empty
+    /// agent roster the backend also creates the room session. The receipt
+    /// contains configured parent limits (not effective child budgets).
+    pub async fn create_room(
+        &self,
+        agents: &[String],
+        options: &RoomCreateOptions,
+    ) -> Result<RoomCreated, HyperCliError> {
+        let record = Self::read_object(
+            self.request(Method::POST, &["rooms"])?
+                .json(&options.creation_body(agents)),
+        )
+        .await?;
+        let parent = room_parent_from_wire(&record)?;
+        let session_id = record
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if session_id.as_deref() == Some(parent.id.as_str()) {
+            return Err(HyperCliError::InvalidResponse(
+                "Invalid room creation receipt".into(),
+            ));
+        }
+        if agents.is_empty() == session_id.is_some() {
+            return Err(HyperCliError::InvalidResponse(
+                "Invalid room creation receipt".into(),
+            ));
+        }
+        Ok(RoomCreated {
+            parent,
+            session_id,
+        })
+    }
+
+    /// Parent-room catalog record (`GET /rooms/{room_id}`).
+    pub async fn get_room(&self, room_id: &str) -> Result<RoomParent, HyperCliError> {
+        let record = Self::read_object(self.request(Method::GET, &["rooms", room_id])?).await?;
+        room_parent_from_wire(&record)
+    }
+
+    /// List parent rooms (`GET /rooms`), cursor-paginated.
+    pub async fn list_rooms(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<RoomPage<RoomParent>, HyperCliError> {
+        let mut request = self.request(Method::GET, &["rooms"])?;
+        if let Some(cursor) = cursor {
+            request = request.query(&[("cursor", cursor)]);
+        }
+        let payload = Self::read(request).await?;
+        Ok(RoomPage {
+            items: payload
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|records| {
+                    records
+                        .iter()
+                        .filter_map(Value::as_object)
+                        .map(|record| {
+                            room_parent_from_wire(record)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?
+                .unwrap_or_default(),
+            next_cursor: payload
+                .get("next_cursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        })
+    }
+
+    /// List a room's child sessions (`GET /rooms/{room_id}/sessions`).
+    pub async fn list_room_sessions(
+        &self,
+        room_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<RoomPage<RoomChild>, HyperCliError> {
+        let mut request = self.request(Method::GET, &["rooms", room_id, "sessions"])?;
+        if let Some(cursor) = cursor {
+            request = request.query(&[("cursor", cursor)]);
+        }
+        let payload = Self::read(request).await?;
+        let mut items = Vec::new();
+        if let Some(records) = payload.get("items").and_then(Value::as_array) {
+            for record in records {
+                let Some(record) = record.as_object() else {
+                    return Err(HyperCliError::InvalidResponse(
+                        "Invalid room session record".into(),
+                    ));
+                };
+                let id = record
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        HyperCliError::InvalidResponse("Invalid room session record".into())
+                    })?
+                    .to_owned();
+                items.push(RoomChild {
+                    id,
+                    room_id: record
+                        .get("room_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_default(),
+                    title: record
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    token_limit: nullable_limit(
+                        record.get("token_limit").unwrap_or(&Value::Null),
+                        "Invalid room session record",
+                    )?,
+                    agent_turn_limit: nullable_limit(
+                        record.get("agent_turn_limit").unwrap_or(&Value::Null),
+                        "Invalid room session record",
+                    )?,
+                });
+            }
+        }
+        Ok(RoomPage {
+            items,
+            next_cursor: payload
+                .get("next_cursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        })
+    }
+
+    /// Create one more child session in an existing room.
+    pub async fn create_room_session(
+        &self,
+        room_id: &str,
+        agents: &[String],
+        options: &RoomCreateOptions,
+    ) -> Result<RoomChild, HyperCliError> {
+        let record = Self::read_object(
+            self.request(Method::POST, &["rooms", room_id, "sessions"])?
+                .json(&options.creation_body(agents)),
+        )
+        .await?;
+        let id = record
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                HyperCliError::InvalidResponse("Invalid room session record".into())
+            })?
+            .to_owned();
+        let invalid = |detail: &str| {
+            Err(HyperCliError::InvalidResponse(detail.to_owned()))
+        };
+        let Some(_expected_room) = record
+            .get("room_id")
+            .and_then(Value::as_str)
+            .filter(|listed| listed == &room_id)
+        else {
+            return invalid("Invalid room session record");
+        };
+        Ok(RoomChild {
+            id,
+            room_id: room_id.to_owned(),
+            title: record.get("title").and_then(Value::as_str).map(str::to_owned),
+            token_limit: nullable_limit(
+                record.get("token_limit").unwrap_or(&Value::Null),
+                "Invalid room session record",
+            )?,
+            agent_turn_limit: nullable_limit(
+                record.get("agent_turn_limit").unwrap_or(&Value::Null),
+                "Invalid room session record",
+            )?,
+        })
+    }
+
+    /// Child-session room record (`GET /sessions/{session_id}/room`).
+    pub async fn get_room_session(
+        &self,
+        session_id: &str,
+    ) -> Result<RoomRecord, HyperCliError> {
+        let record =
+            Self::read_object(self.request(Method::GET, &["sessions", session_id, "room"])?)
+                .await?;
+        room_record_from_wire(&record)
+    }
+
+    /// Session budget knobs and their effective values.
+    pub async fn get_session_budgets(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionBudgets, HyperCliError> {
+        let record =
+            Self::read_object(self.request(Method::GET, &["sessions", session_id, "budgets"])?)
+                .await?;
+        checked_budgets(&record)
+    }
+
+    /// Patch session budget knobs (`PATCH /sessions/{id}/budgets`); values are
+    /// `None`-preserving over the stored knobs.
+    pub async fn update_session_budgets(
+        &self,
+        session_id: &str,
+        patch: &SessionBudgetPatch,
+    ) -> Result<SessionBudgets, HyperCliError> {
+        let mut body = Map::new();
+        if let Some(agent_turn_limit) = &patch.agent_turn_limit {
+            body.insert("agent_turn_limit".into(), json!(agent_turn_limit));
+        }
+        if let Some(token_limit) = &patch.token_limit {
+            body.insert("token_limit".into(), json!(token_limit));
+        }
+        let record = Self::read_object(
+            self.request(Method::PATCH, &["sessions", session_id, "budgets"])?
+                .json(&Value::Object(body)),
+        )
+        .await?;
+        checked_budgets(&record)
+    }
+}
+
+
+impl RoomsClient<'_> {
+    /// Owner-edit a room's brief, policy knobs, or status (`PATCH /rooms`).
+    /// Omitted fields are preserved; `Some(None)` clears brief text; policy
+    /// changes take effect at the next human-message epoch.
+    pub async fn update_room(
+        &self,
+        room_id: &str,
+        patch: &RoomUpdateOptions,
+    ) -> Result<RoomParent, HyperCliError> {
+        let mut body = Map::new();
+        if let Some(title) = optional_string(optional_some(&patch.title)) {
+            body.insert("title".into(), title);
+        }
+        if let Some(purpose) = optional_string(optional_some(&patch.purpose)) {
+            body.insert("purpose".into(), purpose);
+        }
+        if let Some(style) = optional_string(optional_some(&patch.style)) {
+            body.insert("style".into(), style);
+        }
+        if let Some(rules) = &patch.rules {
+            body.insert("rules".into(), json!(rules));
+        }
+        if let Some(status) = &patch.status {
+            body.insert("status".into(), json!(status));
+        }
+        if let Some(token_limit) = patch.token_limit {
+            body.insert("token_limit".into(), json!(token_limit));
+        }
+        if let Some(agent_turn_limit) = patch.agent_turn_limit {
+            body.insert("agent_turn_limit".into(), json!(agent_turn_limit));
+        }
+        self.update_room_parent(room_id, &body).await
+    }
+
+    /// Granular room-parent patch passthrough (`PATCH /rooms/{room_id}`) for
+    /// callers composing patch bodies their own way, mirroring the sibling
+    /// SDKs' `updateRoomParent`.
+    pub async fn update_room_parent(
+        &self,
+        room_id: &str,
+        body: &Map<String, Value>,
+    ) -> Result<RoomParent, HyperCliError> {
+        let record = Self::read_object(
+            self.request(Method::PATCH, &["rooms", room_id])?
+                .json(&Value::Object(body.clone())),
+        )
+        .await?;
+        room_parent_from_wire(&record)
+    }
+
+    /// Commit one authenticated human room message
+    /// (`POST /sessions/{session_id}/room/messages`). Fanout stays
+    /// backend-owned: the reply carries the canonical message identity, its
+    /// epoch, and the per-agent delivery map; automatic agent turns are
+    /// neither awaited nor relayed.
+    pub async fn create_room_message(
+        &self,
+        session_id: &str,
+        body: &str,
+        options: &RoomMessageOptions<'_>,
+    ) -> Result<RoomMessage, HyperCliError> {
+        let mut body_json = Map::new();
+        body_json.insert("body".into(), json!(body));
+        if let Some(message_id) = options.message_id {
+            body_json.insert("message_id".into(), json!(message_id));
+        }
+        if let Some(reply_to) = options.reply_to {
+            body_json.insert("reply_to".into(), json!(reply_to));
+        }
+        if !options.mentions.is_empty() {
+            body_json.insert("mentions".into(), json!(options.mentions));
+        }
+        if !options.attachment_ids.is_empty() {
+            body_json
+                .insert("attachment_ids".into(), json!(options.attachment_ids));
+        }
+        let record = Self::read_object(
+            self.request(Method::POST, &["sessions", session_id, "room", "messages"])?
+                .json(&Value::Object(body_json)),
+        )
+        .await?;
+        let receipt_session = record
+            .get("session_id")
+            .or_else(|| record.get("sessionId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                HyperCliError::InvalidResponse(
+                    "Outcome unknown: room message receipt does not identify the submitted message."
+                        .into(),
+                )
+            })?;
+        if identity_or_self(receipt_session) != identity_or_self(session_id) {
+            return Err(HyperCliError::InvalidResponse(
+                "Outcome unknown: room message receipt does not identify the submitted message."
+                    .into(),
+            ));
+        }
+        let Some(message_id) = record
+            .get("message_id")
+            .or_else(|| record.get("messageId"))
+            .and_then(Value::as_str)
+            .filter(|message_id| !message_id.trim().is_empty())
+        else {
+            return Err(HyperCliError::InvalidResponse(
+                "Outcome unknown: room message receipt does not identify the submitted message."
+                    .into(),
+            ));
+        };
+        if let Some(expected) = options.message_id {
+            if identity_or_self(message_id) != identity_or_self(expected) {
+                return Err(HyperCliError::InvalidResponse(
+                    "Outcome unknown: receipt does not identify the submitted message.".into(),
+                ));
+            }
+        }
+        Ok(room_message_from_wire(&record, receipt_session, message_id))
+    }
+
+    /// Enroll an existing account in the parent (`POST /rooms/{room_id}/members`);
+    /// returns the current membership period. Does not grant access to any
+    /// child. A fresh enrollment sends one best-effort invite email.
+    pub async fn enroll_room_member(
+        &self,
+        room_id: &str,
+        target: &RoomMemberTarget,
+    ) -> Result<RoomEnrollmentReceipt, HyperCliError> {
+        let body = match target {
+            RoomMemberTarget::Email(address) => json!({ "email": address }),
+            RoomMemberTarget::UserId(user_id) => json!({ "user_id": user_id }),
+        };
+        let record = Self::read_object(
+            self.request(Method::POST, &["rooms", room_id, "members"])?
+                .json(&body),
+        )
+        .await?;
+        let invalid = |detail: &str| {
+            Err(HyperCliError::InvalidResponse(detail.to_owned()))
+        };
+        if record
+            .get("room_id")
+            .and_then(Value::as_str)
+            .is_none_or(|listed| listed != room_id)
+        {
+            return invalid("Invalid membership receipt");
+        }
+        let Some(subject_id) = record
+            .get("subject_id")
+            .and_then(Value::as_str)
+            .filter(|subject| !subject.trim().is_empty())
+        else {
+            return invalid("Invalid membership receipt");
+        };
+        let Some(member_grant_id) = record
+            .get("member_grant_id")
+            .and_then(Value::as_str)
+            .filter(|grant| !grant.trim().is_empty())
+        else {
+            return invalid("Invalid membership receipt");
+        };
+        if let RoomMemberTarget::UserId(user_id) = target {
+            if subject_id != user_id {
+                return invalid("Invalid membership receipt");
+            }
+        }
+        Ok(RoomEnrollmentReceipt {
+            room_id: room_id.to_owned(),
+            subject_id: subject_id.to_owned(),
+            member_grant_id: member_grant_id.to_owned(),
+        })
+    }
+
+    /// Grant access to this child only, by account id
+    /// (`POST /sessions/{session_id}/room/participants`). The user must
+    /// already be a current parent member; pass the enrollment receipt's
+    /// member grant id to require that exact period.
+    pub async fn add_participant(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        member_grant_id: Option<&str>,
+    ) -> Result<RoomRecord, HyperCliError> {
+        let mut body = Map::new();
+        body.insert("user_id".into(), json!(user_id));
+        if let Some(member_grant_id) = member_grant_id {
+            body.insert("member_grant_id".into(), json!(member_grant_id));
+        }
+        let record = Self::read_object(
+            self.request(
+                Method::POST,
+                &["sessions", session_id, "room", "participants"],
+            )?
+            .json(&Value::Object(body)),
+        )
+        .await?;
+        room_record_from_wire(&record)
+    }
+
+    /// Grant access to this child by parent-member account email; the
+    /// address must resolve to exactly one existing HyperCLI account.
+    pub async fn add_participant_by_email(
+        &self,
+        session_id: &str,
+        email: &str,
+    ) -> Result<RoomRecord, HyperCliError> {
+        let record = Self::read_object(
+            self.request(
+                Method::POST,
+                &["sessions", session_id, "room", "participants"],
+            )?
+            .json(&json!({ "email": email.trim() })),
+        )
+        .await?;
+        room_record_from_wire(&record)
+    }
+
+    /// Upload one room attachment: raw `application/octet-stream` bytes in,
+    /// attachment identity and the backend-owned per-agent delivery report
+    /// out. Delivery is not awaited.
+    pub async fn upload_room_attachment(
+        &self,
+        session_id: &str,
+        data: Vec<u8>,
+        name: &str,
+        mime_type: &str,
+    ) -> Result<RoomAttachment, HyperCliError> {
+        let request = self
+            .request(
+                Method::POST,
+                &["sessions", session_id, "room", "attachments"],
+            )?
+            .query(&[("name", name), ("mime_type", mime_type)])
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(data);
+        let record = Self::read_object(request).await?;
+        room_attachment_from_wire(&record)
+    }
+
+    /// List grant periods for a room or session resource.
+    pub async fn list_grants(
+        &self,
+        resource: GrantResource,
+        resource_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<Vec<GrantPeriod>, HyperCliError> {
+        let mut request = self.request(Method::GET, &[resource.as_segment(), resource_id, "grants"])?;
+        if let Some(cursor) = cursor {
+            request = request.query(&[("cursor", cursor)]);
+        }
+        let payload = Self::read(request).await?;
+        let Some(grants) = payload.get("items").and_then(Value::as_array) else {
+            return Ok(Vec::new());
+        };
+        let mut parsed = Vec::new();
+        for grant in grants {
+            parsed.push(grant_period_from_wire(grant)?);
+        }
+        Ok(parsed)
+    }
+
+    /// Issue a subject's grant period under one renewable grant.
+    pub async fn issue_member(
+        &self,
+        resource: GrantResource,
+        resource_id: &str,
+        grant_id: &str,
+        subject: &RoomGrantSubject<'_>,
+    ) -> Result<GrantPeriod, HyperCliError> {
+        let record = Self::read_object(
+            self.request(
+                Method::POST,
+                &[
+                    resource.as_segment(),
+                    resource_id,
+                    "grants",
+                    grant_id,
+                ],
+            )?
+            .json(&json!({
+                "subject_type": subject.subject_type,
+                "subject_id": subject.subject_id,
+                "member_grant_id": subject.member_grant_id,
+            })),
+        )
+        .await?;
+        grant_period_from_wire(&Value::Object(record))
+    }
+
+    /// Revoke one issued grant period by id.
+    pub async fn revoke_member(
+        &self,
+        resource: GrantResource,
+        resource_id: &str,
+        grant_id: &str,
+    ) -> Result<GrantPeriod, HyperCliError> {
+        let record = Self::read_object(
+            self.request(
+                Method::POST,
+                &[
+                    resource.as_segment(),
+                    resource_id,
+                    "grants",
+                    grant_id,
+                    "revoke",
+                ],
+            )?,
+        )
+        .await?;
+        grant_period_from_wire(&Value::Object(record))
+    }
+}
+
+/// Message composition options for [`RoomsClient::create_room_message`].
+#[derive(Default)]
+pub struct RoomMessageOptions<'ids> {
+    /// Requested canonical message identity; the receipt must echo it.
+    pub message_id: Option<&'ids str>,
+    /// Canonical identity of the message this one replies to.
+    pub reply_to: Option<&'ids str>,
+    /// Agent ids the message explicitly names.
+    pub mentions: &'ids [String],
+    /// Room attachments referenced by id.
+    pub attachment_ids: &'ids [String],
+}
+
+/// Subject of a grant issuance.
+pub struct RoomGrantSubject<'subject> {
+    pub subject_type: &'subject str,
+    pub subject_id: &'subject str,
+    pub member_grant_id: Option<&'subject str>,
+}
+
+/// Decode one grant period from the wire; uncertain shapes are errors, never
+/// defaulted grants.
+fn grant_period_from_wire(grant: &Value) -> Result<GrantPeriod, HyperCliError> {
+    let decode = || {
+        Some(GrantPeriod {
+            id: str_field(grant, "id")?,
+            room_id: opt_str_field(grant, "room_id"),
+            session_id: opt_str_field(grant, "session_id"),
+            subject_type: str_field(grant, "subject_type")?,
+            subject_id: str_field(grant, "subject_id")?,
+            role: str_field(grant, "role")?,
+            created_at: str_field(grant, "created_at")?,
+            created_by_type: str_field(grant, "created_by_type")?,
+            created_by_id: str_field(grant, "created_by_id")?,
+            revoked_at: opt_str_field(grant, "revoked_at"),
+            revoked_by_type: opt_str_field(grant, "revoked_by_type"),
+            revoked_by_id: opt_str_field(grant, "revoked_by_id"),
+            member_grant_id: opt_str_field(grant, "member_grant_id"),
+            issued_under_room_grant_id: opt_str_field(grant, "issued_under_room_grant_id"),
+            revoked_under_room_grant_id: opt_str_field(grant, "revoked_under_room_grant_id"),
+            removed_with_member_grant_id: opt_str_field(grant, "removed_with_member_grant_id"),
+        })
+    };
+    decode().ok_or_else(|| HyperCliError::InvalidResponse("Invalid grant period".into()))
+}
+
+fn str_field(record: &Value, key: &str) -> Option<String> {
+    record
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn opt_str_field(record: &Value, key: &str) -> Option<String> {
+    match record.get(key) {
+        None | Some(Value::Null) => None,
+        Some(value) => value.as_str().map(str::to_owned),
+    }
+}

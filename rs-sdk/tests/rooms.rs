@@ -1,0 +1,501 @@
+//! Multiparty-room REST contract tests over mockito.
+
+use hypercli_sdk::{
+    canonical_uuid, ClientConfig, GrantResource, HyperCliClient, RoomCreateOptions,
+    RoomMemberTarget, RoomMessageOptions, RoomUpdateOptions, SessionBudgetPatch,
+};
+use mockito::Matcher;
+use secrecy::SecretString;
+use serde_json::json;
+use url::Url;
+
+fn client(server: &mockito::ServerGuard) -> HyperCliClient {
+    HyperCliClient::new(ClientConfig {
+        api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+        api_key: SecretString::from("test-key"),
+        trace_file: None,
+        timeout: None,
+    })
+    .unwrap()
+}
+
+const PARENT: &str = r#"{
+    "id": "11111111-2222-3333-4444-555555555555",
+    "title": null, "purpose": "ops", "style": "casual",
+    "rules": ["be kind"], "status": "live", "created_at": "2026-01-01T00:00:00Z",
+    "token_limit": null, "agent_turn_limit": 25
+}"#;
+
+#[test]
+fn room_catalog_creates_reads_and_pages_with_validation() {
+    let mut server = mockito::Server::new();
+    let create = server
+        .mock("POST", "/agents/rooms")
+        .match_header("authorization", "Bearer test-key")
+        .match_body(Matcher::PartialJson(json!({
+            "agents": ["11111111-1111-1111-1111-111111111111"],
+            "title": "Ops", "purpose": "", "style": "", "rules": [],
+            "token_limit": null, "agent_turn_limit": 0,
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            json!({
+                "id": "11111111-2222-3333-4444-555555555555",
+                "title": null, "purpose": "ops", "style": "casual",
+                "rules": ["be kind"], "status": "live",
+                "created_at": "2026-01-01T00:00:00Z",
+                "token_limit": null, "agent_turn_limit": 25,
+                "session_id": "99999999-9999-9999-9999-999999999999",
+            })
+            .to_string(),
+        )
+        .create();
+    let bad_create = server
+        .mock("POST", "/agents/rooms")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(PARENT)
+        .expect(0)
+        .create();
+    drop(bad_create);
+    let detail = server
+        .mock("GET", "/agents/rooms/11111111-2222-3333-4444-555555555555")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(PARENT)
+        .create();
+    let list = server
+        .mock("GET", "/agents/rooms")
+        .match_query(Matcher::UrlEncoded("cursor".into(), "page-2".into()))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({"items": [serde_json::from_str::<serde_json::Value>(PARENT).unwrap()], "next_cursor": null}).to_string())
+        .create();
+    let child = server
+        .mock("GET", "/agents/rooms/11111111-2222-3333-4444-555555555555/sessions")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "items": [{
+                "id": "99999999-9999-9999-9999-999999999999",
+                "room_id": "11111111-2222-3333-4444-555555555555",
+                "title": "Ops", "token_limit": null, "agent_turn_limit": null,
+            }],
+            "next_cursor": null,
+        }).to_string())
+        .create();
+    let room_session = server
+        .mock("GET", "/agents/sessions/room%20session/room")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "id": "room session", "room_id": "11111111-2222-3333-4444-555555555555",
+            "session_id": "room session", "kind": "room",
+            "title": "Ops", "purpose": "ops", "style": "casual", "rules": [],
+            "owner_id": "owner-1", "agents": [{"agent_id": "agent-1", "name": "Rose"}],
+            "users": [{"user_id": "user-1", "name": "Uma", "role": "owner"}],
+            "token_limit": null, "agent_turn_limit": 25,
+            "configured_token_limit": null, "configured_agent_turn_limit": null,
+            "status": "live", "setup_revision": 3,
+        }).to_string())
+        .create();
+    let update = server
+        .mock("PATCH", "/agents/rooms/11111111-2222-3333-4444-555555555555")
+        .match_body(Matcher::PartialJson(json!({
+            "purpose": "runbook", "status": "archived", "token_limit": 1000,
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(PARENT)
+        .create();
+    let client = client(&server);
+    let options = RoomCreateOptions {
+        title: Some("Ops".into()),
+        agent_turn_limit: Some(0),
+        ..Default::default()
+    };
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let created = client
+            .rooms()
+            .create_room(
+                &["11111111-1111-1111-1111-111111111111".to_owned()],
+                &options,
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.parent.id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(created.parent.agent_turn_limit, Some(25));
+        assert_eq!(created.session_id.as_deref(), Some("99999999-9999-9999-9999-999999999999"));
+        let detail = client
+            .rooms()
+            .get_room("11111111-2222-3333-4444-555555555555")
+            .await
+            .unwrap();
+        assert_eq!(detail.id, created.parent.id);
+        assert_eq!(detail.rules, vec!["be kind".to_owned()]);
+        let page = client.rooms().list_rooms(Some("page-2")).await.unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.next_cursor, None);
+        let children = client
+            .rooms()
+            .list_room_sessions("11111111-2222-3333-4444-555555555555", None)
+            .await
+            .unwrap();
+        assert_eq!(children.items[0].id, "99999999-9999-9999-9999-999999999999");
+        let record = client.rooms().get_room_session("room session").await.unwrap();
+        assert_eq!(record.id, "room session");
+        assert_eq!(record.agent_turn_limit, 25);
+        assert_eq!(record.setup_revision, 3);
+        assert_eq!(record.users[0].role, "owner");
+        let patched = client
+            .rooms()
+            .update_room(
+                "11111111-2222-3333-4444-555555555555",
+                &RoomUpdateOptions {
+                    purpose: Some(Some("runbook".into())),
+                    status: Some("archived".into()),
+                    token_limit: Some(1000),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(patched.purpose, "ops");
+    });
+    for mock in [create, detail, list, child, room_session, update] {
+        mock.assert();
+    }
+}
+
+#[test]
+fn budgets_and_members_reference_the_grant_and_budget_contracts() {
+    let mut server = mockito::Server::new();
+    let budgets = server
+        .mock("GET", "/agents/sessions/session-1/budgets")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "agent_turn_limit": null, "token_limit": 2000,
+            "effective_agent_turn_limit": 25, "effective_token_limit": 2000,
+        }).to_string())
+        .create();
+    let patch_budgets = server
+        .mock("PATCH", "/agents/sessions/session-1/budgets")
+        .match_body(Matcher::Json(json!({"agent_turn_limit": 5, "token_limit": null})))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "agent_turn_limit": 5, "token_limit": null,
+            "effective_agent_turn_limit": 5, "effective_token_limit": null,
+        }).to_string())
+        .create();
+    let enroll = server
+        .mock("POST", "/agents/rooms/room-9/members")
+        .match_body(Matcher::Json(json!({"user_id": "user-1"})))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "room_id": "room-9", "subject_id": "user-1", "member_grant_id": "grant-1",
+        }).to_string())
+        .create();
+    let participant = server
+        .mock("POST", "/agents/sessions/session-1/room/participants")
+        .match_body(Matcher::Json(json!({"user_id": "user-1", "member_grant_id": "grant-1"})))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
+            "title": null, "purpose": "", "style": "", "rules": [], "owner_id": "owner-1",
+            "agents": [], "users": [],
+            "token_limit": null, "agent_turn_limit": 3,
+            "configured_token_limit": null, "configured_agent_turn_limit": null,
+            "status": "live", "setup_revision": 0,
+        }).to_string())
+        .create();
+    let participant_email = server
+        .mock("POST", "/agents/sessions/session-1/room/participants")
+        .match_body(Matcher::Json(json!({"email": "uma@example.test"})))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
+            "title": null, "purpose": "", "style": "", "rules": [], "owner_id": "owner-1",
+            "agents": [], "users": [],
+            "token_limit": null, "agent_turn_limit": 3,
+            "configured_token_limit": null, "configured_agent_turn_limit": null,
+            "status": "live", "setup_revision": 0,
+        }).to_string())
+        .create();
+    let grants = server
+        .mock("GET", "/agents/sessions/session-1/grants")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({"items": [{
+            "id": "period-1", "room_id": "room-9", "session_id": "session-1",
+            "subject_type": "user", "subject_id": "user-1", "role": "member",
+            "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
+            "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
+            "revoked_by_id": null, "member_grant_id": null,
+            "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
+            "removed_with_member_grant_id": null,
+        }]}).to_string())
+        .create();
+    let issue = server
+        .mock("POST", "/agents/rooms/room-9/grants/grant-1")
+        .match_body(Matcher::Json(json!({
+            "subject_type": "user", "subject_id": "user-2", "member_grant_id": null,
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "id": "period-2", "room_id": "room-9", "session_id": null,
+            "subject_type": "user", "subject_id": "user-2", "role": "member",
+            "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
+            "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
+            "revoked_by_id": null, "member_grant_id": null,
+            "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
+            "removed_with_member_grant_id": null,
+        }).to_string())
+        .create();
+    let revoke = server
+        .mock("POST", "/agents/rooms/room-9/grants/grant-1/revoke")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "id": "period-2", "room_id": "room-9", "session_id": null,
+            "subject_type": "user", "subject_id": "user-2", "role": "member",
+            "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
+            "created_by_id": "owner-1", "revoked_at": "2026-02-01T00:00:00Z",
+            "revoked_by_type": "user", "revoked_by_id": "owner-1", "member_grant_id": null,
+            "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
+            "removed_with_member_grant_id": null,
+        }).to_string())
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let budgets = client.rooms().get_session_budgets("session-1").await.unwrap();
+        assert_eq!(budgets.effective_agent_turn_limit, 25);
+        assert_eq!(budgets.token_limit, Some(2000));
+        let patched = client
+            .rooms()
+            .update_session_budgets(
+                "session-1",
+                &SessionBudgetPatch {
+                    agent_turn_limit: Some(Some(5)),
+                    token_limit: Some(None),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(patched.agent_turn_limit, Some(5));
+        assert_eq!(patched.effective_token_limit, None);
+        let enrollment = client
+            .rooms()
+            .enroll_room_member("room-9", &RoomMemberTarget::UserId("user-1".into()))
+            .await
+            .unwrap();
+        assert_eq!(enrollment.member_grant_id, "grant-1");
+        let added = client
+            .rooms()
+            .add_participant("session-1", "user-1", Some("grant-1"))
+            .await
+            .unwrap();
+        assert_eq!(added.agent_turn_limit, 3);
+        client
+            .rooms()
+            .add_participant_by_email("session-1", " uma@example.test ")
+            .await
+            .unwrap();
+        let grants = client
+            .rooms()
+            .list_grants(GrantResource::Sessions, "session-1", None)
+            .await
+            .unwrap();
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0].subject_id, "user-1");
+        assert_eq!(grants[0].revoked_at, None);
+        let issued = client
+            .rooms()
+            .issue_member(
+                GrantResource::Rooms,
+                "room-9",
+                "grant-1",
+                &hypercli_sdk::RoomGrantSubject {
+                    subject_type: "user",
+                    subject_id: "user-2",
+                    member_grant_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(issued.id, "period-2");
+        let revoked = client
+            .rooms()
+            .revoke_member(GrantResource::Rooms, "room-9", "grant-1")
+            .await
+            .unwrap();
+        assert_eq!(revoked.revoked_at.as_deref(), Some("2026-02-01T00:00:00Z"));
+    });
+    for mock in [budgets, patch_budgets, enroll, participant, participant_email, grants, issue, revoke] {
+        mock.assert();
+    }
+}
+
+#[test]
+fn room_messages_commit_with_identity_checks_and_attachments_upload() {
+    let mut server = mockito::Server::new();
+    let message = server
+        .mock("POST", "/agents/sessions/77777777-7777-7777-7777-777777777777/room/messages")
+        .match_body(Matcher::Json(json!({
+            "body": "Ship it",
+            "message_id": "77777777777777777777777777777777",
+            "reply_to": "66666666666666666666666666666666",
+            "mentions": ["11111111-1111-1111-1111-111111111111"],
+            "attachment_ids": ["attachment-1"],
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "session_id": "77777777-7777-7777-7777-777777777777",
+            "message_id": "77777777-7777-7777-7777-777777777777",
+            "seq": 9, "epoch_id": "epoch-1", "sender_id": "user-1",
+            "sender_name": "Uma", "body": "Ship it", "reply_to": "66666666666666666666666666666666",
+            "mentions": ["11111111-1111-1111-1111-111111111111"],
+            "created_at": "2026-01-01T00:00:00Z",
+            "fanout": {"11111111-1111-1111-1111-111111111111": true},
+        }).to_string())
+        .create();
+    let attachment = server
+        .mock("POST", "/agents/sessions/session-1/room/attachments")
+        .match_query(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("name".into(), "brief.md".into()),
+            Matcher::UrlEncoded("mime_type".into(), "text/markdown".into()),
+        ]))
+        .match_header("content-type", "application/octet-stream")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "attachment_id": "attachment-1", "name": "brief.md",
+            "mime_type": "text/markdown", "size": 12,
+            "deliveries": [
+                {"agent_id": "11111111-1111-1111-1111-111111111111", "delivered": true, "reason": null},
+                {"agent_id": "22222222-2222-2222-2222-222222222222", "delivered": false, "reason": "offline"},
+            ],
+        }).to_string())
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let posted = client
+            .rooms()
+            .create_room_message(
+                "77777777-7777-7777-7777-777777777777",
+                "Ship it",
+                &RoomMessageOptions {
+                    message_id: Some("77777777777777777777777777777777"),
+                    reply_to: Some("66666666666666666666666666666666"),
+                    mentions: &["11111111-1111-1111-1111-111111111111".to_owned()],
+                    attachment_ids: &["attachment-1".to_owned()],
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(posted.message_id, "77777777-7777-7777-7777-777777777777");
+        assert_eq!(posted.session_id, "77777777-7777-7777-7777-777777777777");
+        assert_eq!(posted.sender_kind, "user");
+        assert_eq!(posted.fanout.get("11111111-1111-1111-1111-111111111111"), Some(&true));
+        let uploaded = client
+            .rooms()
+            .upload_room_attachment("session-1", b"release notes".to_vec(), "brief.md", "text/markdown")
+            .await
+            .unwrap();
+        assert_eq!(uploaded.attachment_id, "attachment-1");
+        assert_eq!(uploaded.deliveries[1].reason.as_deref(), Some("offline"));
+        assert!(!uploaded.deliveries[1].delivered);
+    });
+    message.assert();
+    attachment.assert();
+}
+
+#[test]
+fn canonical_uuid_normalizes_only_public_identities() {
+    assert_eq!(
+        canonical_uuid("123E4567E89B12D3A456426614174000").as_deref(),
+        Some("123e4567-e89b-12d3-a456-426614174000")
+    );
+    assert_eq!(
+        canonical_uuid("123e4567-e89b-12d3-a456-426614174000").as_deref(),
+        Some("123e4567-e89b-12d3-a456-426614174000")
+    );
+    assert_eq!(canonical_uuid("not-a-uuid"), None);
+    assert_eq!(canonical_uuid(""), None);
+    assert_eq!(canonical_uuid("123e4567e89b12d3a45642661417400"), None);
+    assert_eq!(canonical_uuid("123e4567-e89b-12d3-a456-426614174000-extra"), None);
+}
+
+#[test]
+fn receipt_violations_fail_closed() {
+    let mut server = mockito::Server::new();
+    let echo_three = server
+        .mock("POST", "/agents/rooms")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "id": "room-1", "title": null, "purpose": "", "style": "", "rules": [],
+            "status": "live", "created_at": "2026-01-01T00:00:00Z",
+            "token_limit": null, "agent_turn_limit": 25,
+            "session_id": "room-1",
+        }).to_string())
+        .create();
+    let message_mismatch = server
+        .mock("POST", "/agents/sessions/session-1/room/messages")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "session_id": "session-1", "message_id": "different-message", "seq": 1,
+            "epoch_id": "e", "sender_id": "u", "body": "x", "fanout": {},
+        }).to_string())
+        .create();
+    let invalid_member = server
+        .mock("POST", "/agents/rooms/room-9/members")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({
+            "room_id": "room-9", "subject_id": "user-1", "member_grant_id": " ",
+        }).to_string())
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let agents = vec!["11111111-1111-1111-1111-111111111111".to_owned()];
+        let error = client
+            .rooms()
+            .create_room(&agents, &RoomCreateOptions::default())
+            .await
+            .expect_err(
+                "session_id equal to room id must invalidate the creation receipt",
+            );
+        assert!(format!("{error:?}").contains("Invalid room creation receipt"));
+        let error = client
+            .rooms()
+            .create_room_message(
+                "session-1",
+                "x",
+                &RoomMessageOptions {
+                    message_id: Some("requested-message"),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("receipt identity must match the submitted message");
+        assert!(format!("{error:?}").contains("does not identify the submitted message"));
+        let error = client
+            .rooms()
+            .enroll_room_member("room-9", &RoomMemberTarget::UserId("user-1".into()))
+            .await
+            .expect_err("blank member grant ids invalidate membership receipts");
+        assert!(format!("{error:?}").contains("Invalid membership receipt"));
+    });
+    echo_three.assert();
+    message_mismatch.assert();
+    invalid_member.assert();
+}
