@@ -116,6 +116,46 @@ Room archive preserves readable history and refuses new messages and automatic
 work; it does not stop agent runtimes. Set `status="live"` to restore the room.
 See [desktop rooms](/agents/desktop-app#rooms) and [CLI rooms](/cli/commands/agents#rooms).
 
+## Session History
+
+Read canonical session state back through `client.deployments`. Backend owns
+admission and shared history; these are the same read paths the TypeScript
+SDK exposes as `client.sessions`.
+
+```python
+# Retained setup for one exact session/agent pair; None means unknown
+setup = client.deployments.get_session_setup(session_id, agent_id=agent.id)
+
+# Canonical message history, newest first; feed next_cursor back unchanged
+page = client.deployments.get_session_messages(session_id, limit=20)
+older = client.deployments.get_session_messages(
+    session_id, cursor=page.next_cursor,
+)
+
+# Stored metadata by platform session ID, never a runtime/leg ID
+record = client.deployments.get_session(platform_session_id)
+record = client.deployments.update_session(
+    platform_session_id, title="Build triage",
+)
+
+# Caller-scoped session catalog; feed next_cursor back unchanged
+sessions = client.deployments.list_sessions(agent_id=agent.id, limit=50)
+```
+
+`get_session_messages` pages newest-first and may extend the target limit for a
+message's chunk/tool dependencies; it is not a transaction or a gap-free
+boundary with a live subscription. `get_session` and `list_sessions` use the
+existing user/runtime-key read scope, and the backend advances the caller's
+user read receipt to the session head on a best-effort basis.
+`update_session(platform_session_id, title=..., mode=..., meta=...)` updates
+stored fields only: omission preserves a field, `meta` merges top-level keys,
+null `meta` values delete keys, nested values replace, whole-meta null is
+rejected by the server, and stored compact UTF-8 JSON is limited to 16 KiB. For
+live observation use `await`
+`client.deployments.subscribe_session(session_id, handler, ...)`: it observes
+canonical messages until stopped or cancelled, resubscribes on reconnect, and
+has no replay or gap-free guarantee.
+
 ## Inference migration
 
 `Deployments.bootstrap_inference` and the bespoke `POST /agents/bootstrap`
