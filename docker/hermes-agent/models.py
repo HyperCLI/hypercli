@@ -3,7 +3,10 @@ import json
 import os
 from pathlib import Path
 
-import yaml
+# Hermes' own YAML 1.1 policy module (the venv no longer ships PyYAML — the
+# config system moved to ruamel behind hermes_yaml); same shape as
+# yaml.safe_load/safe_dump.
+from hermes_yaml import safe_dump, safe_load
 
 
 def csv(name: str) -> list[str]:
@@ -17,9 +20,9 @@ embedding_models = csv("HYPER_EMBEDDING_MODELS")
 
 if models:
     path = Path(os.environ["CONFIG_PATH"])
-    config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    config = safe_load(path.read_text(encoding="utf-8")) or {}
     config.setdefault("model", {})["default"] = models[0]
-    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    path.write_text(safe_dump(config, sort_keys=False), encoding="utf-8")
 
 if models or embedding_models:
     path = Path(os.environ["MEM0_CONFIG_PATH"])

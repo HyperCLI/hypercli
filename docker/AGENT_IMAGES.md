@@ -236,13 +236,24 @@ resolution. Existing user-managed OpenCode configuration is preserved.
 OpenClaw exposes vector-backed memory search as `memorySearch`, using the
 HyperCLI embeddings route `qwen3-embedding-4b` at
 `${HYPER_API_BASE}/v1`. Hermes uses its native external memory provider
-slot and boots with `memory.provider: mem0`. The image bakes `mem0ai` and
-`qdrant-client` into the Hermes venv, so the default memory provider does not
-depend on runtime lazy installs. The image ships a checked-in Mem0 config at
+slot and boots with `memory.provider: mem0`. mem0 is no longer part of the
+Hermes core tree at v1.0.x: upstream ships it as the vendor-maintained
+`mem0` plugin-catalog entry, and the image bakes exactly that catalog pin —
+repo `mem0ai/mem0`, the entry's reviewed full commit SHA, subdir
+`integrations/hermes-plugin-mem0` — into Hermes' bundled providers
+directory, where memory-provider discovery resolves `memory.provider`
+without a runtime catalog install or GitHub egress. The plugin's own
+pyproject pins its Python dependencies (`mem0ai>=2.0.10,<3`,
+`httpx>=0.27,<1`, `qdrant-client>=1.9,<2` for the local store), which the
+image bakes into the sealed upstream venv; the standalone plugin shares one
+process-wide local Qdrant backend across concurrent OSS sessions (refcounted
+close), so nothing patches it. The image ships a checked-in Mem0 config at
 `/home/hermes/.hermes/mem0.json`: Mem0 OSS mode, an OpenAI-style LLM provider
 set to `default-anthropic`, an OpenAI-style embedder set to
 `qwen3-embedding-4b` with 2560-dimensional vectors, and local Qdrant storage
-under `/home/hermes/.hermes/mem0_qdrant`. mem0 forwards the embedder's
+under `/home/hermes/.hermes/mem0_qdrant`, rewritten at boot from
+`HYPER_API_BASE` (mem0 prefers the config's `openai_base_url` over the
+environment). mem0 forwards the embedder's
 `embedding_dims` as the `dimensions` request parameter on every embeddings
 call; Qwen3-Embedding supports MRL dims (1024-2560), and the deployed
 LiteLLM deployments allowlist `dimensions` via `allowed_openai_params`
@@ -251,7 +262,10 @@ fallback, `agents/gpu-operator` registration for the order-1 vLLM rows) —
 without the allowlist LiteLLM's openai provider 400s dim-pinned requests for
 any model not named `text-embedding-3*`. Launch credentials are projected
 through the managed runtime environment, not written into the durable Mem0
-config.
+config. The image's one source patch is the ACP adapter's failed-turn
+error delivery (the upstream block only delivers a failure summary when
+nothing was streamed yet); it is applied at build time and not persisted in
+the image.
 
 ## Security boundary
 

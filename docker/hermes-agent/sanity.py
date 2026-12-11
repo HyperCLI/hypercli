@@ -50,14 +50,6 @@ def run(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, check=check, text=True, capture_output=True)
 
 
-def parse_stdout_json(stdout: str) -> object:
-    start = stdout.find("{")
-    end = stdout.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        raise AssertionError(f"stdout did not contain a JSON object: {stdout!r}")
-    return json.loads(stdout[start : end + 1])
-
-
 def main() -> None:
     inspect = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]["Config"]
     assert inspect["Entrypoint"] == ["/opt/hypercli-hermes/entrypoint.sh"]
@@ -65,7 +57,8 @@ def main() -> None:
     assert inspect["ExposedPorts"] == {"3000/tcp": {}}
     assert inspect["Healthcheck"]["Test"] == ["NONE"]
     assert "HYPER_ACP_AGENT_COMMAND=/opt/hermes/.venv/bin/hermes-acp" in inspect["Env"]
-    assert "HERMES_ACP_SKIP_CONFIGURED_MCP=1" in inspect["Env"]
+    # HERMES_ACP_SKIP_CONFIGURED_MCP is intentionally gone from the image env:
+    # upstream stopped reading it, and hyper-acp marks its children itself.
     # Image-owned model defaults: the Dockerfile wires HYPER_MODELS /
     # HYPER_EMBEDDING_MODELS ARG->ENV from CI/Pulumi build args; the SDK never
     # injects them per launch.
@@ -134,31 +127,50 @@ def main() -> None:
     )
 
     mem0_backend_contract = run(
-        "docker", "run", "--rm", "--entrypoint", "/opt/hermes/.venv/bin/python", IMAGE,
+        "docker", "run", "--rm",
+        "-e", "OPENAI_API_KEY=hermes-contract-probe",
+        "--entrypoint", "/opt/hermes/.venv/bin/python", IMAGE,
         "-c",
         "\n".join(
             [
-                "import json, sys, types",
-                "captured = {}",
-                "class Memory:",
-                "    @staticmethod",
-                "    def from_config(config):",
-                "        captured.update(config)",
-                "        return object()",
-                "sys.modules['mem0'] = types.SimpleNamespace(Memory=Memory)",
+                "import json, tempfile",
+                # The bundled mem0 provider is the plugin-catalog pin: its OSSBackend",
+                # must construct against the baked venv offline (no inference call),",
+                # forward the seeded openai blocks into the mem0 config unchanged, and",
+                # share one local qdrant store process-wide (refcounted close).",
                 "from plugins.memory.mem0._backend import OSSBackend",
-                "OSSBackend({",
-                "    'llm': {'provider': 'openai', 'config': {'model': 'default-anthropic'}},",
-                "    'embedder': {'provider': 'openai', 'config': {'model': 'unknown'}},",
-                "    'vector_store': {'provider': 'qdrant', 'config': {'path': '/tmp/mem0-qdrant'}},",
-                "    'custom_instructions': 'Remember stable facts only.',",
-                "})",
-                "print(json.dumps(captured, sort_keys=True))",
+                "seeded = json.loads(open('/opt/hypercli-hermes/mem0.json').read())",
+                "assert seeded['mode'] == 'oss', seeded",
+                "scratch = tempfile.mkdtemp(prefix='hermes-mem0-contract-')",
+                "oss = dict(seeded['oss'])",
+                "oss['vector_store'] = {'provider': 'qdrant', 'config': {'path': scratch}}",
+                "backend = OSSBackend(oss)",
+                "cfg = backend._memory.config",
+                # mem0 2.2.1 keeps llm/embedder sub-configs as plain dicts.",
+                "assert cfg.llm.config['model'] == seeded['oss']['llm']['config']['model'], cfg.llm.config",
+                "assert cfg.llm.config['openai_base_url'] == seeded['oss']['llm']['config']['openai_base_url']",
+                "assert cfg.embedder.config['model'] == seeded['oss']['embedder']['config']['model'], cfg.embedder.config",
+                "assert cfg.embedder.config['openai_base_url'] == seeded['oss']['embedder']['config']['openai_base_url']",
+                "assert cfg.embedder.config['embedding_dims'] == seeded['oss']['embedder']['config']['embedding_dims']",
+                "assert cfg.vector_store.config.embedding_model_dims == cfg.embedder.config['embedding_dims']",
+                "store = backend._memory.vector_store",
+                "assert store.client.collection_exists(store.collection_name), store.collection_name",
+                "second = OSSBackend(oss)",
+                "assert second._memory is backend._memory, 'second OSSBackend did not share the local store'",
+                "backend.close()",
+                # the shared store must outlive the first holder's close",
+                "second._memory.get_all(filters={'user_id': 'hermes-contract'})",
+                "second.close()",
+                "third = OSSBackend(oss)",
+                "assert third._memory is not second._memory, 'the shared store outlived its last holder'",
+                "third.close()",
+                "print('mem0 backend contract ok')",
             ]
         ),
     )
-    assert parse_stdout_json(mem0_backend_contract.stdout)["custom_instructions"] == (
-        "Remember stable facts only."
+    assert "mem0 backend contract ok" in mem0_backend_contract.stdout, (
+        mem0_backend_contract.stdout,
+        mem0_backend_contract.stderr,
     )
 
     version = run("docker", "run", "--rm", IMAGE, "--version")
@@ -185,14 +197,17 @@ def main() -> None:
         assert f"default: {MODEL}" in seeded
         assert "transport: anthropic_messages" in seeded
         assert "gateway:" not in seeded
-        assert "_config_version: 33" in seeded
+        assert "_config_version: 57" in seeded
 
+        # The upstream s6 stage2 hook (config migration, default-plugins
+        # preflight) writes its own progress JSON to container stdout before
+        # the CMD runs, so payload probes delimit what they print.
         mem0_seeded = run(
             "docker", "run", "--rm", "-v", f"{volume}:/home/hermes", IMAGE,
             "python", "-c",
-            "from pathlib import Path; print(Path('/home/hermes/.hermes/mem0.json').read_text())",
+            "from pathlib import Path; print('<<<MEM0-JSON>>>'); print(Path('/home/hermes/.hermes/mem0.json').read_text())",
         ).stdout
-        mem0_config = parse_stdout_json(mem0_seeded)
+        mem0_config = json.loads(mem0_seeded.partition("<<<MEM0-JSON>>>")[2])
         assert mem0_config["mode"] == "oss"
         assert mem0_config["agent_id"] == "hermes"
         assert mem0_config["oss"]["llm"]["provider"] == "openai"
@@ -210,7 +225,6 @@ def main() -> None:
             "provider": "qdrant",
             "config": {"path": "/home/hermes/.hermes/mem0_qdrant"},
         }
-        assert "custom_instructions" not in mem0_config["oss"]
 
         # mem0's OSS LLM/embedder must follow the launch's product API base:
         # mem0's openai provider prefers the config's openai_base_url over
@@ -222,9 +236,9 @@ def main() -> None:
             "-e", "HYPER_API_BASE=https://api.dev.hypercli.com/",
             IMAGE,
             "python", "-c",
-            "from pathlib import Path; print(Path('/home/hermes/.hermes/mem0.json').read_text())",
+            "from pathlib import Path; print('<<<MEM0-JSON>>>'); print(Path('/home/hermes/.hermes/mem0.json').read_text())",
         ).stdout
-        mem0_dev_config = parse_stdout_json(mem0_dev_base)
+        mem0_dev_config = json.loads(mem0_dev_base.partition("<<<MEM0-JSON>>>")[2])
         assert mem0_dev_config["oss"]["llm"]["config"]["openai_base_url"] == (
             "https://api.dev.hypercli.com/v1"
         )
@@ -236,36 +250,15 @@ def main() -> None:
             "-v", f"{volume}:/home/hermes",
             IMAGE,
             "python", "-c",
-            "from pathlib import Path; print(Path('/home/hermes/.hermes/mem0.json').read_text())",
+            "from pathlib import Path; print('<<<MEM0-JSON>>>'); print(Path('/home/hermes/.hermes/mem0.json').read_text())",
         ).stdout
-        mem0_default_config = parse_stdout_json(mem0_default_base)
+        mem0_default_config = json.loads(mem0_default_base.partition("<<<MEM0-JSON>>>")[2])
         assert mem0_default_config["oss"]["llm"]["config"]["openai_base_url"] == (
             "https://api.hypercli.com/v1"
         )
         assert mem0_default_config["oss"]["embedder"]["config"]["openai_base_url"] == (
             "https://api.hypercli.com/v1"
         )
-
-        memory_instructions = "Only store durable user preferences."
-        mem0_with_instructions = run(
-            "docker", "run", "--rm",
-            "-v", f"{volume}:/home/hermes",
-            "-e", f"HERMES_MEMORY_CUSTOM_INSTRUCTIONS={memory_instructions}",
-            IMAGE,
-            "python", "-c",
-            "from pathlib import Path; print(Path('/home/hermes/.hermes/mem0.json').read_text())",
-        ).stdout
-        assert parse_stdout_json(mem0_with_instructions)["oss"]["custom_instructions"] == (
-            memory_instructions
-        )
-
-        mem0_without_instructions = run(
-            "docker", "run", "--rm",
-            "-v", f"{volume}:/home/hermes", IMAGE,
-            "python", "-c",
-            "from pathlib import Path; print(Path('/home/hermes/.hermes/mem0.json').read_text())",
-        ).stdout
-        assert "custom_instructions" not in parse_stdout_json(mem0_without_instructions)["oss"]
 
         # Memory-configured probe (env-gated): mirrors how the runtime really
         # reaches litellm. The entrypoint rewrites the seeded mem0.json via

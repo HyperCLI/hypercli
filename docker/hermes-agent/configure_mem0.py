@@ -7,7 +7,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-CUSTOM_INSTRUCTIONS_ENV = "HERMES_MEMORY_CUSTOM_INSTRUCTIONS"
 API_BASE_ENV = "HYPER_API_BASE"
 
 
@@ -38,26 +37,14 @@ def main() -> None:
     if not path.exists() or path.is_symlink():
         return
 
-    instructions = os.environ.get(CUSTOM_INSTRUCTIONS_ENV, "").strip()
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
-        if instructions:
-            raise
         return
     if not isinstance(config, dict):
         raise SystemExit(f"{path} must contain a JSON object")
 
     original = json.dumps(config, sort_keys=True)
-    if instructions:
-        oss = config.setdefault("oss", {})
-        if not isinstance(oss, dict):
-            raise SystemExit(f"{path} oss must be a JSON object")
-        oss["custom_instructions"] = instructions
-    else:
-        oss = config.get("oss")
-        if isinstance(oss, dict):
-            oss.pop("custom_instructions", None)
 
     openai_base_url = _openai_base_url()
     if openai_base_url:
