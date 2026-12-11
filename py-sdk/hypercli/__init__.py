@@ -101,7 +101,10 @@ from .agents import (
     AGENT_RUNTIME_INACTIVE_STATES,
     AGENT_TRANSITIONAL_STATES,
     AGENT_WAIT_RUNNING_FAILURE_STATES,
+    AGENT_STOPPING_DELETE_OFFER_SECONDS,
     Agent,
+    AgentCapturedLogsError,
+    is_agent_delete_offerable,
     AgentAccessIdentity,
     AgentCapacity,
     AgentCorsConfig,
@@ -188,6 +191,7 @@ from .agent import (
     HyperAgentPaymentsResponse,
     HyperAgentStripeCheckoutResponse,
     HyperAgentX402CheckoutResponse,
+    AgentsMe,
     parse_hyper_agent_plan_id,
 )
 from .acp import (
@@ -368,6 +372,9 @@ __all__ = [
     "AGENT_TRANSITIONAL_STATES",
     "AGENT_RUNTIME_INACTIVE_STATES",
     "AGENT_WAIT_RUNNING_FAILURE_STATES",
+    "AGENT_STOPPING_DELETE_OFFER_SECONDS",
+    "AgentCapturedLogsError",
+    "is_agent_delete_offerable",
     "is_agent_transitional_state",
     "is_agent_runtime_inactive_state",
     "Deployments",
@@ -455,6 +462,7 @@ __all__ = [
     "HyperAgentPaymentsResponse",
     "HyperAgentStripeCheckoutResponse",
     "HyperAgentX402CheckoutResponse",
+    "AgentsMe",
     "parse_hyper_agent_plan_id",
     # ACP (coding agent bridge)
     "ACPClient",

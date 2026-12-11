@@ -1,0 +1,451 @@
+"""Deployment extras: desktop URL, captured agent logs, runtime default reset,
+delete offerability, Slack install OAuth and the agents-me account reads."""
+import asyncio
+import json
+
+import httpx
+import pytest
+from websockets.asyncio.server import serve
+
+from hypercli import HyperCLI
+from hypercli.agents import (
+    AGENT_STOPPING_DELETE_OFFER_SECONDS,
+    Agent,
+    AgentCapturedLogsError,
+    Deployments,
+    is_agent_delete_offerable,
+)
+from hypercli.http import APIError
+
+
+def make_deployments() -> Deployments:
+    return HyperCLI(api_key="fixture-key", api_url="https://example.com").deployments
+
+
+def agent_row(**overrides):
+    row = {
+        "id": "agent-1", "user_id": "user-1", "state": "RUNNING",
+        "hostname": "agent-1.example.test", "routes": {"desktop": {"prefix": "desktop"}},
+        "since_seconds": 10, "avatar_audio_url": "https://audio/agent-1.wav",
+        "managed": True,
+    }
+    row.update(overrides)
+    return row
+
+
+# ---------------------------------------------------------------------------
+# One-call desktop URL (ts agents.ts:5100-5120)
+# ---------------------------------------------------------------------------
+
+
+def test_desktop_url_returns_signed_url_viewport_and_expiry(monkeypatch):
+    calls = []
+
+    def patch(self, path, json=None):
+        calls.append(("patch", path, json))
+        return agent_row()
+
+    def get(self, path, params=None):
+        calls.append(("get", path, params))
+        if path.endswith("/token"):
+            return {"agent_id": "agent-1", "token": "jwt-token",
+                    "expires_at": "2026-10-17T13:00:00+00:00",
+                    "desktop_viewport": {"width": 1280, "height": 800}}
+        return agent_row()
+
+    monkeypatch.setattr(Deployments, "_patch", patch)
+    monkeypatch.setattr(Deployments, "_get", get)
+    result = make_deployments().desktop_url("agent-1")
+    # py's browser desktop URL keeps the agent-core/_jwt_auth form.
+    assert result["url"] == ("https://desktop-agent-1.example.test/_jwt_auth"
+                             "?jwt=jwt-token&redirect=vnc_lite.html%3Fresize%3Dscale")
+    assert result["viewport"] == {"width": 1280, "height": 800}
+    assert result["expires_at"] is not None
+    assert [method for method, _, _ in calls] == ["get", "get"]
+
+
+def test_desktop_url_guards(monkeypatch):
+    def get(self, path, params=None):
+        if path.endswith("/token"):
+            return {"agent_id": "agent-1", "token": "", "expires_at": None}
+        return agent_row()
+
+    monkeypatch.setattr(Deployments, "_get", get)
+    with pytest.raises(ValueError, match="Desktop token is missing"):
+        make_deployments().desktop_url("agent-1")
+
+    def stopped(self, path, params=None):
+        if path.endswith("/token"):
+            return {"agent_id": "agent-1", "token": "jwt", "expires_at": None}
+        return agent_row(state="STOPPED")
+
+    monkeypatch.setattr(Deployments, "_get", stopped)
+    with pytest.raises(RuntimeError, match="Start the agent"):
+        make_deployments().desktop_url("agent-1")
+
+    def routeless(self, path, params=None):
+        if path.endswith("/token"):
+            return {"agent_id": "agent-1", "token": "jwt", "expires_at": None}
+        # No hostname: the route URL cannot be derived at all.
+        return agent_row(routes={}, hostname=None)
+
+    monkeypatch.setattr(Deployments, "_get", routeless)
+    with pytest.raises(RuntimeError, match="Desktop route is not enabled"):
+        make_deployments().desktop_url("agent-1")
+
+
+# ---------------------------------------------------------------------------
+# Captured logs (ts agents.ts:498-546, 5571-5700)
+# ---------------------------------------------------------------------------
+
+
+SNAPSHOT = {
+    "agent_id": "agent-1", "transport": "runner", "logs": None, "unavailable": "offline",
+    "captures": [],
+}
+
+
+def test_get_logs_sends_read_options(monkeypatch):
+    calls = []
+
+    def get(self, path, params=None):
+        calls.append((path, params))
+        return {"agent_id": "agent-1", "logs": "hello", "transport": "reef"}
+
+    monkeypatch.setattr(Deployments, "_get", get)
+    deployments = make_deployments()
+    result = deployments.get_logs("agent-1", source="stdout", generation="previous",
+                                  max_bytes=4096, max_lines=100)
+    assert result == {"agent_id": "agent-1", "logs": "hello", "transport": "reef"}
+    assert calls == [("/deployments/agent-1/logs", {
+        "source": "stdout", "generation": "previous", "max_bytes": 4096, "max_lines": 100})]
+
+
+def test_get_logs_keeps_unavailable_capture_snapshots(monkeypatch):
+    error = APIError(409, json.dumps(SNAPSHOT))
+
+    def get(self, path, params=None):
+        raise error
+
+    monkeypatch.setattr(Deployments, "_get", get)
+    with pytest.raises(AgentCapturedLogsError) as caught:
+        make_deployments().get_logs("agent-1")
+    assert caught.value.snapshot == SNAPSHOT
+    assert caught.value.status_code == 409
+    assert isinstance(caught.value, APIError)
+
+
+def test_get_logs_ordinary_errors_stay_ordinary(monkeypatch):
+    def get(self, path, params=None):
+        raise APIError(500, "backend hiccup")
+
+    monkeypatch.setattr(Deployments, "_get", get)
+    with pytest.raises(APIError) as caught:
+        make_deployments().get_logs("agent-1")
+    assert type(caught.value) is APIError
+
+
+def test_get_logs_with_malformed_snapshot_detail_is_not_a_capture_error(monkeypatch):
+    def get(self, path, params=None):
+        raise APIError(409, "{\"transport\": \"docker\"}")
+
+    monkeypatch.setattr(Deployments, "_get", get)
+    with pytest.raises(APIError) as caught:
+        make_deployments().get_logs("agent-1")
+    assert type(caught.value) is APIError
+
+
+@pytest.mark.asyncio
+async def test_subscribe_logs_replays_history_and_streams(monkeypatch):
+    frames = [
+        {"event": "log", "log": "first"},
+        {"event": "log", "log": "second"},
+        {"event": "history_end"},
+        {"event": "log", "log": "live"},
+    ]
+
+    async def peer(ws):
+        for frame in frames:
+            await ws.send(json.dumps(frame))
+        await asyncio.sleep(0.2)
+        await ws.close()
+
+    lines = []
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        deployments = make_deployments()
+        deployments._agents_ws_url = f"ws://127.0.0.1:{port}"
+        deployments.logs_token = lambda agent_id: {
+            "agent_id": agent_id, "token": "fixture-token",
+            "expires_at": "2026-01-01", "ws_url": "ignored"}
+        deployments.resolve_agent_id = lambda value: "agent-1"
+
+        task = asyncio.create_task(deployments.subscribe_logs("agent-1", lines.append))
+        # Follow=True keeps the stream open until the peer closes the socket.
+        await asyncio.wait_for(task, 10)
+
+    assert lines == ["first", "second", "live"]
+
+
+@pytest.mark.asyncio
+async def test_subscribe_logs_history_only_and_runner_snapshots(monkeypatch):
+    async def history_peer(ws):
+        await ws.send(json.dumps({"event": "log", "log": "replayed"}))
+        await ws.send(json.dumps({"event": "history_end"}))
+        await asyncio.sleep(0.2)
+        await ws.close()
+
+    lines = []
+    async with serve(history_peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        deployments = make_deployments()
+        deployments._agents_ws_url = f"ws://127.0.0.1:{port}"
+        deployments.logs_token = lambda agent_id: {
+            "agent_id": agent_id, "token": "t", "expires_at": "x", "ws_url": "x"}
+        deployments.resolve_agent_id = lambda value: "agent-1"
+        await asyncio.wait_for(
+            deployments.subscribe_logs("agent-1", lines.append, follow=False), 10)
+    assert lines == ["replayed"]
+
+    snapshots = []
+
+    async def runner_peer(ws):
+        await ws.send(json.dumps({"event": "captured_logs", **SNAPSHOT}))
+        await asyncio.sleep(0.2)
+
+    async with serve(runner_peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        deployments = make_deployments()
+        deployments._agents_ws_url = f"ws://127.0.0.1:{port}"
+        deployments.logs_token = lambda agent_id: {
+            "agent_id": agent_id, "token": "t", "expires_at": "x", "ws_url": "x"}
+        deployments.resolve_agent_id = lambda value: "agent-1"
+        await asyncio.wait_for(
+            deployments.subscribe_logs("agent-1", lambda line: None,
+                                      on_captured_logs=snapshots.append, follow=False), 10)
+    assert snapshots == [{"event": "captured_logs", **SNAPSHOT}]
+
+    async with serve(runner_peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        deployments = make_deployments()
+        deployments._agents_ws_url = f"ws://127.0.0.1:{port}"
+        deployments.logs_token = lambda agent_id: {
+            "agent_id": agent_id, "token": "t", "expires_at": "x", "ws_url": "x"}
+        deployments.resolve_agent_id = lambda value: "agent-1"
+        with pytest.raises(RuntimeError, match="require an on_captured_logs replacement handler"):
+            await asyncio.wait_for(
+                deployments.subscribe_logs("agent-1", lambda line: None), 10)
+
+
+# ---------------------------------------------------------------------------
+# Runtime default resets and the delete offer (ts agents.ts:1709-1730, 4882-4920)
+# ---------------------------------------------------------------------------
+
+
+def test_is_agent_delete_offerable_matrix():
+    assert AGENT_STOPPING_DELETE_OFFER_SECONDS == 300
+    hosted = dict(runner=None)
+    assert is_agent_delete_offerable(type("A", (), {"state": "STOPPED", "runner": None, "since_seconds": None})())
+    for state in ("FAILED", "ARCHIVED", "NO_NAMESPACE"):
+        assert is_agent_delete_offerable(type("A", (), {"state": state, "runner": None, "since_seconds": None})())
+    assert is_agent_delete_offerable(type("A", (), {
+        "state": "STOPPING", "runner": None, "since_seconds": AGENT_STOPPING_DELETE_OFFER_SECONDS})())
+    assert not is_agent_delete_offerable(type("A", (), {
+        "state": "STOPPING", "runner": None, "since_seconds": AGENT_STOPPING_DELETE_OFFER_SECONDS - 1})())
+    assert not is_agent_delete_offerable(type("A", (), {
+        "state": "STOPPING", "runner": None, "since_seconds": None})())
+    # Runner-placed agents are offered only for STOPPED.
+    assert is_agent_delete_offerable(type("A", (), {
+        "state": "STOPPED", "runner": {"runnerId": "r"}, "since_seconds": None})())
+    assert not is_agent_delete_offerable(type("A", (), {
+        "state": "STOPPING", "runner": {"runnerId": "r"},
+        "since_seconds": 10_000})())
+    # Running is never offered.
+    assert not is_agent_delete_offerable(type("A", (), {"state": "RUNNING", "runner": None, "since_seconds": None})())
+
+
+def test_agent_hydration_carries_since_seconds_and_avatar_audio_url():
+    agent = Agent.from_dict(agent_row())
+    assert agent.since_seconds == 10
+    assert agent.avatar_audio_url == "https://audio/agent-1.wav"
+    assert agent.is_delete_offerable() is False  # RUNNING is never offered
+
+
+def test_reset_runtime_defaults_patches_and_cleans(monkeypatch):
+    seen = {"patch": [], "env": [], "deleted": []}
+
+    def patch(self, path, json=None):
+        seen["patch"].append((path, json))
+
+        def responds():
+            if json is not None and "runtime" in json:
+                return {"id": "agent-1", "user_id": "user-1", "state": "STOPPED",
+                        "warnings": [{"code": "unsupported_launch_config_keys_dropped",
+                                       "dropped_keys": ["env.FUN", "docker"]}],
+                        "runtime": "openclaw_acp"}
+            return {"key": "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN", "value": "*",
+                    "launch_epoch": 2, "agent_id": "agent-1"}
+
+        return responds()
+
+    def get(self, path, params=None):
+        return agent_row(state="STOPPED")
+
+    def env_call(self, agent_id, key, value):
+        seen["env"].append((agent_id, key, value))
+        return {"key": key, "value": value, "launch_epoch": 2, "agent_id": agent_id}
+
+    monkeypatch.setattr(Deployments, "_patch", patch)
+    monkeypatch.setattr(Deployments, "_get", get)
+    monkeypatch.setattr(Deployments, "set_env", env_call)
+
+    removed = []
+    deployments = make_deployments()
+
+    def file_delete(agent_id, path, recursive=False):
+        removed.append((path, recursive))
+        return {"status": "deleted"}
+
+    monkeypatch.setattr(deployments, "file_delete", file_delete)
+    monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
+
+    result = deployments.reset_runtime_defaults("agent-1", "openclaw_acp")
+    assert seen["patch"][0] == (
+        "/deployments/agent-1",
+        {"runtime": "openclaw_acp", "reset_image": True, "launch_config": {}})
+    assert result["dropped_launch_keys"] == ["env.FUN", "docker"]
+    assert result["agent"].id == "agent-1"
+    assert seen["env"] == [("agent-1", "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN", "*")]
+    # Every plain config file deletes non-recursively; only the legacy
+    # per-device pairing directory goes recursively.
+    assert sorted(removed) == sorted([
+        (".openclaw/openclaw.json", False),
+        (".openclaw/state/openclaw.sqlite", False),
+        (".openclaw/state/openclaw.sqlite-wal", False),
+        (".openclaw/state/openclaw.sqlite-shm", False),
+        (".openclaw/devices", True),
+    ])
+
+
+def test_reset_failure_to_delete_files_never_fails_the_reset(monkeypatch):
+    def patch(self, path, json=None):
+        if json is not None and "runtime" in json:
+            return {"id": "agent-1", "user_id": "user-1", "state": "STOPPED",
+                    "runtime": "hermes_acp"}
+        raise AssertionError("unexpected patch")
+
+    def get(self, path, params=None):
+        return agent_row(state="STOPPED")
+
+    monkeypatch.setattr(Deployments, "_patch", patch)
+    monkeypatch.setattr(Deployments, "_get", get)
+
+    deployments = make_deployments()
+
+    def file_delete(agent_id, path, recursive=False):
+        raise RuntimeError("runner refused")
+
+    monkeypatch.setattr(deployments, "file_delete", file_delete)
+    monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
+    result = deployments.reset_runtime_defaults("agent-1", "hermes_acp")
+    assert result["dropped_launch_keys"] == []
+
+
+# ---------------------------------------------------------------------------
+# Slack install OAuth (ts agents.ts:2552-2581)
+# ---------------------------------------------------------------------------
+
+
+def test_start_slack_oauth_and_install_status(monkeypatch):
+    calls = []
+
+    def send(self, request, **kwargs):
+        calls.append((request.method, str(request.url)))
+        if request.url.path.endswith("/slack/oauth/start"):
+            return httpx.Response(200, json={
+                "authorize_url": "https://slack.test/oauth/authorize",
+                "expires_at": "2026-10-01T00:00:00Z"}, request=request)
+        return httpx.Response(200, json={
+            "connected": True, "team_id": "T1", "team_name": "Team",
+            "bot_user_id": "U1", "installer_user_id": "U2",
+            "updated_at": "2026-10-01T01:00:00Z"}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    deployments = make_deployments()
+    started = deployments.start_slack_oauth(
+        relay_base_url="https://relay.hypercli.com/", token="slack-app-token")
+    assert started["authorize_url"] == "https://slack.test/oauth/authorize"
+    assert calls[0] == ("GET", "https://relay.hypercli.com/slack/oauth/start")
+
+    # Deployment context can also fall back to the caller's product key.
+    status = deployments.get_slack_install_status(
+        relay_base_url="https://relay.hypercli.com")
+    assert status == {
+        "connected": True, "team_id": "T1", "team_name": "Team", "bot_user_id": "U1",
+        "installer_user_id": "U2", "updated_at": "2026-10-01T01:00:00Z"}
+
+
+def test_slack_oauth_rejects_a_relay_without_authorize_url(monkeypatch):
+    def send(self, request, **kwargs):
+        return httpx.Response(200, json={}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    with pytest.raises(ValueError, match="authorization URL"):
+        make_deployments().start_slack_oauth(relay_base_url="https://relay.test", token="t")
+
+
+# ---------------------------------------------------------------------------
+# agents-me and entitlement instances (rs client.rs:1194-1198, types.rs:914-930)
+# ---------------------------------------------------------------------------
+
+
+def _hyper_agent():
+    from unittest.mock import Mock
+
+    from hypercli.agent import HyperAgent
+
+    http = Mock()
+    http._session = Mock()
+    return HyperAgent(http, agent_api_key="sk-hyper-test",
+                      agents_api_base_url="https://api.hypercli.com/agents"), http
+
+
+def test_agents_me_reads_the_account_view():
+    from hypercli.agent import AgentsMe
+
+    agent, http = _hyper_agent()
+    http._session.get.return_value.raise_for_status = lambda: None
+    http._session.get.return_value.json.return_value = {
+        "user_id": "u-1", "orchestra_user_id": "u-1", "team_id": "t-1",
+        "plan_id": "pro", "auth_type": "user",
+        "capabilities": ["render"], "auth_capabilities": ["self:agents"],
+        "has_active_subscription": True, "key_id": "k-1", "key_name": "primary",
+        "tags": ["a"],
+    }
+    me = agent.agents_me()
+    assert isinstance(me, AgentsMe)
+    assert me.user_id == "u-1" and me.plan_id == "pro"
+    assert me.auth_capabilities == ["self:agents"]
+    assert me.has_active_subscription is True
+    assert http._session.get.call_args.args[0] == "https://api.hypercli.com/agents/me"
+    assert http._session.get.call_args.kwargs["headers"]["Authorization"] == \
+        "Bearer sk-hyper-test"
+
+
+def test_entitlement_instances_parses_envelope_and_rows():
+    agent, http = _hyper_agent()
+    http._session.get.return_value.raise_for_status = lambda: None
+    http._session.get.return_value.json.return_value = {"items": [{
+        "id": "ent-1", "user_id": "u-1", "subscription_id": None, "plan_id": "team",
+        "plan_name": "Team", "provider": "STRIPE", "status": "ACTIVE",
+        "tpm_limit": 100, "rpm_limit": 20, "tpd_limit": 2000,
+    }]}
+    instances = agent.entitlement_instances()
+    assert len(instances) == 1
+    assert instances[0].id == "ent-1" and instances[0].provider == "STRIPE"
+    assert http._session.get.call_args.args[0] == \
+        "https://api.hypercli.com/agents/entitlements/instances"
+
+    # rs parity: a bare list response decodes too.
+    http._session.get.return_value.json.return_value = []
+    assert agent.entitlement_instances() == []

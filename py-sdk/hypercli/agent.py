@@ -360,6 +360,50 @@ class HyperAgentSubscription:
 
 
 @dataclass
+class AgentsMe:
+    """The agent product's view of the authenticated account.
+
+    ``GET {agents}/me``: identity, plan, capability projections and
+    key-derived auth capabilities for the current credential.
+    """
+
+    user_id: str = ""
+    orchestra_user_id: str | None = None
+    team_id: str = ""
+    plan_id: str = ""
+    auth_type: str = ""
+    capabilities: list[str] = field(default_factory=list)
+    auth_capabilities: list[str] = field(default_factory=list)
+    has_active_subscription: bool = False
+    key_id: str | None = None
+    key_name: str | None = None
+    tags: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "AgentsMe":
+        if not isinstance(data, dict):
+            data = {}
+
+        def strings(key: str) -> list[str]:
+            value = data.get(key)
+            return [str(item) for item in value] if isinstance(value, list) else []
+
+        return cls(
+            user_id=str(data.get("user_id") or ""),
+            orchestra_user_id=data.get("orchestra_user_id"),
+            team_id=str(data.get("team_id") or ""),
+            plan_id=str(data.get("plan_id") or ""),
+            auth_type=str(data.get("auth_type") or ""),
+            capabilities=strings("capabilities"),
+            auth_capabilities=strings("auth_capabilities"),
+            has_active_subscription=bool(data.get("has_active_subscription")),
+            key_id=data.get("key_id"),
+            key_name=data.get("key_name"),
+            tags=strings("tags"),
+        )
+
+
+@dataclass
 class HyperAgentSubscriptionMutationResult:
     """Result of changing a recurring HyperClaw subscription."""
 
@@ -1216,6 +1260,16 @@ class HyperAgent:
         )
         response.raise_for_status()
         return HyperAgentEntitlementsSummary.from_dict(response.json())
+
+    def entitlement_instances(self) -> List[HyperAgentEntitlement]:
+        """Concrete entitlement grants (``GET {agents}/entitlements/instances``)."""
+        data = self._control_get("/entitlements/instances")
+        items = data.get("items", data) if isinstance(data, dict) else data
+        return [HyperAgentEntitlement.from_dict(item) for item in items or []]
+
+    def agents_me(self) -> AgentsMe:
+        """The agent product's view of the authenticated account (``GET {agents}/me``)."""
+        return AgentsMe.from_dict(self._control_get("/me"))
 
     def usage(self) -> HyperAgentUsageSummary:
         """Return the high-level 30-day usage summary for dashboard cards."""

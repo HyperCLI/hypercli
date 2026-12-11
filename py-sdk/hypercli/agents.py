@@ -1109,6 +1109,7 @@ def _agent_kwargs_from_dict(data: dict) -> dict[str, Any]:
         "handle": data.get("handle"),
         "display_name": data.get("display_name") or data.get("name"),
         "avatar_url": data.get("avatar_url"),
+        "avatar_audio_url": data.get("avatar_audio_url"),
         "display_identity": copy.deepcopy(data.get("display_identity"))
         if isinstance(data.get("display_identity"), dict)
         else None,
@@ -1141,6 +1142,9 @@ def _agent_kwargs_from_dict(data: dict) -> dict[str, Any]:
         if isinstance(data.get("runner"), dict)
         else None,
         "launch_epoch": int(data.get("launch_epoch", 0) or 0),
+        "since_seconds": data.get("since_seconds")
+        if isinstance(data.get("since_seconds"), int)
+        else None,
         "created_at": _parse_dt(data.get("created_at")),
         "updated_at": _parse_dt(data.get("updated_at")),
         "launch_config": launch_config,
@@ -1797,6 +1801,19 @@ class DeploymentEventStreamError(ValueError):
     """A known product frame failed validation on the deployment event stream."""
 
 
+class AgentCapturedLogsError(APIError):
+    """A runner captured-logs read where every capture came back unavailable.
+
+    Retains the backend's snapshot (captures with their unavailable reasons)
+    so callers can render it instead of a bare status.
+    """
+
+    def __init__(self, status_code, detail, *, snapshot=None, method=None, url=None,
+                 response_text=None):
+        super().__init__(status_code, detail, method=method, url=url, response_text=response_text)
+        self.snapshot = snapshot
+
+
 @dataclass(frozen=True)
 class DeploymentEvent:
     """One user-facing deployment event received from Backend."""
@@ -1941,6 +1958,7 @@ class Agent:
     handle: Optional[str] = None
     display_name: Optional[str] = None
     avatar_url: Optional[str] = None
+    avatar_audio_url: Optional[str] = None
     display_identity: Optional[dict] = None
     runtime: Optional[str] = None
     # Observed product hello version, independent of the package release version.
@@ -1967,6 +1985,10 @@ class Agent:
     cluster_id: Optional[str] = None
     runner: Optional[dict] = None
     launch_epoch: int = 0
+    # Whole seconds since the Backend last accepted a write of this row. Not
+    # a state-entry age: an ordinary edit moves it too, and a re-projected
+    # state does not. The Backend computed it when it serialized the response.
+    since_seconds: Optional[int] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     launch_config: Optional[dict] = None
@@ -2199,6 +2221,20 @@ class Agent:
 
     def resize(self, *, size: str | None = None) -> "Agent":
         return self.update(size=size)
+
+    def is_delete_offerable(self) -> bool:
+        """Whether an owner DELETE is worth offering for this Agent; never permission."""
+        return is_agent_delete_offerable(self)
+
+    def reset_runtime_defaults(self) -> "Agent":
+        """Reset back to this runtime's platform defaults."""
+        runtime = self.runtime
+        if not runtime:
+            raise ValueError("Agent does not identify a managed runtime")
+        agent = self._require_deployments().reset_runtime_defaults(self.id, runtime)["agent"]
+        self.__dict__.update(agent.__dict__)
+        self._deployments = agent._deployments
+        return self
 
     def archive(self) -> "Agent":
         """Accept background archival and return its transitional snapshot."""
@@ -2478,6 +2514,92 @@ def _validate_exec_result(data: object) -> ExecResult:
     ):
         raise RuntimeError(str(data["error"]))
     raise RuntimeError("Agent exec WebSocket returned an invalid result frame")
+
+
+def is_agent_transitional_state(state: str) -> bool:
+    """Return whether a known public state represents work in progress."""
+
+    return str(state or "").upper() in AGENT_TRANSITIONAL_STATES
+
+
+def is_agent_runtime_inactive_state(state: str) -> bool:
+    """Return whether a known public state has no live runtime slot."""
+
+    return str(state or "").upper() in AGENT_RUNTIME_INACTIVE_STATES
+
+
+def is_agent_delete_offerable(agent: object) -> bool:
+    """Whether an owner DELETE is worth offering for this Agent.
+
+    Presentation only: never permission, and never a promise that the DELETE
+    succeeds. STOPPED, FAILED, ARCHIVED and NO_NAMESPACE keep their ordinary
+    delete eligibility. A hosted STOPPING Agent is offered only once its
+    ``since_seconds`` reaches ``AGENT_STOPPING_DELETE_OFFER_SECONDS``; below
+    that a healthy stop is usually still in progress. Runner-placed Agents
+    are offered only for STOPPED, and a hosted STOPPING Agent with unknown
+    age is never offered.
+    """
+    state = str(getattr(agent, "state", "") or "").upper()
+    if state == "STOPPED":
+        return True
+    hosted = getattr(agent, "runner", None) is None
+    if not hosted:
+        return False
+    if state != "STOPPING":
+        return state in _AGENT_DELETE_OFFERED_STATES
+    since_seconds = getattr(agent, "since_seconds", None)
+    return since_seconds is not None and since_seconds >= AGENT_STOPPING_DELETE_OFFER_SECONDS
+
+
+@dataclass(frozen=True)
+class _RuntimeResetPlan:
+    """Per-runtime best-effort reset actions a deployment reset performs."""
+
+    reset_files: tuple[str, ...] = ()
+    reset_dirs: tuple[str, ...] = ()
+    openclaw_control_ui: bool = False
+
+
+# The runtime's own config files; the image reseeds its defaults on boot.
+_RESET_RUNTIME_PLANS: dict[str, _RuntimeResetPlan] = {
+    "openclaw_acp": _RuntimeResetPlan(
+        # openclaw.json reseeds on boot; the openclaw.sqlite trio clears
+        # stale pairing rows. Legacy inert per-device pairing records
+        # (.openclaw/devices) are unknown names, so the whole directory goes.
+        reset_files=(
+            ".openclaw/openclaw.json",
+            ".openclaw/state/openclaw.sqlite",
+            ".openclaw/state/openclaw.sqlite-wal",
+            ".openclaw/state/openclaw.sqlite-shm",
+        ),
+        reset_dirs=(".openclaw/devices",),
+        openclaw_control_ui=True,
+    ),
+    "hermes_acp": _RuntimeResetPlan(reset_files=(".hermes/config.yaml", ".hermes/mem0.json")),
+}
+
+
+def _dropped_launch_config_keys(data: object) -> list[str]:
+    """Unsupplied launch keys the backend reported as dropped (ts agent tables)."""
+    warnings = data.get("warnings") if isinstance(data, dict) else None
+    if not isinstance(warnings, list):
+        return []
+    dropped: list[str] = []
+    for warning in warnings:
+        if not isinstance(warning, dict):
+            continue
+        if warning.get("code") != "unsupported_launch_config_keys_dropped":
+            continue
+        keys = warning.get("dropped_keys")
+        if isinstance(keys, list):
+            dropped.extend(str(key) for key in keys)
+    return dropped
+
+
+# Seconds a hosted Agent must have been in STOPPING before an owner DELETE is
+# worth offering (ts agents.ts:1709).
+AGENT_STOPPING_DELETE_OFFER_SECONDS = 300
+_AGENT_DELETE_OFFERED_STATES = frozenset({"STOPPED", "FAILED", "ARCHIVED", "NO_NAMESPACE"})
 
 
 @dataclass(frozen=True)
@@ -3924,6 +4046,171 @@ class Deployments:
             return "self"
         return self.resolve_agent_id(agent_id)
 
+    def reset_runtime_defaults(self, agent_id_or_name: str, runtime: str) -> dict:
+        """Reset a deployment back to this runtime's platform defaults.
+
+        The empty launch_config is intentional: Backend treats ``{}`` as
+        "clear every mutable launch setting" while preserving protected launch
+        identity and retained-storage fields. Upstream-reported dropped keys
+        are returned as ``dropped_launch_keys``; runtime-specific files are
+        deleted best-effort so the image can reseed its own config on the
+        next boot.
+        """
+        agent_id = self.resolve_agent_id(agent_id_or_name)
+        reset_data = self._patch(f"{AGENTS_API_PREFIX}/{agent_id}", json={
+            "runtime": runtime,
+            "reset_image": True,
+            "launch_config": {},
+        })
+        dropped_launch_keys = _dropped_launch_config_keys(reset_data)
+        plan = _RESET_RUNTIME_PLANS.get(runtime)
+        if plan is not None:
+            if plan.openclaw_control_ui:
+                self.set_env(agent_id, "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN", "*")
+            for file in plan.reset_files:
+                try:
+                    self.file_delete(agent_id, file)
+                except Exception:
+                    pass  # Best-effort: a missing file must not fail the reset.
+            for directory in plan.reset_dirs:
+                # Runner transport forbids recursive deletes; on reef it
+                # lands, elsewhere best-effort.
+                try:
+                    self.file_delete(agent_id, directory, recursive=True)
+                except Exception:
+                    pass
+        return {"agent": self.get(agent_id), "dropped_launch_keys": dropped_launch_keys}
+
+    def desktop_url(self, agent_id_or_name: str, *, redirect: str | None = None,
+                    resize: str | None = None) -> dict:
+        """One-call signed VNC desktop URL for a running agent.
+
+        Requires a running agent with the ``desktop`` route enabled; returns
+        ``{"url", "expires_at", "viewport"}`` where ``viewport`` mirrors the
+        backend's fixed desktop geometry.
+        """
+        agent_id = self.resolve_agent_id(agent_id_or_name)
+        token = self.refresh_token(agent_id)
+        agent = self._get_by_id(agent_id)
+        jwt = str(token.get("token") or "").strip()
+        if not jwt:
+            raise ValueError("Desktop token is missing")
+        if not agent.is_running:
+            raise RuntimeError("Start the agent to open its desktop")
+        base = agent.desktop_url
+        if not base:
+            raise RuntimeError("Desktop route is not enabled for this agent")
+        url = build_browser_desktop_url(base, jwt, **{
+            "redirect": redirect if redirect is not None else "vnc_lite.html",
+            "resize": resize if resize is not None else "scale",
+        })
+        viewport = token.get("desktop_viewport")
+        return {
+            "url": url,
+            "expires_at": _parse_dt(token.get("expires_at")),
+            "viewport": viewport if isinstance(viewport, dict) else None,
+        }
+
+    def get_logs(self, agent_id_or_name: str, *, source: str | None = None,
+                 generation: str | None = None, max_bytes: int | None = None,
+                 max_lines: int | None = None) -> dict:
+        """One bounded display/capture read.
+
+        All-unavailable capture errors retain their metadata: a runner
+        snapshot returned inside the error detail raises
+        ``AgentCapturedLogsError`` carrying it.
+        """
+        agent_id = self.resolve_agent_id(agent_id_or_name)
+        params: dict[str, Any] = {}
+        if source is not None:
+            params["source"] = source
+        if generation is not None:
+            params["generation"] = generation
+        if max_bytes is not None:
+            params["max_bytes"] = max_bytes
+        if max_lines is not None:
+            params["max_lines"] = max_lines
+        try:
+            return self._get(f"{AGENTS_API_PREFIX}/{agent_id}/logs", params=params)
+        except APIError as error:
+            snapshot = None
+            try:
+                candidate = json.loads(error.detail) if isinstance(error.detail, str) else None
+                if (isinstance(candidate, dict) and candidate.get("transport") == "runner"
+                        and isinstance(candidate.get("agent_id"), str)
+                        and (candidate.get("logs") is None or isinstance(candidate.get("logs"), str))
+                        and (candidate.get("unavailable") is None
+                             or isinstance(candidate.get("unavailable"), str))
+                        and isinstance(candidate.get("captures"), list)):
+                    snapshot = candidate
+            except (ValueError, TypeError):
+                snapshot = None
+            if snapshot is not None:
+                raise AgentCapturedLogsError(
+                    error.status_code, error.detail, snapshot=snapshot) from error
+            raise
+
+    def is_delete_offerable(self, agent_id_or_name: str) -> bool:
+        """Whether an owner DELETE is worth offering for one deployment."""
+        return is_agent_delete_offerable(self.get(agent_id_or_name))
+
+    def start_slack_oauth(self, *, relay_base_url: str, token: str | None = None) -> dict:
+        """Start the hosted Slack relay's OAuth install flow.
+
+        Returns ``{"authorize_url", "expires_at"}``; the authorization URL is
+        empty only when the relay misbehaves, which raises.
+        """
+        relay_base = _normalize_slack_relay_base_url(relay_base_url)
+        auth_token = token or self._api_key
+        if not auth_token:
+            raise ValueError("Slack OAuth requires an app token")
+        with httpx.Client(timeout=30) as client:
+            resp = client.get(f"{relay_base}/slack/oauth/start",
+                              headers={"Authorization": f"Bearer {auth_token}"})
+        if resp.status_code >= 400:
+            try:
+                detail = resp.json().get("detail", resp.text)
+            except Exception:
+                detail = resp.text
+            raise APIError(resp.status_code, detail)
+        payload = resp.json()
+        authorize_url = payload.get("authorize_url")
+        if not isinstance(authorize_url, str) or not authorize_url:
+            raise ValueError("Slack OAuth start did not return an authorization URL")
+        return {"authorize_url": authorize_url,
+                "expires_at": payload.get("expires_at")
+                if isinstance(payload.get("expires_at"), str) else None}
+
+    def get_slack_install_status(self, *, relay_base_url: str, token: str | None = None) -> dict:
+        """Read the hosted Slack relay install state for the caller."""
+        relay_base = _normalize_slack_relay_base_url(relay_base_url)
+        auth_token = token or self._api_key
+        if not auth_token:
+            raise ValueError("Slack install status requires an app token")
+        with httpx.Client(timeout=30) as client:
+            resp = client.get(f"{relay_base}/slack/install",
+                              headers={"Authorization": f"Bearer {auth_token}"})
+        if resp.status_code >= 400:
+            try:
+                detail = resp.json().get("detail", resp.text)
+            except Exception:
+                detail = resp.text
+            raise APIError(resp.status_code, detail)
+        payload = resp.json()
+
+        def string_or_none(key: str) -> str | None:
+            value = payload.get(key)
+            return value if isinstance(value, str) else None
+
+        return {
+            "connected": payload.get("connected") is True,
+            "team_id": string_or_none("team_id"),
+            "team_name": string_or_none("team_name"),
+            "bot_user_id": string_or_none("bot_user_id"),
+            "installer_user_id": string_or_none("installer_user_id"),
+            "updated_at": string_or_none("updated_at"),
+        }
+
     def get_routes(self, agent_id: str) -> AgentRoutes:
         """Return the desired routes and live reconciliation state for an agent."""
         resolved_agent_id = self._routes_target(agent_id)
@@ -4890,6 +5177,81 @@ class Deployments:
                     yield str(payload.get("log") or "")
                 elif event == "history_end" and not follow:
                     return
+                elif event == "error":
+                    raise RuntimeError(str(payload.get("detail") or "Log stream failed"))
+
+    async def subscribe_logs(
+        self,
+        agent_id: str,
+        handler: Callable[[str], Any],
+        *,
+        follow: bool = True,
+        on_captured_logs: Callable[[dict], Any] | None = None,
+        tail_lines: int = 100,
+        container: str = "reef",
+    ) -> None:
+        """Cluster logs replay history then stream lines to ``handler``.
+
+        Runner logs instead deliver bounded replacement snapshots to
+        ``on_captured_logs``, without ``history_end``. One mechanism rather
+        than a REST read plus a separate subscribe; the backend takes the
+        history snapshot and registers the subscriber under a single lock.
+
+        With ``follow=False`` (the default is True) the subscription settles
+        after history replay or after the first captured snapshot. A runner
+        snapshot without a replacement callback is an error, never silent
+        truncation. Deliberately does not reconnect: replaying history again
+        would duplicate already-rendered lines; reconnect policy belongs to
+        the caller.
+        """
+        import websockets
+
+        resolved_agent_id = self.resolve_agent_id(agent_id)
+        token_data = self.logs_token(resolved_agent_id)
+        if not isinstance(token_data, dict):
+            raise ValueError("Backend returned an invalid Agent logs token response")
+        token = token_data.get("token")
+        if set(token_data) != {"agent_id", "token", "expires_at", "ws_url"} or not isinstance(token, str) or not token:
+            raise ValueError("Backend returned an invalid Agent logs token response")
+
+        url = (
+            f"{self._agents_ws_url}/logs/{resolved_agent_id}"
+            f"?token={quote(token, safe='')}"
+            f"&container={quote(container, safe='')}"
+            f"&tail_lines={tail_lines}"
+        )
+
+        async with websockets.connect(url) as ws:
+            async for msg in ws:
+                try:
+                    payload = json.loads(msg)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                event = payload.get("event")
+                if event == "log":
+                    result = handler(str(payload.get("log") or ""))
+                    if inspect.isawaitable(result):
+                        await result
+                elif event == "captured_logs":
+                    if not (isinstance(payload.get("agent_id"), str)
+                            and (payload.get("logs") is None or isinstance(payload.get("logs"), str))
+                            and (payload.get("unavailable") is None
+                                 or isinstance(payload.get("unavailable"), str))
+                            and isinstance(payload.get("captures"), list)):
+                        raise RuntimeError("Invalid captured logs snapshot")
+                    if on_captured_logs is None:
+                        raise RuntimeError(
+                            "Runner log snapshots require an on_captured_logs replacement handler")
+                    result = on_captured_logs(payload)
+                    if inspect.isawaitable(result):
+                        await result
+                    if not follow:
+                        return
+                elif event == "history_end":
+                    if not follow:
+                        return
                 elif event == "error":
                     raise RuntimeError(str(payload.get("detail") or "Log stream failed"))
 
