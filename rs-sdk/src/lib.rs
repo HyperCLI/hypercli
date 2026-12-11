@@ -18,6 +18,7 @@ mod files;
 pub mod host_access;
 mod instances;
 mod integrations;
+mod job_shell;
 mod jobs;
 mod keys;
 mod mcp;
@@ -93,6 +94,7 @@ pub use integrations::{
     TokenResponse, UpdateReceipt,
 };
 pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
+pub use job_shell::ShellSession;
 pub use jobs::{
     find_by_hostname, find_by_ip, is_uuid, CreateJobOptions, Job, JobExecResult, JobListFilters,
     JobListPage, JobTags, JobsClient, TERMINAL_JOB_STATES,

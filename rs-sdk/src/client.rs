@@ -3758,7 +3758,7 @@ impl HyperCliClient {
         )
     }
 
-    fn product_ws_url(&self, path_segments: &[&str]) -> Result<Url, HyperCliError> {
+    pub(crate) fn product_ws_url(&self, path_segments: &[&str]) -> Result<Url, HyperCliError> {
         let mut url = Url::parse(&self.product_api_base())
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
         let scheme = match url.scheme() {
