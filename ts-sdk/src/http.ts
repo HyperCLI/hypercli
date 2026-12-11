@@ -2,6 +2,7 @@
  * HTTP client utilities with retry logic
  */
 import { APIError } from './errors.js';
+import { appendHttpTrace, redactTraceValue, resolveHttpTraceFilePath, traceResponseHeaders } from './http-trace.js';
 
 export interface RequestOptions {
   method: string;
@@ -17,6 +18,8 @@ export interface RequestOptions {
   rawBody?: boolean;
   /** Optional fetch redirect policy; omitted preserves the existing fetch default. */
   redirect?: RequestInit['redirect'];
+  /** Optional JSONL trace sink; set by HTTPClient from HYPER_HTTP_TRACE_FILE. */
+  trace?: { path: string; operation?: string };
 }
 
 export type RequestOverrides = Pick<RequestOptions, 'retries' | 'backoff' | 'timeout' | 'signal' | 'retryStatuses' | 'redirect' | 'headers'>;
@@ -82,6 +85,7 @@ async function requestWithRetryHandled<T>(
     retryStatuses = [],
     rawBody = false,
     redirect,
+    trace,
   } = options;
 
   // Build URL with query params
@@ -107,79 +111,116 @@ async function requestWithRetryHandled<T>(
     }
   }
 
+  const startedAt = Date.now();
+  const tracedBody = () => (body === undefined ? null : rawBody ? '<opaque non-JSON body>' : redactTraceValue(body));
+  const record = (outcome: string, response: { status: number; headers: Record<string, string> } | null, error?: unknown) => {
+    if (!trace) return;
+    appendHttpTrace(trace.path, {
+      timestamp_unix_ms: Date.now(),
+      pid: typeof process !== 'undefined' && process?.pid ? process.pid : null,
+      operation: trace.operation ?? url,
+      method,
+      url: finalUrl,
+      request: tracedBody(),
+      response: response
+        ? { status: response.status, headers: response.headers, body: '<omitted: may contain secrets>' }
+        : { status: null, headers: {}, body: '<omitted: may contain secrets>' },
+      duration_ms: Date.now() - startedAt,
+      outcome,
+      ...(error === undefined ? { error: null } : {
+        error: error instanceof APIError ? `HTTP ${error.statusCode}` : (error as Error)?.name ?? 'Error',
+      }),
+    });
+  };
+
   let lastError: Error | undefined;
+  let phase: 'send' | 'handle' = 'send';
 
-  for (let attempt = 0; attempt < retries; attempt++) {
-    const controller = new AbortController();
-    let abortSource: 'external' | 'timeout' | null = null;
-    const abortRequest = () => {
-      if (abortSource !== null) return;
-      abortSource = 'external';
-      controller.abort(signal?.reason);
-    };
-    const timeoutError = requestTimeoutError(timeout);
-    const timeoutId = setTimeout(() => {
-      if (abortSource !== null) return;
-      abortSource = 'timeout';
-      controller.abort(timeoutError);
-    }, timeout);
-    let responseReceived = false;
-    let retry = false;
-    try {
-      if (signal?.aborted) abortRequest();
-      signal?.addEventListener('abort', abortRequest, { once: true });
+  try {
+    for (let attempt = 0; attempt < retries; attempt++) {
+      const controller = new AbortController();
+      let abortSource: 'external' | 'timeout' | null = null;
+      const abortRequest = () => {
+        if (abortSource !== null) return;
+        abortSource = 'external';
+        controller.abort(signal?.reason);
+      };
+      const timeoutError = requestTimeoutError(timeout);
+      const timeoutId = setTimeout(() => {
+        if (abortSource !== null) return;
+        abortSource = 'timeout';
+        controller.abort(timeoutError);
+      }, timeout);
+      let responseReceived = false;
+      let retry = false;
+      try {
+        if (signal?.aborted) abortRequest();
+        signal?.addEventListener('abort', abortRequest, { once: true });
 
-      const response = await fetch(finalUrl, {
-        method,
-        headers,
-        body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
-        signal: controller.signal,
-        ...(redirect === undefined ? {} : { redirect }),
-      });
-      responseReceived = true;
-      if (retryStatuses.includes(response.status) && attempt < retries - 1) {
-        void response.body?.cancel().catch(() => undefined);
-        retry = true;
-      } else {
-        return await handle(response, method);
+        const response = await fetch(finalUrl, {
+          method,
+          headers,
+          body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
+          signal: controller.signal,
+          ...(redirect === undefined ? {} : { redirect }),
+        });
+        responseReceived = true;
+        if (retryStatuses.includes(response.status) && attempt < retries - 1) {
+          void response.body?.cancel().catch(() => undefined);
+          retry = true;
+        } else {
+          phase = 'handle';
+          const result = await handle(response, method);
+          record('success', { status: response.status, headers: traceResponseHeaders(response) });
+          return result;
+        }
+      } catch (error: any) {
+        const transportTimedOut = hasTransportTimeout(error);
+        const requestError = abortSource === 'timeout'
+          ? timeoutError
+          : transportTimedOut
+            ? requestTimeoutError(undefined, error)
+            : error;
+        lastError = requestError;
+
+        if (abortSource === 'external') throw signal?.reason ?? error;
+
+        // Check if it's a transient error (network, timeout, etc.)
+        const isTransient = !responseReceived && (
+          abortSource === 'timeout' ||
+          transportTimedOut ||
+          error.name === 'AbortError' ||
+          error.cause?.code === 'ECONNREFUSED' ||
+          error.cause?.code === 'ECONNRESET' ||
+          error.cause?.code === 'ETIMEDOUT'
+        );
+
+        if (isTransient && attempt < retries - 1) {
+          retry = true;
+        } else {
+          throw requestError;
+        }
+      } finally {
+        clearTimeout(timeoutId);
+        signal?.removeEventListener('abort', abortRequest);
       }
-    } catch (error: any) {
-      const transportTimedOut = hasTransportTimeout(error);
-      const requestError = abortSource === 'timeout'
-        ? timeoutError
-        : transportTimedOut
-          ? requestTimeoutError(undefined, error)
-          : error;
-      lastError = requestError;
 
-      if (abortSource === 'external') throw signal?.reason ?? error;
-
-      // Check if it's a transient error (network, timeout, etc.)
-      const isTransient = !responseReceived && (
-        abortSource === 'timeout' ||
-        transportTimedOut ||
-        error.name === 'AbortError' ||
-        error.cause?.code === 'ECONNREFUSED' ||
-        error.cause?.code === 'ECONNRESET' ||
-        error.cause?.code === 'ETIMEDOUT'
-      );
-
-      if (isTransient && attempt < retries - 1) {
-        retry = true;
-      } else {
-        throw requestError;
+      if (retry) {
+        await waitForBackoff(backoff * (attempt + 1) * 1000, signal);
       }
-    } finally {
-      clearTimeout(timeoutId);
-      signal?.removeEventListener('abort', abortRequest);
     }
 
-    if (retry) {
-      await waitForBackoff(backoff * (attempt + 1) * 1000, signal);
+    throw lastError || new Error('Request failed');
+  } catch (error) {
+    // One trace line per logical request: transport failures while sending,
+    // HTTP-level failures and body-decode failures while handling.
+    if (phase === 'handle') {
+      record(error instanceof APIError ? 'http_error' : 'decode_error', null, error);
+    } else {
+      record('transport_error', null, error);
     }
+    throw error;
   }
-
-  throw lastError || new Error('Request failed');
 }
 
 /**
@@ -250,6 +291,8 @@ export class HTTPClient {
   private baseUrl: string;
   private apiKey: string;
   private timeout: number;
+  /** One HYPER_HTTP_TRACE_FILE discovery per client; '' disables tracing. */
+  private traceFile?: string;
 
   constructor(baseUrl: string, apiKey: string, timeout: number = 30000) {
     this.baseUrl = baseUrl.replace(/\/$/, ''); // Remove trailing slash
@@ -263,6 +306,11 @@ export class HTTPClient {
 
   get credential(): string {
     return this.apiKey;
+  }
+
+  private traceOf(operation: string): { path: string; operation: string } | undefined {
+    if (this.traceFile === undefined) this.traceFile = resolveHttpTraceFilePath() ?? '';
+    return this.traceFile ? { path: this.traceFile, operation } : undefined;
   }
 
   private get headers(): Record<string, string> {
@@ -280,6 +328,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'GET',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: this.headers,
       params,
       timeout: options.timeout ?? this.timeout,
@@ -294,7 +343,7 @@ export class HTTPClient {
   /** Inspect the authenticated redirect without sending credentials to the target. */
   async getRedirectLocation(path: string): Promise<string> {
     return requestWithRetryHandled({
-      method: 'GET', url: `${this.baseUrl}${path}`, headers: this.headers,
+      method: 'GET', url: `${this.baseUrl}${path}`, trace: this.traceOf(path), headers: this.headers,
       timeout: this.timeout, redirect: 'manual',
     }, async response => {
       await response.body?.cancel();
@@ -312,7 +361,7 @@ export class HTTPClient {
   /** Consume a streamed response while the request deadline remains active. */
   async getStream<T>(path: string, consume: (response: Response) => Promise<T>, options: RequestOverrides = {}): Promise<T> {
     return requestWithRetryHandled({
-      method: 'GET', url: `${this.baseUrl}${path}`, headers: this.headers,
+      method: 'GET', url: `${this.baseUrl}${path}`, trace: this.traceOf(path), headers: this.headers,
       timeout: options.timeout ?? this.timeout, signal: options.signal,
       retries: 1, redirect: 'error',
     }, async response => {
@@ -329,6 +378,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'GET',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: { ...this.headers, ...(headers ?? {}) },
       params,
       timeout: this.timeout,
@@ -339,6 +389,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'POST',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: { ...this.headers, ...options.headers },
       body,
       timeout: options.timeout ?? this.timeout,
@@ -354,6 +405,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'POST',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: this.headers,
       body,
       timeout: options.timeout ?? this.timeout,
@@ -374,6 +426,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'POST',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: {
         'Authorization': `Bearer ${this.apiKey}`,
         'Content-Type': contentType,
@@ -393,6 +446,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'PATCH',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: this.headers,
       body,
       timeout: this.timeout,
@@ -403,6 +457,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'PUT',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: this.headers,
       body,
       timeout: this.timeout,
@@ -413,6 +468,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'DELETE',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: this.headers,
       body,
       timeout: this.timeout,
@@ -452,6 +508,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'POST',
       url,
+      trace: this.traceOf(path),
       headers,
       body: formData as any,
       rawBody: true,
@@ -481,6 +538,7 @@ export class HTTPClient {
     return requestWithRetryHandled({
       method: 'POST',
       url: `${this.baseUrl}${path}`,
+      trace: this.traceOf(path),
       headers: {
         'Authorization': `Bearer ${this.apiKey}`,
       },
