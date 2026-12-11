@@ -125,7 +125,12 @@ def _persona_catalog_entry_from_data(value: Any) -> PersonaCatalogEntry:
     data = _record(value)
     if data is None:
         raise PersonaError("persona_invalid", "Backend persona entry must be an object")
-    name = assert_persona_id(data.get("name") or data.get("id"))
+    # ts reads name with ?? (not ||): an empty-string name is invalid, never
+    # silently replaced by the id (personas.ts:120).
+    raw_name = data.get("name")
+    if raw_name is None:
+        raw_name = data.get("id")
+    name = assert_persona_id(raw_name)
     if "id" in data and data["id"] != name:
         raise PersonaError("persona_invalid", f"Backend persona id/name mismatch for '{name}'")
     description = _required_string(
@@ -272,7 +277,9 @@ class PersonasAPI:
         rereads, canonical USER/SOUL precedence, and no-fallback error
         behavior. Failures never fall back.
         """
-        if agent_id is not None and not agent_id.strip():
+        if agent_id is not None and (not isinstance(agent_id, str) or not agent_id.strip()):
+            # ts raises the typed agent_id_required response for anything that
+            # is not a non-blank string (personas.ts:293-295).
             raise PersonaError("agent_id_required", "agent_id must not be blank")
         data = self._http.get("/personas/resolve",
                               params=None if agent_id is None else {"agent_id": agent_id})

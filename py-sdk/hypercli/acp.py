@@ -35,7 +35,7 @@ ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE = 4404
 ACP_TERMINAL_CLOSE_CODES = frozenset({4401, 4403, 4404, 4408})
 UpdateListener = Callable[[dict[str, Any]], Any]
 RequestListener = Callable[..., Any]
-# ts acp.ts:447 — typed elicitation responder refusal carries this code/message.
+# ts acp.ts:503 — typed elicitation responder refusal carries this code/message.
 ELICITATION_NO_RESPONDER_ERROR_CODE = -32603
 ELICITATION_NO_RESPONDER_MESSAGE = "No elicitation responder"
 _UNSET_CWD = object()

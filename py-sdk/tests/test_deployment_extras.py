@@ -188,6 +188,57 @@ async def test_subscribe_logs_replays_history_and_streams(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_subscribe_logs_reads_plain_text_lines(monkeypatch):
+    """A pre-envelope or plain-text server stays readable (ts agents.ts:561-569)."""
+
+    async def peer(ws):
+        await ws.send("plain line one\n")
+        await ws.send(json.dumps("a bare JSON string"))
+        await ws.send(json.dumps({"log": "wrong event shape", "event": ["log"]}))
+        await ws.send(json.dumps({"event": "log", "log": "structured"}))
+        await asyncio.sleep(0.2)
+        await ws.close()
+
+    lines = []
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        deployments = make_deployments()
+        deployments._agents_ws_url = f"ws://127.0.0.1:{port}"
+        deployments.logs_token = lambda agent_id: {
+            "agent_id": agent_id, "token": "t", "expires_at": "x", "ws_url": "x"}
+        deployments.resolve_agent_id = lambda value: "agent-1"
+        await asyncio.wait_for(deployments.subscribe_logs("agent-1", lines.append), 10)
+    # Non-JSON and non-event frames degrade to readable lines: the delivered
+    # line is the raw frame text, JSON quotes included.
+    assert lines == ["plain line one\n", "\"a bare JSON string\"",
+                     '{"log": "wrong event shape", "event": ["log"]}', "structured"]
+
+
+@pytest.mark.asyncio
+async def test_subscribe_logs_runner_snapshot_requires_runner_transport(monkeypatch):
+    """The STREAM mirror of the REST rule: snapshots must be runner
+    captures (ts agents.ts:536-543)."""
+
+    async def peer(ws):
+        await ws.send(json.dumps({
+            "event": "captured_logs", "agent_id": "agent-1", "logs": "blob",
+            "unavailable": None, "captures": [], "transport": "docker"}))
+        await asyncio.sleep(0.2)
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        deployments = make_deployments()
+        deployments._agents_ws_url = f"ws://127.0.0.1:{port}"
+        deployments.logs_token = lambda agent_id: {
+            "agent_id": agent_id, "token": "t", "expires_at": "x", "ws_url": "x"}
+        deployments.resolve_agent_id = lambda value: "agent-1"
+        with pytest.raises(RuntimeError, match="Invalid captured logs snapshot"):
+            await asyncio.wait_for(
+                deployments.subscribe_logs("agent-1", lambda line: None,
+                                           on_captured_logs=lambda snapshot: None), 10)
+
+
+@pytest.mark.asyncio
 async def test_subscribe_logs_history_only_and_runner_snapshots(monkeypatch):
     async def history_peer(ws):
         await ws.send(json.dumps({"event": "log", "log": "replayed"}))

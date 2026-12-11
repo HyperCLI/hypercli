@@ -271,7 +271,7 @@ def session_message_meta_from_wire(value: object, *, legacy_read: bool = True) -
         if key in seen_keys:
             _fail()
         seen_keys.add(key)
-        actors: dict[str, SessionReactionMember] = {}
+        actors: dict[str, dict[str, Any]] = {}
         actor_keys: set[str] = set()
         for member in group["actors"]:
             _closed(member, frozenset({"actor", "receipt"}))
@@ -281,13 +281,13 @@ def session_message_meta_from_wire(value: object, *, legacy_read: bool = True) -
             if not isinstance(actor, dict) or not isinstance(actor.get("id"), str) or actor["id"] in actor_keys:
                 _fail()
             actor_keys.add(actor["id"])
-            actors[actor["id"]] = SessionReactionMember(
-                actor["isBot"], member["receipt"] if isinstance(member["receipt"], str) else None)
+            # Receipts pass through verbatim: a non-string value here must
+            # fail the whole read at the re-validation below, never coerce
+            # to null and pass (ts sessions.ts:186-194).
+            actors[actor["id"]] = {"isBot": actor["isBot"], "receipt": member["receipt"]}
         converted[key] = {
             "count": group["count"],
-            "actors": {
-                key: {"isBot": member.is_bot, "receipt": member.receipt} for key, member in actors.items()
-            },
+            "actors": actors,
             "actorsComplete": group["actorsComplete"],
         }
     return session_message_meta_from_wire({

@@ -72,9 +72,13 @@ class APIError(Exception):
 
 
 def _retry_after_seconds(response: httpx.Response) -> int | None:
-    """Parse a delta-seconds Retry-After header; anything else is ignored (ts http.ts:199)."""
+    """Parse a delta-seconds Retry-After header; anything else is ignored (ts http.ts:240-261).
+
+    ts gates on ASCII ``\\d+`` — a strict digit run. Anything else (HTTP
+    dates, decimals, whitespace, exotic Unicode digits) means "no signal".
+    """
     raw = (response.headers.get("retry-after") or "").strip()
-    if raw.isdigit():
+    if raw and all("0" <= character <= "9" for character in raw):
         return int(raw)
     return None
 

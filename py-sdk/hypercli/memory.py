@@ -2,7 +2,7 @@
 
 Wire contract: agents/backend/agents/memory_routes.py.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ class MemorySearchResult(MemoryChunk):
     title: str | None = None
     summary_text: str | None = None
     # Owning session's summary keywords; empty on pre-envelope deployments.
-    summary_keywords: list[str] = None
+    summary_keywords: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, row: dict[str, Any]) -> "MemorySearchResult":

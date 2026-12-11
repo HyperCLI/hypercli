@@ -1824,12 +1824,11 @@ class RunnerPresenceEvent:
 
     type: str
     runner_id: str
-    presence: str
-    at: str | None = None
+    presence: Any
+    at: Any = None
 
     @property
     def agent_id(self) -> None:
-        # Presence addresses a runner, never a deployment.
         return None
 
 
@@ -2387,13 +2386,16 @@ def _deployment_event_frame(frame: Any):
         runner_id = frame.get("runner_id")
         if not isinstance(runner_id, str) or not runner_id:
             return None
+        # ts dispatches the raw record; never fabricate a value for a
+        # degenerate presence or timestamp (ts agents.ts inside the register
+        # gate, no coercion either).
         presence = frame.get("presence")
         at = frame.get("at")
         return RunnerPresenceEvent(
             type="runner.presence",
             runner_id=runner_id,
-            presence=presence if isinstance(presence, str) else "",
-            at=at if isinstance(at, str) else None,
+            presence=presence,
+            at=at,
         )
     if frame_type == "roomCreated":
         room_id = frame.get("room_id")
@@ -3670,7 +3672,11 @@ class Deployments:
                             continue
                         frame = json.loads(raw)
                         if not isinstance(frame, dict):
-                            raise DeploymentEventStreamError("Invalid deployment event")
+                            # ts ignores shape-gate failures after ready
+                            # (agents.ts:4551-4580): kill the frame, not the
+                            # stream. Malformed KNOWN reaction frames stay
+                            # fatal in the dispatch below.
+                            continue
                         event = _deployment_event_frame(frame)
                         if event is None:
                             # An unknown product frame is ignored, never teardown.
@@ -5277,20 +5283,31 @@ class Deployments:
                 try:
                     payload = json.loads(msg)
                 except (TypeError, json.JSONDecodeError):
+                    # A pre-envelope or plain-text server stays readable
+                    # (ts parseAgentLogFrame, agents.ts:561-569): the raw
+                    # frame is the line.
+                    result = handler(str(msg or ""))
+                    if inspect.isawaitable(result):
+                        await result
                     continue
-                if not isinstance(payload, dict):
+                if not isinstance(payload, dict) or not isinstance(payload.get("event"), str):
+                    result = handler(str(msg or ""))
+                    if inspect.isawaitable(result):
+                        await result
                     continue
-                event = payload.get("event")
+                event = payload["event"]
                 if event == "log":
-                    result = handler(str(payload.get("log") or ""))
+                    log = payload.get("log")
+                    result = handler(log if isinstance(log, str) else str(log or ""))
                     if inspect.isawaitable(result):
                         await result
                 elif event == "captured_logs":
-                    if not (isinstance(payload.get("agent_id"), str)
-                            and (payload.get("logs") is None or isinstance(payload.get("logs"), str))
-                            and (payload.get("unavailable") is None
-                                 or isinstance(payload.get("unavailable"), str))
-                            and isinstance(payload.get("captures"), list)):
+                    if (payload.get("transport") != "runner"
+                            or not isinstance(payload.get("agent_id"), str)
+                            or not (payload.get("logs") is None or isinstance(payload.get("logs"), str))
+                            or not (payload.get("unavailable") is None
+                                    or isinstance(payload.get("unavailable"), str))
+                            or not isinstance(payload.get("captures"), list)):
                         raise RuntimeError("Invalid captured logs snapshot")
                     if on_captured_logs is None:
                         raise RuntimeError(

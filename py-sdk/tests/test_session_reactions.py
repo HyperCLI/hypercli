@@ -128,6 +128,84 @@ def test_rejects_malformed_metadata_envelopes(meta):
         session_message_meta_from_wire(meta)
 
 
+def test_legacy_rollout_receipt_must_fail_revalidation_when_malformed():
+    """ts carries legacy receipts through verbatim and fails the whole read
+    when re-validation rejects them (sessions.ts:186-194)."""
+    def legacy(receipt):
+        return {
+            "reactions": [{"reaction": {"kind": "custom", "value": "teams:heart"},
+                           "count": None,
+                           "actors": [{"actor": {"id": "teams:user", "isBot": False},
+                                       "receipt": receipt}],
+                           "actorsComplete": False}],
+            "reactionSupport": "supported", "reactionsComplete": False,
+        }
+
+    # A legitimate null receipt reads fine and stays wire-faithful.
+    meta = session_message_meta_from_wire(legacy(None))
+    group = meta.reactions["custom:teams:heart"]
+    assert group.actors["teams:user"].receipt is None
+    assert group.actors["teams:user"].is_bot is False
+
+    # A non-string receipt is malformed, never coerced to null.
+    for bad in (42, True, []):
+        with pytest.raises(SessionReactionError, match="Invalid session reaction metadata"):
+            session_message_meta_from_wire(legacy(bad))
+
+
+@pytest.mark.asyncio
+async def test_non_dict_frames_after_ready_are_ignored_without_teardown():
+    """ts drops shape-gate failures on the deployment stream (agents.ts:4551-4580)."""
+    transition = {"type": "deployment.transition", "agent_id": "agent-1", "state": "RUNNING"}
+    frames = [
+        json.dumps(123),
+        json.dumps("just a string"),
+        json.dumps(transition),
+        json.dumps([{"type": "roomReaction"}]),
+        json.dumps({"type": "deployment.transition", "agent_id": "agent-2"}),
+    ]
+    events: list = []
+    stop = asyncio.Event()
+    sent = asyncio.Event()
+
+    async def handler(ws):
+        await ws.send(json.dumps({"type": "ready"}))
+        for frame in frames:
+            await ws.send(frame)
+        sent.set()
+        await ws.wait_closed()
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        api = make_deployments(f"http://127.0.0.1:{port}/agents")
+        api._post = lambda path, json=None, headers=None: {
+            "token": "fixture-token", "ws_url": f"ws://127.0.0.1:{port}/ws/deployments"}
+        task = asyncio.create_task(api.subscribe(events.append, stop_event=stop))
+        try:
+            await asyncio.wait_for(sent.wait(), 10)
+            await asyncio.sleep(0.2)
+            stop.set()
+            await asyncio.wait_for(task, 10)
+        finally:
+            stop.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    # Only the dict frames matching the gate survive; no stream error fired.
+    assert [getattr(event, "type", None) for event in events] == [
+        "deployment.transition", "deployment.transition"]
+
+
+@pytest.mark.asyncio
+async def test_runner_presence_dispatches_raw_values_without_fabrication():
+    frames = [{"type": "runner.presence", "runner_id": "runner-1",
+               "presence": 7, "at": None}]
+    events = await run_event_stream(frames)
+    assert len(events) == 1
+    assert isinstance(events[0], RunnerPresenceEvent)
+    assert events[0].presence == 7  # raw dispatch, never coerced to ""
+    assert events[0].at is None
+
+
 def test_unknown_support_without_complete_meta_reads_with_null_stamp():
     meta = session_message_meta_from_wire(
         {"reactions": {}, "reactionSupport": "unknown", "reactionsComplete": False})

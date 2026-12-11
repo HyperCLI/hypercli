@@ -84,7 +84,14 @@ class SkillCatalog:
             response = client.get(
                 f"{self._http.base_url}/skills/{name}/artifacts/{artifact}",
                 headers={"Authorization": f"Bearer {self._http.api_key}"},
+                follow_redirects=False,
             )
+        if 300 <= response.status_code < 400:
+            # ts fetches the artifact stream with redirect:'error' (ts
+            # http.ts:366): a redirect here is a catalog integrity failure,
+            # never followed with product credentials attached.
+            from .http import APIError
+            raise APIError(response.status_code, "Unexpected skills artifact redirect")
         if response.status_code >= 400:
             from .http import APIError
             try:

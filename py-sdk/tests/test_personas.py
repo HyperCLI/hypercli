@@ -142,6 +142,23 @@ def test_artifact_entry_validation_rejects_malformed_shapes():
         persona_artifact_from_data({**artifact_payload(), "sources": {"PERSONA.md": {"sha256": DIGEST}}})
 
 
+def test_empty_string_name_fails_instead_of_falling_back_to_id():
+    """ts reads name with ?? (personas.ts:120): the empty string is invalid,
+    never silently replaced by the id."""
+    with pytest.raises(PersonaError):
+        persona_artifact_from_data({**artifact_payload(), "name": ""})
+
+
+def test_resolve_rejects_non_string_agent_ids_with_the_typed_error(monkeypatch):
+    http = Mock()
+    api = PersonasAPI(http)
+    for bad in (5, True, [], object()):
+        with pytest.raises(PersonaError) as error:
+            api.resolve(bad)
+        assert error.value.code == "agent_id_required"
+    http.get.assert_not_called()
+
+
 def test_resolution_decodes_canonical_and_selected_personas():
     from hypercli.personas import _persona_resolution_from_data
 

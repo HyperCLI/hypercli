@@ -93,10 +93,19 @@ def test_billing_list_transactions_maps_filters_and_envelope():
 def test_billing_balance_details_and_typed_checkout():
     http = StubHTTP()
     http.rows["/api/balance"] = {"total_balance": "1", "balance": "0.5",
-                                 "available_balance": "0.5"}
+                                 "available_balance": "0.5",
+                                 "pending_reservations": "0.25", "user_id": "user-9",
+                                 "currency": "USD", "decimals": 6}
     billing = Billing(http)
     details = billing.balance_details()
     assert (details.total, details.paid, details.available) == ("1", "0.5", "0.5")
+    assert details.pending_reservations == "0.25"
+    assert details.user_id == "user-9"
+    # Absent keys settle to the ts defaults, never None.
+    http.rows["/api/balance"] = {"total_balance": "1"}
+    minimal = billing.balance()
+    assert minimal.pending_reservations == "0"
+    assert minimal.user_id == ""
 
     http.rows["/api/stripe/top_up"] = {"session_id": "cs_1", "checkout_url": "https://stripe/c"}
     assert isinstance(billing.create_top_up_checkout(25.0), TopUpCheckoutSession)
@@ -162,6 +171,36 @@ def test_api_error_retry_after_seconds_parsed_from_header():
     with pytest.raises(APIError) as caught:
         _handle_response(response)
     assert caught.value.retry_after_seconds is None
+
+
+def test_api_error_retry_after_seconds_is_ascii_digit_strict():
+    """ts gates on ASCII \\d+ (http.ts:240-241): exotic digits and decimals
+    carry no signal, and must never raise past the APIError."""
+    import httpx as _httpx
+
+    from hypercli.http import _handle_response, _retry_after_seconds
+
+    class _RawHeaderResponse:
+        """httpx cannot hold non-ASCII header text; exercise the gate directly."""
+
+        def __init__(self, value):
+            self.headers = {"retry-after": value}
+
+    # Exotic Unicode digits are not ASCII digit runs: no signal, no ValueError.
+    for header in ("١٢٠", "１２３", "²", "12 0", "1.5", "+120", ""):
+        assert _retry_after_seconds(_RawHeaderResponse(header)) is None, header
+
+    for header, expected in (("120", 120), ("0", 0), ("007", 7)):
+        assert _retry_after_seconds(_RawHeaderResponse(header)) == expected, header
+
+    # The ASCII-shaped deviations still surface as ordinary APIErrors.
+    for header in ("12 0", "1.5", "+120"):
+        response = _httpx.Response(429, text="retry",
+                                   headers={"Retry-After": header},
+                                   request=_httpx.Request("GET", "https://api.test/api/x"))
+        with pytest.raises(APIError) as caught:
+            _handle_response(response)
+        assert caught.value.retry_after_seconds is None
 
 
 def test_system_status_reads_the_agents_health(monkeypatch):
@@ -340,7 +379,7 @@ def test_files_download_url_never_forwards_generic_responses(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_job_metrics_snapshot_and_stream(monkeypatch):
+async def test_job_metrics_snapshot_stream_and_typed_close_errors(monkeypatch):
     frame = {"event": "metrics_snapshot", "data": {"gpus": [], "system": None}}
 
     async def peer(ws):
@@ -367,6 +406,41 @@ async def test_job_metrics_snapshot_and_stream(monkeypatch):
             jobs, "get", lambda job_id: type("Job", (), {"job_key": "job-key-1"})())
         with pytest.raises(RuntimeError, match="no metrics"):
             await jobs.metrics("job-1")
+
+
+@pytest.mark.asyncio
+async def test_job_metrics_stream_closes_cleanly_and_fails_invalid_json(monkeypatch):
+    async def closer(ws):
+        # Mirror closes: no snapshot ever arrives.
+        await asyncio.sleep(0.05)
+
+    async with serve(closer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
+        monkeypatch.setattr(
+            jobs, "get", lambda job_id: type("Job", (), {"job_key": "job-key-1"})())
+        with pytest.raises(RuntimeError,
+                            match="metrics stream closed before first snapshot"):
+            await jobs.metrics("job-1")
+
+    async def garbage(ws):
+        await ws.send("not json at all")
+        await asyncio.sleep(0.2)
+
+    async with serve(garbage, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
+        monkeypatch.setattr(
+            jobs, "get", lambda job_id: type("Job", (), {"job_key": "job-key-1"})())
+        with pytest.raises(RuntimeError, match="invalid metrics frame"):
+            await jobs.metrics("job-1")
+
+
+def test_memory_search_result_keywords_default_to_a_list():
+    from hypercli.memory import MemorySearchResult
+
+    assert MemorySearchResult(
+        id="c", session_id="s", seq_start=1, seq_end=2, text="t").summary_keywords == []
 
 
 @pytest.mark.asyncio

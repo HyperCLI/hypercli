@@ -388,3 +388,15 @@ def test_skill_catalog_artifact_returns_raw_verified_bytes(monkeypatch):
     assert artifact["sha256"] == "a" * 64
     assert captured["url"].endswith("/skills/hypercli-knowledge/artifacts/refs/example.md")
     assert captured["headers"]["authorization"] == "Bearer fixture-key"
+
+
+def test_skill_catalog_artifact_never_follows_a_redirect(monkeypatch):
+    """ts streams the artifact with redirect:'error' (http.ts:366)."""
+    def send(self, request, **kwargs):
+        return httpx.Response(307, headers={"Location": "https://evil.test/exfil"},
+                              request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    catalog = SkillCatalog(StubHTTP())
+    with pytest.raises(APIError, match="Unexpected skills artifact redirect"):
+        catalog.artifact("hypercli-knowledge", "refs/example.md")

@@ -14,6 +14,8 @@ class Balance:
     available: str
     currency: str = "USD"
     decimals: int = 2
+    pending_reservations: str = "0"
+    user_id: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "Balance":
@@ -24,6 +26,8 @@ class Balance:
             available=data.get("available_balance", "0"),
             currency=data.get("currency") or "USD",
             decimals=data.get("decimals") if data.get("decimals") is not None else 2,
+            pending_reservations=data.get("pending_reservations") or "0",
+            user_id=data.get("user_id") or "",
         )
 
 

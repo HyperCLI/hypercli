@@ -480,8 +480,11 @@ class Jobs:
             async for raw in ws:
                 try:
                     payload = json.loads(raw)
-                except (TypeError, ValueError):
-                    continue
+                except (TypeError, ValueError) as exc:
+                    # ts fails the stream on an unparseable metrics frame
+                    # (jobs.ts:396-409); non-dict payloads with no event
+                    # key simply fall through below.
+                    raise RuntimeError("invalid metrics frame") from exc
                 if not isinstance(payload, dict):
                     continue
                 event = payload.get("event")
@@ -495,6 +498,8 @@ class Jobs:
         stream = self.metrics_stream(job_id, interval=60)
         try:
             return await stream.__anext__()
+        except StopAsyncIteration:
+            raise RuntimeError("metrics stream closed before first snapshot") from None
         finally:
             await stream.aclose()
 
