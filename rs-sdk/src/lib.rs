@@ -16,6 +16,7 @@ mod files;
 /// Platform-independent host publication and runtime-local MCP contracts.
 pub mod host_access;
 mod instances;
+mod integrations;
 mod jobs;
 mod keys;
 mod mcp;
@@ -71,6 +72,12 @@ pub use config::{
 };
 pub use feedback::{BugReportReceipt, BugReportSubmission, BugReportAttachment};
 pub use files::{File, FilesClient};
+pub use integrations::{
+    connection_tags, derive_integrations_api_base, ConnectCompletion, ConnectSession,
+    ConnectionEntry, ConnectionInfo, CredentialsResponse, DisconnectReceipt, EnabledReceipt,
+    IntegrationsApiError, IntegrationsClient, IntegrationsError, LabelReceipt, Provider,
+    TokenResponse, UpdateReceipt,
+};
 pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
 pub use jobs::{
     find_by_hostname, find_by_ip, is_uuid, CreateJobOptions, Job, JobExecResult, JobListFilters,
