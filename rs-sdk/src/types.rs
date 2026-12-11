@@ -1882,6 +1882,51 @@ pub struct AgentLaunchValueMutation {
     pub launch_epoch: u64,
 }
 
+/// One per-agent inference target: a loopback `hyper-acp` lane (coding,
+/// default, decision) retarget whose key material lives in launch secrets
+/// and never round-trips in a response.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AgentInferenceTarget {
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub has_key: bool,
+}
+
+/// Listing of a deployment's configured inference targets.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AgentInferenceTargetList {
+    pub agent_id: String,
+    #[serde(default)]
+    pub targets: Vec<AgentInferenceTarget>,
+    #[serde(default)]
+    pub launch_epoch: u64,
+}
+
+/// Request body for setting one inference target. The key is redacted from
+/// HTTP traces, like launch secrets.
+#[derive(Clone, Debug)]
+pub struct AgentInferenceTargetInput<'a> {
+    pub base_url: &'a str,
+    pub model: Option<&'a str>,
+    pub key: Option<&'a str>,
+}
+
+/// Receipt of setting or removing one per-agent inference target.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AgentInferenceTargetMutation {
+    pub agent_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub present: bool,
+    #[serde(default)]
+    pub key_present: bool,
+    #[serde(default)]
+    pub launch_epoch: u64,
+}
+
 impl Deployment {
     /// True for new stable-tag deployments and legacy deployments that only
     /// carry the per-agent Buzz public-key tag.

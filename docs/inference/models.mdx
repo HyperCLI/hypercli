@@ -34,6 +34,25 @@ If you are minting narrowed keys, inference routes resolve the requested model f
 
 Aliases such as `kimi-k3-anthropic`, `default`, and `coding-anthropic` still resolve back to the same canonical model for auth.
 
+## Loopback inference inside a hosted agent
+
+A hosted ACP runtime (OpenCode, OpenClaw, Hermes) also runs a loopback
+inference listener shipped in the runtime image, serving the three hardcoded
+model names `hyper-acp/coding`, `hyper-acp/default`, and
+`hyper-acp/decision`. The seeded runtime configurations register them as a
+real provider at `http://127.0.0.1:18522` over the same routes as the
+platform gateway — `/v1/chat/completions`, `/v1/messages`, and
+`/v1/systemone` — and the listener retargets each name to the hosted
+runtime's configured inference lane (`HYPER_INFERENCE_BASE`, which falls
+back to `HYPER_API_BASE`). Requests may take arbitrarily long: the
+listener applies no timeout of its own, streams responses through, and
+answers an unavailable upstream with an explicit machine-readable
+`503 model_unavailable` error rather than falling back to another gateway.
+
+Per-agent targets for the three names live in the launch contract — use
+[`hyper agents inference`](/cli/commands/agents) or the deployments
+inference-target API to list, set, and remove them while the agent is stopped.
+
 ## Decision model
 
 HyperCLI uses **`decision`** as the public model name for structured decisions.

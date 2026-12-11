@@ -1717,6 +1717,69 @@ class AgentLaunchValueMutation:
         )
 
 
+@dataclass(frozen=True)
+class AgentInferenceTarget:
+    """One per-agent inference target: a loopback lane retarget whose key
+    material stays in launch secrets and is never returned."""
+
+    name: str
+    base_url: str
+    model: str | None = None
+    has_key: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AgentInferenceTarget":
+        model = data.get("model")
+        return cls(
+            name=str(data.get("name") or ""),
+            base_url=str(data.get("base_url") or ""),
+            model=str(model) if model else None,
+            has_key=bool(data.get("has_key", False)),
+        )
+
+
+@dataclass(frozen=True)
+class AgentInferenceTargetList:
+    """Listing response for a deployment's inference targets."""
+
+    agent_id: str
+    targets: list[AgentInferenceTarget]
+    launch_epoch: int
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AgentInferenceTargetList":
+        return cls(
+            agent_id=str(data.get("agent_id") or ""),
+            targets=[
+                AgentInferenceTarget.from_dict(target)
+                for target in data.get("targets") or []
+                if isinstance(target, dict)
+            ],
+            launch_epoch=int(data.get("launch_epoch") or 0),
+        )
+
+
+@dataclass(frozen=True)
+class AgentInferenceTargetMutation:
+    """Receipt of setting or removing one per-agent inference target."""
+
+    agent_id: str
+    name: str
+    present: bool
+    key_present: bool
+    launch_epoch: int
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AgentInferenceTargetMutation":
+        return cls(
+            agent_id=str(data.get("agent_id") or ""),
+            name=str(data.get("name") or ""),
+            present=bool(data.get("present", False)),
+            key_present=bool(data.get("key_present", False)),
+            launch_epoch=int(data.get("launch_epoch") or 0),
+        )
+
+
 @dataclass
 class AgentCapacity:
     """Typed deployment-list envelope including stored and running capacity."""
@@ -1924,6 +1987,32 @@ class Agent:
     def delete_secret(self, key: str) -> AgentLaunchValueMutation:
         """Delete one persisted launch secret while stopped."""
         return self._require_deployments().delete_secret(self.id, key)
+
+    def inference_targets(self) -> AgentInferenceTargetList:
+        """List the deployment's per-agent inference targets (metadata only)."""
+        data = self._require_deployments().inference_targets(self.id)
+        if int(data.launch_epoch or 0) < self.launch_epoch:
+            raise RuntimeError("agent inference targets belong to an older launch epoch")
+        return data
+
+    def set_inference_target(
+        self,
+        slot: str,
+        base_url: str,
+        model: str | None = None,
+        key: str | None = None,
+    ) -> AgentInferenceTargetMutation:
+        """Set one per-agent inference target while stopped.
+
+        Key material goes to launch secrets and is never returned.
+        """
+        return self._require_deployments().set_inference_target(
+            self.id, slot, base_url, model=model, key=key
+        )
+
+    def remove_inference_target(self, slot: str) -> AgentInferenceTargetMutation:
+        """Remove one per-agent inference target while the agent is stopped."""
+        return self._require_deployments().remove_inference_target(self.id, slot)
 
     def wait_running(self, timeout: float = 300.0, poll_interval: float = 5.0) -> "Agent":
         wait_kwargs: dict[str, int] = {}
@@ -4103,6 +4192,48 @@ class Deployments:
             json={"value": str(value)},
         )
         return AgentLaunchValueMutation.from_dict(data)
+
+    def inference_targets(self, agent_id: str) -> AgentInferenceTargetList:
+        """List the deployment's per-agent inference targets (metadata only)."""
+        resolved_agent_id = self.resolve_agent_id(agent_id)
+        data = self._get(f"{AGENTS_API_PREFIX}/{resolved_agent_id}/inference-targets")
+        return AgentInferenceTargetList.from_dict(data)
+
+    def set_inference_target(
+        self,
+        agent_id: str,
+        slot: str,
+        base_url: str,
+        model: str | None = None,
+        key: str | None = None,
+    ) -> AgentInferenceTargetMutation:
+        """Set one per-agent inference target while stopped.
+
+        The slot is one of the three hardcoded loopback lanes (coding,
+        default, decision). Key material rides the request body to launch
+        secrets and is never returned.
+        """
+        resolved_agent_id = self.resolve_agent_id(agent_id)
+        resolved_slot = quote(str(slot), safe="")
+        payload: dict[str, Any] = {"base_url": str(base_url)}
+        if model is not None:
+            payload["model"] = str(model)
+        if key is not None:
+            payload["key"] = str(key)
+        data = self._put(
+            f"{AGENTS_API_PREFIX}/{resolved_agent_id}/inference-targets/{resolved_slot}",
+            json=payload,
+        )
+        return AgentInferenceTargetMutation.from_dict(data)
+
+    def remove_inference_target(self, agent_id: str, slot: str) -> AgentInferenceTargetMutation:
+        """Remove one per-agent inference target while the agent is stopped."""
+        resolved_agent_id = self.resolve_agent_id(agent_id)
+        resolved_slot = quote(str(slot), safe="")
+        data = self._delete(
+            f"{AGENTS_API_PREFIX}/{resolved_agent_id}/inference-targets/{resolved_slot}"
+        )
+        return AgentInferenceTargetMutation.from_dict(data)
 
     def delete_secret(self, agent_id: str, key: str) -> AgentLaunchValueMutation:
         """Delete one launch secret while the agent is stopped."""

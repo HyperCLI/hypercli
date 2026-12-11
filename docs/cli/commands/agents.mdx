@@ -41,6 +41,9 @@ Every command is `hyper agents <command>`.
 | `routines list`, `create`, `delete` | The routines of [`hyper routines`](/cli/commands/routines), with fewer verbs. | See that page | Yes |
 | `routines update <routine-id> [flags]` | Edit a routine in place. | Durable | Hidden |
 | `routes list`, `add`, `remove` | List, add or remove HTTPS routes. `add` takes `<id> <name> --port N`. | Read, or a remote change | Hidden |
+| `inference list <id>` | List the agent's per-agent inference targets (`coding`, `default`, `decision`). | Read | Yes |
+| `inference set <id> <coding\\|default\\|decision> --base-url URL [--model M] [--key-stdin \\| --key-file F]` | Retarget one loopback inference lane while stopped. | Durable (next START consumes it) | Yes |
+| `inference remove <id> <coding\\|default\\|decision>` | Remove one loopback inference lane's target. | Durable | Yes |
 | `archive <id>`, `restore <id>` | Move the agent out of active use, or bring it back stopped. | Remote change | Hidden |
 | `token <id> [--scope S ...]` | Mint a key scoped to the agent. Prints it once. | Secret output | Hidden |
 | `config <id>` | Dump the launch configuration. Same as `config get <id>`. | Read, sensitive | Hidden |
@@ -254,6 +257,41 @@ output is the key alone, and `--json` adds the full record. The key is not
 stored and never refreshes an existing credential, so save it at once and keep
 it out of logs. `--scope S` is repeatable; its values are joined into the key's
 name and do not narrow what the key can reach.
+
+## Retarget an agent's inference
+
+```bash
+hyper agents inference list docs-demo
+hyper agents inference set docs-demo coding --base-url https://inference.example.com --model provider/model
+hyper agents stop docs-demo
+printf '%s' "$(cat ./lane.key)" | hyper agents inference set docs-demo coding --base-url https://inference.example.com --key-stdin
+hyper agents inference remove docs-demo coding
+hyper agents start docs-demo
+```
+
+Every hosted ACP runtime runs a loopback inference listener that serves the
+three hardcoded model names `hyper-acp/coding`, `hyper-acp/default`, and
+`hyper-acp/decision` by proxying to the agent's inference lane. Each lane's
+target is stored in the launch contract — the base URL and optional upstream
+model as launch env, the key material as a launch secret — with key presence
+but never the key itself in any listing.
+
+`set` requires `--base-url` and replaces the whole target: omitted `--model`
+or key input clears them. Like the env and secret routes, changes are refused
+while the agent is anything but stopped, and the next `start` consumes them;
+there is deliberately no hot retarget of a running agent. Slot names are
+`coding`, `default`, and `decision`.
+
+Key material never rides argv. Supply it with `--key-stdin` (piped stdin
+only) or `--key-file F` (a file holding only the key), so it stays out of
+shell history and process listings. Trailing newlines are trimmed. Without
+either, `set` stores a target that uses the runtime's existing credential.
+
+<Note>
+The per-slot targets retarget the names the loopback provider serves. The
+bounded room-admission decision path is a separate, untouched transport: it
+never routes through these targets.
+</Note>
 
 `config` dumps the launch configuration applied at start, with secrets and
 registry credentials removed. `config set` is always refused: change the

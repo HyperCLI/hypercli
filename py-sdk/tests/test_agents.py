@@ -25,6 +25,9 @@ from hypercli.agents import (
     AGENTS_API_PREFIX,
     Agent,
     AgentCapacity,
+    AgentInferenceTarget,
+    AgentInferenceTargetList,
+    AgentInferenceTargetMutation,
     AgentLaunchValueMutation,
     AgentRoutes,
     DeploymentEvent,
@@ -1384,6 +1387,68 @@ def test_agent_mutates_environment_and_secrets_through_bound_deployments():
     manager.delete_env.assert_called_once_with("agent-123", "MODE")
     manager.set_secret.assert_called_once_with("agent-123", "API_TOKEN", "secret-value")
     manager.delete_secret.assert_called_once_with("agent-123", "API_TOKEN")
+
+
+def test_agent_manages_inference_targets_through_bound_deployments():
+    manager = Mock()
+    mutation = AgentInferenceTargetMutation(
+        agent_id="agent-123",
+        name="coding",
+        present=True,
+        key_present=True,
+        launch_epoch=10,
+    )
+    listing = AgentInferenceTargetList(
+        agent_id="agent-123",
+        targets=[
+            AgentInferenceTarget(
+                name="coding",
+                base_url="https://upstream.example",
+                model="provider/openrouter",
+                has_key=True,
+            )
+        ],
+        launch_epoch=10,
+    )
+    manager.inference_targets.return_value = listing
+    manager.set_inference_target.return_value = mutation
+    manager.remove_inference_target.return_value = AgentInferenceTargetMutation(
+        agent_id="agent-123", name="coding", present=False, key_present=False, launch_epoch=10
+    )
+    agent = Agent(
+        id="agent-123",
+        user_id="user-456",
+        state="stopped",
+        launch_epoch=10,
+        _deployments=manager,
+    )
+
+    assert agent.inference_targets() is listing
+    assert agent.set_inference_target("coding", "https://u.example", model="m", key="k") is mutation
+    removed = agent.remove_inference_target("coding")
+    assert removed.present is False and removed.key_present is False
+    manager.inference_targets.assert_called_once_with("agent-123")
+    manager.set_inference_target.assert_called_once_with(
+        "agent-123", "coding", "https://u.example", model="m", key="k"
+    )
+    manager.remove_inference_target.assert_called_once_with("agent-123", "coding")
+
+
+def test_agent_inference_targets_from_older_launch_epoch_are_rejected():
+    manager = Mock()
+    manager.inference_targets.return_value = AgentInferenceTargetList(
+        agent_id="agent-123", targets=[], launch_epoch=9
+    )
+    agent = Agent(
+        id="agent-123",
+        user_id="user-456",
+        state="stopped",
+        launch_epoch=10,
+        _deployments=manager,
+    )
+
+    with pytest.raises(RuntimeError, match="older launch epoch"):
+        agent.inference_targets()
 
 
 def test_agent_rejects_secret_from_older_launch_epoch():

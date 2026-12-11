@@ -20,6 +20,7 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import type { ParseArgsOptionsConfig } from 'node:util';
 import {
   APIError,
   applySessionReactionOperation,
@@ -39,6 +40,8 @@ import {
   type Deployments,
   type HyperAgentGrantRedemptionResponse,
   type HyperCLI,
+  type AgentInferenceTargetInput,
+  type AgentInferenceTargetListResponse,
   type ManagedAgentRuntime,
   type Routine,
   type RoutineCreateOptions,
@@ -74,6 +77,9 @@ export const usage = [
   'hyper agents routines list [--agent ID]',
   'hyper agents routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled]',
   'hyper agents routines delete <routine-id> [--yes]',
+  'hyper agents inference list <id>',
+  'hyper agents inference set <id> <coding|default|decision> --base-url URL [--model M] [--key-stdin | --key-file F]',
+  'hyper agents inference remove <id> <coding|default|decision>',
 ];
 
 /** Hidden commands work but stay out of the help listing. */
@@ -106,7 +112,8 @@ const ACP_RUNTIMES: ReadonlySet<string> = ACP_SET;
 
 const KNOWN_COMMANDS = new Set([
   'ls', 'list', 'status', 'wait', 'create', 'start', 'chat', 'stop', 'delete', 'exec',
-  'shell', 'logs', 'cp', 'activate', 'routines', 'set', 'login', 'messages', ...HIDDEN,
+  'shell', 'logs', 'cp', 'activate', 'routines', 'set', 'login', 'messages',
+  'inference', ...HIDDEN,
 ]);
 
 const MANAGED_RUNTIMES: ReadonlySet<ManagedAgentRuntime> = new Set([
@@ -2044,6 +2051,145 @@ async function cmdRoutes(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// per-agent inference targets (docs/AGENT.md): the three hardcoded loopback
+// lanes coding/default/decision. Key material never rides argv — only stdin
+// or a key file contribute it.
+// ---------------------------------------------------------------------------
+
+function inferenceTargetsJson(state: AgentInferenceTargetListResponse): Record<string, unknown> {
+  return {
+    agent_id: state.agent_id,
+    launch_epoch: state.launch_epoch,
+    targets: state.targets,
+  };
+}
+
+function inferenceTargetsTable(state: AgentInferenceTargetListResponse): {
+  columns: string[];
+  rows: string[][];
+} {
+  return {
+    columns: ['SLOT', 'BASE URL', 'MODEL', 'KEY'],
+    rows: state.targets.map((target) => [
+      target.name,
+      target.base_url,
+      target.model ?? '(lane default)',
+      target.has_key ? 'stored' : '-',
+    ]),
+  };
+}
+
+/** Test seam: tests replace `read` instead of piping process.stdin. */
+export const inferenceKeyStdin = { read: readInferenceKeyStdin };
+
+async function readInferenceKeyStdin(): Promise<string> {
+  if (process.stdin.isTTY === true) {
+    throw new UsageError('--key-stdin requires piped stdin (never pass key material on argv)');
+  }
+  return (await collectExecStdin('inference key')).toString('utf8');
+}
+
+async function readTargetKey(
+  parsed: ParsedCommand,
+): Promise<string | undefined> {
+  const keyStdin = parsed.values['key-stdin'] === true;
+  const keyFile = str(parsed, 'key-file');
+  if (keyStdin && keyFile) {
+    throw new UsageError('pass only one of --key-stdin or --key-file');
+  }
+  if (parsed.values['key-env'] !== undefined || parsed.values['key'] !== undefined) {
+    throw new UsageError('key material must arrive over stdin or a key file, never argv');
+  }
+  if (keyStdin) {
+    const key = (await inferenceKeyStdin.read()).trim();
+    if (!key) throw new UsageError('inference key read from stdin was empty');
+    return key;
+  }
+  if (keyFile) {
+    let raw: string;
+    try {
+      const stats = statSync(keyFile);
+      if (!stats.isFile()) throw new UsageError(`--key-file '${keyFile}' is not a regular file`);
+      raw = readFileSync(keyFile, 'utf8');
+    } catch (error) {
+      if (error instanceof UsageError) throw error;
+      throw new UsageError(`--key-file '${keyFile}' could not be read`);
+    }
+    const key = raw.trim();
+    if (!key) throw new UsageError(`--key-file '${keyFile}' is empty`);
+    return key;
+  }
+  return undefined;
+}
+
+async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> {
+  const [verb, ...rest] = args;
+
+  switch (verb) {
+    case 'list': {
+      const parsed = parseCommandArgs(rest);
+      if (parsed.help) return printHelp();
+      const ref = onePositional(parsed, 'agent id');
+      const { d } = await adopt(ctx);
+      const id = ref.trim().toLowerCase() === 'self' ? 'self' : await resolveAgentRef(d, ref);
+      const state = await api('list inference targets', () => d.inferenceTargets(id));
+      ctx.output.result(inferenceTargetsJson(state), inferenceTargetsTable(state));
+      return;
+    }
+    case 'set': {
+      const options = {
+        'base-url': { type: 'string' },
+        model: { type: 'string' },
+        'key-stdin': { type: 'boolean', default: false },
+        'key-file': { type: 'string' },
+        'key-env': { type: 'string' },
+      } satisfies ParseArgsOptionsConfig;
+      const parsed = parseCommandArgs(rest, options);
+      if (parsed.help) return printHelp();
+      const [ref, slot] = parsed.positionals;
+      if (!ref || !slot || parsed.positionals.length > 2) {
+        throw new UsageError(
+          'usage: hyper agents inference set <id> <coding|default|decision> --base-url URL [--model M] [--key-stdin | --key-file F]',
+        );
+      }
+      const baseUrl = str(parsed, 'base-url');
+      if (!baseUrl) throw new UsageError('--base-url is required');
+      const key = await readTargetKey(parsed);
+      const input: AgentInferenceTargetInput = { base_url: baseUrl };
+      const model = str(parsed, 'model');
+      if (model !== undefined) input.model = model;
+      if (key !== undefined) input.key = key;
+      const { d } = await adopt(ctx);
+      const id = ref.trim().toLowerCase() === 'self' ? 'self' : await resolveAgentRef(d, ref);
+      const state = await api('set inference target', () => d.setInferenceTarget(id, slot, input));
+      ctx.output.result(state, {
+        columns: ['SLOT', 'PRESENT', 'KEY', 'LAUNCH EPOCH'],
+        rows: [[state.name, state.present ? 'stored' : 'no', state.key_present ? 'stored' : '-', String(state.launch_epoch)]],
+      });
+      return;
+    }
+    case 'remove': {
+      const parsed = parseCommandArgs(rest);
+      if (parsed.help) return printHelp();
+      const [ref, slot] = parsed.positionals;
+      if (!ref || !slot || parsed.positionals.length > 2) {
+        throw new UsageError('usage: hyper agents inference remove <id> <coding|default|decision>');
+      }
+      const { d } = await adopt(ctx);
+      const id = ref.trim().toLowerCase() === 'self' ? 'self' : await resolveAgentRef(d, ref);
+      const state = await api('remove inference target', () => d.removeInferenceTarget(id, slot));
+      ctx.output.result(state, {
+        columns: ['SLOT', 'PRESENT', 'KEY', 'LAUNCH EPOCH'],
+        rows: [[state.name, state.present ? 'stored' : 'no', state.key_present ? 'stored' : '-', String(state.launch_epoch)]],
+      });
+      return;
+    }
+    default:
+      throw new UsageError(`unknown inference command '${verb ?? ''}' (expected: list, set, remove)`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // help + dispatch
 // ---------------------------------------------------------------------------
 
@@ -2185,6 +2331,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
       return cmdModels(ctx, rest);
     case 'routes':
       return cmdRoutes(ctx, rest);
+    case 'inference':
+      return cmdInference(ctx, rest);
     default:
       throw new UsageError(`unknown agents command '${subcommand}'. See hyper agents --help.`);
   }

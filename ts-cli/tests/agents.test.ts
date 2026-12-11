@@ -7,7 +7,7 @@
  * so nothing here touches the network.
  */
 
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -207,6 +207,28 @@ function createMockDeploymentsApi(
       routeStatuses: {},
     })),
     removeRoute: vi.fn(async (id: string) => ({ agentId: id, routes: {}, cors: null, routeStatuses: {} })),
+    inferenceTargets: vi.fn(async (id: string) => ({
+      agent_id: id,
+      launch_epoch: 3,
+      targets: [
+        { name: 'coding', base_url: 'https://upstream.example', model: 'provider/m', has_key: true },
+        { name: 'decision', base_url: 'https://decide.example', model: null, has_key: false },
+      ],
+    })),
+    setInferenceTarget: vi.fn(async (id: string, slot: string, input: Record<string, unknown>) => ({
+      agent_id: id,
+      name: slot,
+      present: true,
+      key_present: input.key !== undefined && input.key !== null,
+      launch_epoch: 3,
+    })),
+    removeInferenceTarget: vi.fn(async (id: string, slot: string) => ({
+      agent_id: id,
+      name: slot,
+      present: false,
+      key_present: false,
+      launch_epoch: 3,
+    })),
     create: vi.fn(async () => stateful('new-generic', 'STOPPED')),
     createCodingAgent: vi.fn(async () => stateful('new-coding', 'STOPPED')),
     createAgent: vi.fn(async () => stateful('new-coding', 'STOPPED')),
@@ -1606,6 +1628,100 @@ describe('hyper agents routes', () => {
 
     expect(d.list).not.toHaveBeenCalled();
     expect(d.setRoute).toHaveBeenCalledWith('self', 'web', { port: 3000, auth: false });
+  });
+});
+
+// ---------- inference targets ----------
+
+
+describe('hyper agents inference', () => {
+  it('list prints the slot table with key presence only', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+
+    await agents.run(ctx, ['inference', 'list', ID_A]);
+
+    const out = stdout();
+    expect(out).toContain('SLOT');
+    expect(out).toContain('coding');
+    expect(out).toContain('https://upstream.example');
+    expect(out).toContain('provider/m');
+    expect(out).toContain('stored');
+    expect(out).toContain('decision');
+    expect(out).toContain('(lane default)');
+  });
+
+  it('set forwards slot, base URL and model without any key', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+
+    await agents.run(ctx, ['inference', 'set', ID_A, 'coding', '--base-url', 'https://upstream.example', '--model', 'openrouter/auto']);
+
+    expect(d.setInferenceTarget).toHaveBeenCalledWith(ID_A, 'coding', {
+      base_url: 'https://upstream.example',
+      model: 'openrouter/auto',
+    });
+  });
+
+  it('set requires --base-url and complete positionals', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+
+    expect(await runErr(ctx, ['inference', 'set', ID_A, 'coding'])).toBeInstanceOf(UsageError);
+    expect(await runErr(ctx, ['inference', 'set', ID_A, 'coding', '--model', 'm'])).toBeInstanceOf(UsageError);
+    expect(d.setInferenceTarget).not.toHaveBeenCalled();
+  });
+
+  it('set never accepts key material on argv', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+
+    const err = await runErr(ctx, ['inference', 'set', ID_A, 'coding', '--base-url', 'https://u', '--key-env', 'MY_KEY']);
+    expect(err).toBeInstanceOf(UsageError);
+    expect(String(err)).toContain('never argv');
+    const err2 = await runErr(ctx, ['inference', 'set', ID_A, 'coding', '--base-url', 'https://u', '--key', 'sk-argv-secret']);
+    expect(err2).toBeInstanceOf(UsageError);
+    expect(d.setInferenceTarget).not.toHaveBeenCalled();
+  });
+
+  it('set reads the key from stdin or a key file, trimming whitespace', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'json');
+    const original = agents.inferenceKeyStdin.read;
+    agents.inferenceKeyStdin.read = async () => 'stdin-key\n';
+    try {
+      await agents.run(ctx, ['inference', 'set', ID_A, 'default', '--base-url', 'https://u', '--key-stdin']);
+    } finally {
+      agents.inferenceKeyStdin.read = original;
+    }
+    expect(d.setInferenceTarget).toHaveBeenCalledWith(ID_A, 'default', {
+      base_url: 'https://u',
+      key: 'stdin-key',
+    });
+
+    const keyPath = join(tmpdir(), `hypercli-inference-key-${Date.now()}`);
+    writeFileSync(keyPath, 'file-key\n', { mode: 0o600 });
+    try {
+      await agents.run(ctx, ['inference', 'set', ID_A, 'decision', '--base-url', 'https://u', '--key-file', keyPath]);
+      expect(d.setInferenceTarget).toHaveBeenLastCalledWith(ID_A, 'decision', {
+        base_url: 'https://u',
+        key: 'file-key',
+      });
+    } finally {
+      unlinkSync(keyPath);
+    }
+  });
+
+  it('remove forwards the slot and prints the receipt', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+
+    await agents.run(ctx, ['inference', 'remove', ID_A, 'coding']);
+
+    expect(d.removeInferenceTarget).toHaveBeenCalledWith(ID_A, 'coding');
+    const out = stdout();
+    expect(out).toContain('coding');
+    expect(out).not.toContain('key');
   });
 });
 

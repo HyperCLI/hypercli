@@ -102,7 +102,9 @@ pub use sessions::{
 pub use types::{
     canonical_deployment_name, is_agent_runtime_inactive_state, is_agent_transitional_state,
     parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentCorsConfig,
-    AgentDirectoryListing, AgentFileEntry, AgentLaunchValueMutation, AgentLogFrame, AgentSize,
+    AgentDirectoryListing, AgentFileEntry, AgentInferenceTarget, AgentInferenceTargetInput,
+    AgentInferenceTargetList, AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame,
+    AgentSize,
     AgentSlot, AgentSlotInventory, AgentsMe, ApiKey, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
     CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
