@@ -107,10 +107,10 @@ pub use session_opening::{
     SESSION_OPENING_META_KEY,
 };
 pub use sessions::{
-    SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions, SessionMessage,
-    SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow, SessionPage,
-    SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit, SessionSearchOptions,
-    SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
+    RoomReactionReceipt, SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions,
+    SessionMessage, SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow,
+    SessionPage, SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit,
+    SessionSearchOptions, SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
 };
 pub use types::{
     canonical_deployment_name, deployment_event_from_wire, is_agent_runtime_inactive_state,

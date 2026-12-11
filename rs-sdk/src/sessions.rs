@@ -268,6 +268,15 @@ pub struct SessionMessagesWindow {
     pub items: Vec<SessionMessage>,
 }
 
+/// Receipt of a room-reaction mutation: the message's refreshed session-style
+/// reaction metadata (the two room-reaction endpoints reply with the same
+/// metadata shape as session messages).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomReactionReceipt {
+    pub message_id: String,
+    pub meta: SessionMessageMeta,
+}
+
 /// Async session reads using the parent's credentials and injected HTTP transport.
 #[derive(Clone, Copy)]
 pub struct SessionsClient<'a> {
@@ -431,5 +440,63 @@ impl SessionsClient<'_> {
             request = request.query(&[("radius", radius)]);
         }
         Self::read(request).await
+    }
+
+    /// Add the caller's reaction to one room message
+    /// (`POST /sessions/{id}/room/messages/{message_id}/reactions`); the reply
+    /// carries the message's refreshed metadata.
+    pub async fn add_room_reaction(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<RoomReactionReceipt, HyperCliError> {
+        let request = self.request(
+            Method::POST,
+            &[session_id, "room", "messages", message_id, "reactions"],
+        )?;
+        Self::read_reaction_receipt(request.json(&serde_json::json!({ "emoji": emoji }))).await
+    }
+
+    /// Remove the caller's reaction from one room message
+    /// (`DELETE /sessions/{id}/room/messages/{message_id}/reactions?emoji=…`);
+    /// the reply carries the message's refreshed metadata.
+    pub async fn remove_room_reaction(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<RoomReactionReceipt, HyperCliError> {
+        let request = self
+            .request(
+                Method::DELETE,
+                &[session_id, "room", "messages", message_id, "reactions"],
+            )?
+            .query(&[("emoji", emoji)]);
+        Self::read_reaction_receipt(request).await
+    }
+
+    async fn read_reaction_receipt(
+        request: reqwest::RequestBuilder,
+    ) -> Result<RoomReactionReceipt, HyperCliError> {
+        let payload: Value = Self::read(request).await?;
+        let invalid_receipt = || {
+            HyperCliError::InvalidResponse("Invalid room reaction response".to_owned())
+        };
+        let message_id = payload
+            .get("message_id")
+            .or_else(|| payload.get("messageId"))
+            .and_then(Value::as_str)
+            .ok_or_else(invalid_receipt)?;
+        let Some(meta_value) = payload.get("meta") else {
+            // An absent metadata object is a malformed receipt, not unknown metadata.
+            return Err(invalid_receipt());
+        };
+        let meta = crate::reactions::session_message_meta_from_wire(meta_value, true)
+            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
+        Ok(RoomReactionReceipt {
+            message_id: message_id.to_owned(),
+            meta,
+        })
     }
 }

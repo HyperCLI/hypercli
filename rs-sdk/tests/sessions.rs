@@ -452,3 +452,138 @@ fn session_messages_reject_malformed_reaction_metadata_at_the_rest_boundary() {
     );
     mock.assert();
 }
+
+#[test]
+fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
+    let mut server = mockito::Server::new();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "fixtures/session-reactions.json"
+    ))
+    .unwrap();
+    let add = server
+        .mock(
+            "POST",
+            "/agents/sessions/session-1/room/messages/message-1/reactions",
+        )
+        .match_header("authorization", "Bearer test-key")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "emoji": "👍" })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({
+                "message_id": "message-1",
+                "meta": fixture["event"]["meta"].clone(),
+            })
+            .to_string(),
+        )
+        .create();
+    let remove = server
+        .mock(
+            "DELETE",
+            "/agents/sessions/session-1/room/messages/message-1/reactions",
+        )
+        .match_query(mockito::Matcher::UrlEncoded("emoji".into(), "👍".into()))
+        .match_header("authorization", "Bearer test-key")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({
+                "message_id": "message-1",
+                "meta": { "reactions": {}, "reactionSupport": "supported", "reactionsComplete": false,
+                          "reactionUpdatedAt": "2026-10-17T12:00:00.000003Z" },
+            })
+            .to_string(),
+        )
+        .create();
+    let invalid = server
+        .mock(
+            "DELETE",
+            "/agents/sessions/session-1/room/messages/message-1/reactions",
+        )
+        .match_query(mockito::Matcher::UrlEncoded("emoji".into(), "👍".into()))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"message_id": "message-1"}"#)
+        .expect(0)
+        .create();
+    drop(invalid);
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let sessions = client.sessions();
+        let receipt = sessions
+            .add_room_reaction("session-1", "message-1", "👍")
+            .await
+            .unwrap();
+        assert_eq!(receipt.message_id, "message-1");
+        assert_eq!(
+            receipt.meta.reaction_updated_at.as_deref(),
+            Some("2026-10-17T12:00:00.000002Z")
+        );
+        assert_eq!(receipt.meta.reactions["unicode:👍"].count, Some(2));
+        let cleared = sessions
+            .remove_room_reaction("session-1", "message-1", "👍")
+            .await
+            .unwrap();
+        assert!(cleared.meta.reactions.is_empty());
+        assert_eq!(
+            cleared.meta.reaction_updated_at.as_deref(),
+            Some("2026-10-17T12:00:00.000003Z")
+        );
+    });
+    add.assert();
+    remove.assert();
+}
+
+#[test]
+fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
+    let mut server = mockito::Server::new();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "fixtures/session-reactions.json"
+    ))
+    .unwrap();
+    for (index, body) in [
+        r#"{"meta": {"reactions": {}, "reactionSupport": "supported", "reactionsComplete": false}}"#.to_owned(),
+        serde_json::json!({
+            "message_id": "message-1",
+            "meta": { "reactions": {}, "reactionSupport": "supported", "reactionsComplete": false, "extra": true },
+        })
+        .to_string(),
+        serde_json::json!({
+            "message_id": 42,
+            "meta": fixture["event"]["meta"].clone(),
+        })
+        .to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mock = server
+            .mock(
+                "POST",
+                "/agents/sessions/session-1/room/messages/message-1/reactions",
+            )
+            .match_header("authorization", "Bearer test-key")
+            .match_body(mockito::Matcher::Json(serde_json::json!({ "emoji": "👍" })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body.clone())
+            .create();
+        let client = client(&server);
+        let error = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(client.sessions().add_room_reaction("session-1", "message-1", "👍"))
+            .err()
+            .unwrap_or_else(|| panic!("receipt {index} must fail: {body}"));
+        match error {
+            hypercli_sdk::HyperCliError::InvalidResponse(detail) => {
+                assert!(
+                    detail.contains("Invalid room reaction response")
+                        || detail.contains("Invalid session reaction metadata"),
+                    "unexpected detail for receipt {index}: {detail}"
+                );
+            }
+            other => panic!("unexpected error for receipt {index}: {other:?}"),
+        }
+        mock.assert();
+    }
+}
