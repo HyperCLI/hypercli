@@ -64,9 +64,10 @@ The public `/flows` catalog currently lists seven typed flows:
 `text-to-image`, `image-to-image`, `text-to-video`, `image-to-video`,
 `speaking-video`, `audio-to-text`, and `text-to-speech`. Read its current
 `price_usd` before signing; it is the price source for the exact one-render
-checkout. The newer Qwen and LTX template IDs documented under
-[Templates](/render/templates) belong to the managed catalog flow, not to the
-legacy typed-flow checkout.
+checkout. The Qwen and LTX template IDs under
+[Templates](/render/templates) map to these five typed image/video flows but
+are not valid `{flow_type}` path values. Use the typed flow names above for
+x402 checkout.
 
 Success response:
 
