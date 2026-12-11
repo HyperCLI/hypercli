@@ -1532,6 +1532,31 @@ pub struct RunnerTargetSpec {
     pub runner_id: Option<String>,
 }
 
+/// Slack OAuth start result: the authorization URL to open, plus expiry.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SlackOAuthStartResult {
+    pub authorize_url: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+/// Slack install status for the caller's app token.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SlackInstallStatus {
+    #[serde(default)]
+    pub connected: bool,
+    #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub team_name: Option<String>,
+    #[serde(default)]
+    pub bot_user_id: Option<String>,
+    #[serde(default)]
+    pub installer_user_id: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
 /// Seconds a hosted Agent must have been in STOPPING before an owner DELETE
 /// is worth offering; presentation only, never a permission or a promise.
 pub const AGENT_STOPPING_DELETE_OFFER_SECONDS: u64 = 300;

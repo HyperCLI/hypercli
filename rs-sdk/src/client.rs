@@ -32,7 +32,8 @@ use crate::{
     DeploymentEnvironment, DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters,
     AtlasCreateResult, DeploymentLogsRead, DeploymentLogsReadOptions, DeploymentLogsToken,
     DesktopUrl, DeploymentProfileImageResponse, DeploymentLaunchConfig, DeploymentRoutes,
-    DeploymentSecret, DeploymentSecretNames, ManagedRuntime, ExecDeploymentRequest, ExecDeploymentResponse,
+    DeploymentSecret, DeploymentSecretNames, ManagedRuntime, ExecDeploymentRequest, SlackInstallStatus,
+    SlackOAuthStartResult, ExecDeploymentResponse,
     HyperAgentAgentUsage,
     HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
     HyperAgentCurrentPlan, HyperAgentEntitlement, HyperAgentEntitlementsSummary,
@@ -2582,6 +2583,244 @@ impl HyperCliClient {
             url,
             expires_at: Some(token.expires_at).filter(|stamp| !stamp.is_empty()),
             viewport: token.desktop_viewport,
+        })
+    }
+
+
+    /// Normalize a Slack relay base URL: optional scheme, http/https only,
+    /// and the public agents alias hosts fold to the relay hosts
+    /// (api.agents.hypercli.com -> api.hypercli.com and the dev equivalent).
+    pub fn normalize_slack_relay_base_url(url: &str) -> String {
+        let raw = url.trim();
+        let with_scheme = if raw.contains("://") {
+            raw.to_owned()
+        } else {
+            format!("https://{raw}")
+        };
+        let Ok(mut parsed) = url::Url::parse(&with_scheme) else {
+            return String::new();
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return String::new();
+        }
+        let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+        if host == "api.agents.hypercli.com" {
+            let _ = parsed.set_host(Some("api.hypercli.com"));
+        } else if host == "api.agents.dev.hypercli.com" {
+            let _ = parsed.set_host(Some("api.dev.hypercli.com"));
+        }
+        parsed.set_path("");
+        parsed.set_query(None);
+        parsed.set_fragment(None);
+        parsed.as_str().trim_end_matches('/').to_owned()
+    }
+
+    /// Attach an agent to the hosted HyperCLI Slack relay
+    /// (`POST {relay}/slack/agents/{id}/relay`). The relay verifies the
+    /// caller's Slack install and persists the optional channel/user
+    /// allowlist in the agent's stored launch config; the enable toggle
+    /// lives in `meta.integrations.slack.enabled`. Nothing pod-side reads
+    /// them: the relay enforces the scope and submits turns through the
+    /// Backend ACP proxy, so a running agent needs no restart.
+    pub fn attach_slack_relay_agent(
+        &self,
+        deployment_id: &str,
+        relay_base_url: &str,
+        token: Option<&str>,
+        allowed_channel_id: Option<&str>,
+        allowed_user_id: Option<&str>,
+    ) -> Result<serde_json::Value, HyperCliError> {
+        let relay = Self::normalize_slack_relay_base_url(relay_base_url);
+        if relay.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack relay base URL is required".into(),
+            ));
+        }
+        let credential = token.unwrap_or_else(|| self.api_key.expose_secret());
+        let mut body = serde_json::Map::new();
+        if let Some(channel) = allowed_channel_id.filter(|channel| !channel.is_empty()) {
+            body.insert("allowed_channel_id".into(), json!(channel));
+        }
+        if let Some(user) = allowed_user_id.filter(|user| !user.is_empty()) {
+            body.insert("allowed_user_id".into(), json!(user));
+        }
+        let url = format!("{relay}/slack/agents/{deployment_id}/relay");
+        let builder = self
+            .http
+            .post(&url)
+            .bearer_auth(credential)
+            .json(&serde_json::Value::Object(body));
+        let mut result: serde_json::Value = self.send_json(
+            "attach_slack_relay_agent",
+            "POST",
+            &url,
+            None,
+            builder,
+        )?;
+        // The stored launch config is deployment surface, not payload detail.
+        if let Some(record) = result.as_object_mut() {
+            record.remove("config");
+        }
+        Ok(result)
+    }
+
+    /// List sanitized Slack conversations visible to the hosted relay install
+    /// (`GET {relay}/slack/directory/conversations`).
+    pub fn list_slack_directory_conversations(
+        &self,
+        relay_base_url: &str,
+        token: Option<&str>,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+        types: Option<&str>,
+    ) -> Result<serde_json::Value, HyperCliError> {
+        self.slack_directory_read(
+            "conversations",
+            relay_base_url,
+            token,
+            cursor,
+            limit,
+            types,
+        )
+    }
+
+    /// List sanitized Slack users visible to the hosted relay install
+    /// (`GET {relay}/slack/directory/users`).
+    pub fn list_slack_directory_users(
+        &self,
+        relay_base_url: &str,
+        token: Option<&str>,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<serde_json::Value, HyperCliError> {
+        self.slack_directory_read("users", relay_base_url, token, cursor, limit, None)
+    }
+
+    fn slack_directory_read(
+        &self,
+        family: &str,
+        relay_base_url: &str,
+        token: Option<&str>,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+        types: Option<&str>,
+    ) -> Result<serde_json::Value, HyperCliError> {
+        let relay = Self::normalize_slack_relay_base_url(relay_base_url);
+        if relay.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack relay base URL is required".into(),
+            ));
+        }
+        let credential = token.unwrap_or_else(|| self.api_key.expose_secret());
+        let url = format!("{relay}/slack/directory/{family}");
+        let mut builder = self.http.get(&url).bearer_auth(credential);
+        if let Some(cursor) = cursor.filter(|cursor| !cursor.is_empty()) {
+            builder = builder.query(&[("cursor", cursor)]);
+        }
+        if let Some(limit) = limit {
+            builder = builder.query(&[("limit", limit)]);
+        }
+        if let Some(types) = types.filter(|types| !types.is_empty()) {
+            builder = builder.query(&[("types", types)]);
+        }
+        self.send_json(
+            "list_slack_directory",
+            "GET",
+            &url,
+            None,
+            builder,
+        )
+    }
+
+    /// Start a Slack OAuth install flow (`GET {relay}/slack/oauth/start`).
+    /// Requires an app token; the reply must carry an authorization URL.
+    pub fn start_slack_oauth(
+        &self,
+        relay_base_url: &str,
+        token: Option<&str>,
+    ) -> Result<SlackOAuthStartResult, HyperCliError> {
+        let relay = Self::normalize_slack_relay_base_url(relay_base_url);
+        if relay.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack relay base URL is required".into(),
+            ));
+        }
+        let Some(credential) =
+            token.or(Some(self.api_key.expose_secret())).filter(|token| !token.trim().is_empty())
+        else {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack OAuth requires an app token".into(),
+            ));
+        };
+        let url = format!("{relay}/slack/oauth/start");
+        let builder = self.http.get(&url).bearer_auth(credential);
+        let payload: serde_json::Value = self.send_json(
+            "start_slack_oauth",
+            "GET",
+            &url,
+            None,
+            builder,
+        )?;
+        let authorize_url = payload
+            .get("authorize_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if authorize_url.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack OAuth start did not return an authorization URL".into(),
+            ));
+        }
+        Ok(SlackOAuthStartResult {
+            authorize_url: authorize_url.to_owned(),
+            expires_at: payload
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        })
+    }
+
+    /// Slack install status for the caller's app token
+    /// (`GET {relay}/slack/install`).
+    pub fn get_slack_install_status(
+        &self,
+        relay_base_url: &str,
+        token: Option<&str>,
+    ) -> Result<SlackInstallStatus, HyperCliError> {
+        let relay = Self::normalize_slack_relay_base_url(relay_base_url);
+        if relay.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack relay base URL is required".into(),
+            ));
+        }
+        let Some(credential) =
+            token.or(Some(self.api_key.expose_secret())).filter(|token| !token.trim().is_empty())
+        else {
+            return Err(HyperCliError::InvalidResponse(
+                "Slack install status requires an app token".into(),
+            ));
+        };
+        let url = format!("{relay}/slack/install");
+        let builder = self.http.get(&url).bearer_auth(credential);
+        let payload: serde_json::Value = self.send_json(
+            "get_slack_install_status",
+            "GET",
+            &url,
+            None,
+            builder,
+        )?;
+        let string_field = |key: &str| {
+            payload
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        Ok(SlackInstallStatus {
+            connected: payload.get("connected") == Some(&json!(true)),
+            team_id: string_field("team_id"),
+            team_name: string_field("team_name"),
+            bot_user_id: string_field("bot_user_id"),
+            installer_user_id: string_field("installer_user_id"),
+            updated_at: string_field("updated_at"),
         })
     }
 
@@ -8136,5 +8375,117 @@ mod tests {
         tokio::task::spawn_blocking(move || drop(server))
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn slack_helpers_normalize_the_relay_and_round_trip_the_install_flow() {
+        let mut server = mockito::Server::new();
+        let attach = server
+            .mock("POST", "/slack/agents/deployment-1/relay")
+            .match_header("authorization", "Bearer test-credential")
+            .match_body(mockito::Matcher::Json(json!({
+                "allowed_channel_id": "C123", "allowed_user_id": "U9",
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"ok": true, "config": {"relay": "should-not-leak"}}).to_string(),
+            )
+            .expect(1)
+            .create();
+        let conversations = server
+            .mock("GET", "/slack/directory/conversations")
+            .match_query(mockito::Matcher::AllOf(vec![
+                mockito::Matcher::UrlEncoded("cursor".into(), "next".into()),
+                mockito::Matcher::UrlEncoded("limit".into(), "25".into()),
+                mockito::Matcher::UrlEncoded("types".into(), "public_channel".into()),
+            ]))
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"channels": [], "response_metadata": {"next_cursor": ""}}).to_string())
+            .expect(1)
+            .create();
+        let users = server
+            .mock("GET", "/slack/directory/users")
+            .match_header("authorization", "Bearer relay-token")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"members": [{"id": "U1", "name": "uma"}]}).to_string())
+            .expect(1)
+            .create();
+        let oauth = server
+            .mock("GET", "/slack/oauth/start")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"authorize_url": "https://slack.com/oauth/authorize", "expires_at": "expire"})
+                    .to_string(),
+            )
+            .expect(1)
+            .create();
+        let install = server
+            .mock("GET", "/slack/install")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "connected": true, "team_id": "T1", "team_name": "Crew",
+                    "bot_user_id": "B1", "installer_user_id": "U9", "updated_at": "soon",
+                })
+                .to_string(),
+            )
+            .expect(1)
+            .create();
+        let client = HyperCliClient::new(ClientConfig {
+            api_base: Url::parse("https://unused.example/agents").unwrap(),
+            api_key: SecretString::from("test-credential"),
+            trace_file: None,
+            timeout: None,
+        })
+        .unwrap();
+        // Relay alias folding and scheme defaulting.
+        assert_eq!(
+            HyperCliClient::normalize_slack_relay_base_url("api.agents.hypercli.com"),
+            "https://api.hypercli.com"
+        );
+        assert_eq!(
+            HyperCliClient::normalize_slack_relay_base_url("api.agents.dev.hypercli.com"),
+            "https://api.dev.hypercli.com"
+        );
+        assert_eq!(HyperCliClient::normalize_slack_relay_base_url("ftp://x"), "");
+        let base = server.url();
+        let result = client
+            .attach_slack_relay_agent("deployment-1", &base, None, Some("C123"), Some("U9"))
+            .unwrap();
+        assert!(
+            !serde_json::to_string(&result)
+                .unwrap()
+                .contains("should-not-leak"),
+            "the stored launch config detail never rides the receipt: {result}"
+        );
+        let conversations_payload = client
+            .list_slack_directory_conversations(&base, None, Some("next"), Some(25), Some("public_channel"))
+            .unwrap();
+        assert!(conversations_payload.get("channels").is_some());
+        let users_payload = client
+            .list_slack_directory_users(&base, Some("relay-token"), None, None)
+            .unwrap();
+        assert_eq!(users_payload["members"][0]["id"], "U1");
+        let started = client.start_slack_oauth(&base, None).unwrap();
+        assert_eq!(
+            started.authorize_url,
+            "https://slack.com/oauth/authorize"
+        );
+        assert_eq!(started.expires_at.as_deref(), Some("expire"));
+        let status = client.get_slack_install_status(&base, None).unwrap();
+        assert!(status.connected);
+        assert_eq!(status.team_id.as_deref(), Some("T1"));
+        assert_eq!(status.bot_user_id.as_deref(), Some("B1"));
+        for mock in [attach, conversations, users, oauth, install] {
+            mock.assert();
+        }
     }
 }

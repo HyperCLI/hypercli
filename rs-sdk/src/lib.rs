@@ -154,6 +154,7 @@ pub use types::{
     DeploymentTransitionEvent, EntitlementsSummary, ExecDeploymentRequest, ExecDeploymentResponse,
     AtlasCreateResult, AgentLogCapture, AgentLogCaptureState, AgentCapturedLogsSnapshot,
     DesktopUrl, DeploymentLogsRead, DeploymentLogsReadOptions, DesktopViewport,
+    SlackInstallStatus, SlackOAuthStartResult,
     MAX_DOCKER_VOLUMES, validate_docker_launch_options, is_agent_delete_offerable,
     AGENT_STOPPING_DELETE_OFFER_SECONDS,
     HyperAgentAgentUsage, HyperAgentAgentUsageEntry, HyperAgentBillingInfo,
