@@ -17,6 +17,18 @@ export interface AgentSlotInventory {
   available: number;
 }
 
+/** Select the largest currently available entitlement-backed agent shape. */
+export function largestAvailableSize(
+  capacity: { slots?: Readonly<Record<string, AgentSlotInventory>> },
+): AgentSlotSize | null {
+  const order: readonly AgentSlotSize[] = ['large', 'medium', 'small'];
+  for (const size of order) {
+    const slot = capacity.slots?.[size];
+    if (slot && slot.available > 0) return size;
+  }
+  return null;
+}
+
 export interface AgentSlot {
   id: string;
   entitlementId: string | null;

@@ -36,6 +36,7 @@ import {
 } from './agent-slots.js';
 export {
   agentSlotFromDict,
+  largestAvailableSize,
   parseAgentSlotSize,
   type AgentSlot,
   type AgentSlotInventory,
@@ -1705,6 +1706,56 @@ export function isAgentRuntimeInactiveState(state: string): boolean {
   return AGENT_RUNTIME_INACTIVE_STATES.has(state.toUpperCase());
 }
 
+/** Agent states that make waitRunning fail before its deadline, instead of timing out. */
+export const AGENT_WAIT_RUNNING_FAILURE_STATES: ReadonlySet<AgentState> = new Set([
+  'STOPPED',
+  'ARCHIVED',
+  'DELETED',
+  'FAILED',
+  'NO_NAMESPACE',
+]);
+
+/**
+ * Fixed local hostname-settle delay (ms) after an agent reaches RUNNING. A new
+ * agent's hostname DNS record is committed before the API responds, but edge
+ * propagation can still NXDOMAIN transiently; callers avoid that window by
+ * waiting locally instead of holding a backend transaction open.
+ *
+ * This is a fixed guess, not a readiness signal. When the next step is a file
+ * operation, prefer the file-API readiness poll, which observes the API
+ * actually serving instead of assuming a duration.
+ */
+export const DEFAULT_HOSTNAME_SETTLE_DELAY_MS = 15_000;
+
+/**
+ * Convert a human-facing agent name into the stable DNS-safe deployment name
+ * accepted by the managed-agent API. The identity suffix avoids collisions
+ * without changing the display name published to chat surfaces.
+ */
+export function canonicalDeploymentName(displayName: string, identity: string): string {
+  const SUFFIX_LEN = 8;
+  const MAX_NAME_LEN = 32;
+  let base = '';
+  let previousHyphen = false;
+  for (const character of displayName.toLowerCase()) {
+    if ((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9')) {
+      base += character;
+      previousHyphen = false;
+    } else if (base && !previousHyphen) {
+      base += '-';
+      previousHyphen = true;
+    }
+  }
+  while (base.endsWith('-')) base = base.slice(0, -1);
+  if (!/^[a-z]/.test(base)) base = `buzz-${base}`;
+  const suffix = identity.slice(0, Math.min(identity.length, SUFFIX_LEN));
+  const maxBaseLen = MAX_NAME_LEN - suffix.length - 1;
+  if (base.length > maxBaseLen) base = base.slice(0, maxBaseLen);
+  while (base.endsWith('-')) base = base.slice(0, -1);
+  if (base.length < 2) base = 'buzz';
+  return `${base}-${suffix}`;
+}
+
 /** Seconds a hosted Agent must have been in STOPPING before an owner DELETE is worth offering. */
 export const AGENT_STOPPING_DELETE_OFFER_SECONDS = 300;
 
@@ -3127,6 +3178,17 @@ export class Agent {
       this.id,
       timeoutMs,
       pollIntervalMs,
+      this.launchEpoch > 0 ? this.launchEpoch : undefined,
+    );
+  }
+
+  /** Agent wrapper of {@link Deployments.waitRunningSettled}; same settle-delay and epoch rules. */
+  async waitRunningSettled(timeoutMs = 300_000, settleDelayMs: number | undefined = undefined): Promise<Agent> {
+    return this.requireDeployments().waitRunningSettled(
+      this.id,
+      timeoutMs,
+      settleDelayMs,
+      5_000,
       this.launchEpoch > 0 ? this.launchEpoch : undefined,
     );
   }
@@ -4658,10 +4720,34 @@ export class Deployments {
       agentIdOrName,
       ['RUNNING'],
       timeoutMs,
-      ['STOPPED', 'ARCHIVED', 'DELETED', 'FAILED', 'NO_NAMESPACE'],
+      [...AGENT_WAIT_RUNNING_FAILURE_STATES],
       minimumLaunchEpoch,
       pollIntervalMs,
     );
+  }
+
+  /**
+   * Like {@link waitRunning}, then hold the returned agent for the local
+   * hostname-settle delay so the first request to its file or public API is
+   * less likely to hit a transient NXDOMAIN. The settle delay is a fixed
+   * guess, not a readiness signal; the remaining budget after it is what the
+   * RUNNING poll actually had. Pass an explicit `settleDelayMs` of `0` for
+   * already-propagated or reused hostnames and for deterministic tests.
+   */
+  async waitRunningSettled(
+    agentIdOrName: string,
+    timeoutMs = 300_000,
+    settleDelayMs: number | undefined = undefined,
+    pollIntervalMs = 5_000,
+    minimumLaunchEpoch?: number,
+  ): Promise<Agent> {
+    const settleDelay = settleDelayMs ?? DEFAULT_HOSTNAME_SETTLE_DELAY_MS;
+    const stateTimeoutMs = Math.max(0, timeoutMs - settleDelay);
+    const agent = await this.waitRunning(agentIdOrName, stateTimeoutMs, pollIntervalMs, minimumLaunchEpoch);
+    if (settleDelay > 0) {
+      await new Promise<void>(resolve => setTimeout(resolve, settleDelay));
+    }
+    return agent;
   }
 
   /**

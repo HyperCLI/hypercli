@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { Deployments } from '../src/agents.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Deployments, canonicalDeploymentName, largestAvailableSize } from '../src/agents.js';
 import { HTTPClient } from '../src/http.js';
 
 const AGENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -133,5 +133,59 @@ describe('Deployments lifecycle dry-run options', () => {
     } finally {
       vi.stubGlobal('fetch', originalFetch);
     }
+  });
+});
+
+describe('deployment naming and capacity helpers', () => {
+  it('canonicalizes a display name with an identity suffix', () => {
+    const identity = 'b8ab7c55-9f5e-4b02-9e8e-aabbccddeeff';
+    expect(canonicalDeploymentName('My Cool Agent!', identity)).toBe('my-cool-agent-b8ab7c55');
+    // Names that never reach [a-z] keep the buzz- prefix, trailing dashes strip.
+    expect(canonicalDeploymentName('42 Bottles', identity)).toBe('buzz-42-bottles-b8ab7c55');
+    expect(canonicalDeploymentName('  ', identity)).toBe('buzz-b8ab7c55');
+    expect(canonicalDeploymentName('!!!', identity)).toBe('buzz-b8ab7c55');
+    // Long bases truncate to fit the 32-character DNS name after the suffix.
+    expect(canonicalDeploymentName('a'.repeat(64), identity)).toBe('a'.repeat(23) + '-b8ab7c55');
+    // A short identity appends its own length only.
+    expect(canonicalDeploymentName('Workstation', 'ab')).toBe('workstation-ab');
+  });
+
+  it('selects the largest available slot shape, or none', () => {
+    expect(largestAvailableSize({ slots: { small: { available: 1 }, medium: { available: 0 } } })).toBe('small');
+    expect(largestAvailableSize({ slots: { small: { available: 0 }, medium: { available: 2 }, large: { available: 1 } } })).toBe('large');
+    expect(largestAvailableSize({ slots: { small: { available: 0 }, large: { available: 0 } } })).toBeNull();
+    expect(largestAvailableSize({})).toBeNull();
+  });
+});
+
+describe('waitRunningSettled', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('waits for RUNNING with the settle delay subtracted, then sleeps the fixed window', async () => {
+    vi.useFakeTimers();
+    const deployments = deploymentsWith({});
+    const agent = { id: AGENT_ID, state: 'RUNNING' } as never;
+    const waitRunning = vi.spyOn(deployments, 'waitRunning').mockResolvedValue(agent);
+
+    const pending = deployments.waitRunningSettled(AGENT_ID, 300_000);
+    expect(waitRunning).toHaveBeenCalledWith(AGENT_ID, 300_000 - 15_000, 5_000, undefined);
+    await vi.advanceTimersByTimeAsync(15_000 - 1);
+    expect(waitRunning).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toBe(agent);
+  });
+
+  it('supports an explicit zero settle delay for deterministic callers', async () => {
+    vi.useFakeTimers();
+    const deployments = deploymentsWith({});
+    const agent = { id: AGENT_ID, state: 'RUNNING' } as never;
+    const waitRunning = vi.spyOn(deployments, 'waitRunning').mockResolvedValue(agent);
+
+    await expect(deployments.waitRunningSettled(AGENT_ID, 3_000, 0)).resolves.toBe(agent);
+    // No timer was ever needed, and the full budget went to the state wait.
+    expect(waitRunning).toHaveBeenCalledWith(AGENT_ID, 3_000, 5_000, undefined);
   });
 });
