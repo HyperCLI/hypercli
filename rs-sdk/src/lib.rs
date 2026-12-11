@@ -40,6 +40,7 @@ pub mod talk;
 pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole, TalkSession};
 mod types;
 mod user;
+mod voice;
 mod workspaces;
 
 pub use acp::{
@@ -202,6 +203,10 @@ pub use types::{
     AGENT_RUNTIME_INACTIVE_STATES, AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG,
     BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG,
     DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
+};
+pub use voice::{
+    TranscriptionResult, VoiceCloneChunk, VoiceCloneOptions, VoiceStreamError,
+    VoiceTranscribeOptions,
 };
 pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserUpdate};
 pub use workspaces::{
