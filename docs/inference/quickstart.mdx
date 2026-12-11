@@ -90,27 +90,32 @@ Requires Node.js 22+. Purchase capacity in the dashboard above; the supported
 CLI does not implement wallet subscription checkout. See
 [configuration](/cli/configuration) for credential storage and precedence.
 
-## Option 3: x402-wallet (Headless)
+## Option 3: x402 Checkout (Headless)
 
-For servers or CI/CD environments without a browser:
+For servers or CI/CD environments without a browser, buy plan entitlements
+with USDC on Base through the x402 checkout endpoint:
 
 ```bash
-# Install x402-wallet
-curl -L https://hypercli.com/binaries/x402-wallet -o x402-wallet
-chmod +x x402-wallet
+# 1. Request the plan checkout without payment headers (expect HTTP 402)
+curl -i -X POST https://api.hypercli.com/agents/x402/solo
 
-# Create and fund a wallet
-./x402-wallet wallet-init --keystore
-./x402-wallet config-set --network base
+# 2. Sign the returned payment requirements with your x402 wallet
+#    (PAYMENT-SIGNATURE for x402 v2; X-PAYMENT for v1)
 
-# Create payment signature and subscribe
-./x402-wallet create-payment \
-  --pay-to <RECIPIENT_ADDRESS> \
-  --token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
-  --amount 39000000
+# 3. Retry the same request with the payment header your client generated
+curl -X POST https://api.hypercli.com/agents/x402/solo \
+  -H "PAYMENT-SIGNATURE: <signed-payment-payload>"
 ```
 
-See the [x402 wallet guide](/agents/x402-wallet) for the full flow.
+Each successful payment creates entitlement records for the selected plan; it
+does not create a recurring subscription. Payment amounts are duration-aware:
+the full plan price grants the current production window, and smaller amounts
+buy shorter windows above the configured minimum floor. Without a JWT, the
+backend creates or reuses a wallet-backed user and returns a usable API key.
+
+See the [x402 wallet guide](/agents/x402-wallet) for the full protocol, and
+[x402 in the Python SDK](/sdk/x402) to launch pay-per-use jobs and flows from
+Python with `pip install "hypercli-sdk[wallet]"`.
 
 ## Verify Your Setup
 
