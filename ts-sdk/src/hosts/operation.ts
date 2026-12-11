@@ -11,7 +11,7 @@ export type HostResource =
 export async function prepare(resource: HostResource) {
   if (resource.kind === 'connect') {
     const target = port(resource.port);
-    return { wire: { kind: 'connect', port: target }, target } as const;
+    return { wire: { kind: 'connect', port: target }, prepared: { kind: 'connect', port: target }, target } as const;
   }
   if (resource.kind !== 'exec') throw new Error('Invalid host operation');
   const argv = [...resource.argv];
@@ -25,10 +25,12 @@ export async function prepare(resource: HostResource) {
   const selectorCwd = resource.cwd;
   const cwd = await realpath(selectorCwd ?? process.cwd());
   if (!(await stat(cwd)).isDirectory()) throw new Error('Expected working directory');
-  const resolved = [...argv];
+  const resolved = [...(argv as string[])];
   if (process.platform === 'win32') resolved[0] = await executable(argv[0], cwd);
   return {
     wire: { kind: 'exec', argv, cwd: selectorCwd, timeout, piped_stdin: piped },
+    // The prepared plan is the exact, resolved operation an approval signs.
+    prepared: { kind: 'exec', argv: resolved, cwd, timeout, piped_stdin: piped },
     run: (data: Channel, signal: AbortSignal) => execute(data, signal, resolved, cwd, timeout, piped),
   } as const;
 }

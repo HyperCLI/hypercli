@@ -1185,6 +1185,30 @@ returns a forward with an `address` and a `close()` method.
 only when the owner enabled piped input. See the [host CLI walkthrough](https://github.com/HyperCLI/hypercli/blob/main/docs/cli/commands/host.mdx)
 for an end-to-end example.
 
+For agent-originated requests, register the interactive publisher with
+`HostPublisher.registerWithRequests({ baseUrl, bearer, host }, onEvent)`.
+Each relayed request arrives as one `request` event carrying the notice
+(`handle`, `requestId`, `agent`, `sessionId`, `operation`). Review it with
+`prepareOperation(notice.operation)` — it anchors a relative working
+directory without probing any path — and then `publisher.allowOnce(handle)`,
+`publisher.allowReviewed(handle, reviewed)` or `publisher.decline(handle)`.
+The relay's decision arrives separately as an `owner_choice` event; `claimed`,
+`ready`, `closed` and `expired` events report the operation's lifecycle. An
+approval signs the exact prepared plan; claims on an approved exposure are
+verified against that signature before they are answered. Approved access is
+revoked with `publisher.stop(handle)`. Without an events sink the publisher
+still auto-declines requests, exactly like the plain `register` publisher.
+
+To review requests from another same-user process, call
+`await publisher.enableOwnerControl(OwnerControl.default())` (or
+`OwnerControl.named(instance)` paired with `HYPER_OWNER_CONTROL_INSTANCE`).
+The endpoint speaks the same wire protocol as the Rust `hyper-proxy
+requests`/`allow` CLI, so both tools can drive one publisher. Registering with
+`registerWithHelper(..., helperPath)` executes approved operations only in
+the installed Rust `hyper-proxy` helper (one child per exposure). The
+`hyper-proxy` binary itself is Rust-only; the Node SDK spawns it, and its
+Windows named-pipe owner-control endpoint remains a Rust surface.
+
 ### Client
 
 - `client.billing` - Billing API

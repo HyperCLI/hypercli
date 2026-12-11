@@ -14,7 +14,7 @@ export function port(value: number): number {
   return value;
 }
 
-const canonicalUuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
+export const canonicalUuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 
 function decodeSegment(encoded: string): string {
   const decoded = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));

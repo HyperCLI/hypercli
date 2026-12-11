@@ -78,14 +78,14 @@ export function text(value: unknown): string {
 export class Control {
   readonly ended: Promise<never>;
   private readonly pongs: Array<{ resolve(): void; reject(e: Error): void }> = [];
-  constructor(readonly channel: Channel, onEvent: (frame: Record<string, unknown>) => void) {
+  constructor(readonly channel: Channel, onEvent: (frame: Record<string, unknown>) => void | Promise<void>) {
     const timer = setInterval(() => { void this.barrier().catch(() => channel.close()); }, 5000);
     this.ended = (async (): Promise<never> => {
       try {
         for (;;) {
           const frame = await channel.event(20000);
           if (frame.type === 'pong') this.pongs.shift()?.resolve();
-          else onEvent(frame);
+          else await onEvent(frame);
         }
       } finally {
         channel.close();
