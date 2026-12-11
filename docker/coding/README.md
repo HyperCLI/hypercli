@@ -452,16 +452,19 @@ inside the built image.
 
 ### Runtime inference environment
 
-`HYPER_API_BASE` selects product/inference; `HYPER_AGENTS_API_BASE` independently
+`HYPER_API_BASE` selects the product API and no longer carries inference:
+`HYPER_INFERENCE_BASE` selects the inference endpoint and defaults to
+`HYPER_API_BASE` for compatibility. `HYPER_AGENTS_API_BASE` independently
 selects direct Agent control and never inference. `HYPER_API_KEY` is the canonical
 credential; `HYPER_AGENTS_API_KEY` is only a final credential fallback.
-Runner and Lagoon inject consistent platform defaults for both bases, the
+Runner and Lagoon inject consistent platform defaults for the bases, the
 appropriate ACP URL, and platform runtime key. Customer `HYPER_API_BASE`,
-`HYPER_AGENTS_API_BASE`, and `HYPER_API_KEY` in launch `env` or `secrets` are preserved;
-on ordinary deployments the canonical key overrides the runtime fallback and
-uses its own grants. Clients prefer an explicit canonical credential, then environment
-`HYPER_API_KEY`, then the configured canonical key, before the platform fallback.
-The launch owner's authentication key is never automatically forwarded.
+`HYPER_INFERENCE_BASE`, `HYPER_AGENTS_API_BASE`, and `HYPER_API_KEY` in launch
+`env` or `secrets` are preserved; on ordinary deployments the canonical key
+overrides the runtime fallback and uses its own grants. Clients prefer an
+explicit canonical credential, then environment `HYPER_API_KEY`, then the
+configured canonical key, before the platform fallback. The launch owner's
+authentication key is never automatically forwarded.
 Buzz Agent, OpenCode, and Goose are the
 zero-login HyperCLI runtimes. The shared entrypoint maps native Buzz's values to
 upstream's OpenAI-compatible Chat Completions env (`OPENAI_COMPAT_*`) without

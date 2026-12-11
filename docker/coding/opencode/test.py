@@ -57,6 +57,16 @@ native_choices = [
     if choice["value"].startswith("hypercli/")
 ]
 assert set(native_choices) == {"hypercli/default", "hypercli/coding"}
+# The additive hyper-acp loopback provider: the three hardcoded model names
+# ride the in-pod listener (default port 18522), never the product gateway
+# directly, and the boot default stays on the hypercli contract.
+hyper_acp = [
+    choice["value"]
+    for entry in model_control["options"]
+    for choice in entry.get("options", [entry])
+    if choice["value"].startswith("hyper-acp/")
+]
+assert set(hyper_acp) == {"hyper-acp/coding", "hyper-acp/default", "hyper-acp/decision"}
 
 # Default routes to 1M GLM Flash; coding routes to 256k Kimi. Check the actual
 # COPY and first-boot seed path, not just the source JSON. V2 modelID maps both
@@ -88,6 +98,25 @@ for alias, (context, upstream) in expected.items():
     assert models[alias]['capabilities'] == {
         'tools': True, 'input': ['text', 'image'], 'output': ['text'],
     }, alias
+# Inference uses the inference-only base and the loopback provider names the
+# three hardcoded models against the in-pod listener.
+assert provider['settings'] == {
+    'baseURL': '{env:HYPER_INFERENCE_BASE}/v1',
+    'apiKey': '{env:HYPER_RUNTIME_API_KEY}',
+}
+loopback = seeded['providers']['hyper-acp']
+assert loopback['package'] == '@opencode/ai/providers/anthropic'
+assert loopback['settings'] == {
+    'baseURL': 'http://127.0.0.1:18522/v1',
+    'apiKey': '{env:HYPER_RUNTIME_API_KEY}',
+}
+assert set(loopback['models']) == {'coding', 'default', 'decision'}
+for alias, upstream in (
+    ('coding', 'hyper-acp/coding'),
+    ('default', 'hyper-acp/default'),
+    ('decision', 'hyper-acp/decision'),
+):
+    assert loopback['models'][alias]['modelID'] == upstream, alias
 """],
 )
 assert_user_config_preserved(

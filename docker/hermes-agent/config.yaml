@@ -7,7 +7,12 @@ model:
 providers:
   hypercli:
     name: HyperCLI
-    api: ${env:HYPER_API_BASE}
+    api: ${env:HYPER_INFERENCE_BASE}
+    key_env: HYPER_RUNTIME_API_KEY
+    transport: anthropic_messages
+  hyper-acp:
+    name: Hyper-ACP
+    api: http://127.0.0.1:18522
     key_env: HYPER_RUNTIME_API_KEY
     transport: anthropic_messages
 

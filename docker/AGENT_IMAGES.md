@@ -222,6 +222,24 @@ OpenCode boots with `hypercli/default`. Its native V2 seed exposes only
 explicit protocol and compatibility aliases for other clients, but OpenCode
 does not seed an OpenAI provider or duplicate those rows in its selector.
 
+The OpenCode, OpenClaw, and Hermes seeds additionally register the loopback
+`hyper-acp` provider surface: real provider entries pointing explicitly at
+the in-pod hyper-acp loopback inference listener (`http://127.0.0.1:18522`,
+`HYPER_ACP_INFERENCE_PORT` default) with the three hardcoded model names
+`hyper-acp/coding`, `hyper-acp/default`, and `hyper-acp/decision`. The
+listener proxies `/v1/chat/completions`, `/v1/messages`, and `/v1/systemone`
+to `HYPER_INFERENCE_BASE` (defaulting to `HYPER_API_BASE`), rewriting each
+slot to the platform model (`coding-anthropic`, `default-anthropic`,
+`decision`), and streams responses through without any proxy-side timeout.
+A per-slot retarget comes from the Backend inference-target CRUD via
+`HYPER_INFERENCE_*_URL`, `HYPER_INFERENCE_*_MODEL`, and `HYPER_INFERENCE_*_KEY`.
+Because the seeded provider points at the loopback listener and nothing else,
+"localhost provider unavailable" is the only failure mode: an unreachable
+upstream answers an explicit machine-readable 503 model-unavailable error
+instead of hanging or falling back to another gateway. Boot defaults stay on
+the `hypercli/*` contract; the additive provider is selectable, never a
+default, and existing user-managed configuration is preserved.
+
 Hyper-ACP composes the full session `mcpServers` list host-side from launch
 environment: the local `hypercli-agents` server with the runtime credential
 (also the dictated context path for `hyper_persona_resolve`, `hyper_user`,
@@ -235,7 +253,7 @@ resolution. Existing user-managed OpenCode configuration is preserved.
 
 OpenClaw exposes vector-backed memory search as `memorySearch`, using the
 HyperCLI embeddings route `qwen3-embedding-4b` at
-`${HYPER_API_BASE}/v1`. Hermes uses its native external memory provider
+`${HYPER_INFERENCE_BASE}/v1`. Hermes uses its native external memory provider
 slot and boots with `memory.provider: mem0`. mem0 is no longer part of the
 Hermes core tree at v1.0.x: upstream ships it as the vendor-maintained
 `mem0` plugin-catalog entry, and the image bakes exactly that catalog pin —
@@ -252,7 +270,7 @@ close), so nothing patches it. The image ships a checked-in Mem0 config at
 set to `default-anthropic`, an OpenAI-style embedder set to
 `qwen3-embedding-4b` with 2560-dimensional vectors, and local Qdrant storage
 under `/home/hermes/.hermes/mem0_qdrant`, rewritten at boot from
-`HYPER_API_BASE` (mem0 prefers the config's `openai_base_url` over the
+`HYPER_INFERENCE_BASE` (mem0 prefers the config's `openai_base_url` over the
 environment). mem0 forwards the embedder's
 `embedding_dims` as the `dimensions` request parameter on every embeddings
 call; Qwen3-Embedding supports MRL dims (1024-2560), and the deployed

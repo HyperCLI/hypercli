@@ -189,7 +189,9 @@ def main() -> None:
             "from pathlib import Path; print(Path('/home/hermes/.hermes/config.yaml').read_text())",
         ).stdout
         assert "key_env: HYPER_RUNTIME_API_KEY" in seeded
-        assert "api: ${env:HYPER_API_BASE}" in seeded
+        assert "api: ${env:HYPER_INFERENCE_BASE}" in seeded
+        assert "hyper-acp:" in seeded
+        assert "api: http://127.0.0.1:18522" in seeded
         assert "provider: custom:hypercli" in seeded
         assert "memory:" in seeded
         assert "provider: mem0" in seeded
@@ -226,14 +228,16 @@ def main() -> None:
             "config": {"path": "/home/hermes/.hermes/mem0_qdrant"},
         }
 
-        # mem0's OSS LLM/embedder must follow the launch's product API base:
+        # mem0's OSS LLM/embedder must follow the launch's inference base:
         # mem0's openai provider prefers the config's openai_base_url over
         # OPENAI_BASE_URL, so configure_mem0.py rewrites the seeded file from
-        # HYPER_API_BASE, with /v1 derived at the product root.
+        # HYPER_INFERENCE_BASE (falling back to HYPER_API_BASE), with /v1
+        # derived at the selected root.
         mem0_dev_base = run(
             "docker", "run", "--rm",
             "-v", f"{volume}:/home/hermes",
-            "-e", "HYPER_API_BASE=https://api.dev.hypercli.com/",
+            "-e", "HYPER_API_BASE=https://product.invalid",
+            "-e", "HYPER_INFERENCE_BASE=https://api.dev.hypercli.com/",
             IMAGE,
             "python", "-c",
             "from pathlib import Path; print('<<<MEM0-JSON>>>'); print(Path('/home/hermes/.hermes/mem0.json').read_text())",
@@ -262,30 +266,31 @@ def main() -> None:
 
         # Memory-configured probe (env-gated): mirrors how the runtime really
         # reaches litellm. The entrypoint rewrites the seeded mem0.json via
-        # configure_mem0.py from HYPER_API_BASE, then the leg (1) POSTs
-        # one real embeddings request against the derived base URL and asserts
-        # 200 + the pinned vector length, and (2) round-trips a mem0
-        # add/search through OSSBackend against a SCRATCH qdrant path (never
-        # the live store path, whose lock the agent's backend may hold). A
-        # 400/401 from /embeddings fails the leg loudly. CI runs hermes-sanity
-        # without a key, so the leg only runs when the caller exports
-        # HYPER_API_KEY (or the legacy key fallback); HYPER_API_BASE defaults
-        # to the dev product base like the openclaw sanity script
-        # (.github/scripts/agents/openclaw_sanity_check.sh).
+        # configure_mem0.py from HYPER_INFERENCE_BASE (product-base fallback),
+        # then the leg (1) POSTs one real embeddings request against the
+        # derived base URL and asserts 200 + the pinned vector length, and (2)
+        # round-trips a mem0 add/search through OSSBackend against a SCRATCH
+        # qdrant path (never the live store path, whose lock the agent's
+        # backend may hold). A 400/401 from /embeddings fails the leg loudly.
+        # CI runs hermes-sanity without a key, so the leg only runs when the
+        # caller exports HYPER_API_KEY (or the legacy key fallback);
+        # HYPER_INFERENCE_BASE defaults to the dev product base like the
+        # openclaw sanity script (.github/scripts/agents/openclaw_sanity_check.sh).
         memory_probe_key = (
             os.environ.get("HYPER_API_KEY", "").strip()
             or os.environ.get("HYPER_AGENTS_API_KEY", "").strip()
         )
         if memory_probe_key:
             memory_probe_base = (
-                os.environ.get("HYPER_API_BASE", "").strip()
+                os.environ.get("HYPER_INFERENCE_BASE", "").strip()
+                or os.environ.get("HYPER_API_BASE", "").strip()
                 or "https://api.dev.hypercli.com"
             )
             memory_probe = run(
                 "docker", "run", "--rm",
                 "--add-host", "host.docker.internal:host-gateway",
                 "-v", f"{volume}:/home/hermes",
-                "-e", f"HYPER_API_BASE={memory_probe_base}",
+                "-e", f"HYPER_INFERENCE_BASE={memory_probe_base}",
                 "-e", f"HYPER_API_KEY={memory_probe_key}",
                 "-e", "MEM0_TELEMETRY=false",
                 # Docker proxy injection can replace the image's baked
@@ -359,7 +364,7 @@ def main() -> None:
         else:
             print(
                 "memory probe skipped: env-gated; export HYPER_API_KEY "
-                "(and optionally HYPER_API_BASE) to run the embeddings "
+                "(and optionally HYPER_INFERENCE_BASE) to run the embeddings "
                 "and mem0 scratch round-trip legs"
             )
 

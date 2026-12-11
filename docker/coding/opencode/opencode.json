@@ -5,7 +5,7 @@
       "package": "@opencode/ai/providers/anthropic",
       "name": "HyperCLI",
       "settings": {
-        "baseURL": "{env:HYPER_API_BASE}/v1",
+        "baseURL": "{env:HYPER_INFERENCE_BASE}/v1",
         "apiKey": "{env:HYPER_RUNTIME_API_KEY}"
       },
       "models": {
@@ -45,6 +45,55 @@
           "limit": {
             "context": 262144,
             "output": 65536
+          }
+        }
+      }
+    },
+    "hyper-acp": {
+      "package": "@opencode/ai/providers/anthropic",
+      "name": "Hyper-ACP",
+      "settings": {
+        "baseURL": "http://127.0.0.1:18522/v1",
+        "apiKey": "{env:HYPER_RUNTIME_API_KEY}"
+      },
+      "models": {
+        "coding": {
+          "name": "coding",
+          "modelID": "hyper-acp/coding",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 262144,
+            "output": 65536
+          }
+        },
+        "default": {
+          "name": "default",
+          "modelID": "hyper-acp/default",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          }
+        },
+        "decision": {
+          "name": "decision",
+          "modelID": "hyper-acp/decision",
+          "capabilities": {
+            "tools": false,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 131072,
+            "output": 8192
           }
         }
       }

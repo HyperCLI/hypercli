@@ -7,21 +7,27 @@ import sys
 import tempfile
 from pathlib import Path
 
-API_BASE_ENV = "HYPER_API_BASE"
+API_BASE_ENV = "HYPER_INFERENCE_BASE"
+PRODUCT_BASE_ENV = "HYPER_API_BASE"
 
 
 def _openai_base_url() -> str:
-    """OSS LLM/embedder endpoint derived from the launch's product API base.
+    """OSS LLM/embedder endpoint derived from the launch's inference base.
 
     The baked mem0.json pins the prod product host as the inert default.
     mem0's openai provider prefers the config's openai_base_url over the
     OPENAI_BASE_URL env var, so environment alone can never redirect a seeded
-    config; rewrite the config here from the same product base the model path
-    uses (config.yaml's provider api + the entrypoint's HYPER_ACP_WS_URL
-    derivation). Caller-supplied product path prefixes are preserved. Returns ""
-    when no usable base is set: the baked value then stands.
+    config; rewrite the config here from the inference-only base
+    (HYPER_INFERENCE_BASE, falling back to the product base the model path
+    used before the split — config.yaml's provider api + the entrypoint's
+    HYPER_ACP_WS_URL derivation keep their own bases). Caller-supplied path
+    prefixes are preserved. Returns "" when no usable base is set: the baked
+    value then stands.
     """
-    base = os.environ.get(API_BASE_ENV, "").strip().rstrip("/")
+    base = (
+        os.environ.get(API_BASE_ENV, "")
+        or os.environ.get(PRODUCT_BASE_ENV, "")
+    ).strip().rstrip("/")
     if not base:
         return ""
     if not base.lower().startswith(("http://", "https://")):
