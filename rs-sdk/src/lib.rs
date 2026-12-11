@@ -14,6 +14,7 @@ mod client;
 mod config;
 mod feedback;
 mod files;
+mod gpu;
 /// Platform-independent host publication and runtime-local MCP contracts.
 pub mod host_access;
 mod instances;
@@ -87,6 +88,12 @@ pub use config::{
 };
 pub use feedback::{BugReportReceipt, BugReportSubmission, BugReportAttachment};
 pub use files::{File, FilesClient};
+pub use gpu::{
+    build_nvtop_graph, gpu_metric_history, parse_vllm_metrics, vllm_argv, vllm_command,
+    vllm_recipe, GpuMetricHistoryRow, GpuMetricHistorySample, GpuMetrics, GpuMetricSample,
+    NvidiaSmi, NvidiaSmiRow, NvtopGraph, NvtopGraphPoint, NvtopGraphSeries, VllmRecipe,
+    VllmRecipeOptions, VllmStats, DEFAULT_VLLM_IMAGE, NVIDIA_SMI_ARGV,
+};
 pub use integrations::{
     connection_tags, derive_integrations_api_base, ConnectCompletion, ConnectSession,
     ConnectionEntry, ConnectionInfo, CredentialsResponse, DisconnectReceipt, EnabledReceipt,
