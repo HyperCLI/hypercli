@@ -62,12 +62,16 @@ Get your API key at [console.hypercli.com](https://console.hypercli.com).
 
 ### LLM (OpenAI Compatible)
 
-Served from the inference host `https://api.agents.hypercli.com`:
+Served from the inference host `https://api.hypercli.com/v1`:
 
 - `GET /v1/models` - List models
 - `POST /v1/chat/completions` - Chat completion
 - `POST /v1/messages` - Anthropic Messages completion
 - `POST /v1/embeddings` - Text embeddings
+
+`https://api.agents.hypercli.com` is the Agents control plane, not the
+inference host. Its single inference surface is the decision-model endpoint
+`POST /v1/systemone`; see [Models](/inference/models#decision-model).
 
 ## Errors
 
