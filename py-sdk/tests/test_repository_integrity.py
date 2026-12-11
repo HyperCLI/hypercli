@@ -1,22 +1,56 @@
 import json
 from pathlib import Path
 
+MARKERS = ("<<<<<<< ", "=======", ">>>>>>> ")
+
+
+def _merge_conflict_markers(source_root: Path):
+    """Scan one source root for unresolved merge-conflict markers."""
+    conflicts: list[str] = []
+    for path in sorted(source_root.rglob("*")):
+        if not path.is_file() or path.suffix not in {".py", ".ts", ".tsx"}:
+            continue
+        for line_number, line in enumerate(path.read_text().splitlines(), start=1):
+            if line.startswith(MARKERS):
+                conflicts.append(f"{path.relative_to(source_root)}:{line_number}")
+    return conflicts
+
+
+def _sdk_source_roots() -> tuple[Path, ...]:
+    repo_root = Path(__file__).resolve().parents[2]
+    return (repo_root / "py-sdk" / "hypercli", repo_root / "ts-sdk" / "src")
+
 
 def test_sdk_sources_have_no_merge_conflict_markers():
-    repo_root = Path(__file__).resolve().parents[2]
-    source_roots = (repo_root / "sdk" / "hypercli", repo_root / "ts-sdk" / "src")
-    markers = ("<<<<<<< ", "=======", ">>>>>>> ")
-    conflicts: list[str] = []
-
+    source_roots = _sdk_source_roots()
     for source_root in source_roots:
-        for path in source_root.rglob("*"):
-            if not path.is_file() or path.suffix not in {".py", ".ts", ".tsx"}:
-                continue
-            for line_number, line in enumerate(path.read_text().splitlines(), start=1):
-                if line.startswith(markers):
-                    conflicts.append(f"{path.relative_to(repo_root)}:{line_number}")
-
+        # A silently missing root would make this scan vacuous; require the
+        # checked-out package to exist and contain scannable sources.
+        assert source_root.is_dir(), f"Source root is missing: {source_root}"
+        assert any(
+            path.suffix in {".py", ".ts", ".tsx"}
+            for path in source_root.rglob("*")
+        ), f"Source root has no scannable sources: {source_root}"
+    conflicts = [conflict for root in source_roots for conflict in _merge_conflict_markers(root)]
     assert conflicts == [], f"Unresolved merge conflicts: {', '.join(conflicts)}"
+
+
+def test_conflict_scan_detects_a_seeded_marker():
+    """Prove the scan actually finds conflicts instead of scanning nothing."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as scratch:
+        seeded = Path(scratch) / "hypercli"
+        seeded.mkdir()
+        clean_file = seeded / "clean.py"
+        clean_file.write_text("value = 1\n")
+        marked_file = seeded / "marked.py"
+        marked_file.write_text('<<<<<<< HEAD\nvalue = 1\n=======\nvalue = 2\n>>>>>>> feature\n')
+
+        assert _merge_conflict_markers(seeded) == ["marked.py:1", "marked.py:3", "marked.py:5"]
+
+        marked_file.unlink()
+        assert _merge_conflict_markers(seeded) == []
 
 
 def test_agents_openapi_uses_bodyless_restore():
