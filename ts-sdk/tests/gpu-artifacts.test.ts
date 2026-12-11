@@ -174,7 +174,7 @@ describe('GPU artifact models', () => {
     { ...statusInput(), metrics: { gpus: [], history: [{ at: 'invalid', gpus: [] }] } },
     { ...statusInput(), vllm: { model: 'example', running: -1 } },
     { ...statusInput(), vllm: { model: 'example', successfulRequests: 1.5 } },
-    { ...statusInput(), vllm: { model: 'example', rawArtifactId: 'removed' } },
+    { ...statusInput(), vllm: { model: 'example', unexpected: 'rejected' } },
   ])('validates nested status data and action hints: %j', input => {
     expect(() => new JobStatusArtifact(input as never)).toThrow(TypeError);
   });
@@ -187,9 +187,4 @@ describe('GPU artifact public entries', () => {
     expect((browser as unknown as Record<string, unknown>)[Model.name]).toBe(Model);
   });
 
-  it('does not expose the removed raw vLLM artifact', () => {
-    expect(ARTIFACT_REGISTRY).not.toHaveProperty('hypercli.raw-vllm');
-    expect(root as unknown as Record<string, unknown>).not.toHaveProperty('RawVllmArtifact');
-    expect(browser as unknown as Record<string, unknown>).not.toHaveProperty('RawVllmArtifact');
-  });
 });

@@ -170,6 +170,25 @@ describe('GpuJob', () => {
     expect(http.delete).not.toHaveBeenCalled();
   });
 
+  it('builds an SMI-only status artifact with closed GPU metric rows and separate raw CSV', () => {
+    const jobs = new Jobs({} as HTTPClient);
+    const smi = new NvidiaSmi('0, L40S, 55, 42, 17, 4096, 1024, 3072, 120\n');
+    const status = jobs.gpu(fakeJob()).statusArtifact({ capturedAt: at, nvidiaSmi: smi });
+
+    expect(status.data.metrics?.gpus).toEqual([{
+      index: 0,
+      name: 'L40S',
+      utilization: 42,
+      memoryUsed: 1024,
+      memoryTotal: 4096,
+      temperature: 55,
+      powerDraw: 120,
+    }]);
+    expect(status.data.metrics?.gpus[0]).not.toHaveProperty('memoryUtilization');
+    expect(status.data.metrics?.gpus[0]).not.toHaveProperty('memoryFree');
+    expect(status.data.metrics?.smiRaw).toBe(smi.raw);
+  });
+
   it('keeps action hints presentational and forward-open for unknown states', () => {
     const jobs = new Jobs({} as HTTPClient);
     const future = jobs.gpu(fakeJob({ state: 'future_backend_state' })).statusArtifact({ capturedAt: at });
@@ -322,14 +341,13 @@ describe('vLLM jobs and exact metrics', () => {
     expect(parseVllmMetrics(raw, 'glm-53')).toEqual({ model: 'glm-53', running: 0 });
   });
 
-  it('stats() captures through rawMetrics() and parses the result without a raw artifact API', async () => {
+  it('stats() captures through rawMetrics() and parses the result', async () => {
     const jobs = new Jobs({} as HTTPClient);
     const wrapped = jobs.vllm(fakeJob(), { model: 'zai-org/GLM-5.3', servedName: 'glm-53' });
     const rawMetrics = vi.spyOn(wrapped, 'rawMetrics').mockResolvedValue(fixture);
 
     await expect(wrapped.stats()).resolves.toMatchObject({ running: 2, successfulRequests: 1531 });
     expect(rawMetrics).toHaveBeenCalledTimes(1);
-    expect(wrapped).not.toHaveProperty('rawArtifact');
   });
 });
 

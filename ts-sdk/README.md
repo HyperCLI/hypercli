@@ -362,7 +362,7 @@ Notify, Remind, Deploy, Pay, or Revoke—executes that verb. Product answers nev
 synthesize a user bubble, agent acknowledgment, native callback, prompt, turn,
 schedule, deployment, send/publication, grant, or money movement.
 
-#### Complete 47-type constructor registry
+#### Complete 50-type constructor registry
 
 Read exact schemas and constructor-validated full v1 examples from the SDK-generated authoring catalog.
 

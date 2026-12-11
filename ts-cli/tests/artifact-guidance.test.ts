@@ -9,6 +9,8 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 const skill = read('skills/generate-artifact/SKILL.md');
 const readme = read('ts-sdk/README.md');
 const generated = JSON.parse(read('ts-cli/skills/generate-artifact.json')) as { markdown: string };
+const agentsSkill = read('skills/hypercli-agents/SKILL.md');
+const generatedAgents = JSON.parse(read('ts-cli/skills/hypercli-agents.json')) as { markdown: string };
 const source = read('ts-sdk/src/artifacts.ts');
 
 const registeredTypes = [...source.matchAll(/static readonly dataType = '([^']+)'/g)].map(match => match[1]);
@@ -25,6 +27,11 @@ describe('public artifact guidance', () => {
       for (const model of artifactModels) expect(document, `${name} missing ${model}`).toContain(model);
     }
     expect(generated.markdown).toBe(skill);
+    expect(readme).toContain('Complete 50-type constructor registry');
+    for (const document of [agentsSkill, generatedAgents.markdown]) {
+      expect(document).toContain('complete 51-class SDK inventory');
+      expect(document).not.toContain('48-class SDK inventory');
+    }
   });
 
   it('retains the three interaction models and exact resolution/wait contracts', () => {

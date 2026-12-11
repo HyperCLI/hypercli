@@ -418,10 +418,13 @@ export class GpuJob {
     const latestSample = options.history === undefined || options.history.length === 0
       ? undefined
       : sortedSamples(options.history)[options.history.length - 1];
+    const smiMetrics = options.nvidiaSmi?.rows.map(({
+      index, name, utilization, memoryUsed, memoryTotal, temperature, powerDraw,
+    }) => ({ index, name, utilization, memoryUsed, memoryTotal, temperature, powerDraw }));
     let metrics: JobStatusMetrics | undefined;
     if (options.metrics !== undefined || options.nvidiaSmi !== undefined || history !== undefined) {
       metrics = {
-        gpus: options.metrics?.gpus ?? options.nvidiaSmi?.rows ?? latestSample?.gpus ?? [],
+        gpus: options.metrics?.gpus ?? smiMetrics ?? latestSample?.gpus ?? [],
         ...(options.metrics?.system ? { system: options.metrics.system } : {}),
         ...(options.nvidiaSmi !== undefined ? { smiRaw: options.nvidiaSmi.raw } : {}),
         ...(history !== undefined ? { history } : {}),

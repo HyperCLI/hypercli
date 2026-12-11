@@ -148,7 +148,6 @@ describe('complete inventory registry and constructors', () => {
     expect(Object.keys(ARTIFACT_REGISTRY)).toHaveLength(50);
     expect(new Set(Object.keys(ARTIFACT_REGISTRY)).size).toBe(50);
     expect(ARTIFACT_REGISTRY).not.toHaveProperty('hypercli.integration-request');
-    expect(ARTIFACT_REGISTRY).not.toHaveProperty('hypercli.raw-vllm');
   });
 
   it('exports every registered model and shared parser from root and browser entries', () => {

@@ -177,7 +177,7 @@ only for an identical retry.
 ### Artifact authoring
 
 For every evidence, visualization, rich-media, or interactive DM artifact, load
-`generate-artifact` before authoring. It owns the complete 48-class SDK inventory,
+`generate-artifact` before authoring. It owns the complete 51-class SDK inventory,
 exact data types, construction and publication procedure, and durable answer
 contract. Do not hand-assemble an untyped dictionary, infer fields from prototype
 controls, or use raw renderer internals in place of a real SDK model. If the
