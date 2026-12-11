@@ -4,8 +4,10 @@
 //! (`GET {product}/api/auth/me`) lives on [`HyperCliClient::auth_me`].
 
 use secrecy::ExposeSecret;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
+use crate::types::Nullable;
 use crate::{HyperCliClient, HyperCliError};
 
 /// Current user profile.
@@ -35,6 +37,42 @@ const fn default_active() -> bool {
     true
 }
 
+/// Canonical USER profile record (Backend `GET/PATCH /users/profile`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct UserProfile {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub profile: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+/// Account-level profile image record (Backend `/users/profile-image`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct UserProfileImage {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub s3_key: Option<String>,
+}
+
+/// Values the current-user update accepts (ts `UpdateUserOptions`): omitted
+/// fields preserve stored values; explicit `Some(Nullable::Null)` clears.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct UserUpdate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Nullable<String>>,
+}
+
 /// Blocking client for the user API, obtained through
 /// [`HyperCliClient::user`].
 pub struct UserClient<'a> {
@@ -55,6 +93,54 @@ impl UserClient<'_> {
                 .get(&url)
                 .bearer_auth(self.client.api_key.expose_secret()),
         )
+    }
+
+    /// Update the current user (ts `update`, `PATCH /api/user`).
+    pub fn update(&self, options: &UserUpdate) -> Result<ApiUser, HyperCliError> {
+        let url = self.client.product_endpoint("api/user");
+        self.client.send_json(
+            "user.update",
+            "PATCH",
+            &url,
+            serde_json::to_value(options).ok(),
+            self.client
+                .http
+                .patch(&url)
+                .bearer_auth(self.client.api_key.expose_secret())
+                .json(options),
+        )
+    }
+
+    /// Read the authoritative canonical USER profile through the Agents
+    /// public profile API (`GET {agents}/users/profile`).
+    pub fn get_profile(&self) -> Result<UserProfile, HyperCliError> {
+        self.client.get_json("users/profile")
+    }
+
+    /// Write the canonical USER profile (`PATCH {agents}/users/profile`).
+    /// Backend requires user-family write access; `None` clears it
+    /// (storage stays canonical in `User.meta.profile`).
+    pub fn update_profile(&self, profile: Option<&str>) -> Result<UserProfile, HyperCliError> {
+        let url = self.client.endpoint("users/profile");
+        let body = json!({ "profile": profile });
+        self.client.send_json(
+            "user.update_profile",
+            "PATCH",
+            &url,
+            Some(body.clone()),
+            self.client
+                .http
+                .patch(&url)
+                .bearer_auth(self.client.api_key.expose_secret())
+                .json(&body),
+        )
+    }
+
+    /// Read the account-level profile image
+    /// (`GET {agents}/users/profile-image`). Deployment-level image upload
+    /// and delete live on [`HyperCliClient::upload_deployment_profile_image`].
+    pub fn get_profile_image(&self) -> Result<UserProfileImage, HyperCliError> {
+        self.client.get_json("users/profile-image")
     }
 }
 
@@ -104,5 +190,92 @@ mod tests {
         assert!(user.is_active);
         assert_eq!(user.email_verified, Some(true));
         user_mock.assert();
+    }
+
+    #[test]
+    fn update_and_profile_surfaces_round_trip() {
+        let mut server = Server::new();
+        let update = server
+            .mock("PATCH", "/api/user")
+            .match_header("authorization", "Bearer test-credential")
+            .match_body(mockito::Matcher::PartialJson(
+                json!({"name": "New Name", "profile": null}),
+            ))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"user_id": "user-1", "name": "New Name", "is_active": true}).to_string())
+            .expect(1)
+            .create();
+        let profile = server
+            .mock("GET", "/agents/users/profile")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({
+                "id": "user-1", "avatar_url": "https://img.example.test/u.png",
+                "profile": "# Markdown", "display_name": "Uma",
+            }).to_string())
+            .expect(1)
+            .create();
+        let patch_profile = server
+            .mock("PATCH", "/agents/users/profile")
+            .match_body(mockito::Matcher::Json(json!({"profile": "rewritten"})))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"id": "user-1", "profile": "rewritten"}).to_string())
+            .expect(1)
+            .create();
+        let clear_profile = server
+            .mock("PATCH", "/agents/users/profile")
+            .match_body(mockito::Matcher::Json(json!({"profile": null})))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"id": "user-1", "profile": ""}).to_string())
+            .expect(1)
+            .create();
+        let profile_image = server
+            .mock("GET", "/agents/users/profile-image")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({
+                "id": "user-1", "avatar_url": "https://img.example.test/u.png",
+                "s3_key": "accounts/user-1/avatar.png",
+            }).to_string())
+            .expect(1)
+            .create();
+        let client = HyperCliClient::new_with_product_api_base(
+            ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_key: SecretString::from("test-credential"),
+                trace_file: None,
+                timeout: None,
+            },
+            Url::parse(&server.url()).unwrap(),
+        )
+        .unwrap();
+        let updated = client
+            .user()
+            .update(&crate::UserUpdate {
+                name: Some("New Name".into()),
+                profile: Some(crate::Nullable::Null),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(updated.name.as_deref(), Some("New Name"));
+        let read = client.user().get_profile().unwrap();
+        assert_eq!(read.profile, "# Markdown");
+        assert_eq!(read.display_name.as_deref(), Some("Uma"));
+        let rewritten = client.user().update_profile(Some("rewritten")).unwrap();
+        assert_eq!(rewritten.profile, "rewritten");
+        let cleared = client.user().update_profile(None).unwrap();
+        assert_eq!(cleared.profile, "");
+        let image = client.user().get_profile_image().unwrap();
+        assert_eq!(image.s3_key.as_deref(), Some("accounts/user-1/avatar.png"));
+        update.assert();
+        profile.assert();
+        patch_profile.assert();
+        clear_profile.assert();
+        profile_image.assert();
     }
 }
