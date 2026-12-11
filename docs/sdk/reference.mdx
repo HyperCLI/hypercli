@@ -68,6 +68,24 @@ connect to `/ws/voice` on the derived agents WebSocket base. Streaming audio is
 delivered as ordered `audio` JSON headers, each followed immediately by one
 binary payload frame.
 
+## `client.personas`
+
+Live persona discovery and resolution on the authenticated Agents Backend at
+request time; there is no offline catalog, cached prompt, or disk cache.
+
+- `list()` calls `GET /personas` and returns the current authorized catalog
+- `get(persona_id)` calls `GET /personas/{persona_id}` and returns the exact
+  service-assembled record; the SDK rejects ids longer than 64 characters or
+  not formed as a lowercase hyphenated identifier
+- `resolve(agent_id=None)` calls `GET /personas/resolve` and returns the current
+  USER and effective SOUL. Backend owns authorization, bound-Agent inference
+  and canonical precedence; failures never fall back to a default persona
+- the `canonical_soul(meta)` module helper reads the stored canonical SOUL —
+  `meta["soul"]`, or `meta["ui"]["soul"]` — never the effective selected persona
+
+See [personas in the TypeScript SDK](/ts-sdk/personas) for its stronger
+typed guarantees; the Python client returns the raw catalog dictionaries.
+
 ## `client.agent`
 
 Major methods:
