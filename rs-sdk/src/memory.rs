@@ -177,6 +177,82 @@ async fn handle_response(response: reqwest::Response) -> Result<Value, MemoryApi
     serde_json::from_str(&text).map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
 }
 
+/// Session memory summary (`GET /sessions/{id}/summary`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MemorySummary {
+    pub session_id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub summary_text: Option<String>,
+    #[serde(default)]
+    pub summary_cursor: Option<u64>,
+    #[serde(default)]
+    pub summarized_at: Option<String>,
+    #[serde(default)]
+    pub imported_at: Option<String>,
+    #[serde(default)]
+    pub summary_state: Option<String>,
+    #[serde(default)]
+    pub summary_failure_reason: Option<String>,
+    #[serde(default)]
+    pub pending: bool,
+}
+
+/// One indexed session-memory chunk (`GET /sessions/{id}/chunks`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MemoryChunk {
+    pub id: String,
+    pub session_id: String,
+    pub seq_start: u64,
+    pub seq_end: u64,
+    pub text: String,
+}
+
+/// One page of indexed chunks in ascending sequence order.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MemoryChunkPage {
+    #[serde(default)]
+    pub items: Vec<MemoryChunk>,
+    /// Opaque cursor over the next chunk page; null when exhausted.
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+/// One logical text message in the recent tail (`GET /sessions/{id}/tail`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MemoryTailMessage {
+    pub seq_start: u64,
+    pub seq_end: u64,
+    pub role: String,
+    pub text: String,
+    #[serde(default)]
+    pub participant_id: Option<String>,
+}
+
+/// Latest logical text messages in chronological order, not raw event frames.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MemoryTail {
+    pub session_id: String,
+    #[serde(default)]
+    pub items: Vec<MemoryTailMessage>,
+}
+
+/// User-requested summary rebuild; the server enforces the once-per-24-hours
+/// limit and currently returns a 202 "pending", not a completed summary.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MemoryRebuildResponse {
+    pub session_id: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MemoryChunksOptions {
+    /// Opaque cursor from a previous chunk page.
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+}
+
 /// Async client for session memory, mounted directly on the agents API base.
 #[derive(Clone)]
 pub struct MemoryApiClient {
@@ -287,6 +363,77 @@ impl MemoryApiClient {
         }
         let data = self.request("/memory/search", &query).await?;
         MemorySearchPage::from_value(data)
+    }
+    /// Read a session's memory summary (`GET /sessions/{id}/summary`).
+    pub async fn get_summary(&self, session_id: &str) -> Result<MemorySummary, MemoryApiError> {
+        self.request(&format!("/sessions/{session_id}/summary"), &[])
+            .await
+            .and_then(|value| {
+                serde_json::from_value::<MemorySummary>(value)
+                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
+            })
+    }
+
+    /// Indexed chunks in ascending sequence order
+    /// (`GET /sessions/{id}/chunks`).
+    pub async fn get_chunks(
+        &self,
+        session_id: &str,
+        options: &MemoryChunksOptions,
+    ) -> Result<MemoryChunkPage, MemoryApiError> {
+        let mut query: Vec<(&str, String)> = Vec::new();
+        if let Some(cursor) = options
+            .cursor
+            .as_deref()
+            .filter(|cursor| !cursor.is_empty())
+        {
+            query.push(("cursor", cursor.to_owned()));
+        }
+        if let Some(limit) = options.limit {
+            query.push(("limit", limit.to_string()));
+        }
+        let query: Vec<(&str, &str)> = query
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        self.request(&format!("/sessions/{session_id}/chunks"), &query)
+            .await
+            .and_then(|value| {
+                serde_json::from_value::<MemoryChunkPage>(value)
+                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
+            })
+    }
+
+    /// Latest logical text messages in chronological order
+    /// (`GET /sessions/{id}/tail`); the count caps server-side.
+    pub async fn get_tail(&self, session_id: &str, n: u32) -> Result<MemoryTail, MemoryApiError> {
+        let n = n.to_string();
+        self.request(&format!("/sessions/{session_id}/tail"), &[("n", n.as_str())])
+            .await
+            .and_then(|value| {
+                serde_json::from_value::<MemoryTail>(value)
+                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
+            })
+    }
+
+    /// Request a user summary rebuild
+    /// (`POST /sessions/{id}/summary/rebuild`). The server enforces the
+    /// once-per-24-hours limit; never retry an uncertain write.
+    pub async fn rebuild(&self, session_id: &str) -> Result<MemoryRebuildResponse, MemoryApiError> {
+        let response = self
+            .http
+            .request(
+                Method::POST,
+                self.endpoint(&format!("/sessions/{session_id}/summary/rebuild")),
+            )
+            .bearer_auth(self.api_key.expose_secret())
+            .send()
+            .await
+            .map_err(|error| MemoryApiError::Transport(error.to_string()))?;
+        handle_response(response).await.and_then(|value| {
+            serde_json::from_value::<MemoryRebuildResponse>(value)
+                .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
+        })
     }
 }
 
@@ -483,5 +630,102 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn summary_chunks_tail_and_rebuild_read_their_contract() {
+        let mut server = Server::new_async().await;
+        let summary_mock = server
+            .mock("GET", "/sessions/session-1/summary")
+            .match_header("authorization", "Bearer key")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "session_id": "session-1", "title": "Release planning",
+                    "summary_text": "Planned the release.", "summary_cursor": 40,
+                    "summarized_at": "2026-01-02T00:00:00Z", "imported_at": null,
+                    "summary_state": "ready", "summary_failure_reason": null, "pending": false,
+                })
+                .to_string(),
+            )
+            .create_async()
+            .await;
+        let chunks_mock = server
+            .mock("GET", "/sessions/session-1/chunks")
+            .match_query(Matcher::AllOf(vec![
+                Matcher::UrlEncoded("cursor".into(), "opaque".into()),
+                Matcher::UrlEncoded("limit".into(), "10".into()),
+            ]))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "items": [{
+                        "id": "chunk-1", "session_id": "session-1",
+                        "seq_start": 1, "seq_end": 40, "text": "planning",
+                    }],
+                    "next_cursor": null, "has_more": false,
+                })
+                .to_string(),
+            )
+            .create_async()
+            .await;
+        let tail_mock = server
+            .mock("GET", "/sessions/session-1/tail")
+            .match_query(Matcher::UrlEncoded("n".into(), "5".into()))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "session_id": "session-1",
+                    "items": [{"seq_start": 9, "seq_end": 12, "role": "user",
+                               "text": "ship it", "participant_id": "user-1"}],
+                })
+                .to_string(),
+            )
+            .create_async()
+            .await;
+        let rebuild_mock = server
+            .mock("POST", "/sessions/session-1/summary/rebuild")
+            .match_header("authorization", "Bearer key")
+            .with_status(202)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"session_id": "session-1", "status": "pending"}).to_string(),
+            )
+            .create_async()
+            .await;
+        let client = MemoryApiClient::new(Url::parse(&server.url()).unwrap(), "key").unwrap();
+        let summary = client.get_summary("session-1").await.unwrap();
+        assert_eq!(summary.title.as_deref(), Some("Release planning"));
+        assert_eq!(summary.summary_cursor, Some(40));
+        assert!(!summary.pending);
+        assert_eq!(summary.summary_state.as_deref(), Some("ready"));
+        let chunk_page = client
+            .get_chunks(
+                "session-1",
+                &MemoryChunksOptions {
+                    cursor: Some("opaque".into()),
+                    limit: Some(10),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(chunk_page.items.len(), 1);
+        assert_eq!(chunk_page.items[0].seq_start, 1);
+        assert_eq!(chunk_page.next_cursor, None);
+        assert!(!chunk_page.has_more);
+        let tail = client.get_tail("session-1", 5).await.unwrap();
+        assert_eq!(tail.items.len(), 1);
+        assert_eq!(tail.items[0].role, "user");
+        assert_eq!(tail.items[0].participant_id.as_deref(), Some("user-1"));
+        let rebuilt = client.rebuild("session-1").await.unwrap();
+        assert_eq!(rebuilt.status, "pending");
+        assert_eq!(rebuilt.session_id, "session-1");
+        summary_mock.assert_async().await;
+        chunks_mock.assert_async().await;
+        tail_mock.assert_async().await;
+        rebuild_mock.assert_async().await;
     }
 }

@@ -11,6 +11,7 @@ mod billing;
 mod chat_integrations;
 mod client;
 mod config;
+mod feedback;
 mod files;
 /// Platform-independent host publication and runtime-local MCP contracts.
 pub mod host_access;
@@ -63,6 +64,7 @@ pub use config::{
     DEFAULT_AGENTS_ADMIN_API_BASE, DEFAULT_AGENTS_API_BASE, DEFAULT_AGENTS_WS_URL,
     DEFAULT_RUNNER_CONTROL_URL,
 };
+pub use feedback::{BugReportReceipt, BugReportSubmission, BugReportAttachment};
 pub use files::{File, FilesClient};
 pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
 pub use jobs::{
@@ -76,6 +78,8 @@ pub use keys::{
 pub use mcp::build_additional_mcp_env;
 pub use memory::{
     MemoryApiClient, MemoryApiError, MemorySearchHit, MemorySearchOptions, MemorySearchPage,
+    MemoryChunk, MemoryChunksOptions, MemoryChunkPage, MemoryRebuildResponse, MemorySummary,
+    MemoryTail, MemoryTailMessage,
 };
 pub use models::{ApiModel, ModelsClient};
 pub use openclaw::{
