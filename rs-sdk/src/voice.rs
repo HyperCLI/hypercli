@@ -7,7 +7,7 @@
 //! one-shot socket client (ts voice-session.ts, py voice_stream.py) kept
 //! caller-owned like everything else in this crate.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -33,6 +33,7 @@ pub struct VoiceCloneOptions<'clone_options> {
 }
 
 /// Options for the one-shot transcription.
+#[derive(Default)]
 pub struct VoiceTranscribeOptions<'transcribe> {
     /// The raw audio bytes.
     pub audio: &'transcribe [u8],
@@ -479,7 +480,7 @@ mod tests {
             })))
             .with_status(200)
             .with_header("content-type", "audio/mpeg")
-            .with_body_from_fn(|body| body.write_all(b"ID3mp3-clone"))
+            .with_chunked_body(|body| body.write_all(b"ID3mp3-clone"))
             .expect(1)
             .create();
         let audio = client(&server)
@@ -540,19 +541,6 @@ mod tests {
         transcribe.assert();
     }
 
-    impl Default for VoiceTranscribeOptions<'_> {
-        fn default() -> Self {
-            Self {
-                audio: &[],
-                filename: None,
-                content_type: None,
-                language: None,
-                model: None,
-                response_format: None,
-                prompt: None,
-            }
-        }
-    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn voice_clone_stream_negotiates_and_delivers_ordered_chunks() {
@@ -571,6 +559,7 @@ mod tests {
             let connection = listener.accept().await.unwrap().0;
             let mut socket = tokio_tungstenite::accept_hdr_async(
                 connection,
+                #[allow(clippy::result_large_err)]
                 move |request: &Request, response: Response| {
                     *observed_writer.lock().unwrap() = Some((
                         request.uri().to_string(),
