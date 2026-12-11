@@ -17,8 +17,15 @@ def _merge_conflict_markers(source_root: Path):
 
 
 def _sdk_source_roots() -> tuple[Path, ...]:
+    # The py-sdk package root is relative to this test file (py-sdk/tests/…),
+    # so it resolves in every layout: a full repository checkout, the smoke
+    # image's vendored copy (/sdk/tests/…), and any wheel-installed source
+    # tree. The ts-sdk sources are addressed from the repository root two
+    # levels up, which both the full checkout and the smoke image layout
+    # (/ts-sdk/src) satisfy.
+    py_sdk_root = Path(__file__).resolve().parents[1]
     repo_root = Path(__file__).resolve().parents[2]
-    return (repo_root / "py-sdk" / "hypercli", repo_root / "ts-sdk" / "src")
+    return (py_sdk_root / "hypercli", repo_root / "ts-sdk" / "src")
 
 
 def test_sdk_sources_have_no_merge_conflict_markers():
