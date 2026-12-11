@@ -83,7 +83,10 @@ function pricingTierFromDict(region: string, data: any): PricingTier {
   return {
     region,
     onDemand: data['on-demand'] ?? null,
-    interruptible: data.interruptable ?? null, // Note: API has typo
+    // The served catalog emits the corrected spelling; the historical
+    // `interruptable` typo remains accepted as a fallback. Prefer the
+    // corrected key when both are present.
+    interruptible: data.interruptible !== undefined ? data.interruptible : (data.interruptable ?? null),
   };
 }
 
