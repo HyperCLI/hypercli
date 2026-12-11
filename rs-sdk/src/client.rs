@@ -2590,6 +2590,12 @@ impl HyperCliClient {
     /// Normalize a Slack relay base URL: optional scheme, http/https only,
     /// and the public agents alias hosts fold to the relay hosts
     /// (api.agents.hypercli.com -> api.hypercli.com and the dev equivalent).
+    /// Normalize a Slack relay base URL through the typed channels module
+    /// ([`normalize_slack_relay_base_url`]): http/https only, public alias
+    /// hosts fold to the relay hosts, and query, fragment and path are
+    /// dropped. A missing scheme defaults to https (py family behavior);
+    /// invalid input remains the empty string so existing callers' error
+    /// paths keep their shape.
     pub fn normalize_slack_relay_base_url(url: &str) -> String {
         let raw = url.trim();
         let with_scheme = if raw.contains("://") {
@@ -2597,22 +2603,7 @@ impl HyperCliClient {
         } else {
             format!("https://{raw}")
         };
-        let Ok(mut parsed) = url::Url::parse(&with_scheme) else {
-            return String::new();
-        };
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return String::new();
-        }
-        let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-        if host == "api.agents.hypercli.com" {
-            let _ = parsed.set_host(Some("api.hypercli.com"));
-        } else if host == "api.agents.dev.hypercli.com" {
-            let _ = parsed.set_host(Some("api.dev.hypercli.com"));
-        }
-        parsed.set_path("");
-        parsed.set_query(None);
-        parsed.set_fragment(None);
-        parsed.as_str().trim_end_matches('/').to_owned()
+        crate::channels::normalize_slack_relay_base_url(&with_scheme).unwrap_or_default()
     }
 
     /// Attach an agent to the hosted HyperCLI Slack relay

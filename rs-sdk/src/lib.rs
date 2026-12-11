@@ -8,6 +8,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod acp;
 mod billing;
+mod channels;
 mod chat_integrations;
 mod client;
 mod config;
@@ -44,6 +45,18 @@ mod workspaces;
 pub use acp::{
     AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, ACP_PROTOCOL_VERSION,
     DEFAULT_OPEN_TIMEOUT,
+};
+pub use channels::{
+    normalize_slack_relay_base_url, AgentChannel, AgentChannelAccountStatus,
+    AgentChannelConfigurationReadRequest, AgentChannelConfigurationReadResult,
+    AgentChannelHealthState, AgentChannelListOptions, AgentChannelReadOptions,
+    AgentChannelsProviderCapabilities, AgentChannelsSnapshot, AgentChannelSummary,
+    AgentChannelUpdateRequest, AgentConnectorAuthorizationProtocol,
+    AgentConnectorAuthorizationRequest, AgentConnectorAuthorizationResult,
+    AgentConnectorDescriptor, AgentConnectorListOptions, AgentRuntimeDescriptor,
+    AgentConnectorRuntimeSetupResult, AgentConnectorSetupMode, AgentConnectorSetupRequest,
+    AgentConnectorSetupState, AgentConnectorSetupStatus, AgentConnectorSetupStatusRequest,
+    SlackInstallStatusLike,
 };
 pub use billing::{
     Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,
