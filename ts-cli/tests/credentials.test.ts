@@ -515,6 +515,18 @@ describe('hyper credentials stat', () => {
     expect(result.stdout).not.toContain('real-id');
   });
 
+  it('stat --id is an exact match on an id: a name, or the start of an id, is not found', async () => {
+    // The listing holds pw-1, labelled Work router. Neither the label, in any spelling, nor a prefix of the id is an id.
+    fetchMock.mockImplementation(async () => response(listing([STAMPED])));
+    for (const id of ['Work router', 'work-router', 'pw', 'PW-1']) {
+      const result = await run(['stat', '--id', id]);
+      expect(result, id).toMatchObject({ code: 1, stdout: '', stderr: '' });
+      expect(result.message, id).toBe('failed to stat credential: Connection not found');
+    }
+    // Each attempt made one unfiltered listing and nothing else: no name lookup was ever tried.
+    expect(requests()).toEqual(Array.from({ length: 4 }, () => `GET ${API}/connections?provider=password`));
+  });
+
   it('stat --id answers a nameless, disabled, never-stamped credential: blank cells where a value is absent', async () => {
     const nameless = { connection_id: 'pw-3', created_at: '2026-12-04T10:00:00Z', enabled: false, tags: {} };
     fetchMock.mockImplementation(async () => response(listing([nameless])));

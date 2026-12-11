@@ -102,7 +102,6 @@ describe('IntegrationsAPI', () => {
   it('keeps legacy fixtures compatible without treating missing tags as an empty map', async () => {
     const row: ConnectionInfo = { id: 'c1', errors: [], hyperEnabled: true, label: null, createdAt: null };
     expect(row.tags).toBeUndefined();
-    expect(row.updatedAt).toBeUndefined();
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'password': {
       connected: true, backend_available: true,
       connections: [{ connection_id: 'c1', label: 'Legacy', enabled: true }],

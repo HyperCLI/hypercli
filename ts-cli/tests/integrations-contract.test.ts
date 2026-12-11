@@ -66,7 +66,7 @@ describe('generic integration commands', () => {
   it('import still requires --file and never falls back to stdin', async () => {
     // Reading stdin is set's default alone. A stand-in counts any read of this process's stdin.
     const reads = vi.fn();
-    vi.spyOn(process, 'stdin', 'get').mockReturnValue({ [Symbol.asyncIterator]: reads } as unknown as NodeJS.ReadStream);
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue({ [Symbol.asyncIterator]: reads } as unknown as NodeJS.ReadStream & { fd: 0 });
     await expect(run(ctx(), ['import', 'fourth'])).rejects.toThrow('--file is required; use - for stdin');
     await expect(run(ctx(), ['import', 'fourth', '--file', ''])).rejects.toThrow('--file is required; use - for stdin');
     expect(reads).not.toHaveBeenCalled();

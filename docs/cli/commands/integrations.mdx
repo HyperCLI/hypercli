@@ -179,10 +179,10 @@ of a pair, or neither, exits 2. A `--tag` list replaces the whole tag set, so
 omit `--tag` to keep the existing tags. `disconnect` removes the connection,
 and every tool that used it fails from then on.
 
-Each connection also has a last-written time: when its latest write through the
-platform landed. An import, a rename, a retag, and switching a connection on or
-off each move it. An agent's override does not touch the connection, and neither
-does a refused or failed write. It says when, never what. `search --json` and
+Each connection also has a last-written time: the time of its latest import,
+rename, retag, or switch on or off. An OAuth connect or reconnect does not move
+it. An agent's override does not touch the connection, and neither does a
+refused or failed write. It says when, never what. `search --json` and
 `connections --json` print it as `updatedAt` for a connection that has one; for
 a stored password, `hyper credentials stat` shows it as `UPDATED_AT`.
 
