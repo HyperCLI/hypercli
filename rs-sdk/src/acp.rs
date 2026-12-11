@@ -51,7 +51,9 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{
     connect_async_with_config,
-    tungstenite::{protocol::WebSocketConfig, Message},
+    tungstenite::{
+        handshake::client::generate_key, protocol::WebSocketConfig, Message,
+    },
     MaybeTlsStream, WebSocketStream,
 };
 use url::Url;
@@ -346,21 +348,35 @@ impl fmt::Debug for AcpClient {
 }
 
 impl AcpClient {
-    /// Dial the ACP bridge at `url`, appending `token` as a query parameter
-    /// (matching the backend `/ws` auth style). The `initialize` handshake is
+    /// Dial the ACP bridge at `url`, presenting `token` in the
+    /// `Authorization: Bearer` header (matching the sibling SDKs; the
+    /// backend's `/ws` lanes accept the header and the `?token=` query form
+    /// as equivalent credentials). The `initialize` handshake is
     /// a separate explicit step; dial failures are [`AcpError::Retryable`].
     pub async fn connect(url: &str, token: &str) -> Result<Self, AcpError> {
-        let mut target = Url::parse(url)
+        let target = Url::parse(url)
             .map_err(|error| AcpError::Retryable(format!("ACP bridge URL is invalid: {error}")))?;
+        let mut request =
+            tokio_tungstenite::tungstenite::http::Request::builder().uri(target.as_str());
         if !token.is_empty() {
-            target.query_pairs_mut().append_pair("token", token);
+            request = request.header("authorization", format!("Bearer {token}"));
         }
+        // A hand-built request does not receive IntoClientRequest's defaults.
+        request = request
+            .header("host", target.authority())
+            .header("sec-websocket-key", generate_key())
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13");
+        let request = request.body(()).map_err(|error| {
+            AcpError::Retryable(format!("ACP bridge request is invalid: {error}"))
+        })?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(ACP_MESSAGE_BYTES))
             .max_frame_size(Some(ACP_MESSAGE_BYTES));
         let (socket, _) = tokio::time::timeout(
             DEFAULT_OPEN_TIMEOUT,
-            connect_async_with_config(target.as_str(), Some(config), false),
+            connect_async_with_config(request, Some(config), false),
         )
         .await
         .map_err(|_| {
@@ -1859,9 +1875,9 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn connect_sends_token_as_query_param() {
-        let query = Arc::new(Mutex::new(None));
-        let server_query = Arc::clone(&query);
+    async fn connect_sends_token_as_bearer_header_and_preserves_the_query() {
+        let captured = Arc::new(Mutex::new(None::<(Option<String>, Option<String>)>));
+        let server_headers = Arc::clone(&captured);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws?agent_id=abc", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -1871,7 +1887,14 @@ mod tests {
                 stream,
                 move |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
                       response| {
-                    *server_query.lock().unwrap() = request.uri().query().map(str::to_owned);
+                    *server_headers.lock().unwrap() = Some((
+                        request.uri().query().map(str::to_owned),
+                        request
+                            .headers()
+                            .get("authorization")
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned),
+                    ));
                     Ok(response)
                 },
             )
@@ -1888,9 +1911,58 @@ mod tests {
 
         let client = AcpClient::connect(&url, "secret-token").await.unwrap();
         client.initialize().await.unwrap();
-        let captured = query.lock().unwrap().clone().unwrap();
-        assert!(captured.contains("agent_id=abc"));
-        assert!(captured.contains("token=secret-token"));
+        let (query, authorization) = captured.lock().unwrap().clone().unwrap();
+        let query = query.unwrap();
+        assert_eq!(query, "agent_id=abc");
+        // The credential rides the Authorization header, not the URL; the
+        // backend's user-facing WS lanes accept both forms (ws_auth.py).
+        assert_eq!(authorization.as_deref(), Some("Bearer secret-token"));
+        assert!(!query.contains("token="));
+        client.close();
+        server.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_without_a_token_dials_without_the_bearer_header() {
+        let authorization = Arc::new(Mutex::new(None::<Option<String>>));
+        let server_headers = Arc::clone(&authorization);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            #[allow(clippy::result_large_err)]
+            let mut socket = tokio_tungstenite::accept_hdr_async(
+                stream,
+                move |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                      response| {
+                    *server_headers.lock().unwrap() = Some(
+                        request
+                            .headers()
+                            .get("authorization")
+                            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
+                    );
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        });
+
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        // The dial leaves the authorization header unset without a token.
+        assert!(authorization
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(std::option::Option::is_none));
         client.close();
         server.await.unwrap();
     }
