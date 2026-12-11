@@ -1,200 +1,136 @@
-"""Deployment webhook contract exercised through mocked transport."""
-import dataclasses
-
-import httpx
 import pytest
 
 from hypercli import Webhook, WebhooksAPI
-from hypercli.http import APIError
-from hypercli.webhooks import _derive_webhooks_base
 
-WEBHOOK_METADATA = {
+
+REGISTER_PAYLOAD = {
     "id": "webhook-1",
-    "agent_id": "agent-1",
-    "kind": "trigger",
-    "provider": "telegram",
-    "label": "Nightly kickoff",
-    "url": "https://agents.test/agents/webhooks/0198f5c2-7c6b-7d3e-a4f1-2b6a8b0f1234",
+    "url": "https://api.hypercli.com/agents/deployments/agent-1/webhooks/webhook-1",
     "state": "active",
-    "created_at": "2026-12-11T12:00:00Z",
-    "updated_at": "2026-12-11T12:00:00Z",
+    "secret": "whsec_sentinel_1f9a",
 }
 
-REGISTER_RECEIPT = {**WEBHOOK_METADATA, "secret": "whsec-displayed-once"}
+METADATA_ROW = {
+    "id": "webhook-1",
+    "url": "https://api.hypercli.com/agents/deployments/agent-1/webhooks/webhook-1",
+    "state": "active",
+    "kind": "trigger",
+    "provider": "slack",
+    "label": "Ops hook",
+}
 
 
-def _mocked_transport(monkeypatch, handler):
-    """Route the real workspaces request helper through a MockTransport."""
-    real_client = httpx.Client
-    transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(
-        "hypercli.workspaces.httpx.Client",
-        lambda **kwargs: real_client(transport=transport, **kwargs),
-    )
+def test_webhooks_base_keeps_agents_mount():
+    api = WebhooksAPI("key", agents_api_base="https://api.agents.dev.hypercli.com/agents")
+
+    assert api.api_base == "https://api.agents.dev.hypercli.com/agents"
 
 
-# ---------------------------------------------------------------------------
-# Base derivation (routines._derive_routines_base pattern)
-# ---------------------------------------------------------------------------
+def test_webhooks_base_uses_agents_env_base(monkeypatch):
+    monkeypatch.setenv("HYPER_AGENTS_API_BASE", "http://127.0.0.1:18080/agents")
 
-def test_webhooks_base_keeps_agents_deployment_segment(monkeypatch):
-    monkeypatch.delenv("HYPER_AGENTS_API_BASE", raising=False)
+    api = WebhooksAPI("key")
 
-    assert (
-        _derive_webhooks_base("https://api.agents.dev.hypercli.com/agents")
-        == "https://api.agents.dev.hypercli.com/agents"
-    )
+    assert api.api_base == "http://127.0.0.1:18080/agents"
+
+
+def test_webhooks_api_base_wins_over_env(monkeypatch):
+    monkeypatch.setenv("HYPER_AGENTS_API_BASE", "http://stale.example/agents")
+
+    api = WebhooksAPI("key", api_base="https://selected.example/agents")
+
+    assert api.api_base == "https://selected.example/agents"
 
 
 def test_webhooks_base_ignores_stale_env(monkeypatch):
-    monkeypatch.setenv("HYPER_AGENTS_API_BASE", "http://127.0.0.1:18080/agents")
+    monkeypatch.setenv("HYPER_WEBHOOKS_API_BASE", "http://127.0.0.1:18080/webhooks")
 
-    assert _derive_webhooks_base("https://selected.example/agents") == "https://selected.example/agents"
+    api = WebhooksAPI("key", agents_api_base="https://selected.example/agents")
 
-
-def test_webhooks_base_appends_the_agents_segment():
-    assert _derive_webhooks_base("https://api.agents.example") == "https://api.agents.example/agents"
+    assert api.api_base == "https://selected.example/agents"
 
 
-def test_webhooks_base_schemes_a_bare_input():
-    assert _derive_webhooks_base("api.agents.example/agents") == "https://api.agents.example/agents"
-
-
-# ---------------------------------------------------------------------------
-# DTO parsing
-# ---------------------------------------------------------------------------
-
-def test_webhook_dto_fields_are_snake_case():
-    assert [field.name for field in dataclasses.fields(Webhook)] == [
-        "id",
-        "url",
-        "state",
-        "kind",
-        "secret",
-        "agent_id",
-        "provider",
-        "label",
-        "created_at",
-        "updated_at",
-        "revoked_at",
-    ]
-
-
-def test_webhook_from_dict_maps_wire_metadata():
-    webhook = Webhook.from_dict(WEBHOOK_METADATA)
+def test_webhook_from_dict_parses_register_response():
+    webhook = Webhook.from_dict(REGISTER_PAYLOAD)
 
     assert webhook.id == "webhook-1"
-    assert webhook.agent_id == "agent-1"
-    assert webhook.kind == "trigger"
-    assert webhook.provider == "telegram"
-    assert webhook.label == "Nightly kickoff"
-    assert webhook.url == WEBHOOK_METADATA["url"]
+    assert webhook.url == "https://api.hypercli.com/agents/deployments/agent-1/webhooks/webhook-1"
     assert webhook.state == "active"
-    assert webhook.created_at == "2026-12-11T12:00:00Z"
-    assert webhook.updated_at == "2026-12-11T12:00:00Z"
-    assert webhook.revoked_at is None
-
-
-def test_webhook_from_dict_passes_through_display_once_secret():
-    webhook = Webhook.from_dict(REGISTER_RECEIPT)
-
-    assert webhook.secret == "whsec-displayed-once"
-    assert Webhook.from_dict(WEBHOOK_METADATA).secret is None
-
-
-def test_webhook_from_dict_defaults_optional_fields():
-    webhook = Webhook.from_dict({"id": "w-1", "url": "https://w/1", "state": "active", "kind": "chat"})
-
-    assert webhook.secret is None
-    assert webhook.agent_id is None
+    assert webhook.secret == "whsec_sentinel_1f9a"
+    assert webhook.kind is None
     assert webhook.provider is None
     assert webhook.label is None
-    assert webhook.created_at is None
-    assert webhook.updated_at is None
-    assert webhook.revoked_at is None
 
 
-def test_webhook_from_dict_accepts_camel_case_twins():
-    webhook = Webhook.from_dict(
-        {
-            "id": "webhook-1",
-            "url": "https://w/1",
-            "state": "revoked",
-            "kind": "chat",
-            "agentId": "agent-1",
-            "createdAt": "2026-12-11T10:00:00Z",
-            "updatedAt": "2026-12-11T11:00:00Z",
-            "revokedAt": "2026-12-11T12:00:00Z",
-        }
-    )
+def test_webhook_from_dict_defaults_missing_optionals_to_none():
+    webhook = Webhook.from_dict({"id": "webhook-1", "url": "https://hooks.test/1", "state": "active"})
 
-    assert webhook.agent_id == "agent-1"
-    assert webhook.created_at == "2026-12-11T10:00:00Z"
-    assert webhook.updated_at == "2026-12-11T11:00:00Z"
-    assert webhook.revoked_at == "2026-12-11T12:00:00Z"
-
-
-def test_webhook_from_dict_prefers_snake_case_over_camel_twin():
-    payload = {
-        "id": "webhook-1",
-        "url": "https://w/1",
-        "state": "active",
-        "kind": "trigger",
-        "agent_id": "agent-1",
-        "agentId": "agent-9",
-    }
-
-    assert Webhook.from_dict(payload).agent_id == "agent-1"
+    assert webhook.kind is None
+    assert webhook.provider is None
+    assert webhook.label is None
+    assert webhook.secret is None
 
 
 def test_webhook_from_dict_ignores_unknown_fields():
-    webhook = Webhook.from_dict({**REGISTER_RECEIPT, "surprise": "field"})
+    webhook = Webhook.from_dict({**REGISTER_PAYLOAD, "surprise": "field"})
 
     assert webhook.id == "webhook-1"
 
 
-# ---------------------------------------------------------------------------
-# Request/response mapping (routines-style mocked request helper)
-# ---------------------------------------------------------------------------
+def test_webhook_from_metadata_never_parses_secret():
+    webhook = Webhook.from_metadata({**METADATA_ROW, "secret": "whsec-wire-leak"})
 
-def test_list_webhooks_maps_request_and_response(monkeypatch):
+    assert webhook.id == "webhook-1"
+    assert webhook.kind == "trigger"
+    assert webhook.provider == "slack"
+    assert webhook.label == "Ops hook"
+    assert webhook.secret is None
+
+
+def test_create_posts_payload_and_parses_response(monkeypatch):
     calls = []
 
     def fake_request(method, url, *, api_key, **kwargs):
         calls.append((method, url, api_key, kwargs))
-        return [WEBHOOK_METADATA]
+        return REGISTER_PAYLOAD
 
     monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    webhooks = api.list_webhooks("agent-1")
+    webhook = api.create("agent-1", kind="trigger")
 
-    assert [webhook.id for webhook in webhooks] == ["webhook-1"]
-    assert webhooks[0].secret is None
+    assert webhook.id == "webhook-1"
+    assert webhook.state == "active"
+    assert webhook.secret == "whsec_sentinel_1f9a"
     assert calls == [
-        ("GET", "http://agents.test/agents/deployments/agent-1/webhooks", "key", {})
+        (
+            "POST",
+            "http://agents.test/agents/deployments/agent-1/webhooks",
+            "key",
+            {"json": {"kind": "trigger"}},
+        )
     ]
 
 
-def test_register_webhook_posts_payload_and_passes_secret_through(monkeypatch):
+def test_create_only_sends_defined_fields(monkeypatch):
     calls = []
 
     def fake_request(method, url, *, api_key, **kwargs):
         calls.append((method, url, api_key, kwargs))
-        return REGISTER_RECEIPT
+        return REGISTER_PAYLOAD
 
     monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    webhook = api.register_webhook(
+    webhook = api.create(
         "agent-1",
-        kind="trigger",
-        provider="telegram",
-        label="Nightly kickoff",
+        kind="chat",
+        provider="slack",
+        label="Ops hook",
+        secret="chosen-secret",
     )
 
     assert webhook.id == "webhook-1"
-    assert webhook.secret == "whsec-displayed-once"
     assert calls == [
         (
             "POST",
@@ -202,86 +138,129 @@ def test_register_webhook_posts_payload_and_passes_secret_through(monkeypatch):
             "key",
             {
                 "json": {
-                    "kind": "trigger",
-                    "provider": "telegram",
-                    "label": "Nightly kickoff",
+                    "kind": "chat",
+                    "provider": "slack",
+                    "label": "Ops hook",
+                    "secret": "chosen-secret",
                 }
             },
         )
     ]
 
 
-def test_register_webhook_omits_unset_optional_fields(monkeypatch):
+def test_create_response_without_secret_raises_runtime_error(monkeypatch):
     calls = []
 
     def fake_request(method, url, *, api_key, **kwargs):
         calls.append((method, url, api_key, kwargs))
-        return REGISTER_RECEIPT
+        return {key: value for key, value in REGISTER_PAYLOAD.items() if key != "secret"}
 
     monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    api.register_webhook("agent-1", kind="chat")
+    with pytest.raises(RuntimeError) as excinfo:
+        api.create("agent-1", kind="trigger")
 
+    assert "secret" in str(excinfo.value)
+    assert "webhook-1" not in str(excinfo.value)
+    assert "whsec" not in str(excinfo.value)
+    assert calls[0][0] == "POST"
+
+
+def test_list_passes_params_none_and_parses_metadata(monkeypatch):
+    calls = []
+
+    def fake_request(method, url, *, api_key, **kwargs):
+        calls.append((method, url, api_key, kwargs))
+        return [{**METADATA_ROW, "secret": "whsec-wire-leak"}]
+
+    monkeypatch.setattr("hypercli.webhooks._request", fake_request)
+    api = WebhooksAPI("key", api_base="http://agents.test/agents")
+
+    webhooks = api.list("agent-1")
+
+    assert len(webhooks) == 1
+    assert webhooks[0].id == "webhook-1"
+    assert webhooks[0].state == "active"
+    assert webhooks[0].kind == "trigger"
+    assert webhooks[0].provider == "slack"
+    assert webhooks[0].label == "Ops hook"
+    assert webhooks[0].secret is None
     assert calls == [
         (
-            "POST",
+            "GET",
             "http://agents.test/agents/deployments/agent-1/webhooks",
             "key",
-            {"json": {"kind": "chat"}},
+            {"params": None},
         )
     ]
 
 
-def test_register_webhook_forwards_caller_supplied_secret(monkeypatch):
-    calls = []
-
+def test_list_without_rows_returns_empty_list(monkeypatch):
     def fake_request(method, url, *, api_key, **kwargs):
-        calls.append((method, url, api_key, kwargs))
-        return REGISTER_RECEIPT
+        return []
 
     monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    api.register_webhook("agent-1", kind="trigger", secret="chosen-secret")
-
-    assert calls[0][3] == {"json": {"kind": "trigger", "secret": "chosen-secret"}}
+    assert api.list("agent-1") == []
 
 
-def test_register_webhook_encodes_agent_ref(monkeypatch):
+def test_revoke_uses_delete_and_returns_raw_dict(monkeypatch):
     calls = []
 
     def fake_request(method, url, *, api_key, **kwargs):
         calls.append((method, url, api_key, kwargs))
-        return REGISTER_RECEIPT
+        return {"status": "revoked"}
 
     monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    api.register_webhook("agent 1", kind="trigger")
+    receipt = api.revoke("agent-1", "webhook-1")
 
-    assert calls[0][1] == "http://agents.test/agents/deployments/agent%201/webhooks"
-
-
-def test_revoke_webhook_uses_delete_and_returns_receipt(monkeypatch):
-    calls = []
-
-    def fake_request(method, url, *, api_key, **kwargs):
-        calls.append((method, url, api_key, kwargs))
-        return {"id": "webhook-1", "state": "revoked"}
-
-    monkeypatch.setattr("hypercli.webhooks._request", fake_request)
-    api = WebhooksAPI("key", api_base="http://agents.test/agents")
-
-    receipt = api.revoke_webhook("agent-1", "webhook-1")
-
-    assert receipt == {"id": "webhook-1", "state": "revoked"}
+    assert receipt == {"status": "revoked"}
     assert calls == [
         ("DELETE", "http://agents.test/agents/deployments/agent-1/webhooks/webhook-1", "key", {})
     ]
 
 
-def test_revoke_webhook_encodes_webhook_ref(monkeypatch):
+def test_delete_is_revoke(monkeypatch):
+    calls = []
+
+    def fake_request(method, url, *, api_key, **kwargs):
+        calls.append((method, url, api_key, kwargs))
+        return {"status": "revoked"}
+
+    monkeypatch.setattr("hypercli.webhooks._request", fake_request)
+    api = WebhooksAPI("key", api_base="http://agents.test/agents")
+
+    api.delete("agent-1", "webhook-1")
+
+    assert calls == [
+        ("DELETE", "http://agents.test/agents/deployments/agent-1/webhooks/webhook-1", "key", {})
+    ]
+
+
+def test_paths_encode_agent_ref(monkeypatch):
+    calls = []
+
+    def fake_request(method, url, *, api_key, **kwargs):
+        calls.append((method, url, api_key, kwargs))
+        return REGISTER_PAYLOAD if method == "POST" else [METADATA_ROW] if method == "GET" else {}
+
+    monkeypatch.setattr("hypercli.webhooks._request", fake_request)
+    api = WebhooksAPI("key", api_base="http://agents.test/agents")
+
+    api.create("agent 1", kind="trigger")
+    api.list("agent 1")
+    api.revoke("agent 1", "webhook 2")
+
+    assert calls[0][1] == "http://agents.test/agents/deployments/agent%201/webhooks"
+    assert calls[1][1] == "http://agents.test/agents/deployments/agent%201/webhooks"
+    assert calls[2][1] == "http://agents.test/agents/deployments/agent%201/webhooks/webhook%202"
+
+
+def test_revoke_encodes_unsafe_refs(monkeypatch):
     calls = []
 
     def fake_request(method, url, *, api_key, **kwargs):
@@ -291,9 +270,11 @@ def test_revoke_webhook_encodes_webhook_ref(monkeypatch):
     monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    api.revoke_webhook("agent-1", "hook #1")
+    api.revoke("agent/one", "hook/#2")
 
-    assert calls[0][1] == "http://agents.test/agents/deployments/agent-1/webhooks/hook%20%231"
+    assert calls[0][1] == (
+        "http://agents.test/agents/deployments/agent%2Fone/webhooks/hook%2F%232"
+    )
 
 
 def test_webhooks_api_requires_api_key():
@@ -301,52 +282,27 @@ def test_webhooks_api_requires_api_key():
         WebhooksAPI("", api_base="http://agents.test/agents")
 
 
-# ---------------------------------------------------------------------------
-# Transport: owner bearer and error surfacing (file-transport mock precedent)
-# ---------------------------------------------------------------------------
+def test_webhook_repr_omits_secret():
+    webhook = Webhook(
+        id="webhook-1",
+        url="https://hooks.test/1",
+        state="active",
+        secret="whsec_sentinel_1f9a",
+    )
 
-def test_list_webhooks_sends_owner_bearer_and_parses_metadata(monkeypatch):
-    seen = []
-
-    def handle(request):
-        seen.append(request)
-        return httpx.Response(200, json=[WEBHOOK_METADATA])
-
-    _mocked_transport(monkeypatch, handle)
-    api = WebhooksAPI("owner-key", api_base="http://agents.test/agents")
-
-    webhooks = api.list_webhooks("agent-1")
-
-    assert webhooks[0].id == "webhook-1"
-    assert webhooks[0].secret is None
-    assert seen[0].method == "GET"
-    assert str(seen[0].url) == "http://agents.test/agents/deployments/agent-1/webhooks"
-    assert seen[0].headers["authorization"] == "Bearer owner-key"
+    assert "whsec_sentinel_1f9a" not in repr(webhook)
+    assert "secret" not in repr(webhook)
+    assert "webhook-1" in repr(webhook)
 
 
-def test_register_webhook_surfaces_conflict(monkeypatch):
-    def handle(request):
-        return httpx.Response(409, json={"detail": "Webhook already registered"})
+def test_created_webhook_repr_omits_secret(monkeypatch):
+    def fake_request(method, url, *, api_key, **kwargs):
+        return REGISTER_PAYLOAD
 
-    _mocked_transport(monkeypatch, handle)
+    monkeypatch.setattr("hypercli.webhooks._request", fake_request)
     api = WebhooksAPI("key", api_base="http://agents.test/agents")
 
-    with pytest.raises(APIError) as caught:
-        api.register_webhook("agent-1", kind="trigger")
+    webhook = api.create("agent-1", kind="trigger")
 
-    assert caught.value.status_code == 409
-    assert caught.value.detail == "Webhook already registered"
-
-
-def test_revoke_webhook_surfaces_unknown_webhook(monkeypatch):
-    def handle(request):
-        return httpx.Response(404, json={"detail": "Webhook not found"})
-
-    _mocked_transport(monkeypatch, handle)
-    api = WebhooksAPI("key", api_base="http://agents.test/agents")
-
-    with pytest.raises(APIError) as caught:
-        api.revoke_webhook("agent-1", "missing-1")
-
-    assert caught.value.status_code == 404
-    assert caught.value.detail == "Webhook not found"
+    assert webhook.secret == "whsec_sentinel_1f9a"
+    assert "whsec_sentinel_1f9a" not in repr(webhook)

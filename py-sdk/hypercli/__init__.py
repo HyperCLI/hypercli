@@ -90,8 +90,8 @@ from .workspaces import (
     strip_workspace_tomd_generated_sections,
 )
 from .routines import Routine, RoutinesAPI
-from .webhooks import Webhook, WebhooksAPI
 from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
+from .webhooks import Webhook, WebhooksAPI
 from .x402 import X402Client, X402JobLaunch, X402FlowCreate, FlowCatalogItem
 from .files import File
 from .user import AuthMe, RuntimeIdentity, User, UserAPI, UserProfile
@@ -335,14 +335,14 @@ __all__ = [
     # Routines API
     "Routine",
     "RoutinesAPI",
-    # Webhooks API
-    "Webhook",
-    "WebhooksAPI",
     # Runners API
     "Runner",
     "RunnerMeta",
     "RunnerUiMeta",
     "RunnersAPI",
+    # Webhooks API
+    "Webhook",
+    "WebhooksAPI",
     # x402 API
     "X402Client",
     "X402JobLaunch",
