@@ -2,6 +2,7 @@
 //! All paths are relative to the configured agents API base. Reads never dial a runtime.
 
 use crate::reactions::SessionMessageMeta;
+use crate::session_observer::{SessionObserverEvent, SessionObserverOptions};
 use crate::{HyperCliClient, HyperCliError};
 use reqwest::Method;
 use secrecy::ExposeSecret;
@@ -499,4 +500,65 @@ impl SessionsClient<'_> {
             meta,
         })
     }
+
+    /// Observe one session's committed public messages on the dedicated
+    /// product observer lane (`/ws` with `mode=observe`), using the parent's
+    /// credential.
+    ///
+    /// This is a one-shot subscription: the transport stays connected until
+    /// it closes, the caller drops the future or the typing channel, or a
+    /// protocol/authorization failure surfaces. Reconnection and rehydration
+    /// policy belong to the caller; a resubscribe does not get a gap-free
+    /// replay guarantee, and message-history REST reads remain authoritative.
+    ///
+    /// Frame contract (mirroring the sibling SDKs): `ready`, correlated
+    /// `sessionSubscribe`/`sessionSubscribed`, delivery of `sessionMessage`
+    /// rows as [`SessionObserverEvent::Message`], opt-in room presence hints
+    /// as [`SessionObserverEvent::RoomActivity`], best-effort `roomTyping`
+    /// forwarding through the typing channel, and a best-effort
+    /// `sessionUnsubscribe` when the subscription ends while the socket is
+    /// still live. Unknown product frames are skipped without breaking the
+    /// subscription; authorization and protocol failures are terminal.
+    pub async fn subscribe_session<F>(
+        &self,
+        session_id: &str,
+        options: SessionObserverOptions,
+        handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(SessionObserverEvent),
+    {
+        if session_id.is_empty() {
+            return Err(HyperCliError::InvalidResponse("sessionId is required".into()));
+        }
+        let mut ws_url = crate::agents_ws_url_from_product_base(self.client.api_base.as_str())
+            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+        ws_url.query_pairs_mut().append_pair("mode", "observe");
+        subscribe_session_observer(
+            ws_url,
+            self.client.api_key.expose_secret(),
+            session_id,
+            options,
+            handler,
+        )
+        .await
+    }
+}
+
+/// One-shot observation driver: connects the product `/ws` observer lane,
+/// runs the correlated subscribe handshake, then delivers events to the
+/// handler until the transport ends, a terminal protocol failure surfaces,
+/// or the future is dropped.
+async fn subscribe_session_observer<F>(
+    ws_url: url::Url,
+    credential: &str,
+    session_id: &str,
+    options: crate::session_observer::SessionObserverOptions,
+    handler: F,
+) -> Result<(), HyperCliError>
+where
+    F: FnMut(crate::session_observer::SessionObserverEvent),
+{
+    crate::session_observer::observe_session(ws_url, credential, session_id, options, handler)
+        .await
 }

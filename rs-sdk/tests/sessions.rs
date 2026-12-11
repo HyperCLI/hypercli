@@ -587,3 +587,218 @@ fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
         mock.assert();
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::result_large_err)]
+async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
+    use futures_util::{SinkExt, StreamExt};
+    use hypercli_sdk::{SessionObserverEvent, SessionObserverOptions};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::{handshake::server::Request, Message};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let captured = Arc::new(Mutex::new((None::<String>, None::<String>)));
+    let capture_writer = Arc::clone(&captured);
+    let server = tokio::spawn(async move {
+        let connection = listener.accept().await.unwrap().0;
+        let mut socket = tokio_tungstenite::accept_hdr_async(
+            connection,
+            move |request: &Request, response| {
+                let authorization = request
+                    .headers()
+                    .get("authorization")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                *capture_writer.lock().unwrap() =
+                    (Some(request.uri().to_string()), authorization);
+                Ok::<_, tokio_tungstenite::tungstenite::http::Response<Option<String>>>(response)
+            },
+        )
+        .await
+        .unwrap();
+        let (uri, authorization) = captured.lock().unwrap().clone();
+        assert_eq!(authorization.as_deref(), Some("Bearer test-key"));
+        assert_eq!(
+            uri.as_deref(),
+            Some("/ws?mode=observe"),
+            "the observer url carries the observe lane and no credential"
+        );
+        async fn send(
+            socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+            frame: serde_json::Value,
+        ) {
+            socket
+                .send(Message::Text(frame.to_string().into()))
+                .await
+                .unwrap();
+        }
+        send(
+            &mut socket,
+            serde_json::json!({"type": "ready"}),
+        )
+        .await;
+        let subscribe: serde_json::Value = serde_json::from_str(
+            socket.next().await.unwrap().unwrap().to_text().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            subscribe,
+            serde_json::json!({
+                "type": "sessionSubscribe", "requestId": "1",
+                "sessionId": "session-1", "roomActivity": true,
+            }),
+        );
+        send(
+            &mut socket,
+            serde_json::json!({
+                "type": "sessionSubscribed", "requestId": "1",
+                "sessionId": "session-1", "roomActivity": true,
+            }),
+        )
+        .await;
+        // Committed message row with current reaction metadata: delivered typed.
+        send(
+            &mut socket,
+            serde_json::json!({
+                "type": "sessionMessage", "sessionId": "session-1",
+                "message": {
+                    "session_id": "session-1", "message_id": "message-1", "seq": 4,
+                    "role": "user", "acp": {"type": "user_message", "text": "hello"},
+                    "meta": {"reactions": {}, "reactionSupport": "supported",
+                              "reactionsComplete": false, "reactionUpdatedAt": null},
+                },
+            }),
+        )
+        .await;
+        // Unknown product frames are never fatal on the observer.
+        send(
+            &mut socket,
+            serde_json::json!({"type": "futureFrame", "payload": 1}),
+        )
+        .await;
+        send(
+            &mut socket,
+            serde_json::json!({
+                "type": "roomActivity", "sessionId": "session-1",
+                "actors": [{"kind": "user", "id": "user-1", "expiresInMs": 5000}],
+            }),
+        )
+        .await;
+        // An empty actor list clears indicators.
+        send(
+            &mut socket,
+            serde_json::json!({"type": "roomActivity", "sessionId": "session-1", "actors": []}),
+        )
+        .await;
+        // Foreign presence hints are skipped, never fatal.
+        send(
+            &mut socket,
+            serde_json::json!({
+                "type": "roomActivity", "sessionId": "other",
+                "actors": [{"kind": "user", "id": "x", "expiresInMs": 10}],
+            }),
+        )
+        .await;
+        // Typing updates flow through the caller's channel as roomTyping.
+        let typing: serde_json::Value = serde_json::from_str(
+            socket.next().await.unwrap().unwrap().to_text().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            typing,
+            serde_json::json!({
+                "type": "roomTyping", "requestId": "1",
+                "sessionId": "session-1", "active": true,
+            }),
+        );
+        let retirement: serde_json::Value = serde_json::from_str(
+            socket.next().await.unwrap().unwrap().to_text().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            retirement,
+            serde_json::json!({
+                "type": "roomTyping", "requestId": "1",
+                "sessionId": "session-1", "active": false,
+            }),
+            "a dropped typing sender retires typing with one last update"
+        );
+        socket.close(None).await.unwrap();
+    });
+
+    let config = ClientConfig {
+        api_base: Url::parse(&format!("http://{address}/agents")).unwrap(),
+        api_key: SecretString::from("test-key"),
+        trace_file: None,
+        timeout: None,
+    };
+    let client = tokio::task::spawn_blocking(move || HyperCliClient::new(config).unwrap())
+        .await
+        .unwrap();
+    let (typing_sender, typing_receiver) = tokio::sync::mpsc::channel(8);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let sessions = client.sessions();
+    let subscription = sessions.subscribe_session(
+        "session-1",
+        SessionObserverOptions {
+            room_activity: true,
+            typing: Some(typing_receiver),
+        },
+        move |event| captured.lock().unwrap().push(event),
+    );
+    tokio::pin!(subscription);
+    for event in [true, false] {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    tokio::select! {
+                        result = &mut subscription => panic!("subscription ended early: {result:?}"),
+                        _ = tokio::time::sleep(Duration::from_millis(10)) => {
+                            if events.lock().unwrap().len() >= 3 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .await
+            .is_ok(),
+            "observer delivered three events before typing update {event}"
+        );
+        typing_sender.send(event).await.unwrap();
+    }
+    drop(typing_sender);
+    let settled = tokio::time::timeout(Duration::from_secs(10), &mut subscription)
+        .await
+        .expect("the closed transport ends the one-shot subscription");
+    server.await.unwrap();
+    let events = events.lock().unwrap().clone();
+    assert_eq!(events.len(), 3, "{events:?}");
+    match &events[0] {
+        SessionObserverEvent::Message(message) => {
+            assert_eq!(message.message_id.as_deref(), Some("message-1"));
+            assert_eq!(message.seq, 4);
+        }
+        other => panic!("expected message event, got {other:?}"),
+    }
+    match &events[1] {
+        SessionObserverEvent::RoomActivity(actors) => {
+            assert_eq!(actors.len(), 1);
+            assert_eq!(actors[0].id, "user-1");
+            assert_eq!(actors[0].expires_in_ms, 5000);
+        }
+        other => panic!("expected activity event, got {other:?}"),
+    }
+    match &events[2] {
+        SessionObserverEvent::RoomActivity(actors) => assert!(actors.is_empty()),
+        other => panic!("expected cleared activity event, got {other:?}"),
+    }
+    assert!(
+        settled.is_ok(),
+        "a clean close ends the one-shot subscription without error"
+    );
+}
