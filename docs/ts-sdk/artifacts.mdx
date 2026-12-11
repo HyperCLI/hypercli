@@ -23,7 +23,7 @@ never adds HTML to the publication envelope.
 
 ## Registry and authoring catalog
 
-`ARTIFACT_REGISTRY` maps all 47 canonical `data.type` values to their exact JSON
+`ARTIFACT_REGISTRY` maps all 50 canonical `data.type` values to their exact JSON
 Schema and a `fromData(data, options?)` factory. Use it when the type is selected
 programmatically instead of constructing a class directly:
 
@@ -36,7 +36,7 @@ const image = ARTIFACT_REGISTRY["hypercli.image"].fromData({
 });
 ```
 
-<Accordion title="Browse all 47 registered artifact types">
+<Accordion title="Browse all 50 registered artifact types">
   | Class | `data.type` | Authoring |
   | --- | --- | --- |
   | `HostRequestArtifact` | `hypercli.host-request` | Host request |
@@ -86,6 +86,9 @@ const image = ARTIFACT_REGISTRY["hypercli.image"].fromData({
   | `ImageArtifact` | `hypercli.image` | Direct |
   | `VideoArtifact` | `hypercli.video` | Direct |
   | `PdfArtifact` | `hypercli.pdf` | Direct |
+  | `JobLaunchArtifact` | `hypercli.job-launch` | Direct |
+  | `VllmRecipeArtifact` | `hypercli.vllm-recipe` | Direct |
+  | `JobStatusArtifact` | `hypercli.job-status` | Direct |
 </Accordion>
 
 `HostRequestArtifact` is reference-only for agent authoring: Hyper-ACP constructs
@@ -338,6 +341,46 @@ only from an actual correlated provider result.
 
 This is a separate integration pattern, not a claim that the email setup skill
 currently uses a credential broker.
+
+## Launch GPU and vLLM jobs
+
+`GpuJob` and its `VllmJob` specialization keep operations on the existing `Jobs`
+transport. General launches use `client.jobs.createGpu()`; vLLM launches use
+`createVllm()` with shell-safe argv construction. Existing jobs can be wrapped
+with `jobs.gpu(job)` or `jobs.vllm(job, recipe)`. `dryRun` remains server-side
+preflight, and cancel/extend happen only through explicit method calls.
+
+```ts
+const recipe = vllmRecipe({
+  model: "org/model",
+  servedName: "model",
+  gpuType: "b200",
+  gpuCount: 8,
+  region: "se",
+  runtimeSeconds: 21600,
+  args: ["--max-model-len", "8192"],
+});
+
+const job = await client.jobs.createVllm({ ...recipe, dryRun: true });
+const launchArtifact = job.launchArtifact();
+const recipeArtifact = job.recipeArtifact();
+
+// Capture only when the operator explicitly asks for current evidence.
+const metrics = await job.metrics();
+const nvidiaSmi = await job.nvidiaSmi();
+const raw = await job.rawMetrics();
+const statusArtifact = job.statusArtifact({
+  metrics,
+  nvidiaSmi,
+  vllm: job.parseStats(raw),
+});
+```
+
+`buildNvtopGraph()` and `gpuMetricHistory()` preserve sparse timestamped samples
+without interpolating missing data. Job launch, vLLM recipe, and status artifacts
+exclude job keys, environment values, registry credentials, and tags. `rawMetrics()`
+only supplies capture text to `stats()`/`parseStats`; there is no raw Prometheus
+artifact. Action hints are presentation only; Jobs remains the operation authority.
 
 ## Generate a preview
 
@@ -674,7 +717,7 @@ const dataOnly = parseArtifactData(partnerEnvelope.data);
   malformed registered data becomes generic evidence; non-object input returns
   `null`.
 
-`ARTIFACT_REGISTRY` contains the 47 canonical `data.type` values. The 48 public
+`ARTIFACT_REGISTRY` contains the 50 canonical `data.type` values. The 51 public
 classes include the intentional `IntegrationRequestArtifact` /
 `ConnectionRequestArtifact` specialization sharing one wire type. Do not invent
 an HTML alias or register a duplicate type.

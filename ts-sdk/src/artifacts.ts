@@ -6,6 +6,8 @@
  * Backend and Hyper-ACP remain publication and resolution authorities.
  */
 import { escapeHtml, htmlDocument, htmlList, htmlScenarioChart, htmlSection, htmlTable } from './html-preview.js';
+import type { GPUMetrics as GpuMetric, SystemMetrics as SystemMetric } from './job-codecs.js';
+export type { GPUMetrics as GpuMetric, SystemMetrics as SystemMetric } from './job-codecs.js';
 export {
   assertInertHtml, escapeHtml, htmlActions, htmlDocument, htmlList, htmlMetric, htmlScenarioChart, htmlSection, htmlTable,
   HTML_PREVIEW_MAX_ACTIONS, HTML_PREVIEW_MAX_BYTES, HTML_PREVIEW_MAX_DEPTH, HTML_PREVIEW_MAX_NODES,
@@ -546,7 +548,7 @@ export interface RecipeAlternative { readonly name: string; readonly steps: read
 type Schema =
   | { readonly kind: 'json' | 'boolean' | 'time' | 'url' }
   | { readonly kind: 'dictionary'; readonly value: Schema }
-  | { readonly kind: 'string'; readonly nonblank?: boolean }
+  | { readonly kind: 'string'; readonly nonblank?: boolean; readonly noNul?: boolean }
   | { readonly kind: 'number'; readonly integer?: boolean; readonly minimum?: number; readonly maximum?: number }
   | { readonly kind: 'literal'; readonly values: readonly unknown[] }
   | { readonly kind: 'union'; readonly options: readonly Schema[] }
@@ -569,6 +571,7 @@ interface ObjectSchema {
 const J: Schema = { kind: 'json' };
 const S: Schema = { kind: 'string', nonblank: true };
 const TEXT: Schema = { kind: 'string' };
+const NUL_FREE_TEXT: Schema = { kind: 'string', noNul: true };
 const BOOLEAN: Schema = { kind: 'boolean' };
 const TIME: Schema = { kind: 'time' };
 const SAFE_URL: Schema = { kind: 'url' };
@@ -648,6 +651,7 @@ function validateSchema(value: unknown, schema: Schema, path: string): void {
     }
     case 'string':
       if (typeof value !== 'string' || (schema.nonblank && value.trim().length === 0)) invalid(`${path} must be ${schema.nonblank ? 'nonblank' : 'a'} string`);
+      if (schema.noNul && value.includes('\0')) invalid(`${path} must not contain NUL`);
       return;
     case 'boolean':
       if (typeof value !== 'boolean') invalid(`${path} must be boolean`);
@@ -1488,6 +1492,136 @@ export class PdfArtifact extends CatalogArtifact<PdfArtifactInput> {
   constructor(data: PdfArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(PdfArtifact.dataType, data, options, PDF); }
 }
 
+/** Credential-free job presentation data. State remains open to future backend values. */
+export interface JobDescriptor {
+  readonly jobId: string;
+  readonly state: string;
+  readonly image: string;
+  readonly gpuType: string;
+  readonly gpuCount: number;
+  readonly region: string;
+  readonly runtimeSeconds: number;
+  readonly elapsedSeconds: number;
+  readonly timeLeftSeconds: number;
+  readonly pricePerHour: number;
+  readonly interruptible: boolean;
+  readonly hostname?: string;
+  readonly createdAt?: string;
+  readonly startedAt?: string;
+}
+
+export interface JobLaunchArtifactInput {
+  readonly job: JobDescriptor;
+  readonly command: string;
+  readonly dryRun: boolean;
+}
+
+export interface VllmRecipeArtifactInput {
+  readonly job?: JobDescriptor;
+  readonly image: string;
+  readonly model: string;
+  readonly servedName: string;
+  readonly port: number;
+  readonly gpuType: string;
+  readonly gpuCount: number;
+  readonly region: string;
+  readonly runtimeSeconds: number;
+  readonly interruptible: boolean;
+  readonly args: readonly string[];
+  readonly steps: readonly RecipeStep[];
+}
+
+export interface GpuMetricHistorySample {
+  readonly at: string;
+  readonly gpus: readonly {
+    readonly index: number;
+    readonly utilization: number;
+    readonly memoryPercent: number;
+    readonly powerDraw: number;
+  }[];
+}
+
+export interface JobStatusMetrics {
+  readonly gpus: readonly GpuMetric[];
+  readonly system?: SystemMetric;
+  readonly smiRaw?: string;
+  readonly history?: readonly GpuMetricHistorySample[];
+}
+
+/** Sparse observed vLLM counters/gauges; absence never means zero. */
+export interface VllmJobStatus {
+  readonly model: string;
+  readonly running?: number;
+  readonly waiting?: number;
+  readonly kvCacheUsagePercent?: number;
+  readonly promptTokens?: number;
+  readonly generationTokens?: number;
+  readonly successfulRequests?: number;
+}
+
+export interface JobStatusArtifactInput {
+  readonly job: JobDescriptor;
+  readonly capturedAt: string;
+  readonly metrics?: JobStatusMetrics;
+  readonly vllm?: VllmJobStatus;
+  /** Presentation hints only; Jobs remains the operation authority. */
+  readonly canCancel: boolean;
+  readonly canExtend: boolean;
+  readonly canViewLogs: boolean;
+}
+
+const JOB_DESCRIPTOR = model({
+  jobId: S, state: S, image: S, gpuType: S, gpuCount: integer(1), region: TEXT,
+  runtimeSeconds: integer(), elapsedSeconds: integer(), timeLeftSeconds: integer(),
+  pricePerHour: number(0), interruptible: BOOLEAN, hostname: S, createdAt: TIME, startedAt: TIME,
+}, ['hostname', 'createdAt', 'startedAt']);
+const JOB_LAUNCH = model({ job: JOB_DESCRIPTOR, command: NUL_FREE_TEXT, dryRun: BOOLEAN });
+const VLLM_RECIPE = model({
+  job: JOB_DESCRIPTOR, image: S, model: S, servedName: S, port: integer(1, 65535),
+  gpuType: S, gpuCount: integer(1), region: TEXT, runtimeSeconds: integer(1), interruptible: BOOLEAN,
+  args: array(NUL_FREE_TEXT), steps: array(RECIPE_STEP, true),
+}, ['job']);
+const GPU_METRIC = object({
+  index: integer(), name: TEXT, utilization: number(), memoryUsed: number(0), memoryTotal: number(0),
+  temperature: number(), powerDraw: number(0),
+});
+const SYSTEM_METRIC = object({
+  cpuPercent: number(), cpuCores: number(0), cpuUnixPercent: number(), memoryUsed: number(0), memoryLimit: number(0),
+});
+const GPU_METRIC_HISTORY = object({
+  at: TIME,
+  gpus: array(object({ index: integer(), utilization: number(), memoryPercent: number(), powerDraw: number(0) })),
+});
+const JOB_STATUS = model({
+  job: JOB_DESCRIPTOR,
+  capturedAt: TIME,
+  metrics: object({
+    gpus: array(GPU_METRIC), system: SYSTEM_METRIC, smiRaw: TEXT, history: array(GPU_METRIC_HISTORY),
+  }, ['system', 'smiRaw', 'history']),
+  vllm: object({
+    model: S, running: integer(), waiting: integer(), kvCacheUsagePercent: number(0),
+    promptTokens: integer(), generationTokens: integer(), successfulRequests: integer(),
+  }, ['running', 'waiting', 'kvCacheUsagePercent', 'promptTokens', 'generationTokens', 'successfulRequests']),
+  canCancel: BOOLEAN,
+  canExtend: BOOLEAN,
+  canViewLogs: BOOLEAN,
+}, ['metrics', 'vllm']);
+
+export class JobLaunchArtifact extends CatalogArtifact<JobLaunchArtifactInput> {
+  static readonly dataType = 'hypercli.job-launch' as const;
+  constructor(data: JobLaunchArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(JobLaunchArtifact.dataType, data, options, JOB_LAUNCH); }
+}
+
+export class VllmRecipeArtifact extends CatalogArtifact<VllmRecipeArtifactInput> {
+  static readonly dataType = 'hypercli.vllm-recipe' as const;
+  constructor(data: VllmRecipeArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(VllmRecipeArtifact.dataType, data, options, VLLM_RECIPE); }
+}
+
+export class JobStatusArtifact extends CatalogArtifact<JobStatusArtifactInput> {
+  static readonly dataType = 'hypercli.job-status' as const;
+  constructor(data: JobStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(JobStatusArtifact.dataType, data, options, JOB_STATUS); }
+}
+
 /** Canonical registry entries carry exact JSON Schema and constructor-validated full v1 examples. */
 export interface ArtifactTypeRegistration {
   readonly dataType: string;
@@ -1521,10 +1655,48 @@ const REGISTERED_MODELS = [
   [RevokeConnectionArtifact, REVOKE_CONNECTION], [ConnectionHealthArtifact, CONNECTION_HEALTH], [UserAddedArtifact, USER_ADDED],
   [AgentAddedArtifact, AGENT_ADDED], [ApprovalNeededArtifact, APPROVAL_NEEDED], [AccessGrantedArtifact, ACCESS_GRANTED],
   [ConnectionCompleteArtifact, CONNECTION_COMPLETE], [WebsiteArtifact, WEBSITE], [ImageArtifact, IMAGE],
-  [VideoArtifact, VIDEO], [PdfArtifact, PDF],
+  [VideoArtifact, VIDEO], [PdfArtifact, PDF], [JobLaunchArtifact, JOB_LAUNCH], [VllmRecipeArtifact, VLLM_RECIPE],
+  [JobStatusArtifact, JOB_STATUS],
 ] as unknown as readonly (readonly [RegisteredConstructor, ObjectSchema])[];
 
+const EXAMPLE_JOB_DESCRIPTOR: JobDescriptor = {
+  jobId: 'job-example', state: 'running', image: 'vllm/vllm-openai:v0.32.0', gpuType: 'l40s', gpuCount: 1,
+  region: 'us', runtimeSeconds: 3600, elapsedSeconds: 60, timeLeftSeconds: 3540, pricePerHour: 1.25,
+  interruptible: true, hostname: 'job-example.hypercli.app', createdAt: '2026-01-01T00:00:00Z',
+  startedAt: '2026-01-01T00:00:05Z',
+};
+
 const EXAMPLE_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
+  'hypercli.job-launch': {
+    job: EXAMPLE_JOB_DESCRIPTOR,
+    command: 'vllm serve org/example --host 0.0.0.0 --port 8000 --served-model-name example --tensor-parallel-size 1',
+    dryRun: true,
+  },
+  'hypercli.vllm-recipe': {
+    job: EXAMPLE_JOB_DESCRIPTOR, image: 'vllm/vllm-openai:v0.35.0', model: 'org/example', servedName: 'example',
+    port: 8000, gpuType: 'l40s', gpuCount: 1, region: 'us', runtimeSeconds: 3600, interruptible: true,
+    args: ['--max-model-len', '8192'],
+    steps: [
+      { type: 'hypercli.job-launch', title: 'Launch the GPU job' },
+      { type: 'hypercli.vllm-recipe', title: 'Serve the model with vLLM' },
+      { type: 'hypercli.job-status', title: 'Inspect captured job metrics' },
+    ],
+  },
+  'hypercli.job-status': {
+    job: EXAMPLE_JOB_DESCRIPTOR,
+    capturedAt: '2026-01-01T00:01:00Z',
+    metrics: {
+      gpus: [{ index: 0, name: 'L40S', utilization: 42, memoryUsed: 1024, memoryTotal: 4096, temperature: 55, powerDraw: 120 }],
+      system: { cpuPercent: 12, cpuCores: 4, cpuUnixPercent: 48, memoryUsed: 2048, memoryLimit: 8192 },
+      smiRaw: '0, L40S, 55, 42, 10, 4096, 1024, 3072, 120.0\n',
+      history: [{ at: '2026-01-01T00:01:00Z', gpus: [{ index: 0, utilization: 42, memoryPercent: 25, powerDraw: 120 }] }],
+    },
+    vllm: {
+      model: 'example', running: 1, waiting: 0, kvCacheUsagePercent: 1.5,
+      promptTokens: 120, generationTokens: 30, successfulRequests: 2,
+    },
+    canCancel: true, canExtend: true, canViewLogs: true,
+  },
   'hypercli.research': {
     synthesis: 'Synthesis',
     claims: [{ text: 'Claim', citationIds: ['source-1'] }],
@@ -1548,7 +1720,19 @@ function schemaToJsonSchema(schema: Schema): Record<string, unknown> {
   switch (schema.kind) {
     case 'json': return {};
     case 'dictionary': return { type: 'object', additionalProperties: schemaToJsonSchema(schema.value) };
-    case 'string': return { type: 'string', ...(schema.nonblank ? { pattern: '\\S', 'x-nonblank': true } : {}) };
+    case 'string': {
+      const patterns = [
+        ...(schema.nonblank ? ['\\S'] : []),
+        ...(schema.noNul ? ['^[^\\u0000]*$'] : []),
+      ];
+      return {
+        type: 'string',
+        ...(patterns.length === 1 ? { pattern: patterns[0] } : {}),
+        ...(patterns.length > 1 ? { allOf: patterns.map(pattern => ({ pattern })) } : {}),
+        ...(schema.nonblank ? { 'x-nonblank': true } : {}),
+        ...(schema.noNul ? { 'x-no-nul': true } : {}),
+      };
+    }
     case 'boolean': return { type: 'boolean' };
     case 'time': return { type: 'string', format: 'date-time' };
     case 'url': return {

@@ -14,6 +14,42 @@ import {
   type JobListPage,
   type JobMetrics,
 } from './job-codecs.js';
+import { GpuJob, VllmJob, vllmCommand, vllmRecipe } from './job/gpu.js';
+import type {
+  CreateVllmJobOptions,
+  GpuJobLaunchOptions,
+  VllmRecipeOptions,
+} from './job/gpu.js';
+
+export {
+  buildNvtopGraph,
+  DEFAULT_VLLM_IMAGE,
+  GpuJob,
+  gpuMetricHistory,
+  jobDescriptor,
+  NvidiaSmi,
+  NVIDIA_SMI_ARGV,
+  parseVllmMetrics,
+  VllmJob,
+  vllmArgv,
+  vllmCommand,
+  vllmRecipe,
+} from './job/gpu.js';
+export type {
+  CreateGpuJobOptions,
+  CreateVllmJobOptions,
+  GpuJobLaunchOptions,
+  GpuMetricSample,
+  GpuStatusArtifactOptions,
+  NvidiaSmiRow,
+  NvtopGraph,
+  NvtopGraphPoint,
+  NvtopGraphSeries,
+  VllmRecipe,
+  VllmRecipeOptions,
+  VllmStats,
+  VllmStatusArtifactOptions,
+} from './job/gpu.js';
 
 function execArgv(command: unknown): string[] {
   if (!Array.isArray(command) || command.length === 0 || command.some((argument) => typeof argument !== 'string')) {
@@ -157,6 +193,45 @@ function execResultFromDict(data: any): ExecResult {
 
 export class Jobs {
   constructor(private http: HTTPClient) {}
+
+  /** Wrap an existing job without performing I/O. */
+  gpu(job: Job, options: GpuJobLaunchOptions = {}): GpuJob {
+    return new GpuJob(this, job, options);
+  }
+
+  /** Wrap an existing job as vLLM without performing I/O. */
+  vllm(job: Job, recipe: VllmRecipeOptions, options: { dryRun?: boolean } = {}): VllmJob {
+    return new VllmJob(this, job, recipe, options);
+  }
+
+  /** Create through the native Jobs transport and retain launch data for artifacts. */
+  async createGpu(options: CreateJobOptions): Promise<GpuJob> {
+    const job = await this.create(options);
+    return new GpuJob(this, job, { command: options.command ?? '', dryRun: options.dryRun });
+  }
+
+  /** Build a shell-safe vLLM command, then use the native create/dryRun path. */
+  async createVllm(options: CreateVllmJobOptions): Promise<VllmJob> {
+    const recipe = vllmRecipe(options);
+    const job = await this.create({
+      image: recipe.image,
+      command: vllmCommand(recipe),
+      gpuType: recipe.gpuType,
+      gpuCount: recipe.gpuCount,
+      ...(recipe.region ? { region: recipe.region } : {}),
+      constraints: options.constraints,
+      runtime: recipe.runtimeSeconds,
+      interruptible: recipe.interruptible,
+      env: options.env,
+      ports: options.ports,
+      auth: options.auth,
+      registryAuth: options.registryAuth,
+      tags: options.tags,
+      dockerfile: options.dockerfile,
+      dryRun: options.dryRun,
+    });
+    return new VllmJob(this, job, recipe, { dryRun: options.dryRun });
+  }
 
   private buildListParams(options: ListJobsOptions = {}): Record<string, string | number | string[]> {
     const params: Record<string, string | number | string[]> = {};

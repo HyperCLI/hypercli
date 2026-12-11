@@ -5046,6 +5046,716 @@
           "textFallback": ""
         }
       }
+    },
+    "hypercli.job-launch": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.job-launch"
+          },
+          "job": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "state": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "image": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "gpuType": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "gpuCount": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "region": {
+                "type": "string"
+              },
+              "runtimeSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsedSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "timeLeftSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pricePerHour": {
+                "type": "number",
+                "minimum": 0
+              },
+              "interruptible": {
+                "type": "boolean"
+              },
+              "hostname": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "jobId",
+              "state",
+              "image",
+              "gpuType",
+              "gpuCount",
+              "region",
+              "runtimeSeconds",
+              "elapsedSeconds",
+              "timeLeftSeconds",
+              "pricePerHour",
+              "interruptible"
+            ]
+          },
+          "command": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$",
+            "x-no-nul": true
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "job",
+          "command",
+          "dryRun"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.job-launch",
+          "job": {
+            "jobId": "job-example",
+            "state": "running",
+            "image": "vllm/vllm-openai:v0.32.0",
+            "gpuType": "l40s",
+            "gpuCount": 1,
+            "region": "us",
+            "runtimeSeconds": 3600,
+            "elapsedSeconds": 60,
+            "timeLeftSeconds": 3540,
+            "pricePerHour": 1.25,
+            "interruptible": true,
+            "hostname": "job-example.hypercli.app",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "startedAt": "2026-01-01T00:00:05Z"
+          },
+          "command": "vllm serve org/example --host 0.0.0.0 --port 8000 --served-model-name example --tensor-parallel-size 1",
+          "dryRun": true
+        }
+      }
+    },
+    "hypercli.vllm-recipe": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.vllm-recipe"
+          },
+          "job": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "state": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "image": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "gpuType": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "gpuCount": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "region": {
+                "type": "string"
+              },
+              "runtimeSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsedSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "timeLeftSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pricePerHour": {
+                "type": "number",
+                "minimum": 0
+              },
+              "interruptible": {
+                "type": "boolean"
+              },
+              "hostname": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "jobId",
+              "state",
+              "image",
+              "gpuType",
+              "gpuCount",
+              "region",
+              "runtimeSeconds",
+              "elapsedSeconds",
+              "timeLeftSeconds",
+              "pricePerHour",
+              "interruptible"
+            ]
+          },
+          "image": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "model": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "servedName": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "gpuType": {
+            "type": "string",
+            "pattern": "\\S",
+            "x-nonblank": true
+          },
+          "gpuCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "region": {
+            "type": "string"
+          },
+          "runtimeSeconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "interruptible": {
+            "type": "boolean"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$",
+              "x-no-nul": true
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "title": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                },
+                "description": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "x-nonblank": true
+                }
+              },
+              "required": [
+                "type",
+                "title"
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "type",
+          "image",
+          "model",
+          "servedName",
+          "port",
+          "gpuType",
+          "gpuCount",
+          "region",
+          "runtimeSeconds",
+          "interruptible",
+          "args",
+          "steps"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.vllm-recipe",
+          "job": {
+            "jobId": "job-example",
+            "state": "running",
+            "image": "vllm/vllm-openai:v0.32.0",
+            "gpuType": "l40s",
+            "gpuCount": 1,
+            "region": "us",
+            "runtimeSeconds": 3600,
+            "elapsedSeconds": 60,
+            "timeLeftSeconds": 3540,
+            "pricePerHour": 1.25,
+            "interruptible": true,
+            "hostname": "job-example.hypercli.app",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "startedAt": "2026-01-01T00:00:05Z"
+          },
+          "image": "vllm/vllm-openai:v0.35.0",
+          "model": "org/example",
+          "servedName": "example",
+          "port": 8000,
+          "gpuType": "l40s",
+          "gpuCount": 1,
+          "region": "us",
+          "runtimeSeconds": 3600,
+          "interruptible": true,
+          "args": [
+            "--max-model-len",
+            "8192"
+          ],
+          "steps": [
+            {
+              "type": "hypercli.job-launch",
+              "title": "Launch the GPU job"
+            },
+            {
+              "type": "hypercli.vllm-recipe",
+              "title": "Serve the model with vLLM"
+            },
+            {
+              "type": "hypercli.job-status",
+              "title": "Inspect captured job metrics"
+            }
+          ]
+        }
+      }
+    },
+    "hypercli.job-status": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "hypercli.job-status"
+          },
+          "job": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "state": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "image": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "gpuType": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "gpuCount": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "region": {
+                "type": "string"
+              },
+              "runtimeSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsedSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "timeLeftSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pricePerHour": {
+                "type": "number",
+                "minimum": 0
+              },
+              "interruptible": {
+                "type": "boolean"
+              },
+              "hostname": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "jobId",
+              "state",
+              "image",
+              "gpuType",
+              "gpuCount",
+              "region",
+              "runtimeSeconds",
+              "elapsedSeconds",
+              "timeLeftSeconds",
+              "pricePerHour",
+              "interruptible"
+            ]
+          },
+          "capturedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "gpus": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "utilization": {
+                      "type": "number"
+                    },
+                    "memoryUsed": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "memoryTotal": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "temperature": {
+                      "type": "number"
+                    },
+                    "powerDraw": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "name",
+                    "utilization",
+                    "memoryUsed",
+                    "memoryTotal",
+                    "temperature",
+                    "powerDraw"
+                  ]
+                }
+              },
+              "system": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "cpuPercent": {
+                    "type": "number"
+                  },
+                  "cpuCores": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "cpuUnixPercent": {
+                    "type": "number"
+                  },
+                  "memoryUsed": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "memoryLimit": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "cpuPercent",
+                  "cpuCores",
+                  "cpuUnixPercent",
+                  "memoryUsed",
+                  "memoryLimit"
+                ]
+              },
+              "smiRaw": {
+                "type": "string"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "gpus": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "index": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "utilization": {
+                            "type": "number"
+                          },
+                          "memoryPercent": {
+                            "type": "number"
+                          },
+                          "powerDraw": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "utilization",
+                          "memoryPercent",
+                          "powerDraw"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "gpus"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "gpus"
+            ]
+          },
+          "vllm": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "model": {
+                "type": "string",
+                "pattern": "\\S",
+                "x-nonblank": true
+              },
+              "running": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kvCacheUsagePercent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "promptTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "generationTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successfulRequests": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "model"
+            ]
+          },
+          "canCancel": {
+            "type": "boolean"
+          },
+          "canExtend": {
+            "type": "boolean"
+          },
+          "canViewLogs": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "job",
+          "capturedAt",
+          "canCancel",
+          "canExtend",
+          "canViewLogs"
+        ]
+      },
+      "authoring": "direct",
+      "example": {
+        "v": 1,
+        "data": {
+          "type": "hypercli.job-status",
+          "job": {
+            "jobId": "job-example",
+            "state": "running",
+            "image": "vllm/vllm-openai:v0.32.0",
+            "gpuType": "l40s",
+            "gpuCount": 1,
+            "region": "us",
+            "runtimeSeconds": 3600,
+            "elapsedSeconds": 60,
+            "timeLeftSeconds": 3540,
+            "pricePerHour": 1.25,
+            "interruptible": true,
+            "hostname": "job-example.hypercli.app",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "startedAt": "2026-01-01T00:00:05Z"
+          },
+          "capturedAt": "2026-01-01T00:01:00Z",
+          "metrics": {
+            "gpus": [
+              {
+                "index": 0,
+                "name": "L40S",
+                "utilization": 42,
+                "memoryUsed": 1024,
+                "memoryTotal": 4096,
+                "temperature": 55,
+                "powerDraw": 120
+              }
+            ],
+            "system": {
+              "cpuPercent": 12,
+              "cpuCores": 4,
+              "cpuUnixPercent": 48,
+              "memoryUsed": 2048,
+              "memoryLimit": 8192
+            },
+            "smiRaw": "0, L40S, 55, 42, 10, 4096, 1024, 3072, 120.0\n",
+            "history": [
+              {
+                "at": "2026-01-01T00:01:00Z",
+                "gpus": [
+                  {
+                    "index": 0,
+                    "utilization": 42,
+                    "memoryPercent": 25,
+                    "powerDraw": 120
+                  }
+                ]
+              }
+            ]
+          },
+          "vllm": {
+            "model": "example",
+            "running": 1,
+            "waiting": 0,
+            "kvCacheUsagePercent": 1.5,
+            "promptTokens": 120,
+            "generationTokens": 30,
+            "successfulRequests": 2
+          },
+          "canCancel": true,
+          "canExtend": true,
+          "canViewLogs": true
+        }
+      }
     }
   }
 }

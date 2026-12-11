@@ -15,12 +15,10 @@ function prototypeMethods(value: unknown): string[] {
     .sort();
 }
 
-// CI jobs that run tests without a prior build step still need a dist to
-// compare against; build once when it is missing.
+// Always compile current sources: a stale dist could hide a version or export
+// regression even when an earlier build already exists.
 beforeAll(() => {
-  if (!existsSync(resolve(sdkRoot, 'dist/index.js'))) {
-    execSync('npm run build', { cwd: sdkRoot, stdio: 'inherit' });
-  }
+  execSync('npm run build', { cwd: sdkRoot, stdio: 'inherit' });
 }, 180_000);
 
 // Site workspaces consume @hypercli.com/sdk via file: -> dist/. When src

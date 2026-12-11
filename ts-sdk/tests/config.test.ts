@@ -74,7 +74,8 @@ describe('clean source consumer configuration', () => {
         '--tsconfig', 'tsconfig.runtime.json', 'consumer.ts',
       ], {
         cwd: consumer, encoding: 'utf8', timeout: 30_000,
-        env: { HOME: fixture, USERPROFILE: fixture, HYPER_HOME: fixture },
+        env: { HOME: fixture, USERPROFILE: fixture, HYPER_HOME: fixture,
+          TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP },
       });
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr || result.stdout).toBe(0);
