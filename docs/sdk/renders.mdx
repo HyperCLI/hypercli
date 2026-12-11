@@ -55,7 +55,7 @@ an uncertain response.
 client.renders.list(state="completed")
 status = client.renders.status(render.render_id)
 print(status.state, status.progress)
-final_render = client.renders.wait(render.render_id, poll_interval=2, timeout=1800)
+final_render = client.renders.wait(render.render_id)
 print(final_render.state, final_render.result_file_id)
 if final_render.result_file_id:
     output_file = client.files.get(final_render.result_file_id)
@@ -63,7 +63,10 @@ details = client.renders.get(render.render_id)
 ```
 
 `wait` returns completed, failed and cancelled records; callers must check `state`.
-Pending/running is acceptance, not completion. Cancel with
-`client.renders.cancel(render.render_id)` when requested. Legacy `create_flow` and
+Pending/running is acceptance, not completion. With its defaults it polls every
+`poll_interval=5` seconds for up to `timeout=3600` seconds, plus one bounded
+`queue_grace=1800`-second window while the render has not started and one
+`active_grace=300`-second window when it only starts near the deadline. Cancel
+with `client.renders.cancel(render.render_id)` when requested. Legacy `create_flow` and
 named helpers remain compatibility interfaces; prefer `catalog` and `submit` for
 exact current templates. `create` is the lower-level account render API.
