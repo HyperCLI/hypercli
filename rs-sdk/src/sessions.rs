@@ -1,6 +1,7 @@
 //! Platform session metadata and retained history, separate from ACP wire traffic.
 //! All paths are relative to the configured agents API base. Reads never dial a runtime.
 
+use crate::reactions::SessionMessageMeta;
 use crate::{HyperCliClient, HyperCliError};
 use reqwest::Method;
 use secrecy::ExposeSecret;
@@ -41,7 +42,10 @@ impl SessionSetupContext {
         }
     }
 
-    pub(crate) async fn get(&self, session_id: &str) -> Result<SessionSetupResponse, HyperCliError> {
+    pub(crate) async fn get(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionSetupResponse, HyperCliError> {
         if matches!(session_id, "" | "." | "..") {
             return Err(HyperCliError::InvalidResponse(
                 "invalid session path segment".into(),
@@ -76,6 +80,23 @@ where
     T: Deserialize<'de>,
 {
     Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Validate present reaction metadata with the closed wire rules; a present
+/// `null` is malformed metadata, not an absent field (mirrors the sibling
+/// SDKs: the read errors rather than defaulting a projection).
+fn message_meta_from_wire<'de, D>(deserializer: D) -> Result<Option<SessionMessageMeta>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Err(serde::de::Error::custom(
+            crate::reactions::ReactionMetaError,
+        )),
+        Some(value) => crate::reactions::session_message_meta_from_wire(&value, true)
+            .map(Some)
+            .map_err(|error| serde::de::Error::custom(error.to_string())),
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -148,6 +169,10 @@ pub struct SessionMessage {
     pub seq: u64,
     pub role: String,
     pub acp: Value,
+    /// Current product reaction metadata, validated at the read boundary;
+    /// absent on rows older than reaction support. Never ACP metadata.
+    #[serde(default, deserialize_with = "message_meta_from_wire")]
+    pub meta: Option<SessionMessageMeta>,
     pub participant_kind: Option<String>,
     pub participant_id: Option<String>,
     pub stop_reason: Option<String>,
@@ -305,10 +330,23 @@ impl SessionsClient<'_> {
         if !response.status().is_success() {
             return Err(HyperCliError::Status(response.status()));
         }
-        response
-            .json()
-            .await
-            .map_err(|error| HyperCliError::InvalidResponse(error.without_url().to_string()))
+        response.json().await.map_err(|error| {
+            // Include the decoder's own detail (e.g. malformed reaction
+            // metadata) instead of stopping at the transport layer.
+            let source = std::error::Error::source(&error)
+                .map(|source| source.to_string())
+                .filter(|source| !source.is_empty());
+            let mut detail = error.without_url().to_string();
+            if let Some(source) = source {
+                detail = format!("{detail}: {source}");
+            } else if detail.starts_with("error decoding response body: ") {
+                detail = detail
+                    .split_once(": ")
+                    .map(|(_, remainder)| remainder.to_owned())
+                    .unwrap_or(detail);
+            }
+            HyperCliError::InvalidResponse(detail)
+        })
     }
 
     /// Detail reads best-effort advance the caller's user read receipt to the head.
@@ -317,7 +355,9 @@ impl SessionsClient<'_> {
     }
 
     pub async fn update_session(
-        &self, session_id: &str, patch: &SessionUpdate,
+        &self,
+        session_id: &str,
+        patch: &SessionUpdate,
     ) -> Result<SessionRecord, HyperCliError> {
         Self::read(self.request(Method::PATCH, &[session_id])?.json(patch)).await
     }

@@ -37,35 +37,77 @@ fn client(server: &mockito::ServerGuard) -> HyperCliClient {
 #[test]
 fn session_meta_update_omission_and_read_contract() {
     use hypercli_sdk::SessionUpdate;
-    assert_eq!(serde_json::to_value(SessionUpdate::default()).unwrap(), json!({}));
-    assert_eq!(serde_json::to_value(SessionUpdate {
-        meta: Some(serde_json::Map::new()), ..Default::default()
-    }).unwrap(), json!({"meta": {}}));
+    assert_eq!(
+        serde_json::to_value(SessionUpdate::default()).unwrap(),
+        json!({})
+    );
+    assert_eq!(
+        serde_json::to_value(SessionUpdate {
+            meta: Some(serde_json::Map::new()),
+            ..Default::default()
+        })
+        .unwrap(),
+        json!({"meta": {}})
+    );
     let patch = SessionUpdate {
-        title: Some(None), mode: Some("auto".into()),
-        meta: Some(json!({"resolved": ["a"], "remove": null}).as_object().unwrap().clone()),
+        title: Some(None),
+        mode: Some("auto".into()),
+        meta: Some(
+            json!({"resolved": ["a"], "remove": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ),
     };
     let mut server = mockito::Server::new();
     let row = json!({"id": "s/id", "meta": {"resolved": ["a"]}, "mode": "auto"});
-    let update = server.mock("PATCH", "/agents/sessions/s%2Fid")
+    let update = server
+        .mock("PATCH", "/agents/sessions/s%2Fid")
         .match_header("authorization", "Bearer test-key")
-        .match_body(Matcher::Json(json!({"title": null, "mode": "auto", "meta": {"resolved": ["a"], "remove": null}})))
-        .with_body(row.to_string()).create();
-    let detail = server.mock("GET", "/agents/sessions/s%2Fid").with_body(row.to_string()).create();
-    let list = server.mock("GET", "/agents/sessions")
-        .with_body(json!({"items": [row], "has_more": false}).to_string()).create();
+        .match_body(Matcher::Json(
+            json!({"title": null, "mode": "auto", "meta": {"resolved": ["a"], "remove": null}}),
+        ))
+        .with_body(row.to_string())
+        .create();
+    let detail = server
+        .mock("GET", "/agents/sessions/s%2Fid")
+        .with_body(row.to_string())
+        .create();
+    let list = server
+        .mock("GET", "/agents/sessions")
+        .with_body(json!({"items": [row], "has_more": false}).to_string())
+        .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let updated = client.sessions().update_session("s/id", &patch).await.unwrap();
+        let updated = client
+            .sessions()
+            .update_session("s/id", &patch)
+            .await
+            .unwrap();
         assert_eq!(updated.meta["resolved"], json!(["a"]));
-        assert_eq!(client.sessions().get_session("s/id").await.unwrap(), updated);
-        assert_eq!(client.sessions().list_sessions(&SessionListOptions::default()).await.unwrap().items, vec![updated]);
+        assert_eq!(
+            client.sessions().get_session("s/id").await.unwrap(),
+            updated
+        );
+        assert_eq!(
+            client
+                .sessions()
+                .list_sessions(&SessionListOptions::default())
+                .await
+                .unwrap()
+                .items,
+            vec![updated]
+        );
     });
-    update.assert(); detail.assert(); list.assert();
+    update.assert();
+    detail.assert();
+    list.assert();
     let old: SessionRecord = serde_json::from_value(json!({"id":"old"})).unwrap();
     assert!(old.meta.is_empty());
     for invalid in [json!(null), json!([]), json!(1)] {
-        assert!(serde_json::from_value::<SessionRecord>(json!({"id":"s", "meta": invalid})).is_err());
+        assert!(
+            serde_json::from_value::<SessionRecord>(json!({"id":"s", "meta": invalid})).is_err()
+        );
     }
 }
 
@@ -79,12 +121,25 @@ fn setup_reads_exact_agent_and_session_and_requires_complete_known_setup() {
         .with_body(json!({"session_id":"s/id", "agent_id":"a", "setup":{"cwd":"/original", "mcpServers":[]}}).to_string())
         .create();
     let client = client(&server);
-    let result = tokio::runtime::Runtime::new().unwrap()
-        .block_on(client.sessions().get_setup("s/id", "a")).unwrap();
+    let result = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(client.sessions().get_setup("s/id", "a"))
+        .unwrap();
     assert_eq!(result.setup.unwrap().cwd, "/original");
     setup.assert();
-    for invalid in [json!([]), json!({}), json!({"cwd":"/x"}), json!({"cwd":"/x", "mcpServers":null}), json!({"cwd":1,"mcpServers":[]})] {
-        assert!(serde_json::from_value::<hypercli_sdk::SessionSetupResponse>(json!({"session_id":"s", "agent_id":"a", "setup":invalid})).is_err());
+    for invalid in [
+        json!([]),
+        json!({}),
+        json!({"cwd":"/x"}),
+        json!({"cwd":"/x", "mcpServers":null}),
+        json!({"cwd":1,"mcpServers":[]}),
+    ] {
+        assert!(
+            serde_json::from_value::<hypercli_sdk::SessionSetupResponse>(
+                json!({"session_id":"s", "agent_id":"a", "setup":invalid})
+            )
+            .is_err()
+        );
     }
 }
 
@@ -119,7 +174,10 @@ fn list_and_detail_preserve_opaque_external_references() {
                 .list_sessions(&SessionListOptions::default())
                 .await
                 .unwrap();
-            assert_eq!(state.external_url.as_deref(), fields["external_url"].as_str());
+            assert_eq!(
+                state.external_url.as_deref(),
+                fields["external_url"].as_str()
+            );
             assert_eq!(state.source.as_deref(), Some("future-source"));
             assert_eq!(page.items, vec![state]);
         });
@@ -280,4 +338,117 @@ fn session_routes_keep_cursors_and_filters_in_rest() {
     for mock in [catalog, messages, search, around, discovery, request] {
         mock.assert();
     }
+}
+
+#[test]
+fn session_messages_reject_malformed_reaction_metadata_at_the_rest_boundary() {
+    let mut server = mockito::Server::new();
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/session-reactions.json")).unwrap();
+    let row = |meta: serde_json::Value| {
+        let mut row = fixture["row"].clone();
+        row["meta"] = meta;
+        let body = serde_json::json!({
+            "items": [row],
+            "next_cursor": null,
+            "has_more": false,
+        });
+        body.to_string()
+    };
+    let client = client(&server);
+    let options = SessionMessagesOptions::default();
+    let base_meta = fixture["row"]["meta"].clone();
+    let group = fixture["event"]["meta"]["reactions"]["unicode:👍"].clone();
+    let event_meta = fixture["event"]["meta"].clone();
+    let malformed: Vec<serde_json::Value> = vec![
+        serde_json::json!({"reactions": {}, "reactionSupport": "unknown", "extra": true}),
+        serde_json::json!({"reactions": null, "reactionSupport": "unknown", "reactionsComplete": false}),
+        serde_json::json!({"reactionSupport": "supported", "reactionsComplete": false}),
+        serde_json::json!({"reactions": {"unicode:": group}, "reactionSupport": "supported", "reactionsComplete": false}),
+        serde_json::json!({"reactions": {"bad:👍": group}, "reactionSupport": "supported", "reactionsComplete": false}),
+        serde_json::json!({"reactions": {"custom:unscoped": group}, "reactionSupport": "supported", "reactionsComplete": false}),
+        serde_json::Value::Null,
+    ];
+    for meta in &malformed {
+        let mock = server
+            .mock("GET", "/agents/sessions/session-1/messages")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(row(meta.clone()))
+            .create();
+        let error = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(client.sessions().get_messages("session-1", &options))
+            .err()
+            .unwrap_or_else(|| panic!("malformed meta {meta} must fail the read"));
+        match error {
+            hypercli_sdk::HyperCliError::InvalidResponse(detail) => {
+                assert!(
+                    detail.contains("Invalid session reaction metadata"),
+                    "unexpected detail for {meta}: {detail}"
+                );
+            }
+            other => panic!("unexpected error for {meta}: {other:?}"),
+        }
+        mock.assert();
+    }
+    // A valid unknown-support projection parses with a null update stamp.
+    let valid = serde_json::json!({
+        "reactions": {}, "reactionSupport": "unknown", "reactionsComplete": false,
+    });
+    let mock = server
+        .mock("GET", "/agents/sessions/session-1/messages")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(row(valid))
+        .create();
+    let page = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(client.sessions().get_messages("session-1", &options))
+        .unwrap();
+    assert_eq!(
+        page.page.items[0]
+            .meta
+            .as_ref()
+            .unwrap()
+            .reaction_updated_at,
+        None
+    );
+    mock.assert();
+    // Preserved fixture metadata survives the round trip identically.
+    let mock = server
+        .mock("GET", "/agents/sessions/session-1/messages")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(row(base_meta))
+        .create();
+    let page = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(client.sessions().get_messages("session-1", &options))
+        .unwrap();
+    assert_eq!(
+        page.page.items[0]
+            .meta
+            .as_ref()
+            .unwrap()
+            .reaction_updated_at
+            .as_deref(),
+        Some("2026-10-17T12:00:00.000001Z")
+    );
+    mock.assert();
+    let mock = server
+        .mock("GET", "/agents/sessions/session-1/messages")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(row(event_meta))
+        .create();
+    let page = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(client.sessions().get_messages("session-1", &options))
+        .unwrap();
+    assert_eq!(
+        page.page.items[0].meta.as_ref().unwrap().reactions["unicode:👍"].count,
+        Some(2)
+    );
+    mock.assert();
 }

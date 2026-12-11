@@ -21,6 +21,7 @@ mod mcp;
 mod memory;
 mod models;
 mod openclaw;
+mod reactions;
 mod renders;
 mod routines;
 mod runners;
@@ -79,10 +80,17 @@ pub use openclaw::{
     OPENCLAW_CRON_ENABLED_ENV, OPENCLAW_DESKTOP_PORT, OPENCLAW_DESKTOP_PREFIX, OPENCLAW_IMAGE,
     OPENCLAW_SYNC_EXCLUDE, OPENCLAW_SYNC_ROOT, OPENCLAW_TRUSTED_PROXIES_ENV,
 };
+pub use reactions::{
+    apply_session_reaction_operation, newer_session_message_meta, session_message_meta_from_wire,
+    session_reaction_display, ReactionKind, ReactionMetaError, ReactionSupport, RoomReactionTick,
+    SessionMessageMeta, SessionReactionActor, SessionReactionActorId, SessionReactionDelivery,
+    SessionReactionGroup, SessionReactionKey, SessionReactionOpKind, SessionReactionOperation,
+    SessionReactionTarget,
+};
 pub use renders::{
-    AudioToTextRequest, CreateRenderRequest, ImageToImageRequest,
-    ImageToVideoRequest, Render, RenderListFilters, RenderStatus, RendersClient,
-    SpeakingVideoRequest, TextToImageRequest, TextToSpeechRequest, TextToVideoRequest,
+    AudioToTextRequest, CreateRenderRequest, ImageToImageRequest, ImageToVideoRequest, Render,
+    RenderListFilters, RenderStatus, RendersClient, SpeakingVideoRequest, TextToImageRequest,
+    TextToSpeechRequest, TextToVideoRequest,
 };
 pub use routines::{
     derive_routines_api_base, Routine, RoutineCreate, RoutinePatch, RoutinesApiClient,
@@ -94,26 +102,28 @@ pub use runtime_auth::{
     RuntimeLoginResult, RuntimeLoginSession, RuntimeShellToken,
 };
 pub use sessions::{
-    SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions, SessionMessage, SessionUpdate,
+    SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions, SessionMessage,
     SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow, SessionPage,
     SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit, SessionSearchOptions,
-    SessionSetup, SessionSetupResponse, SessionsClient,
+    SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
 };
 pub use types::{
-    canonical_deployment_name, is_agent_runtime_inactive_state, is_agent_transitional_state,
-    parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentCorsConfig,
-    AgentDirectoryListing, AgentFileEntry, AgentInferenceTarget, AgentInferenceTargetInput,
-    AgentInferenceTargetList, AgentInferenceTargetMutation, AgentLaunchValueMutation,
-    AgentLogFrame, AgentPromptResolution, AgentPromptSource, AgentSize, AgentSlot,
-    AgentSlotInventory, AgentsMe, ApiKey, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
+    canonical_deployment_name, deployment_event_from_wire, is_agent_runtime_inactive_state,
+    is_agent_transitional_state, parse_agent_log_frame, AgentAccessIdentity, AgentCapacity,
+    AgentCorsConfig, AgentDirectoryListing, AgentFileEntry, AgentInferenceTarget,
+    AgentInferenceTargetInput, AgentInferenceTargetList, AgentInferenceTargetMutation,
+    AgentLaunchValueMutation, AgentLogFrame, AgentPromptResolution, AgentPromptSource, AgentSize,
+    AgentSlot, AgentSlotInventory, AgentsMe, ApiKey, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
     CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
-    DeploymentEvent, DeploymentFileWriteResponse, DeploymentLaunchConfig, DeploymentListFilters,
+    DeploymentEvent, DeploymentEventError, DeploymentFileWriteResponse,
+    DeploymentImportStatusEvent, DeploymentLaunchConfig, DeploymentListFilters,
     DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus, DeploymentProfileImageResponse,
-    DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DeploymentSize, EntitlementsSummary,
-    ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage, HyperAgentAgentUsageEntry,
-    HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
-    HyperAgentBillingUser, HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,
+    DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DeploymentSize,
+    DeploymentTransitionEvent, EntitlementsSummary, ExecDeploymentRequest, ExecDeploymentResponse,
+    HyperAgentAgentUsage, HyperAgentAgentUsageEntry, HyperAgentBillingInfo,
+    HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse, HyperAgentBillingUser,
+    HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,
     HyperAgentEntitlementsSummary, HyperAgentGrant, HyperAgentGrantRedemption, HyperAgentKeyUsage,
     HyperAgentKeyUsageEntry, HyperAgentPayment, HyperAgentPaymentEntitlement,
     HyperAgentPaymentSubscription, HyperAgentPaymentsResponse, HyperAgentPlan,
@@ -123,11 +133,12 @@ pub use types::{
     HyperAgentSubscriptionTrial, HyperAgentSubscriptionUser, HyperAgentTokenMetrics,
     HyperAgentTypeCatalog, HyperAgentTypePlan, HyperAgentTypePreset, HyperAgentUsageHistory,
     HyperAgentUsageHistoryEntry, HyperAgentUsageSummary, HyperAgentX402CheckoutResponse,
-    JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable, RouteConfig,
-    RunnerTargetSpec, RuntimeIdentity, SetDeploymentRouteRequest, SetDeploymentRoutesRequest,
-    StartDeploymentRequest, UpdateDeploymentRequest, AGENT_RUNTIME_INACTIVE_STATES,
-    AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG, BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES,
-    CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG, DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
+    JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable, RoomCreatedEvent,
+    RouteConfig, RunnerPresenceEvent, RunnerTargetSpec, RuntimeIdentity, SetDeploymentRouteRequest,
+    SetDeploymentRoutesRequest, StartDeploymentRequest, UpdateDeploymentRequest,
+    AGENT_RUNTIME_INACTIVE_STATES, AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG,
+    BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG,
+    DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
 };
 pub use user::{ApiUser, UserClient};
 pub use workspaces::{

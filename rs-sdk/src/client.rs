@@ -25,17 +25,16 @@ use crate::types::BUZZ_DEPLOYMENT_TAG;
 use crate::{
     parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentDirectoryListing,
     AgentFileEntry, AgentInferenceTargetInput, AgentInferenceTargetList,
-    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame, AgentsMe, ApiKey,
-    AgentPromptResolution, AuthMe,
-    ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
-    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
-    DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters, DeploymentLogsToken,
-    DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret, DeploymentSecretNames,
-    ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage, HyperAgentBillingInfo,
-    HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse, HyperAgentCurrentPlan,
-    HyperAgentEntitlement, HyperAgentEntitlementsSummary, HyperAgentGrantRedemption,
-    HyperAgentKeyUsage, HyperAgentPayment, HyperAgentPaymentsResponse, HyperAgentPlan,
-    HyperAgentStripeBillingPortalResponse, HyperAgentStripeCheckoutResponse,
+    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame, AgentPromptResolution,
+    AgentsMe, ApiKey, AuthMe, ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest,
+    CreateDeploymentRequest, DeleteDeploymentResponse, Deployment, DeploymentAccessToken,
+    DeploymentEnvironment, DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters,
+    DeploymentLogsToken, DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret,
+    DeploymentSecretNames, ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage,
+    HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
+    HyperAgentCurrentPlan, HyperAgentEntitlement, HyperAgentEntitlementsSummary,
+    HyperAgentGrantRedemption, HyperAgentKeyUsage, HyperAgentPayment, HyperAgentPaymentsResponse,
+    HyperAgentPlan, HyperAgentStripeBillingPortalResponse, HyperAgentStripeCheckoutResponse,
     HyperAgentSubscriptionList, HyperAgentSubscriptionMutationResult,
     HyperAgentSubscriptionSummary, HyperAgentTypeCatalog, HyperAgentUsageHistory,
     HyperAgentUsageSummary, HyperAgentX402CheckoutResponse, JobLifecycleEvent,
@@ -1788,16 +1787,22 @@ impl HyperCliClient {
             while let Some(message) = socket.next().await {
                 match message {
                     Ok(Message::Text(value)) => {
-                        let Ok(event) = serde_json::from_str::<DeploymentEvent>(value.as_ref())
-                        else {
-                            break;
+                        let frame: Value = match serde_json::from_str(value.as_ref()) {
+                            Ok(frame) => frame,
+                            Err(_) => {
+                                return Err(HyperCliError::InvalidResponse(
+                                    "deployment event frame is not valid JSON".to_owned(),
+                                ));
+                            }
                         };
-                        if matches!(
-                            event.event_type.as_str(),
-                            "deployment.transition" | "deployment.import_status"
-                        ) && !event.agent_id.is_empty()
-                        {
-                            handler(event);
+                        match crate::deployment_event_from_wire(&frame) {
+                            Ok(Some(event)) => handler(event),
+                            // Unknown or non-qualifying frames are never fatal;
+                            // they do not terminate the subscription.
+                            Ok(None) => {}
+                            Err(error) => {
+                                return Err(HyperCliError::InvalidResponse(error.to_string()));
+                            }
                         }
                     }
                     Ok(Message::Ping(value)) => match socket.send(Message::Pong(value)).await {
@@ -2152,19 +2157,20 @@ impl HyperCliClient {
                 } {
                     None => continue,
                     Some(result) => match result {
-                    Ok(socket) => {
-                        retry_delay = Duration::from_millis(250);
-                        socket
-                    }
-                    Err(_) => {
-                        tokio::select! {
-                            _ = tokio::time::sleep(retry_delay) => {},
-                            _ = reconcile.tick() => {},
+                        Ok(socket) => {
+                            retry_delay = Duration::from_millis(250);
+                            socket
                         }
-                        retry_delay = (retry_delay * 2).min(Duration::from_secs(5));
-                        continue;
-                    }
-                }};
+                        Err(_) => {
+                            tokio::select! {
+                                _ = tokio::time::sleep(retry_delay) => {},
+                                _ = reconcile.tick() => {},
+                            }
+                            retry_delay = (retry_delay * 2).min(Duration::from_secs(5));
+                            continue;
+                        }
+                    },
+                };
                 'socket: loop {
                     tokio::select! {
                         _ = reconcile.tick() => {
@@ -2188,19 +2194,32 @@ impl HyperCliClient {
                                 Ok(Message::Close(_)) | Err(_) => break 'socket,
                                 _ => continue,
                             };
-                            let Ok(event) = serde_json::from_str::<DeploymentEvent>(value.as_ref()) else {
-                                break 'socket;
+                            // Unknown or non-qualifying frames are never
+                            // fatal; only this deployment's transitions
+                            // request a REST recheck. Malformed qualifying
+                            // reaction frames fail the wake source and hand
+                            // authority back to the REST poll, mirroring the
+                            // sibling SDKs' catch that keeps polling
+                            // authoritative.
+                            let frame: Value = match serde_json::from_str(value.as_ref()) {
+                                Ok(frame) => frame,
+                                Err(_) => break 'socket,
                             };
-                            if event.event_type != "deployment.transition"
-                                || event.agent_id != deployment_id
-                            {
-                                continue;
-                            }
-                            if let Some(deployment) = check(
-                                self.async_get_json(&format!("deployments/{deployment_id}"))
-                                    .await?,
-                            )? {
-                                return Ok(deployment);
+                            match crate::deployment_event_from_wire(&frame) {
+                                Ok(Some(DeploymentEvent::Transition(transition)))
+                                    if transition.agent_id == deployment_id =>
+                                {
+                                    if let Some(deployment) = check(
+                                        self.async_get_json(&format!(
+                                            "deployments/{deployment_id}"
+                                        ))
+                                        .await?,
+                                    )? {
+                                        return Ok(deployment);
+                                    }
+                                }
+                                Ok(_) => continue,
+                                Err(_) => break 'socket,
                             }
                         }
                     }
@@ -3897,12 +3916,251 @@ mod tests {
         websocket.await.unwrap();
         {
             let received = received.lock().unwrap();
-            assert_eq!(received[0].agent_id, "deployment-1");
-            assert_eq!(received[0].reason.as_deref(), Some("start"));
-            assert_eq!(received[0].error, None);
-            assert_eq!(received[0].message.as_deref(), Some("Agent is running"));
-            assert_eq!(received[0].launch_epoch, Some(3));
+            assert_eq!(received.len(), 1);
+            let event = match &received[0] {
+                DeploymentEvent::Transition(transition) => transition,
+                other => panic!("expected transition, got {other:?}"),
+            };
+            assert_eq!(event.agent_id, "deployment-1");
+            assert_eq!(event.reason.as_deref(), Some("start"));
+            assert_eq!(event.error, None);
+            assert_eq!(event.message.as_deref(), Some("Agent is running"));
+            assert_eq!(event.launch_epoch, Some(3));
         }
+        token.assert_async().await;
+        drop(token);
+        tokio::task::spawn_blocking(move || {
+            drop(event_client);
+            drop(server);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deployment_subscription_delivers_the_full_product_frame_family() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_url = format!("ws://{}/ws/deployments", listener.local_addr().unwrap());
+        let websocket = tokio::spawn(async move {
+            let mut socket = accept_deployment_event_socket(&listener).await;
+            socket
+                .send(Message::Text(json!({"type": "ready"}).to_string().into()))
+                .await
+                .unwrap();
+            let valid_meta = || {
+                json!({
+                    "reactions": {"unicode:👍": {
+                        "count": 1,
+                        "actorsComplete": true,
+                        "actors": {"teams:user-1": {"isBot": false, "receipt": null}},
+                    }},
+                    "reactionSupport": "supported",
+                    "reactionsComplete": false,
+                    "reactionUpdatedAt": "2026-10-17T12:00:00.000002Z",
+                })
+            };
+            let reaction_frame = |kind: &str, receipt: Value| {
+                json!({
+                    "type": kind,
+                    "agent_id": "agent-1",
+                    "session_id": "session-1",
+                    "message_id": "message-1",
+                    "seq": 1,
+                    "target": {
+                        "source": "telegram:chat", "account": "telegram:bot",
+                        "workspace": null, "channel": "telegram:chat", "thread": null,
+                        "message": "telegram:chat:message-1",
+                    },
+                    "actor": {"id": "telegram:bot:chat:user-2", "isBot": false},
+                    "reaction": {"kind": "unicode", "value": "👍"},
+                    "receipt": receipt,
+                    "meta": valid_meta(),
+                })
+            };
+            let frames = vec![
+                // no-agent-id shapes must not hit the deployment-event bail path
+                json!({"type": "runner.presence", "runner_id": "runner-7", "presence": "ready", "at": "2026-10-17T12:00:00.000001Z"}),
+                json!({"type": "roomCreated", "room_id": "room-7", "session_id": "session-7", "title": "Ops"}),
+                json!({"type": "roomReaction", "session_id": "session-1", "message_id": "message-1", "meta": valid_meta()}),
+                reaction_frame("addReaction", Value::Null),
+                reaction_frame("removeReaction", json!("opaque-receipt")),
+                json!({"type": "deployment.import_status", "agent_id": "agent-1", "status": "ok", "namespace": "prod-agent-example", "observed_at": "2026-10-17T12:00:00.000003Z"}),
+                // unknown product frames and disqualified shapes never teardown
+                json!({"type": "futureProductFrame", "hypothetical": true}),
+                json!({"type": "deployment.transition", "agent_id": ""}),
+                json!(42),
+                json!({"type": "driver-activity", "data": {"any": "shape"}}),
+            ];
+            for frame in frames {
+                socket
+                    .send(Message::Text(frame.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+            // all of the above must not have killed the subscription
+            socket
+                .send(Message::Text(
+                    json!({"type": "deployment.transition", "agent_id": "deployment-1", "state": "RUNNING"})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        });
+
+        let mut server = Server::new_async().await;
+        let token = server
+            .mock("POST", "/agents/deployments/events/token")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"token": "event-token", "ws_url": ws_url}).to_string())
+            .create_async()
+            .await;
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&received);
+        let api_base = Url::parse(&format!("{}/agents", server.url())).unwrap();
+        let event_client = tokio::task::spawn_blocking(move || {
+            HyperCliClient::new(ClientConfig {
+                api_base,
+                api_key: SecretString::from("test-credential"),
+                trace_file: None,
+                timeout: None,
+            })
+            .unwrap()
+        })
+        .await
+        .unwrap();
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        let received = {
+            let subscription = event_client.subscribe_deployments(move |event| {
+                captured.lock().unwrap().push(event);
+            });
+            tokio::pin!(subscription);
+            loop {
+                if received.lock().unwrap().len() >= 7 {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < until,
+                    "expected 7 delivered events, got {:?}: {:?}",
+                    received.lock().unwrap().len(),
+                    received
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(DeploymentEvent::event_type)
+                        .collect::<Vec<_>>()
+                );
+                tokio::select! {
+                    result = &mut subscription => panic!("subscription ended before all frames arrived: {result:?}"),
+                    _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+                }
+            }
+            websocket.abort();
+            received
+        };
+        let received = Arc::try_unwrap(received).unwrap().into_inner().unwrap();
+        let presence = match &received[0] {
+            DeploymentEvent::RunnerPresence(presence) => presence,
+            other => panic!("expected runner presence, got {other:?}"),
+        };
+        assert_eq!(presence.runner_id, "runner-7");
+        assert_eq!(presence.presence, "ready");
+        let room = match &received[1] {
+            DeploymentEvent::RoomCreated(room) => room,
+            other => panic!("expected room created, got {other:?}"),
+        };
+        assert_eq!(room.room_id, "room-7");
+        assert_eq!(room.session_id.as_deref(), Some("session-7"));
+        let reaction = match &received[3] {
+            DeploymentEvent::AddReaction(operation) => operation,
+            other => panic!("expected add reaction, got {other:?}"),
+        };
+        assert_eq!(reaction.agent_id, "agent-1");
+        assert_eq!(reaction.seq, 1);
+        assert_eq!(reaction.receipt, None);
+        assert_eq!(reaction.target.message, "telegram:chat:message-1");
+        assert_eq!(reaction.actor.id, "telegram:bot:chat:user-2");
+        assert_eq!(reaction.reaction.value, "👍");
+        assert_eq!(reaction.meta.reactions["unicode:👍"].count, Some(1));
+        let removed = match &received[4] {
+            DeploymentEvent::RemoveReaction(operation) => operation,
+            other => panic!("expected remove reaction, got {other:?}"),
+        };
+        assert_eq!(removed.receipt.as_deref(), Some("opaque-receipt"));
+        token.assert_async().await;
+        drop(token);
+        tokio::task::spawn_blocking(move || {
+            drop(event_client);
+            drop(server);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deployment_subscription_fails_explicitly_on_malformed_reaction_frames() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_url = format!("ws://{}/ws/deployments", listener.local_addr().unwrap());
+        let websocket = tokio::spawn(async move {
+            let mut socket = accept_deployment_event_socket(&listener).await;
+            socket
+                .send(Message::Text(json!({"type": "ready"}).to_string().into()))
+                .await
+                .unwrap();
+            socket
+                .send(Message::Text(
+                    json!({
+                        "type": "roomReaction",
+                        "session_id": "session-1",
+                        "message_id": "message-1",
+                        "meta": {"reactions": {}, "unexpected": true},
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = socket.close(None).await;
+        });
+
+        let mut server = Server::new_async().await;
+        let token = server
+            .mock("POST", "/agents/deployments/events/token")
+            .match_header("authorization", "Bearer test-credential")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"token": "event-token", "ws_url": ws_url}).to_string())
+            .create_async()
+            .await;
+        let api_base = Url::parse(&format!("{}/agents", server.url())).unwrap();
+        let event_client = tokio::task::spawn_blocking(move || {
+            HyperCliClient::new(ClientConfig {
+                api_base,
+                api_key: SecretString::from("test-credential"),
+                trace_file: None,
+                timeout: None,
+            })
+            .unwrap()
+        })
+        .await
+        .unwrap();
+        let outcome = {
+            let subscription = event_client.subscribe_deployments(|_| {});
+            tokio::pin!(subscription);
+            tokio::time::timeout(Duration::from_secs(3), &mut subscription).await
+        };
+        match outcome {
+            Ok(Err(HyperCliError::InvalidResponse(message))) => assert_eq!(
+                message, "Invalid session reaction metadata",
+                "stream errors carry the sibling-SDK boundary message"
+            ),
+            other => panic!("expected an explicit stream failure, got {other:?}"),
+        }
+        websocket.await.unwrap();
         token.assert_async().await;
         drop(token);
         tokio::task::spawn_blocking(move || {
@@ -3991,7 +4249,7 @@ mod tests {
             .expect("subscription did not reconnect after clean close");
 
             let received = received.lock().unwrap();
-            assert_eq!(received[0].0.event_type, "deployment.transition");
+            assert_eq!(received[0].0.event_type(), "deployment.transition");
             assert!(
                 received[0].1.duration_since(started_at) >= Duration::from_millis(200),
                 "clean close reconnected without backoff"

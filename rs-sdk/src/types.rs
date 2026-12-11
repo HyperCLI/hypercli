@@ -1711,8 +1711,14 @@ pub const CANONICAL_AGENT_STATES: &[&str] = &[
 pub const AGENT_TRANSITIONAL_STATES: &[&str] =
     &["CREATING", "STARTING", "RESTORING", "STOPPING", "ARCHIVING"];
 
-pub const AGENT_RUNTIME_INACTIVE_STATES: &[&str] =
-    &["STOPPED", "ARCHIVING", "ARCHIVED", "FAILED", "NO_NAMESPACE", "DELETED"];
+pub const AGENT_RUNTIME_INACTIVE_STATES: &[&str] = &[
+    "STOPPED",
+    "ARCHIVING",
+    "ARCHIVED",
+    "FAILED",
+    "NO_NAMESPACE",
+    "DELETED",
+];
 
 pub fn is_agent_transitional_state(state: &str) -> bool {
     AGENT_TRANSITIONAL_STATES
@@ -1883,25 +1889,13 @@ impl AgentPromptResolution {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DeploymentEvent {
-    #[serde(rename = "type")]
-    pub event_type: String,
+/// Deployment state transition projection
+/// (`deployment.transition`), mirroring the backend's `DeploymentTransition`.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct DeploymentTransitionEvent {
     pub agent_id: String,
     #[serde(default)]
     pub state: Option<String>,
-    #[serde(default)]
-    pub status: Option<String>,
-    #[serde(default)]
-    pub namespace: Option<String>,
-    #[serde(default)]
-    pub observed_state: Option<String>,
-    #[serde(default)]
-    pub reason: Option<String>,
-    #[serde(default)]
-    pub error: Option<String>,
-    #[serde(default)]
-    pub message: Option<String>,
     #[serde(default)]
     pub launch_epoch: Option<u64>,
     #[serde(default)]
@@ -1909,7 +1903,302 @@ pub struct DeploymentEvent {
     #[serde(default)]
     pub namespace_exists: Option<bool>,
     #[serde(default)]
-    pub observed_at: Option<String>,
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Import/namespace reconciliation status
+/// (`deployment.import_status`), mirroring the backend's
+/// `DeploymentImportStatus`.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct DeploymentImportStatusEvent {
+    pub agent_id: String,
+    pub status: String,
+    pub namespace: String,
+    #[serde(default)]
+    pub observed_state: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+    pub observed_at: String,
+}
+
+/// Runner connectivity edge (`runner.presence`). The backend's `ready`
+/// observation is an additive value emitted once per socket connect; the
+/// durable edges remain the resync authority.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RunnerPresenceEvent {
+    pub runner_id: String,
+    pub presence: String,
+    pub at: String,
+}
+
+/// A multiparty room was created (`roomCreated`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RoomCreatedEvent {
+    pub room_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// One frame from the `/ws/deployments` product stream, typed per event kind.
+/// Frames the stream can carry but this enum does not model yet are ignored,
+/// never fatal; unknown product frames never terminate a subscription.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeploymentEvent {
+    /// Deployment state transition projection.
+    Transition(DeploymentTransitionEvent),
+    /// Import/namespace reconciliation status.
+    ImportStatus(DeploymentImportStatusEvent),
+    /// Runner registration/presence edge.
+    RunnerPresence(RunnerPresenceEvent),
+    /// A multiparty room was created.
+    RoomCreated(RoomCreatedEvent),
+    /// Reaction snapshot tick for one room message.
+    ReactionTick(crate::reactions::RoomReactionTick),
+    /// A reaction was added to a session message.
+    AddReaction(crate::reactions::SessionReactionOperation),
+    /// A reaction was removed from a session message.
+    RemoveReaction(crate::reactions::SessionReactionOperation),
+}
+
+impl DeploymentEvent {
+    /// The exact wire `type` tag of this frame.
+    pub fn event_type(&self) -> &'static str {
+        match self {
+            Self::Transition(_) => "deployment.transition",
+            Self::ImportStatus(_) => "deployment.import_status",
+            Self::RunnerPresence(_) => "runner.presence",
+            Self::RoomCreated(_) => "roomCreated",
+            Self::ReactionTick(_) => "roomReaction",
+            Self::AddReaction(_) => "addReaction",
+            Self::RemoveReaction(_) => "removeReaction",
+        }
+    }
+}
+
+/// Error surfaced when a delivered deployment-event frame fails its wire
+/// contract. Never triggers socket recycling or teardown; callers surface it
+/// as an explicit stream failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeploymentEventError {
+    /// Reaction metadata failed the closed wire validation.
+    ReactionMeta(crate::reactions::ReactionMetaError),
+    /// A qualifying frame's declared fields did not hold their typed shape.
+    Malformed,
+}
+
+impl std::fmt::Display for DeploymentEventError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed => formatter.write_str("Invalid deployment event frame"),
+            Self::ReactionMeta(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for DeploymentEventError {}
+
+/// Parse one `/ws/deployments` product frame from its wire value.
+///
+/// Delivery mirrors the sibling SDKs:
+/// - frames of a known kind that match the delivered shape produce
+///   [`Some`] typed variant;
+/// - unknown frames, and known frames whose qualifying fields (agent id,
+///   runner id, room identity, operation anchors) do not match, are ignored
+///   without teardown — an unknown product frame is never fatal;
+/// - a qualifying reaction frame whose metadata or declared fields fail the
+///   wire contract surfaces as [`Err`] ([`DeploymentEventError`]), mirroring
+///   the sibling SDKs closing the stream with an explicit failure instead of
+///   silently dropping a reaction the caller can no longer reconcile.
+pub fn deployment_event_from_wire(
+    value: &serde_json::Value,
+) -> Result<Option<DeploymentEvent>, DeploymentEventError> {
+    use serde_json::Value;
+
+    let Some(record) = value.as_object() else {
+        return Ok(None);
+    };
+    let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+    let string_field = |key: &str| record.get(key).and_then(Value::as_str);
+    match kind {
+        "deployment.transition" | "deployment.import_status" => {
+            if string_field("agent_id").is_none_or(str::is_empty) {
+                return Ok(None);
+            }
+            if kind == "deployment.transition" {
+                match serde_json::from_value::<DeploymentTransitionEvent>(value.clone()) {
+                    Ok(transition) => Ok(Some(DeploymentEvent::Transition(transition))),
+                    Err(_) => Ok(None),
+                }
+            } else {
+                match serde_json::from_value::<DeploymentImportStatusEvent>(value.clone()) {
+                    Ok(import) => Ok(Some(DeploymentEvent::ImportStatus(import))),
+                    Err(_) => Ok(None),
+                }
+            }
+        }
+        "runner.presence" => {
+            if string_field("runner_id").is_none_or(str::is_empty) {
+                return Ok(None);
+            }
+            match serde_json::from_value::<RunnerPresenceEvent>(value.clone()) {
+                Ok(presence) => Ok(Some(DeploymentEvent::RunnerPresence(presence))),
+                Err(_) => Ok(None),
+            }
+        }
+        "roomCreated" => {
+            if string_field("room_id").is_none_or(str::is_empty) {
+                return Ok(None);
+            }
+            match record.get("session_id") {
+                None => {}
+                Some(Value::String(session)) if !session.is_empty() => {}
+                _ => return Ok(None),
+            }
+            if let Some(title) = record.get("title") {
+                if !matches!(title, Value::String(_) | Value::Null) {
+                    return Ok(None);
+                }
+            }
+            match serde_json::from_value::<RoomCreatedEvent>(value.clone()) {
+                Ok(room) => Ok(Some(DeploymentEvent::RoomCreated(room))),
+                Err(_) => Ok(None),
+            }
+        }
+        "roomReaction" => {
+            let (Some(session_id), Some(message_id)) = (
+                string_field("session_id").filter(|value| !value.is_empty()),
+                string_field("message_id").filter(|value| !value.is_empty()),
+            ) else {
+                return Ok(None);
+            };
+            let meta = crate::reactions::session_message_meta_from_wire(
+                record.get("meta").unwrap_or(&Value::Null),
+                false,
+            )
+            .map_err(DeploymentEventError::ReactionMeta)?;
+            Ok(Some(DeploymentEvent::ReactionTick(
+                crate::reactions::RoomReactionTick {
+                    session_id: session_id.to_owned(),
+                    message_id: message_id.to_owned(),
+                    meta,
+                },
+            )))
+        }
+        "addReaction" | "removeReaction" => {
+            let valid_shape = string_field("agent_id").is_some_and(|value| !value.is_empty())
+                && string_field("session_id").is_some_and(|value| !value.is_empty())
+                && string_field("message_id").is_some_and(|value| !value.is_empty())
+                && record
+                    .get("seq")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|seq| seq > 0);
+            if !valid_shape {
+                return Ok(None);
+            }
+            let meta = crate::reactions::session_message_meta_from_wire(
+                record.get("meta").unwrap_or(&Value::Null),
+                false,
+            )
+            .map_err(DeploymentEventError::ReactionMeta)?;
+            let malformed = || DeploymentEventError::Malformed;
+            let target = record
+                .get("target")
+                .and_then(Value::as_object)
+                .ok_or_else(malformed)?;
+            let required = |key: &str| {
+                target
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(malformed)
+            };
+            let nullable = |key: &str| match target.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(value)) => Ok(Some(value.clone())),
+                Some(_) => Err(malformed()),
+            };
+            let target = crate::reactions::SessionReactionTarget {
+                source: required("source")?,
+                account: required("account")?,
+                workspace: nullable("workspace")?,
+                channel: nullable("channel")?,
+                thread: nullable("thread")?,
+                message: required("message")?,
+            };
+            let actor = record
+                .get("actor")
+                .and_then(Value::as_object)
+                .ok_or_else(malformed)?;
+            let actor = crate::reactions::SessionReactionActorId {
+                id: actor
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(malformed)?,
+                is_bot: actor
+                    .get("isBot")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(malformed)?,
+            };
+            let reaction = record
+                .get("reaction")
+                .and_then(Value::as_object)
+                .ok_or_else(malformed)?;
+            let reaction_kind = match reaction.get("kind").and_then(Value::as_str) {
+                Some("unicode") => crate::reactions::ReactionKind::Unicode,
+                Some("custom") => crate::reactions::ReactionKind::Custom,
+                _ => return Err(malformed()),
+            };
+            let reaction_value = reaction
+                .get("value")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(malformed)?;
+            let receipt = match record.get("receipt") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(receipt)) => Some(receipt.clone()),
+                Some(_) => return Err(malformed()),
+            };
+            let operation = crate::reactions::SessionReactionOperation {
+                kind: if kind == "addReaction" {
+                    crate::reactions::SessionReactionOpKind::Add
+                } else {
+                    crate::reactions::SessionReactionOpKind::Remove
+                },
+                agent_id: string_field("agent_id").unwrap_or_default().to_owned(),
+                session_id: string_field("session_id").unwrap_or_default().to_owned(),
+                seq: record
+                    .get("seq")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default(),
+                message_id: string_field("message_id").unwrap_or_default().to_owned(),
+                target,
+                actor,
+                reaction: crate::reactions::SessionReactionKey {
+                    kind: reaction_kind,
+                    value: reaction_value.to_owned(),
+                },
+                receipt,
+                meta,
+            };
+            Ok(Some(if kind == "addReaction" {
+                DeploymentEvent::AddReaction(operation)
+            } else {
+                DeploymentEvent::RemoveReaction(operation)
+            }))
+        }
+        _ => Ok(None),
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -2574,10 +2863,7 @@ mod tests {
 
         assert_eq!(request.size, None);
         assert_eq!(request.tags, vec![BUZZ_DEPLOYMENT_TAG]);
-        assert_eq!(
-            request.command,
-            ["/usr/local/bin/hyper-acp"]
-        );
+        assert_eq!(request.command, ["/usr/local/bin/hyper-acp"]);
         assert!(!request.restart);
         assert_eq!(
             request.runtime_scopes,
@@ -2800,7 +3086,14 @@ mod tests {
         );
         assert_eq!(
             AGENT_RUNTIME_INACTIVE_STATES,
-            &["STOPPED", "ARCHIVING", "ARCHIVED", "FAILED", "NO_NAMESPACE", "DELETED"]
+            &[
+                "STOPPED",
+                "ARCHIVING",
+                "ARCHIVED",
+                "FAILED",
+                "NO_NAMESPACE",
+                "DELETED"
+            ]
         );
         assert!(is_agent_transitional_state("archiving"));
         assert!(is_agent_runtime_inactive_state("archived"));
@@ -2828,7 +3121,7 @@ mod tests {
         assert!(deployment("ARCHIVED").is_archived());
         assert!(deployment("DELETED").is_deleted());
 
-        let event: DeploymentEvent = serde_json::from_value(serde_json::json!({
+        let event: DeploymentEvent = deployment_event_from_wire(&serde_json::json!({
             "type": "deployment.transition",
             "agent_id": "agent-1",
             "state": "ARCHIVING",
@@ -2836,12 +3129,17 @@ mod tests {
             "resources_exist": true,
             "namespace_exists": true
         }))
+        .unwrap()
         .unwrap();
+        let event = match event {
+            DeploymentEvent::Transition(transition) => transition,
+            other => panic!("expected transition, got {other:?}"),
+        };
         assert_eq!(event.state.as_deref(), Some("ARCHIVING"));
         assert_eq!(event.resources_exist, Some(true));
         assert_eq!(event.namespace_exists, Some(true));
 
-        let event: DeploymentEvent = serde_json::from_value(serde_json::json!({
+        let event: DeploymentEvent = deployment_event_from_wire(&serde_json::json!({
             "type": "deployment.import_status",
             "agent_id": "agent-1",
             "status": "error",
@@ -2850,11 +3148,16 @@ mod tests {
             "message": "PVC is absent",
             "observed_at": "2026-08-20T00:00:00Z"
         }))
+        .unwrap()
         .unwrap();
-        assert_eq!(event.event_type, "deployment.import_status");
-        assert_eq!(event.status.as_deref(), Some("error"));
-        assert_eq!(event.namespace.as_deref(), Some("prod-agent-example"));
-        assert_eq!(event.reason.as_deref(), Some("missing_bound_pvc"));
+        match event {
+            DeploymentEvent::ImportStatus(import) => {
+                assert_eq!(import.status, "error");
+                assert_eq!(import.namespace, "prod-agent-example");
+                assert_eq!(import.reason.as_deref(), Some("missing_bound_pvc"));
+            }
+            other => panic!("expected import status, got {other:?}"),
+        }
     }
 
     #[test]
@@ -3144,10 +3447,7 @@ mod tests {
         // The builder no longer mints the bridge URL; the client create path
         // derives it from the configured agents base (see client.rs).
         assert!(!request.env.contains_key("HYPER_ACP_WS_URL"));
-        assert_eq!(
-            request.command,
-            ["/usr/local/bin/hyper-acp"]
-        );
+        assert_eq!(request.command, ["/usr/local/bin/hyper-acp"]);
         assert!(request.entrypoint.is_empty());
         let wire = serde_json::to_value(&request).unwrap();
         assert_eq!(
