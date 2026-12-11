@@ -1,8 +1,10 @@
 """Shared knowledge API client."""
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,6 +19,167 @@ from .http import APIError, _handle_bytes_response, _handle_response
 
 
 _UNSET = object()
+
+# ---------------------------------------------------------------------------
+# /tomd Markdown document parsing (ts workspace-tomd.ts)
+# ---------------------------------------------------------------------------
+
+KNOWN_TOMD_KEYS = {
+    "file_id": "file_id",
+    "path": "path",
+    "version": "version",
+    "index": "index",
+    "part_count": "part_count",
+    "state": "state",
+    "keywords": "keywords",
+    "summary": "summary",
+    "size_bytes": "size_bytes",
+    "content_type": "content_type",
+    "etag": "etag",
+    "last_modified": "last_modified",
+    "created_at": "created_at",
+    "updated_at": "updated_at",
+    "download_command": "download_command",
+    "detected_type": "detected_type",
+    "doc_type": "doc_type",
+    "enriched": "enriched",
+    "language": "language",
+    "long_summary": "long_summary",
+    "page_count": "page_count",
+    "title": "title",
+}
+_TOMD_GENERATED_SECTIONS = frozenset(
+    {"keywords", "summary", "long summary", "section summaries"})
+_FRONTMATTER_FENCE = "---"
+
+
+@dataclass
+class WorkspaceTomdDocument:
+    """The typed frontmatter and parsed body of one /tomd document."""
+
+    frontmatter: dict
+    body: str
+    # The body minus the sections the pipeline generates from the
+    # frontmatter; rich previews render this instead.
+    content_body: str
+
+    @property
+    def known(self) -> dict:
+        """The frontmatter keys the SDK maps explicitly."""
+        return {key: value for key, value in self.frontmatter.items()
+                if key in KNOWN_TOMD_KEYS}
+
+    @property
+    def extra(self) -> dict:
+        """Keys not mapped, kept verbatim (snake_case) so new backend keys
+        never break parsing."""
+        return {key: value for key, value in self.frontmatter.items()
+                if key not in KNOWN_TOMD_KEYS}
+
+
+def _parse_frontmatter_scalar(value: str):
+    if value.startswith('"') and value.endswith('"') and len(value) >= 2:
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value[1:-1]
+    if value.startswith("'") and value.endswith("'") and len(value) >= 2:
+        return value[1:-1]
+    if value[:1] in "[{":
+        try:
+            return json.loads(value)
+        except ValueError:
+            if value.startswith("[") and value.endswith("]"):
+                items = [item.strip().strip("\"'") for item in value[1:-1].split(",")]
+                return [item for item in items if item]
+            return value
+    lowered = value.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    if lowered == "null":
+        return None
+    if re.fullmatch(r"-?\d+(\.\d+)?", value):
+        number = float(value)
+        return int(number) if number.is_integer() else number
+    return value
+
+
+def _split_tomd_frontmatter(markdown: str) -> tuple[dict, str]:
+    """A YAML frontmatter block between ``---`` fences; missing or
+    unterminated frontmatter is not an error — the whole input is body."""
+    lines = markdown.split("\n")
+    if not lines or lines[0].replace("\r", "").strip() != _FRONTMATTER_FENCE:
+        return {}, markdown
+    data: dict = {}
+    list_key: str | None = None
+    for index in range(1, len(lines)):
+        line = lines[index].replace("\r", "")
+        if line.strip() == _FRONTMATTER_FENCE:
+            return data, "\n".join(lines[index + 1:]).lstrip("\r\n")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        list_item = re.match(r"\s*-\s+(.*)", line)
+        if list_item is not None and list_key is not None:
+            items = data.get(list_key)
+            if not isinstance(items, list):
+                items = []
+            items.append(_parse_frontmatter_scalar(list_item.group(1).strip()))
+            data[list_key] = items
+            continue
+        separator = line.find(":")
+        if separator == -1:
+            continue
+        key = line[:separator].strip()
+        value = line[separator + 1:].strip()
+        if not key:
+            continue
+        if not value:
+            data[key] = []
+            list_key = key
+            continue
+        list_key = None
+        data[key] = _parse_frontmatter_scalar(value)
+    return {}, markdown
+
+
+def strip_workspace_tomd_generated_sections(body: str) -> str:
+    """Remove the tomd-generated ``## Keywords``/``## Summary``/``## Long
+    Summary``/``## Section Summaries`` sections (each runs until the next
+    level-1/2 heading). Headings inside fenced code blocks are left alone."""
+    out: list[str] = []
+    skipping = False
+    fence: str | None = None
+    for line in body.split("\n"):
+        fence_match = re.match(r"^(```+|~~~+)", line.strip())
+        if fence_match is not None:
+            normalized = fence_match.group(1)[:3]
+            if fence is None:
+                fence = normalized
+            elif fence == normalized:
+                fence = None
+        if fence is None:
+            heading = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
+            if heading is not None and len(heading.group(1)) <= 2:
+                skipping = heading.group(2).lower() in _TOMD_GENERATED_SECTIONS
+        if not skipping:
+            out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+def parse_workspace_tomd(markdown: str) -> WorkspaceTomdDocument:
+    """Split a /tomd document into typed frontmatter and body.
+
+    The frontmatter writer is the tomd pipeline's own emitter: scalars are
+    double-quoted strings, booleans, numbers, or ``null``; lists/objects are
+    inline JSON. This parser is dependency-free and scoped to that emitted
+    shape (plus block ``- item`` lists for robustness). Unknown keys stay in
+    ``extra`` verbatim so new backend keys never break parsing.
+    """
+    raw, body = _split_tomd_frontmatter("" if not isinstance(markdown, str) else markdown)
+    return WorkspaceTomdDocument(frontmatter=dict(raw), body=body,
+                                 content_body=strip_workspace_tomd_generated_sections(body))
 
 
 def _derive_workspaces_base(agents_api_base: str | None = None) -> str:
@@ -872,6 +1035,16 @@ class WorkspacesAPI:
             json={"workspace": workspace_ref, "path": markdown_file.get("path") or file_ref, "index": 1},
         ).decode("utf-8")
         return markdown_file, body
+
+    def tomd_document(self, workspace_ref: str, file_ref: str, *,
+                      user_id: str | None = None, agent_id: str | None = None
+                      ) -> tuple[dict, str, WorkspaceTomdDocument]:
+        """``markdown_file`` with the /tomd document parsed: typed frontmatter
+        plus body and ``content_body`` (the body minus the sections the
+        pipeline generates from the frontmatter) (ts workspaces.ts:959)."""
+        markdown_file, markdown = self.markdown_file(workspace_ref, file_ref,
+                                                     user_id=user_id, agent_id=agent_id)
+        return markdown_file, markdown, parse_workspace_tomd(markdown)
 
     def download(
         self,

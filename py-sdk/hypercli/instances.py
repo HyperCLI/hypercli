@@ -6,6 +6,23 @@ if TYPE_CHECKING:
     from .http import HTTPClient
 
 
+@dataclass(frozen=True)
+class AvailableGPU:
+    """One deployable GPU configuration in one region (ts instances.ts:40)."""
+
+    gpu_type: str
+    gpu_name: str
+    gpu_count: int
+    cpu_cores: float
+    memory_gb: float
+    storage_gb: float
+    region: str
+    region_name: str
+    country: str
+    price_spot: float | None = None
+    price_on_demand: float | None = None
+
+
 @dataclass
 class GPUConfig:
     """Configuration for a specific GPU count"""
@@ -188,7 +205,7 @@ class Instances:
             params["gpu_type"] = gpu_type
         return self._http.get("/api/jobs/instances/capacity", params=params if params else None)
 
-    def list_available(self, gpu_type: str = None, region: str = None) -> list[dict]:
+    def list_available(self, gpu_type: str = None, region: str = None) -> list[AvailableGPU]:
         """List available GPU configurations, optionally filtered"""
         types = self.types()
         regions = self.regions()
@@ -216,18 +233,18 @@ class Instances:
                     price_info = gpu_pricing.get_price(r, True) if gpu_pricing else None
                     on_demand_price = gpu_pricing.get_price(r, False) if gpu_pricing else None
 
-                    results.append({
-                        "gpu_type": type_id,
-                        "gpu_name": gpu.name,
-                        "gpu_count": config.gpu_count,
-                        "cpu_cores": config.cpu_cores,
-                        "memory_gb": config.memory_gb,
-                        "storage_gb": config.storage_gb,
-                        "region": r,
-                        "region_name": region_info.description if region_info else r,
-                        "country": region_info.country if region_info else "",
-                        "price_spot": price_info,
-                        "price_on_demand": on_demand_price,
-                    })
+                    results.append(AvailableGPU(
+                        gpu_type=type_id,
+                        gpu_name=gpu.name,
+                        gpu_count=config.gpu_count,
+                        cpu_cores=config.cpu_cores,
+                        memory_gb=config.memory_gb,
+                        storage_gb=config.storage_gb,
+                        region=r,
+                        region_name=region_info.description if region_info else r,
+                        country=region_info.country if region_info else "",
+                        price_spot=price_info,
+                        price_on_demand=on_demand_price,
+                    ))
 
         return results

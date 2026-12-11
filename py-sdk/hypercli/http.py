@@ -4,6 +4,7 @@ import httpx
 import logging
 from typing import Any, Optional, Callable
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,8 @@ class APIError(Exception):
     method: str | None = None
     url: str | None = None
     response_text: str | None = None
+    # Parsed Retry-After response header (delta-seconds), when the server sent one.
+    retry_after_seconds: int | None = None
 
     def __str__(self):
         context = []
@@ -66,6 +69,14 @@ class APIError(Exception):
             context.append(self.url)
         prefix = f" ({' '.join(context)})" if context else ""
         return f"API Error {self.status_code}{prefix}: {self.detail}"
+
+
+def _retry_after_seconds(response: httpx.Response) -> int | None:
+    """Parse a delta-seconds Retry-After header; anything else is ignored (ts http.ts:199)."""
+    raw = (response.headers.get("retry-after") or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return None
 
 
 def _truncate_for_log(value: str, limit: int = 1000) -> str:
@@ -99,6 +110,7 @@ def _handle_response(response: httpx.Response) -> Any:
             method=method,
             url=url,
             response_text=body,
+            retry_after_seconds=_retry_after_seconds(response),
         )
     if response.status_code == 204:
         return None
@@ -130,6 +142,7 @@ def _handle_bytes_response(response: httpx.Response, *, log_errors: bool = True)
             method=method,
             url=url,
             response_text=body,
+            retry_after_seconds=_retry_after_seconds(response),
         )
     return response.content
 
@@ -208,6 +221,29 @@ class HTTPClient:
                 files=files,
             )
             return _handle_response(response)
+
+    def get_redirect_location(self, path: str) -> str:
+        """GET expecting a redirect; return its absolute Location (ts http.ts:295).
+
+        The credential never reaches storage: only the signed Location rides
+        back to the caller.
+        """
+        with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
+            response = client.get(f"{self.base_url}{path}", headers=self.headers)
+        redirect_status = response.status_code in {301, 302, 303, 307, 308}
+        location = response.headers.get("location")
+        if not redirect_status or not location:
+            raise APIError(
+                response.status_code,
+                "Expected a download redirect",
+                method="GET",
+                url=str(response.request.url) if response.request else None,
+                response_text=response.text,
+            )
+        parsed = urlsplit(location)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Invalid storage download URL")
+        return location
 
 
 class AsyncHTTPClient:

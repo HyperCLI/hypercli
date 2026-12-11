@@ -1,5 +1,5 @@
 """HyperCLI SDK - Python client for HyperCLI API"""
-from .client import HyperCLI
+from .client import HyperCLI, SystemStatus
 from .chat_integrations import CHAT_INTEGRATIONS, build_chat_integration_config
 from .config import (
     configure,
@@ -21,7 +21,7 @@ from .config import (
     get_agents_ws_url,
 )
 from .http import APIError, AsyncHTTPClient
-from .instances import GPUType, GPUConfig, Region, GPUPricing, PricingTier
+from .instances import GPUType, GPUConfig, Region, GPUPricing, PricingTier, AvailableGPU
 from .jobs import (
     Job,
     JobLifecycleEvent,
@@ -33,6 +33,7 @@ from .jobs import (
     find_by_hostname,
     find_by_ip,
 )
+from .billing import TopUpCheckoutSession, TransactionList
 from .renders import Render, RenderStatus
 from .voice import VoiceAPI
 from .voice_stream import VoiceChunk, VoiceSession, VoiceStreamError
@@ -71,7 +72,7 @@ from .sessions import (
 )
 from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
 from .models import Model, ModelsAPI
-from .keys import ApiKey, KeysAPI, issue_api_key_from_jwt
+from .keys import ApiKey, API_KEY_BASELINE_FAMILIES, KeysAPI, issue_api_key_from_jwt
 from .workspaces import (
     DownloadUrl,
     EnsureWorkspaceResult,
@@ -83,19 +84,22 @@ from .workspaces import (
     WorkspaceFile,
     WorkspaceGrant,
     WorkspaceManifest,
+    WorkspaceTomdDocument,
     WorkspacesAPI,
+    parse_workspace_tomd,
+    strip_workspace_tomd_generated_sections,
 )
 from .routines import Routine, RoutinesAPI
 from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
 from .x402 import X402Client, X402JobLaunch, X402FlowCreate, FlowCatalogItem
 from .files import File
-from .user import AuthMe, RuntimeIdentity, User, UserAPI
+from .user import AuthMe, RuntimeIdentity, User, UserAPI, UserProfile
 from .personas import PersonasAPI, canonical_soul
 from .memory import MemoryAPI
 from .feedback import FeedbackAPI, BugReportReceipt, FeedbackAttachment
 from .integrations import IntegrationsAPI
 from .skills import SkillCatalog, CatalogSkill, CatalogSkillArtifact, CatalogSkillDocument
-from .job import BaseJob, ComfyUIJob, GradioJob, apply_params, apply_graph_modes, find_node, find_nodes, load_template, graph_to_api, expand_subgraphs, DEFAULT_OBJECT_INFO
+from .job import BaseJob, ComfyUIJob, GradioJob, apply_params, apply_graph_modes, find_node, find_nodes, load_template, graph_to_api, expand_subgraphs, value_matches_type, DEFAULT_OBJECT_INFO
 from .logs import LogStream, stream_logs, fetch_logs
 from .agents import (
     AGENT_RUNTIME_INACTIVE_STATES,
@@ -143,12 +147,17 @@ from .agents import (
     RuntimeAuthStatus,
     RuntimeLoginSession,
     OPENCLAW_TRUSTED_PROXIES_ENV,
+    OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN_ENV,
     build_agent_config,
     build_browser_desktop_url,
     build_openclaw_memory_index_env,
     build_openclaw_desktop_route,
     build_openclaw_trusted_proxies_env,
     build_openclaw_workspaces_sync_env,
+    build_openclaw_cron_env,
+    build_hermes_cron_env,
+    build_openclaw_control_ui_allowed_origins_env,
+    parse_control_ui_allowed_origins,
     is_agent_runtime_inactive_state,
     is_agent_transitional_state,
 )
@@ -221,6 +230,7 @@ __all__ = [
     "CHAT_INTEGRATIONS",
     "build_chat_integration_config",
     "HyperCLI",
+    "SystemStatus",
     "RoomAgent",
     "RoomAttachment",
     "RoomAttachmentDelivery",
@@ -255,6 +265,7 @@ __all__ = [
     "get_agents_ws_url",
     "APIError",
     "ApiKey",
+    "API_KEY_BASELINE_FAMILIES",
     "KeysAPI",
     "issue_api_key_from_jwt",
     # Images
@@ -270,10 +281,13 @@ __all__ = [
     "DEV_AGENTS_WS_URL",
     # Instance types
     "GPUType",
+    "AvailableGPU",
     "GPUConfig",
     "Region",
     "GPUPricing",
     "PricingTier",
+    "TopUpCheckoutSession",
+    "TransactionList",
     # Jobs API
     "Job",
     "JobListPage",
@@ -313,6 +327,9 @@ __all__ = [
     "WorkspaceFile",
     "WorkspaceGrant",
     "WorkspaceManifest",
+    "WorkspaceTomdDocument",
+    "parse_workspace_tomd",
+    "strip_workspace_tomd_generated_sections",
     "WorkspacesAPI",
     # Routines API
     "Routine",
@@ -343,6 +360,7 @@ __all__ = [
     "CatalogSkillArtifact",
     "CatalogSkillDocument",
     "AuthMe",
+    "UserProfile",
     "RuntimeIdentity",
     "AsyncHTTPClient",
     # Job lookup utils
@@ -361,6 +379,7 @@ __all__ = [
     "find_nodes",
     "load_template",
     "graph_to_api",
+    "value_matches_type",
     "expand_subgraphs",
     "DEFAULT_OBJECT_INFO",
     # Log streaming
@@ -421,6 +440,10 @@ __all__ = [
     "build_openclaw_trusted_proxies_env",
     "build_openclaw_workspaces_sync_env",
     "OPENCLAW_TRUSTED_PROXIES_ENV",
+    "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN_ENV",
+    "build_hermes_cron_env",
+    "build_openclaw_control_ui_allowed_origins_env",
+    "parse_control_ui_allowed_origins",
     # Shell
     "ShellSession",
     "shell_connect",

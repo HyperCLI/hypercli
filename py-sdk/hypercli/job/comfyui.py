@@ -210,7 +210,7 @@ def load_template(template_id: str) -> dict:
 
 
 def _value_matches_type(value, input_spec) -> bool:
-    """Check if a widget value matches the expected input type."""
+    """Check if a widget value matches the expected input type (ts job/comfyui.ts:45)."""
     if input_spec is None:
         return True
 
@@ -1706,3 +1706,8 @@ class ComfyUIJob(BaseJob):
                     for item in node_output[key]:
                         outputs.append(item)
         return outputs
+
+
+# Public alias mirroring the ts valueMatchesType export (ts job/comfyui.ts:45):
+# the same check, at its public name, for callers validating widget inputs.
+value_matches_type = _value_matches_type

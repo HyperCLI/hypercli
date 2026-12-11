@@ -2,9 +2,12 @@ from __future__ import annotations
 
 """Jobs API"""
 import base64
+import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from .http import HTTPClient
@@ -459,6 +462,66 @@ class Jobs:
         url = f"{ws_base}/orchestra/ws/shell/{job_id}?token={job_key}&shell={shell}"
 
         return await websockets.connect(url, ping_interval=20, ping_timeout=20)
+
+    async def metrics_stream(self, job_id: str, *, interval: int = 5) -> AsyncIterator[JobMetrics]:
+        """Stream job-scoped GPU metrics snapshots over the Orchestra metrics WebSocket.
+
+        Frames are low-latency observations: snapshots yield ``JobMetrics``;
+        ``metrics_error`` frames fail the stream. Treat them as live reads;
+        call :meth:`get` when an authoritative snapshot is required.
+        """
+        import websockets
+
+        job = self.get(job_id)
+        ws_base = self._ws_base()
+        url = (f"{ws_base}/orchestra/ws/metrics/jobs/{quote(job.job_key, safe='')}"
+               f"?interval={quote(str(int(interval)), safe='')}")
+        async with websockets.connect(url, ping_interval=20, ping_timeout=20) as ws:
+            async for raw in ws:
+                try:
+                    payload = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                event = payload.get("event")
+                if event == "metrics_snapshot":
+                    yield JobMetrics.from_dict(payload.get("data") or {})
+                elif event == "metrics_error":
+                    raise RuntimeError(str(payload.get("detail") or "metrics stream failed"))
+
+    async def metrics(self, job_id: str) -> JobMetrics:
+        """Get one job GPU metrics snapshot (ts jobs.ts:365-371)."""
+        stream = self.metrics_stream(job_id, interval=60)
+        try:
+            return await stream.__anext__()
+        finally:
+            await stream.aclose()
+
+    async def lifecycle_stream(self, job_id: str) -> AsyncIterator[JobLifecycleEvent]:
+        """Stream job-scoped lifecycle events using the job key.
+
+        Treat events as wakeups; call :meth:`get` when an authoritative job
+        snapshot is required. Malformed frames are ignored, never an error.
+        """
+        import websockets
+
+        job = self.get(job_id)
+        ws_base = self._ws_base()
+        url = f"{ws_base}/orchestra/ws/lifecycle/{quote(job.job_key, safe='')}"
+        async with websockets.connect(url, ping_interval=20, ping_timeout=20) as ws:
+            async for raw in ws:
+                try:
+                    payload = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                yield JobLifecycleEvent.from_dict(payload)
+
+    def _ws_base(self) -> str:
+        ws_base = self._http.base_url.replace("https://", "wss://").replace("http://", "ws://")
+        return ws_base.removesuffix("/api")
 
 
 

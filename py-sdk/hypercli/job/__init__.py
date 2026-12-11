@@ -9,6 +9,7 @@ from .comfyui import (
     load_template,
     graph_to_api,
     expand_subgraphs,
+    value_matches_type,
     DEFAULT_OBJECT_INFO,
 )
 from .gradio import GradioJob
@@ -24,5 +25,6 @@ __all__ = [
     "load_template",
     "graph_to_api",
     "expand_subgraphs",
+    "value_matches_type",
     "DEFAULT_OBJECT_INFO",
 ]

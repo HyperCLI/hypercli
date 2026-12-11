@@ -173,6 +173,7 @@ OPENCLAW_CRON_ENV_DEFAULTS = {
     "OPENCLAW_CRON_ENABLED": "1",
 }
 OPENCLAW_TRUSTED_PROXIES_ENV = "OPENCLAW_TRUSTED_PROXIES"
+OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN_ENV = "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN"
 HERMES_CRON_ENV_DEFAULTS = {
     "HERMES_CRON_ENABLED": "1",
 }
@@ -558,6 +559,56 @@ def build_openclaw_memory_index_env(memory_index: dict | None = None) -> dict[st
             memory_index["interval_minutes"],
         )
     return env
+
+
+def parse_control_ui_allowed_origins(value) -> list[str]:
+    """Parse every stored shape of the OpenClaw control-UI allow-list.
+
+    Stored values predate a single canonical writer, so values exist
+    space-separated, comma-separated, as JSON arrays, and as raw string
+    arrays; an embedded JSON array string decodes as well. Entries pass
+    through as-is; only empties drop. ``'*'`` anywhere collapses the list
+    to ``['*']`` (ts openclaw-control-ui-origin.ts:23).
+    """
+    if isinstance(value, list):
+        values: list = list(value)
+    elif isinstance(value, str):
+        candidate = value.strip()
+        if not candidate:
+            return []
+        if candidate.startswith("["):
+            try:
+                parsed = json.loads(candidate)
+            except (ValueError, TypeError):
+                return []
+            return parse_control_ui_allowed_origins(parsed) if isinstance(parsed, list) else []
+        values = re.split(r"[,\s]+", candidate)
+    else:
+        return []
+    origins = [entry.strip() for entry in values
+               if isinstance(entry, str) and entry.strip()]
+    if "*" in origins:
+        return ["*"]
+    seen: list[str] = []
+    for origin in origins:
+        if origin not in seen:
+            seen.append(origin)
+    return seen
+
+
+def build_openclaw_control_ui_allowed_origins_env(
+    origins: Sequence[str] | tuple[str, ...] | list[str] | None,
+) -> dict[str, str]:
+    """Build the env that replaces OpenClaw ``gateway.controlUi.allowedOrigins``.
+
+    With current OpenClaw the value is parsed comma-separated, and ``'*'``
+    is a wildcard covering every origin. An empty input produces no env so
+    the image owns its own default (rs openclaw.rs:36-58).
+    """
+    cleaned = [origin.strip() for origin in (origins or []) if str(origin).strip()]
+    if not cleaned:
+        return {}
+    return {OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN_ENV: ",".join(cleaned)}
 
 
 def build_openclaw_cron_env(enabled: bool | None = None) -> dict[str, str]:

@@ -1,4 +1,6 @@
 """Main HyperCLI client"""
+from dataclasses import dataclass
+
 from .config import (
     get_agent_api_key,
     get_agents_api_base_url,
@@ -27,6 +29,26 @@ from .models import ModelsAPI
 from .workspaces import WorkspacesAPI
 from .routines import RoutinesAPI
 from .runners import RunnersAPI
+from .instances import AvailableGPU
+
+
+@dataclass
+class SystemStatus:
+    """Compact public platform status: health rolls and their check time."""
+
+    ok: bool
+    checked_at: str
+    models: dict[str, bool]
+    clusters: dict[str, bool]
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SystemStatus":
+        return cls(
+            ok=bool((data or {}).get("ok")),
+            checked_at=(data or {}).get("checked_at") or (data or {}).get("checkedAt") or "",
+            models=dict((data or {}).get("models") or {}),
+            clusters=dict((data or {}).get("clusters") or {}),
+        )
 
 
 class HyperCLI:
@@ -142,6 +164,6 @@ class HyperCLI:
     def api_key(self) -> str:
         return self._api_key
 
-    def status(self) -> dict:
+    def status(self) -> SystemStatus:
         """Get compact public platform status."""
-        return self._agents_http.get("/status")
+        return SystemStatus.from_dict(self._agents_http.get("/status"))

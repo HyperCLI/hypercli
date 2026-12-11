@@ -1,9 +1,33 @@
 """API Keys management"""
 from dataclasses import dataclass, field
-from typing import List, Optional, TYPE_CHECKING
+from typing import List, Optional, TypedDict, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .http import HTTPClient
+
+ApiKeyBaselineValue = Optional[str]
+"""Either ``'none'``, ``'self'`` or ``'*'`` (ts keys.ts:7)."""
+
+
+class ApiKeyBaselineFamily(TypedDict):
+    """One user-facing scope family and its accepted baseline values (ts keys.ts:9)."""
+
+    key: str
+    label: str
+    allowed: List[str]
+
+
+API_KEY_BASELINE_FAMILIES: tuple[ApiKeyBaselineFamily, ...] = (
+    {"key": "api", "label": "API Keys", "allowed": ["none", "self", "*"]},
+    {"key": "user", "label": "Profile", "allowed": ["none", "self", "*"]},
+    {"key": "jobs", "label": "Jobs", "allowed": ["none", "self", "*"]},
+    {"key": "renders", "label": "Renders", "allowed": ["none", "self", "*"]},
+    {"key": "files", "label": "Files", "allowed": ["none", "self", "*"]},
+    {"key": "agents", "label": "Agents", "allowed": ["none", "self", "*"]},
+    {"key": "models", "label": "Models", "allowed": ["none", "*"]},
+    {"key": "voice", "label": "Voice", "allowed": ["none", "*"]},
+    {"key": "flow", "label": "Flows", "allowed": ["none", "*"]},
+)
 
 
 @dataclass

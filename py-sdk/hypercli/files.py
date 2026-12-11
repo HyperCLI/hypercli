@@ -4,6 +4,7 @@ import time
 import mimetypes
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from .http import HTTPClient
@@ -184,6 +185,11 @@ class Files:
         """
         data = self._http.get(f"/api/files/{file_id}")
         return File.from_dict(data)
+
+    def download_url(self, file_id: str) -> str:
+        """Resolve a fresh signed download URL without forwarding product
+        credentials to storage (ts files.ts:110; ``hyper files download-url``)."""
+        return self._http.get_redirect_location(f"/api/files/{quote(str(file_id), safe='')}/download")
 
     def delete(self, file_id: str) -> dict:
         """Delete an uploaded file.
