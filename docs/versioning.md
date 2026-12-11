@@ -21,6 +21,13 @@ The explicit `version-ownership.json` map covers:
 | Python SDK | pyproject, `hypercli.__version__` |
 | Rust SDK | workspace version, local Cargo lock entry; `APP_VERSION` uses Cargo metadata |
 
+`prompt.md` is the public default hosted-agent prompt source. The same sync
+projects `prompt.json` with schema `hypercli-prompt/v1`, the current
+`appVersion`, and `revision`/`digest` derived from SHA-256 of the exact UTF-8
+source bytes. Edit `prompt.md` and rerun the sync after any prompt change; a
+release-only edit updates `appVersion` without changing the prompt digest.
+`versions.json` still contains only `appVersion`, never prompt text.
+
 All projections are committed. The legacy Python CLI has been removed; the
 TypeScript CLI is the only CLI release. The Python SDK remains supported.
 npm packages, supported wheels,

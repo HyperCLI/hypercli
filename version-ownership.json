@@ -7,6 +7,7 @@
     "ts-sdk/package.json": "app"
   },
   "projections": [
+    {"path": "prompt.json", "kind": "prompt", "source": "prompt.md"},
     {"path": "Cargo.toml", "kind": "toml", "table": "workspace.package"},
     {"path": "Cargo.lock", "kind": "cargo-lock", "names": ["hypercli-sdk"]},
     {"path": "py-sdk/pyproject.toml", "kind": "toml", "table": "project"},

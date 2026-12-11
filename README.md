@@ -4,6 +4,14 @@ Official SDKs, CLI, and documentation for the HyperCLI platform: GPU
 instances and jobs, managed agents, hosted inference, flow/media pipelines,
 and shared workspaces.
 
+## Public hosted-agent prompt
+
+[`prompt.md`](prompt.md) is the public default hosted-agent base prompt.
+[`prompt.json`](prompt.json) is its generated release/revision metadata; run
+`python3 tools/sync_versions.py` after editing the source or `appVersion`.
+The SDKs resolve effective default or per-Agent override text from Backend at
+call time and do not bundle an offline Markdown fallback.
+
 ## SDKs
 
 Write code against these. Each package README covers installation, auth, and

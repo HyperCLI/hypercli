@@ -1,5 +1,6 @@
 """Offline release-contract tests, including real standalone checkout projections."""
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -20,6 +21,7 @@ class VersionContract(unittest.TestCase):
         self.map = json.loads((versions.PUBLIC / "version-ownership.json").read_text())
         paths = {"versions.json", *self.map["manifests"]}
         paths.update(rule["path"] for rule in self.map["projections"])
+        paths.update(rule["source"] for rule in self.map["projections"] if "source" in rule)
         for name in paths:
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +50,49 @@ class VersionContract(unittest.TestCase):
             self.assertIn("'0.9.1'", (self.root / name / "src/version.ts").read_text())
         self.assertIn('version = "0.9.1"', (self.root / "Cargo.toml").read_text())
         self.assertIn('"@agentclientprotocol/sdk": "1.5.0"', (self.root / "ts-sdk/package.json").read_text())
+
+    def test_prompt_metadata_tracks_exact_utf8_bytes_and_app_version(self):
+        self.assertEqual(self.sync(), [])
+        source = self.root / "prompt.md"
+        metadata_path = self.root / "prompt.json"
+
+        def expected(version):
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            return {
+                "schema": "hypercli-prompt/v1",
+                "appVersion": version,
+                "revision": f"prompt-v1-{digest}",
+                "digest": digest,
+            }
+
+        original_version = versions.app_version(self.root)
+        original_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        self.assertEqual(json.loads(metadata_path.read_text()), expected(original_version))
+        self.assertEqual(set(json.loads(metadata_path.read_text())),
+                         {"schema", "appVersion", "revision", "digest"})
+        self.assertNotIn(source.read_text(), metadata_path.read_text())
+
+        source.write_bytes(source.read_bytes() + "\nUnicode prompt edit: ✓\n".encode("utf-8"))
+        before = self.snapshot()
+        self.assertIn("version drift: prompt.json", self.sync())
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(self.sync(check=False), [])
+        edited = expected(original_version)
+        self.assertEqual(json.loads(metadata_path.read_text()), edited)
+        self.assertNotEqual(edited["revision"], f"prompt-v1-{original_digest}")
+
+        self.assertEqual(self.sync("0.9.1", check=False), [])
+        self.assertEqual(json.loads(metadata_path.read_text()), expected("0.9.1"))
+        self.assertEqual(json.loads(metadata_path.read_text())["digest"], edited["digest"])
+        self.assertEqual(self.sync("0.9.1"), [])
+
+    def test_prompt_projection_rejects_invalid_utf8_and_escaping_source(self):
+        (self.root / "prompt.md").write_bytes(b"\xff")
+        self.assertTrue(any("prompt.json" in error for error in self.sync(check=False)))
+        (self.root / "prompt.md").write_text("restored\n")
+        rule = next(rule for rule in self.map["projections"] if rule["kind"] == "prompt")
+        rule["source"] = "../outside.md"
+        self.assertTrue(any("prompt source escapes repository" in error for error in self.sync(check=False)))
 
     def test_check_detects_drift_without_mutation(self):
         for name, old, new in (

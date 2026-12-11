@@ -7,6 +7,7 @@ ownership map; packages consume committed projections, never this tool at runtim
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -64,11 +65,26 @@ def replace_version(text: str, pattern: str, value: str, count: int = 1) -> str:
     return text
 
 
-def project(text: str, rule: dict, version: str) -> str:
+def project(text: str, rule: dict, version: str, root: Path | None = None) -> str:
     kind = rule["kind"]
     value = rule.get("value", "{appVersion}").replace("{appVersion}", version)
     if kind == "generated":
         return rule["content"].replace("{appVersion}", version)
+    if kind == "prompt":
+        if root is None:
+            raise ValueError("prompt projections require a repository root")
+        source = (root / rule["source"]).resolve()
+        if not source.is_relative_to(root.resolve()):
+            raise ValueError(f"prompt source escapes repository: {rule['source']}")
+        prompt_bytes = source.read_bytes()
+        prompt_bytes.decode("utf-8")
+        digest = hashlib.sha256(prompt_bytes).hexdigest()
+        return json.dumps({
+            "schema": "hypercli-prompt/v1",
+            "appVersion": version,
+            "revision": f"prompt-v1-{digest}",
+            "digest": digest,
+        }, indent=2) + "\n"
     if kind == "json":
         json.loads(text)
         for keys in rule["keys"]:
@@ -166,7 +182,7 @@ def synchronize(root: Path, ownership: dict, version: str, check: bool) -> list[
             text = changes.get(path, path.read_text() if path.exists() else "")
             if rule["kind"] == "cargo-lock":
                 errors += [f"{rule['path']}: {error}" for error in cargo_lock_coverage(text, rule["names"], version)]
-            expected = project(text, rule, version)
+            expected = project(text, rule, version, root)
             if expected != text:
                 changes[path] = expected
         except (ValueError, KeyError, OSError) as exc:

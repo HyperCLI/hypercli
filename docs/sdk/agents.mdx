@@ -27,6 +27,36 @@ client = HyperCLI(
 )
 ```
 
+## Base prompt resolution and overrides
+
+Resolve the effective public default or per-Agent override through Backend on
+every call:
+
+```python
+resolved = client.deployments.resolve_prompt(agent_id)
+# A hydrated Agent has the same convenience:
+same_agent_prompt = agent.resolve_prompt()
+```
+
+Both call `GET /agents/base/resolve?agent_id=<exact>`. `AgentPromptResolution`
+contains `schema`, `app_version`, `revision`, `digest`, `source` (`"default"` or
+`"override"`), nullable `agent_id`, and exact `prompt` text. Empty string is a
+real empty prompt, never a request to substitute the default. Invalid records,
+request failures, and unavailable Backends raise errors; the SDK has no bundled
+Markdown or offline fallback.
+
+Create accepts `meta["prompt"]`. Update uses the keyword-only `prompt` option:
+
+```python
+client.deployments.create(meta={"prompt": "Follow the team runbook."})
+client.deployments.update(agent_id, prompt=None)  # public default
+client.deployments.update(agent_id, prompt="")    # intentional empty override
+```
+
+Omitting `prompt` on update preserves the stored override. Prompt writes require
+`agents:*` owner access; Agent runtime self-writes are denied. This base prompt
+is separate from canonical SOUL and persona selection.
+
 ## Rooms
 
 Use `client.deployments` for explicit owner-scoped rooms. Select one or more

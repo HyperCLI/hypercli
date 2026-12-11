@@ -1431,6 +1431,19 @@ impl CreateDeploymentRequest {
         }
     }
 
+    /// Set `meta.prompt` without changing the existing flexible metadata map.
+    ///
+    /// Call only when supplying the field: `Nullable::Null` selects the public
+    /// default, while `Nullable::Value` writes its exact string, including an
+    /// empty prompt. Backend permits this write to owner credentials only.
+    pub fn set_prompt(&mut self, prompt: Nullable<String>) {
+        let meta = self.meta.get_or_insert_with(|| serde_json::json!({}));
+        meta["prompt"] = match prompt {
+            Nullable::Null => Value::Null,
+            Nullable::Value(prompt) => Value::String(prompt),
+        };
+    }
+
     /// Mark this deployment as Buzz-managed and, when known, attach its
     /// public Nostr identity. These keys are owned by the Buzz launch
     /// contract, so stale values are replaced rather than duplicated.
@@ -1735,6 +1748,10 @@ pub struct DeploymentMetaStatus {
 pub struct DeploymentMeta {
     #[serde(default)]
     pub status: Option<DeploymentMetaStatus>,
+    /// Stored per-Agent base prompt override. Null selects the public default;
+    /// every string, including empty, is meaningful.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -1793,6 +1810,77 @@ pub struct Deployment {
     /// clients may inspect and patch individual fields deliberately.
     #[serde(default)]
     pub launch_config: DeploymentLaunchConfig,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentPromptSource {
+    Default,
+    Override,
+}
+
+/// Live Backend-resolved base prompt from `GET /agents/base/resolve`.
+///
+/// No SDK package embeds a Markdown fallback. `prompt` is exact and may be
+/// empty. `agent_id` is null when the server does not supply an identity.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPromptResolution {
+    pub schema: String,
+    pub app_version: String,
+    pub revision: String,
+    pub digest: String,
+    pub source: AgentPromptSource,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    pub prompt: String,
+}
+
+impl AgentPromptResolution {
+    pub(crate) fn validate(self, requested_agent_id: &str) -> Result<Self, String> {
+        if self.schema != "hypercli-prompt/v1" {
+            return Err("unsupported schema".to_owned());
+        }
+        let version_parts = self.app_version.split('.').collect::<Vec<_>>();
+        if version_parts.len() != 3
+            || !version_parts.iter().all(|part| {
+                !part.is_empty()
+                    && part.bytes().all(|byte| byte.is_ascii_digit())
+                    && (*part == "0" || !part.starts_with('0'))
+            })
+        {
+            return Err("appVersion must be stable SemVer".to_owned());
+        }
+        if self.digest.len() != 64
+            || !self
+                .digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err("digest must be a lowercase SHA-256 hex string".to_owned());
+        }
+        if self.revision != format!("prompt-v1-{}", self.digest) {
+            return Err("revision/digest mismatch".to_owned());
+        }
+        if self
+            .agent_id
+            .as_ref()
+            .is_some_and(|agent_id| agent_id.is_empty())
+        {
+            return Err("agentId must be a nonempty string or null".to_owned());
+        }
+        if self
+            .agent_id
+            .as_ref()
+            .is_some_and(|agent_id| agent_id != requested_agent_id)
+        {
+            return Err(format!(
+                "resolved Agent {:?} for exact request {:?}",
+                self.agent_id, requested_agent_id
+            ));
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2015,6 +2103,11 @@ impl fmt::Debug for DeploymentLaunchConfig {
 /// Secrets are persisted independently and are unaffected by this request.
 #[derive(Clone, Default, Serialize)]
 pub struct UpdateDeploymentRequest {
+    /// Base prompt override. `None` omits/preserves, `Some(Nullable::Null)`
+    /// clears to the public default, and `Some(Nullable::Value(""))` writes an
+    /// intentional empty prompt. Backend permits owner writes only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Nullable<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1559,6 +1559,23 @@ class AgentCorsConfig(TypedDict):
     max_age: NotRequired[int]
 
 
+class AgentMeta(TypedDict, total=False):
+    """Agent metadata, including the owner-only base prompt override.
+
+    Omitted ``prompt`` preserves/selects the default, ``None`` clears an
+    override, and every string including ``""`` is written exactly. Runtime
+    self-writes are denied by Backend.
+    """
+
+    prompt: str | None
+    soul: str | None
+    persona: str | None
+    role: str | None
+    ui: dict | None
+    status: dict | None
+    integrations: dict[str, dict] | None
+
+
 @dataclass(frozen=True)
 class AgentRoutes:
     """Declarative routes and their live status for one agent."""
@@ -1618,6 +1635,72 @@ class AgentAccessIdentity:
             key_name=str(payload["key_name"]) if payload.get("key_name") else None,
             team_id=str(payload["team_id"]) if payload.get("team_id") else None,
             plan_id=str(payload["plan_id"]) if payload.get("plan_id") else None,
+        )
+
+
+AgentPromptSource = Literal["default", "override"]
+
+
+@dataclass(frozen=True)
+class AgentPromptResolution:
+    """Live Backend-resolved base prompt; no packaged offline fallback exists."""
+
+    schema: Literal["hypercli-prompt/v1"]
+    app_version: str
+    revision: str
+    digest: str
+    source: AgentPromptSource
+    agent_id: str | None
+    prompt: str
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: object,
+        *,
+        requested_agent_id: str,
+    ) -> "AgentPromptResolution":
+        def invalid(detail: str) -> ValueError:
+            return ValueError(f"Invalid Backend prompt resolution: {detail}")
+
+        if not isinstance(data, dict):
+            raise invalid("expected an object")
+        if data.get("schema") != "hypercli-prompt/v1":
+            raise invalid("unsupported schema")
+        app_version = data.get("appVersion")
+        if not isinstance(app_version, str) or not re.fullmatch(
+            r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", app_version
+        ):
+            raise invalid("appVersion must be stable SemVer")
+        digest = data.get("digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise invalid("digest must be a lowercase SHA-256 hex string")
+        revision = data.get("revision")
+        if not isinstance(revision, str) or revision != f"prompt-v1-{digest}":
+            raise invalid("revision/digest mismatch")
+        source = data.get("source")
+        if source not in ("default", "override"):
+            raise invalid("source must be default or override")
+        prompt = data.get("prompt")
+        if not isinstance(prompt, str):
+            raise invalid("prompt must be a string (empty is valid)")
+        resolved_agent_id = data.get("agentId")
+        if resolved_agent_id is not None and (
+            not isinstance(resolved_agent_id, str) or not resolved_agent_id
+        ):
+            raise invalid("agentId must be a nonempty string or null")
+        if resolved_agent_id is not None and resolved_agent_id != requested_agent_id:
+            raise invalid(
+                f"resolved Agent {resolved_agent_id!r} for exact request {requested_agent_id!r}"
+            )
+        return cls(
+            schema="hypercli-prompt/v1",
+            app_version=app_version,
+            revision=revision,
+            digest=digest,
+            source=cast(AgentPromptSource, source),
+            agent_id=resolved_agent_id,
+            prompt=prompt,
         )
 
 
@@ -1838,7 +1921,7 @@ class Agent:
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     launch_config: Optional[dict] = None
-    meta: Optional[dict] = None
+    meta: Optional[AgentMeta] = None
     meta_ui: Optional[dict] = None
     routes: dict[str, dict] = field(default_factory=dict)
     command: list[str] = field(default_factory=list)
@@ -2028,6 +2111,10 @@ class Agent:
         self._deployments = agent._deployments
         return self
 
+    def resolve_prompt(self) -> AgentPromptResolution:
+        """Resolve this Agent's current base prompt from Backend at call time."""
+        return self._require_deployments().resolve_prompt(self.id)
+
     def update(
         self,
         *,
@@ -2037,6 +2124,7 @@ class Agent:
         handle: str | None = None,
         runtime: ManagedAgentRuntime | None = None,
         reset_image: bool | None = None,
+        prompt: str | None | object = _UNSET,
         soul: str | None | object = _UNSET,
         persona: str | None | object = _UNSET,
         role: str | None | object = _UNSET,
@@ -2050,6 +2138,7 @@ class Agent:
             handle=handle,
             runtime=runtime,
             reset_image=reset_image,
+            prompt=prompt,
             soul=soul,
             persona=persona,
             role=role,
@@ -2711,7 +2800,7 @@ class Deployments:
         runtime_scopes: list[str] | None = None,
         docker: dict | None | object = _UNSET,
         executor: str | None = None,
-        meta: dict = None,
+        meta: AgentMeta | None = None,
         meta_ui: dict = None,
         runner: dict = None,
         dry_run: bool = False,
@@ -2722,6 +2811,8 @@ class Deployments:
             name: Agent name.
             size: Size preset (small/medium/large). When omitted, the backend defaults to small.
             config: Optional config overrides.
+            meta: Optional Agent metadata. ``meta["prompt"]`` accepts an exact
+                override string (including empty) or ``None`` for the public default.
             env: Optional environment variables to pass through to the pod.
             secrets: Optional secret environment variables to pass through to the pod.
             sync_root: Absolute runtime mount path for retained PVC storage.
@@ -2813,6 +2904,7 @@ class Deployments:
         runtime_scopes: list[str] | None = None,
         docker: dict | None | object = _UNSET,
         executor: str | None = None,
+        meta: AgentMeta | None = None,
         meta_ui: dict = None,
         runner: dict = None,
         dry_run: bool = False,
@@ -2868,6 +2960,7 @@ class Deployments:
             "runtime_scopes": runtime_scopes,
             "docker": docker,
             "executor": executor,
+            "meta": meta,
             "meta_ui": meta_ui,
             "runner": runner,
             "dry_run": dry_run,
@@ -3126,6 +3219,16 @@ class Deployments:
             except ValueError:
                 return self.resolve_agent(raw)
             raise
+
+    def resolve_prompt(self, agent_id: str) -> AgentPromptResolution:
+        """Resolve one exact Agent ID's live base prompt through Backend.
+
+        No local Markdown, cached content, or failure fallback is consulted.
+        """
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("agent_id is required")
+        data = self._get("/base/resolve", params={"agent_id": agent_id})
+        return AgentPromptResolution.from_dict(data, requested_agent_id=agent_id)
 
     def access_identity(self) -> AgentAccessIdentity:
         """Resolve who the presented credential is, per the Backend.
@@ -3613,16 +3716,20 @@ class Deployments:
         handle: str | None = None,
         runtime: ManagedAgentRuntime | None = None,
         reset_image: bool | None = None,
+        prompt: str | None | object = _UNSET,
         soul: str | None | object = _UNSET,
         persona: str | None | object = _UNSET,
         role: str | None | object = _UNSET,
         ui: dict | None = None,
     ) -> Agent:
-        """Update metadata. Backend requires agents:* owner access for soul/persona;
-        runtime self-writes are denied. Omit to preserve; None clears.
+        """Update metadata. Backend requires agents:* owner access for
+        prompt/soul/persona; runtime self-writes are denied. Omit to preserve;
+        None clears. An empty prompt string is a real empty override.
         """
         _reject_reserved_size(size, launch_config)
         body: dict[str, Any] = {}
+        if prompt is not _UNSET:
+            body["prompt"] = prompt
         if persona is not _UNSET:
             body["persona"] = persona
         if soul is not _UNSET:

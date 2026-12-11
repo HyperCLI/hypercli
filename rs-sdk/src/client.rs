@@ -26,7 +26,7 @@ use crate::{
     parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentDirectoryListing,
     AgentFileEntry, AgentInferenceTargetInput, AgentInferenceTargetList,
     AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame, AgentsMe, ApiKey,
-    AuthMe,
+    AgentPromptResolution, AuthMe,
     ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
     DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters, DeploymentLogsToken,
@@ -1683,6 +1683,24 @@ impl HyperCliClient {
             result.as_ref().map(|_| ()),
         );
         result
+    }
+
+    /// Resolve the exact Agent ID's current base prompt through the configured
+    /// authenticated Agents HTTP transport. No local content or failure
+    /// fallback is consulted; an empty prompt is returned unchanged.
+    pub fn resolve_prompt(&self, agent_id: &str) -> Result<AgentPromptResolution, HyperCliError> {
+        if agent_id.trim().is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "agent_id is required".to_owned(),
+            ));
+        }
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("agent_id", agent_id)
+            .finish();
+        let resolution: AgentPromptResolution = self.get_json(&format!("base/resolve?{query}"))?;
+        resolution
+            .validate(agent_id)
+            .map_err(HyperCliError::InvalidResponse)
     }
 
     async fn async_get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HyperCliError> {

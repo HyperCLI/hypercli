@@ -69,6 +69,22 @@ for how this differs from running a command inside a deployment.
   from runtime paths. `resume_session_stored(session_id)` uses retained
   or discovered setup for that existing session.
 
+### Base prompt resolution and overrides
+
+`HyperCliClient::resolve_prompt(exact_agent_id)` calls authenticated
+`GET /agents/base/resolve?agent_id=<exact>` and returns `AgentPromptResolution`.
+Its `source` is `AgentPromptSource::Default` or `Override`, `agent_id` is
+nullable, and `prompt` is exact text. Empty string is an intentional empty
+prompt, not a fallback signal. Invalid responses and request failures are
+errors; the crate bundles no Markdown or offline fallback.
+
+`CreateDeploymentRequest::set_prompt(Nullable<String>)` writes `meta.prompt`
+without discarding other metadata. `UpdateDeploymentRequest::prompt` uses
+`Option<Nullable<String>>`: `None` preserves, `Some(Nullable::Null)` selects the
+public default, and `Some(Nullable::Value(text))` writes any exact string,
+including empty. Prompt writes require owner access; runtime self-writes are
+denied. This base prompt is separate from canonical SOUL and persona selection.
+
 ACP prompt completion is the native terminal response; REST history is a
 separate surface. Optional runtime capabilities remain runtime-dependent.
 See [deployment concepts](/agents/index), [image channels](/agents/images), and

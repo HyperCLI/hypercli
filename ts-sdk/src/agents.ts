@@ -1089,6 +1089,12 @@ export function canonicalSoul(meta: AgentMeta | null | undefined): string {
 }
 
 export interface AgentMeta {
+  /**
+   * Per-agent base prompt override. Omission uses the public default, null
+   * clears the override, and every string (including empty) is written exactly.
+   * Backend requires agents:* owner access; runtime self-writes are denied.
+   */
+  prompt?: string | null;
   /** Canonical semantic Markdown; null on write clears only this field. */
   soul?: string | null;
   /** Exact dynamic persona selector. Absent/null selects canonical SOUL; blank is invalid. */
@@ -1099,6 +1105,67 @@ export interface AgentMeta {
   status?: DeploymentMetaStatus | null;
   integrations?: Record<string, AgentIntegrationMeta> | null;
   [key: string]: any;
+}
+
+export type AgentPromptSource = 'default' | 'override';
+
+/** Live Backend-resolved base prompt. There is no packaged offline fallback. */
+export interface AgentPromptResolution {
+  schema: 'hypercli-prompt/v1';
+  appVersion: string;
+  revision: string;
+  digest: string;
+  source: AgentPromptSource;
+  /** Null when the server omits an Agent identity. */
+  agentId: string | null;
+  /** Exact effective prompt. Empty string is an intentional empty override. */
+  prompt: string;
+}
+
+const AGENT_PROMPT_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
+const APP_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+function invalidAgentPromptResolution(detail: string): Error {
+  return new Error(`Invalid Backend prompt resolution: ${detail}`);
+}
+
+function agentPromptResolutionFromData(value: unknown, requestedAgentId: string): AgentPromptResolution {
+  if (!isPlainRecord(value)) throw invalidAgentPromptResolution('expected an object');
+  if (value.schema !== 'hypercli-prompt/v1') throw invalidAgentPromptResolution('unsupported schema');
+  if (typeof value.appVersion !== 'string' || !APP_VERSION_PATTERN.test(value.appVersion)) {
+    throw invalidAgentPromptResolution('appVersion must be stable SemVer');
+  }
+  if (typeof value.digest !== 'string' || !AGENT_PROMPT_DIGEST_PATTERN.test(value.digest)) {
+    throw invalidAgentPromptResolution('digest must be a lowercase SHA-256 hex string');
+  }
+  const revision = value.revision;
+  if (typeof revision !== 'string' || revision !== `prompt-v1-${value.digest}`) {
+    throw invalidAgentPromptResolution('revision/digest mismatch');
+  }
+  if (value.source !== 'default' && value.source !== 'override') {
+    throw invalidAgentPromptResolution('source must be default or override');
+  }
+  if (typeof value.prompt !== 'string') {
+    throw invalidAgentPromptResolution('prompt must be a string (empty is valid)');
+  }
+  const rawAgentId = value.agentId;
+  if (rawAgentId !== undefined && rawAgentId !== null
+    && (typeof rawAgentId !== 'string' || rawAgentId.length === 0)) {
+    throw invalidAgentPromptResolution('agentId must be a nonempty string or null');
+  }
+  const agentId = rawAgentId ?? null;
+  if (agentId !== null && agentId !== requestedAgentId) {
+    throw invalidAgentPromptResolution(`resolved Agent '${agentId}' for exact request '${requestedAgentId}'`);
+  }
+  return {
+    schema: 'hypercli-prompt/v1',
+    appVersion: value.appVersion,
+    revision,
+    digest: value.digest,
+    source: value.source,
+    agentId,
+    prompt: value.prompt,
+  };
 }
 
 export type OpenClawModelApi =
@@ -1209,6 +1276,8 @@ export interface LifecycleActionOptions {
 }
 
 export interface UpdateAgentOptions {
+  /** Base prompt override. Omit to preserve, null selects the public default, and empty string writes an empty prompt. Backend requires agents:* owner access; runtime self-writes are denied. */
+  prompt?: string | null;
   /** Backend requires agents:* owner access; runtime self-writes are denied. Null clears. */
   soul?: string | null;
   /** Exact live persona selector; null selects canonical SOUL. Same owner permission as soul. */
@@ -3066,6 +3135,11 @@ export class Agent {
     return this.requireDeployments().update(this.id, options);
   }
 
+  /** Resolve this Agent's current base prompt from Backend at call time. */
+  async resolvePrompt(requestOptions: RequestOverrides = {}): Promise<AgentPromptResolution> {
+    return this.requireDeployments().resolvePrompt(this.id, requestOptions);
+  }
+
   async resetRuntimeDefaults(options: ResetRuntimeDefaultsOptions): Promise<ResetRuntimeDefaultsResult> {
     return this.requireDeployments().resetRuntimeDefaults(this.id, options);
   }
@@ -3938,6 +4012,7 @@ export class Deployments {
     if (options.name) body.name = options.name;
     if (options.handle !== undefined) body.handle = options.handle;
     if (options.size) body.size = options.size;
+    if (options.meta?.prompt !== undefined) body.meta = { ...body.meta, prompt: options.meta.prompt };
     if (options.meta?.soul !== undefined) body.meta = { ...body.meta, soul: options.meta.soul };
     if (options.meta?.persona !== undefined) body.meta = { ...body.meta, persona: options.meta.persona };
     if (options.meta?.role !== undefined) body.meta = { ...body.meta, role: options.meta.role };
@@ -4308,6 +4383,18 @@ export class Deployments {
       agentSlots: (payload.agent_slots ?? []).map(agentSlotFromDict),
       pooledTpd: Number(payload.pooled_tpd ?? 0),
     };
+  }
+
+  /**
+   * Resolve the exact Agent's current base prompt through authenticated Backend
+   * HTTP. No local Markdown, cached content, or failure fallback is consulted.
+   */
+  async resolvePrompt(agentId: string, requestOptions: RequestOverrides = {}): Promise<AgentPromptResolution> {
+    if (typeof agentId !== 'string' || !agentId.trim()) throw new Error('agentId is required');
+    const data: unknown = Object.keys(requestOptions).length === 0
+      ? await this.agentHttp.get('/base/resolve', { agent_id: agentId })
+      : await this.agentHttp.get('/base/resolve', { agent_id: agentId }, requestOptions);
+    return agentPromptResolutionFromData(data, agentId);
   }
 
   async get(agentIdOrName: string, requestOptions: RequestOverrides = {}): Promise<Agent> {
@@ -4764,9 +4851,10 @@ export class Deployments {
   async update(agentIdOrName: string, options: UpdateAgentOptions = {}): Promise<Agent> {
     rejectReservedSize(options.size, options.launchConfig);
     // Only fields the backend UpdateAgentRequest accepts (it is extra="forbid"):
-    // soul, persona, role, name, handle, size, launch_config, runtime, reset_image, ui, integrations.
+    // prompt, soul, persona, role, name, handle, size, launch_config, runtime, reset_image, ui, integrations.
     // refresh_from_lagoon/error are rejected.
     const body: Record<string, any> = {};
+    if (options.prompt !== undefined) body.prompt = options.prompt;
     if (options.soul !== undefined) body.soul = options.soul;
     if (options.persona !== undefined) body.persona = options.persona;
     if (options.role !== undefined) body.role = options.role;
