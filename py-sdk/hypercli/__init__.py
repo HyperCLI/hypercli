@@ -91,6 +91,10 @@ from .x402 import X402Client, X402JobLaunch, X402FlowCreate, FlowCatalogItem
 from .files import File
 from .user import AuthMe, RuntimeIdentity, User, UserAPI
 from .personas import PersonasAPI, canonical_soul
+from .memory import MemoryAPI
+from .feedback import FeedbackAPI, BugReportReceipt, FeedbackAttachment
+from .integrations import IntegrationsAPI
+from .skills import SkillCatalog, CatalogSkill, CatalogSkillArtifact, CatalogSkillDocument
 from .job import BaseJob, ComfyUIJob, GradioJob, apply_params, apply_graph_modes, find_node, find_nodes, load_template, graph_to_api, expand_subgraphs, DEFAULT_OBJECT_INFO
 from .logs import LogStream, stream_logs, fetch_logs
 from .agents import (
@@ -325,6 +329,15 @@ __all__ = [
     "UserAPI",
     "PersonasAPI",
     "canonical_soul",
+    "MemoryAPI",
+    "FeedbackAPI",
+    "BugReportReceipt",
+    "FeedbackAttachment",
+    "IntegrationsAPI",
+    "SkillCatalog",
+    "CatalogSkill",
+    "CatalogSkillArtifact",
+    "CatalogSkillDocument",
     "AuthMe",
     "RuntimeIdentity",
     "AsyncHTTPClient",

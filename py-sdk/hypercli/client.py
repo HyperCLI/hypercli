@@ -12,6 +12,10 @@ from .billing import Billing
 from .jobs import Jobs
 from .user import UserAPI
 from .personas import PersonasAPI
+from .memory import MemoryAPI
+from .feedback import FeedbackAPI
+from .integrations import IntegrationsAPI
+from .skills import SkillCatalog
 from .instances import Instances
 from .renders import Renders
 from .files import Files
@@ -97,6 +101,14 @@ class HyperCLI:
         self.jobs = Jobs(self._http)
         self.user = UserAPI(self._http, profile_http=self._agents_http)
         self.personas = PersonasAPI(self._agents_http)
+        self.memory = MemoryAPI(self._agents_http)
+        self.feedback = FeedbackAPI(self._agents_http)
+        self.integrations = IntegrationsAPI(
+            self._api_key,
+            agents_api_base=resolved_agents_api_base,
+            timeout=resolved_timeout,
+        )
+        self.skills = SkillCatalog(self._agents_http)
         self.instances = Instances(self._http)
         self.renders = Renders(self._http)
         self.files = Files(self._http)
