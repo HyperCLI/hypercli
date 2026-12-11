@@ -17,7 +17,7 @@ from acp import schema
 from acp.connection import Connection
 from acp.exceptions import RequestError
 from acp.ws.client import _WebSocketTransport
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import WebSocketException
 
@@ -35,7 +35,13 @@ ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE = 4404
 ACP_TERMINAL_CLOSE_CODES = frozenset({4401, 4403, 4404, 4408})
 UpdateListener = Callable[[dict[str, Any]], Any]
 RequestListener = Callable[..., Any]
+# ts acp.ts:447 — typed elicitation responder refusal carries this code/message.
+ELICITATION_NO_RESPONDER_ERROR_CODE = -32603
+ELICITATION_NO_RESPONDER_MESSAGE = "No elicitation responder"
 _UNSET_CWD = object()
+# The pinned schema models elicitation as discriminated unions.
+ELICITATION_REQUEST = TypeAdapter(schema.CreateElicitationRequest)
+ELICITATION_RESPONSE = TypeAdapter(schema.CreateElicitationResponse)
 
 
 async def create_websocket_stream(url, *, headers=None):
@@ -177,7 +183,8 @@ class _Transport:
 class ACPClient:
     """One connection using the pinned upstream v1 SDK runtime."""
     def __init__(self, transport, *, on_update=None, resolve_default_cwd=None,
-                 resolve_session_setup=None):
+                 resolve_session_setup=None, on_permission_request=None,
+                 on_elicitation_request=None):
         self._closed = False
         self._disconnected = False
         self._transport_error = None
@@ -186,6 +193,8 @@ class ACPClient:
         self._request_listeners = {}
         self._resolve_default_cwd = resolve_default_cwd
         self._resolve_session_setup = resolve_session_setup
+        self._permission_handler = on_permission_request
+        self._elicitation_handler = on_elicitation_request
         self._session_setups: dict[str, dict[str, Any]] = {}
         self._session_config_options: dict[str, list[dict[str, Any]]] = {}
         self._transport = _Transport(transport, self)
@@ -194,11 +203,16 @@ class ACPClient:
     @classmethod
     async def connect(cls, url, *, token=None, open_timeout=DEFAULT_OPEN_TIMEOUT, source=None,
                       client_info=None, client_capabilities=None, on_update=None,
-                      resolve_default_cwd=None, resolve_session_setup=None):
+                      resolve_default_cwd=None, resolve_session_setup=None,
+                      on_permission_request=None, on_elicitation_request=None):
         """Connect with caller-declared capabilities (empty by default).
 
         Callers advertising filesystem or terminal support must register the
         corresponding request listeners before starting session operations.
+        ``on_permission_request`` and ``on_elicitation_request`` pass through
+        typed native request handlers; the default permission outcome stays
+        ``cancelled`` and an unanswered elicitation gets the typed
+        ``No elicitation responder`` error.
         """
         if source is not None:
             parts = urlsplit(url)
@@ -212,7 +226,9 @@ class ACPClient:
             raise RetryableACPError(f"ACP connect failed: {exc}") from exc
         client = cls(transport, on_update=on_update,
                      resolve_default_cwd=resolve_default_cwd,
-                     resolve_session_setup=resolve_session_setup)
+                     resolve_session_setup=resolve_session_setup,
+                     on_permission_request=on_permission_request,
+                     on_elicitation_request=on_elicitation_request)
         try:
             request = schema.InitializeRequest(protocol_version=ACP_PROTOCOL_VERSION,
                 client_info=schema.Implementation.model_validate(client_info or DEFAULT_CLIENT_INFO),
@@ -284,11 +300,62 @@ class ACPClient:
         if listener in listeners:
             listeners.remove(listener)
 
+    def set_permission_handler(self, handler: RequestListener | None):
+        """Register the typed ``session/request_permission`` handler.
+
+        With no handler the client keeps answering ``cancelled``; a
+        registered listener for the method still takes precedence.
+        """
+        self._permission_handler = handler
+
+    def set_elicitation_handler(self, handler: RequestListener | None):
+        """Register the typed ``elicitation/create`` responder.
+
+        Without a responder the peer receives the typed
+        ``No elicitation responder`` error instead of a generic refusal.
+        """
+        self._elicitation_handler = handler
+
     async def request_permission(self, **params):
         request = schema.RequestPermissionRequest.model_validate(params)
         wire = request.model_dump(by_alias=True, exclude_unset=True)
         result = await self._dispatch_request("session/request_permission", wire)
         return schema.RequestPermissionResponse.model_validate(result)
+
+    def _has_request_listener(self, method: str) -> bool:
+        return bool(self._request_listeners.get(method) or self._request_listeners.get("*"))
+
+    async def _confirm_permission_request(self, wire: dict[str, Any]) -> dict[str, Any]:
+        """Type-check the caller's permission answer before it returns."""
+        if self._permission_handler is None:
+            return {"outcome": {"outcome": "cancelled"}}
+        try:
+            result = self._permission_handler(wire)
+            if inspect.isawaitable(result):
+                result = await result
+        except ACPRequestError as exc:
+            raise RequestError(exc.code, exc.rpc_message, exc.data) from exc
+        return schema.RequestPermissionResponse.model_validate(
+            result).model_dump(by_alias=True, exclude_unset=True)
+
+    async def _create_elicitation(self, params):
+        wire = ELICITATION_REQUEST.validate_python(params).model_dump(
+            by_alias=True, exclude_unset=True)
+        if self._has_request_listener("elicitation/create"):
+            # Raw escape hatches stay authoritative for their methods.
+            result = await self._dispatch_request("elicitation/create", wire)
+        elif self._elicitation_handler is None:
+            raise RequestError(ELICITATION_NO_RESPONDER_ERROR_CODE,
+                                ELICITATION_NO_RESPONDER_MESSAGE)
+        else:
+            try:
+                result = self._elicitation_handler(wire)
+                if inspect.isawaitable(result):
+                    result = await result
+            except ACPRequestError as exc:
+                raise RequestError(exc.code, exc.rpc_message, exc.data) from exc
+        return ELICITATION_RESPONSE.validate_python(
+            result or {}).model_dump(by_alias=True, exclude_unset=True)
 
     async def _dispatch_request(self, method, params):
         listeners = self._request_listeners.get(method)
@@ -296,7 +363,9 @@ class ACPClient:
         listeners = listeners or self._request_listeners.get("*")
         if not listeners:
             if method == "session/request_permission":
-                return {"outcome": {"outcome": "cancelled"}}
+                return await self._confirm_permission_request(params)
+            if method == "elicitation/create":
+                return await self._create_elicitation(params)
             raise RequestError.method_not_found(method)
         try:
             listener = listeners[0]
@@ -325,6 +394,8 @@ class ACPClient:
         if method == "session/request_permission":
             result = await self.request_permission(**params)
             return result.model_dump(by_alias=True, exclude_unset=True)
+        if method == "elicitation/create":
+            return await self._create_elicitation(params)
         return await self._dispatch_request(method, params)
 
     async def new_session(self, *, cwd=_UNSET_CWD, mcp_servers=None,
@@ -356,6 +427,32 @@ class ACPClient:
     def session_config_options(self, session_id):
         """Latest native configuration; a copy so callers cannot mutate the cache."""
         return deepcopy(self._session_config_options.get(session_id, []))
+
+    async def list_sessions(self, *, cwd=None, cursor=None):
+        """List the peer's standard native ACP session catalog.
+
+        Platform discovery status and retained metadata are separate
+        platform surfaces; this is only the native catalog, keyset-paged by
+        ``next_cursor``.
+        """
+        request = schema.ListSessionsRequest(cwd=cwd, cursor=cursor)
+        result = await self.request(
+            "session/list", request.model_dump(by_alias=True, exclude_unset=True))
+        return schema.ListSessionsResponse.model_validate(result)
+
+    async def close_session(self, session_id):
+        """Close the remote session using the supported native operation.
+
+        Distinct from closing this client's transport or deleting stored
+        platform history; drops the locally tracked setup and configuration.
+        """
+        request = schema.CloseSessionRequest(session_id=session_id)
+        result = await self.request(
+            "session/close", request.model_dump(by_alias=True, exclude_unset=True))
+        response = schema.CloseSessionResponse.model_validate(result)
+        self._session_setups.pop(session_id, None)
+        self._session_config_options.pop(session_id, None)
+        return response
 
     async def set_config_option(self, session_id, config_id, value):
         result = await self.request("session/set_config_option", {

@@ -24,6 +24,8 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "ACPTerminalCloseError",
         "ACPUnavailableError",
         "ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE",
+        "ELICITATION_NO_RESPONDER_ERROR_CODE",
+        "ELICITATION_NO_RESPONDER_MESSAGE",
         "APIError",
         "Agent",
         "AgentAccessIdentity",

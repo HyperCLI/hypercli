@@ -197,6 +197,8 @@ from .acp import (
     ACPUnavailableError,
     ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE,
     AmbiguousDeliveryError,
+    ELICITATION_NO_RESPONDER_ERROR_CODE,
+    ELICITATION_NO_RESPONDER_MESSAGE,
     RetryableACPError,
 )
 from .session_opening import (
@@ -452,6 +454,8 @@ __all__ = [
     "ACPUnavailableError",
     "ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE",
     "AmbiguousDeliveryError",
+    "ELICITATION_NO_RESPONDER_ERROR_CODE",
+    "ELICITATION_NO_RESPONDER_MESSAGE",
     "RetryableACPError",
     # Session-opening correlation record (the sole approved _meta extension)
     "SESSION_OPENING_META_KEY",

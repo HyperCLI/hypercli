@@ -81,6 +81,7 @@ class Peer:
         self.hold_initialize = False
         self.hold_new = False
         self.hold_close = False
+        self.reject_close = False
         self.early_close = None
         self.close_on_upgrade = False
         self.version = 1
@@ -112,6 +113,8 @@ class Peer:
 
     async def close_session(self, **kwargs):
         self.entered.set()
+        if self.reject_close:
+            raise RequestError(-32003, "fixture refusal")
         if self.hold_close:
             await self.release.wait()
         return schema.CloseSessionResponse()
@@ -1054,3 +1057,111 @@ async def test_session_startup_refusal_without_pending_seam_fails_closed_instead
         assert refusal.value is client._transport_error
         assert client._disconnected
         assert client._transport.transport._ws.close_code is not None
+
+
+async def test_public_native_session_list_and_close():
+    """rs acp.rs parity: native catalog list plus the native close operation."""
+    async with server() as (peer, url), await ACPClient.connect(url) as client:
+        listing = await client.list_sessions()
+        assert [s.session_id for s in listing.sessions] == ["opaque/runtime:id"]
+        assert listing.sessions[0].cwd == "/original/project"
+        inbound = [f for d, f in peer.frames if d == "in" and f.get("method") == "session/list"]
+        assert inbound == [{"jsonrpc": "2.0", "id": inbound[0]["id"], "method": "session/list",
+                            "params": {"cwd": None, "cursor": None}}]
+        schema.ListSessionsRequest.model_validate(inbound[0]["params"])
+
+        sid = await client.new_session(cwd="/workspace")
+        assert sid in client._session_setups
+        closed = await client.close_session(sid)
+        assert closed is not None
+        assert sid not in client._session_setups
+        close = next(f for d, f in peer.frames if d == "in" and f.get("method") == "session/close")
+        assert close["params"] == {"sessionId": sid}
+        schema.CloseSessionRequest.model_validate(close["params"])
+
+
+async def test_session_close_refusal_keeps_tracked_setup():
+    async with server() as (peer, url), await ACPClient.connect(url) as client:
+        peer.reject_close = True
+        sid = await client.new_session(cwd="/workspace")
+        with pytest.raises(ACPRequestError) as refusal:
+            await client.close_session(sid)
+        assert refusal.value.code == -32003
+        # A refused native close keeps the tracked setup for later resume use.
+        assert sid in client._session_setups
+
+
+async def test_elicitation_responder_semantics():
+    """ts acp-elicitation.test.ts: typed responder, id fidelity, typed refusal."""
+    async with server() as (peer, url), await ACPClient.connect(
+            url, client_capabilities={"elicitation": {"form": {}}},
+    ) as client:
+        initialize = next(f for d, f in peer.frames if d == "in" and f.get("method") == "initialize")
+        assert initialize["params"]["clientCapabilities"] == {"elicitation": {"form": {}}}
+
+        params = {"sessionId": "opaque/runtime:id", "toolCallId": "same", "mode": "form",
+                  "message": "Choose",
+                  "requestedSchema": {"type": "object", "properties": {
+                      "q0": {"type": "string", "enum": ["native-value"]},
+                      "q0_custom": {"type": "string"}}}}
+        # Without a responder the peer gets the typed no-responder error,
+        # never a generic method_not_found.
+        with pytest.raises(RequestError) as error:
+            await peer.connected._conn.send_request("elicitation/create", params)
+        assert (error.value.code, str(error.value)) == (-32603, "No elicitation responder")
+
+        pending: list = []
+
+        def hold(wire):
+            future = asyncio.get_running_loop().create_future()
+            pending.append((wire, future))
+            return future
+
+        client.set_elicitation_handler(hold)
+        request_ids = ["opaque:one", 7, "7"]
+        tasks = [asyncio.create_task(peer.connected._conn.send_request("elicitation/create", params))
+                 for _ in request_ids]
+        await until(lambda: len(pending) == 3)
+        assert [wire for wire, _ in pending] == [params, params, params]
+        answers = [
+            {"action": "accept", "content": {"q0": "native-value", "q0_custom": "verbatim"}},
+            {"action": "decline"},
+            {"action": "cancel"},
+        ]
+        # Resolve out of submission order; responses keep id fidelity.
+        for (_, future), answer in zip((pending[1], pending[0], pending[2]),
+                                       (answers[1], answers[0], answers[2])):
+            future.set_result(answer)
+        results = await asyncio.gather(*tasks)
+        assert results[0] == {"action": "accept", "content": {"q0": "native-value", "q0_custom": "verbatim"}}
+        assert results[1] == {"action": "decline"}
+        assert results[2] == {"action": "cancel"}
+
+        client.set_elicitation_handler(None)
+        with pytest.raises(RequestError) as error:
+            await peer.connected._conn.send_request("elicitation/create", params)
+        assert error.value.code == -32603
+
+
+async def test_permission_handler_hook_is_typed_and_default_stays_cancelled():
+    calls = []
+
+    def answer(params):
+        calls.append(params)
+        return {"outcome": {"outcome": "selected", "optionId": "allow"}}
+
+    async with server() as (peer, url), await ACPClient.connect(
+            url, on_permission_request=answer) as client:
+        sid = await client.new_session(cwd="/workspace")
+        permission = await peer.connected.request_permission(
+            session_id=sid, tool_call=schema.ToolCallUpdate(tool_call_id="tool-1", title="Read"),
+            options=[schema.PermissionOption(option_id="allow", name="Allow", kind="allow_once")])
+        assert permission.outcome.option_id == "allow"
+        assert calls and calls[0]["toolCall"]["toolCallId"] == "tool-1"
+
+        client.set_permission_handler(None)
+        refusal = await peer.connected.request_permission(
+            session_id=sid, tool_call=schema.ToolCallUpdate(tool_call_id="tool-2", title="Read"),
+            options=[schema.PermissionOption(option_id="allow", name="Allow", kind="allow_once")])
+        assert refusal.outcome.outcome == "cancelled"
+        assert len(calls) == 1
