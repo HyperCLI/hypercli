@@ -30,11 +30,15 @@ The Python SDK has two distinct halves:
   - renders
   - files
   - keys
+  - models
   - user
   - voice
 - HyperCLI / agent APIs
   - `client.agent` for plan and model metadata
   - `client.deployments` for agent lifecycle and runtime access
+  - `client.personas` for live persona discovery and resolution
+  - `client.workspaces`, `client.routines`, and `client.runners` for the
+    workspace, routine, and runner surfaces
 
 ```python
 from hypercli import HyperCLI
@@ -80,6 +84,7 @@ environment `HYPER_API_KEY`, the configured canonical key, then environment
 - `client.renders`
 - `client.files`
 - `client.keys`
+- `client.models`
 - `client.user`
 - `client.voice`
 
@@ -96,6 +101,12 @@ environment `HYPER_API_KEY`, the configured canonical key, then environment
   - exec
   - file copy and file APIs
   - log and shell WebSocket helpers
+- `client.personas`
+  - live persona catalog, single-persona reads, and USER + SOUL resolution
+- `client.workspaces`
+  - shared knowledge workspaces: files, manifests, and grants
+- `client.routines`
+  - routine service surface
 
 ## Quick Start
 
