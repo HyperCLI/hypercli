@@ -10,13 +10,13 @@ import {
 } from './config.js';
 import { Billing } from './billing.js';
 import { Jobs } from './jobs.js';
-import { UserAPI } from './user.js';
+import { UserAPI, agentsMeFromDict, type AgentsMe } from './user.js';
 import { FeedbackAPI } from './feedback.js';
 import { Instances } from './instances.js';
 import { Renders } from './renders.js';
 import { Files } from './files.js';
 import { VoiceAPI } from './voice.js';
-import { HyperAgent } from './agent.js';
+import { HyperAgent, hyperAgentEntitlementFromDict, type HyperAgentEntitlement } from './agent.js';
 import { KeysAPI } from './keys.js';
 import { Deployments } from './agents.js';
 import { ModelsAPI } from './models.js';
@@ -195,5 +195,19 @@ export class HyperCLI {
   async status(): Promise<SystemStatus> {
     const payload = await this._agentsHttp.get('/status');
     return systemStatusFromDict(payload);
+  }
+
+  /** The agent product's account view (`GET {agents}/me`), including auth capabilities. */
+  async agentsMe(): Promise<AgentsMe> {
+    return agentsMeFromDict(await this._agentsHttp.get('/me'));
+  }
+
+  /** Concrete entitlement grants (`GET {agents}/entitlements/instances`). */
+  async entitlementInstances(): Promise<HyperAgentEntitlement[]> {
+    const data = await this._agentsHttp.get<Record<string, unknown>>('/entitlements/instances');
+    const items = Array.isArray((data as { items?: unknown })?.items)
+      ? (data as { items: unknown[] }).items
+      : data;
+    return Array.isArray(items) ? items.map(hyperAgentEntitlementFromDict) : [];
   }
 }

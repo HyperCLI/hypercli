@@ -193,6 +193,7 @@ export {
   runtimeAgentId,
   type User,
   type AuthMe,
+  type AgentsMe,
   type RuntimeIdentity,
   type UserProfile,
   type UserProfileImage,

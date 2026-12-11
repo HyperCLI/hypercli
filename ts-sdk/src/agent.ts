@@ -756,7 +756,7 @@ function mergeSlotGrants(...sources: Array<Record<string, number> | null | undef
   return Object.keys(merged).length > 0 ? merged : null;
 }
 
-function hyperAgentEntitlementFromDict(data: any): HyperAgentEntitlement {
+export function hyperAgentEntitlementFromDict(data: any): HyperAgentEntitlement {
   return {
     id: data.id || '',
     userId: data.user_id || '',

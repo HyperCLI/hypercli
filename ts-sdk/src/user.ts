@@ -66,6 +66,38 @@ export interface AuthMe {
   keyName: string | null;
 }
 
+/**
+ * The agent product's view of the authenticated account
+ * (`GET {agents}/me`), including the key's `auth_capabilities`.
+ */
+export interface AgentsMe {
+  userId: string;
+  orchestraUserId: string | null;
+  teamId: string;
+  planId: string;
+  authType: string;
+  capabilities: string[];
+  authCapabilities: string[];
+  hasActiveSubscription: boolean;
+  keyId: string | null;
+  keyName: string | null;
+}
+
+export function agentsMeFromDict(data: any): AgentsMe {
+  return {
+    userId: data.user_id || '',
+    orchestraUserId: data.orchestra_user_id || null,
+    teamId: data.team_id || '',
+    planId: data.plan_id || '',
+    authType: data.auth_type || '',
+    capabilities: Array.isArray(data.capabilities) ? data.capabilities : [],
+    authCapabilities: Array.isArray(data.auth_capabilities) ? data.auth_capabilities : [],
+    hasActiveSubscription: Boolean(data.has_active_subscription),
+    keyId: data.key_id || null,
+    keyName: data.key_name || null,
+  };
+}
+
 export interface RuntimeIdentity {
   runtime: string;
   agentId: string | null;

@@ -55,6 +55,59 @@ describe('HyperCLI Client', () => {
     expect(client.personas).toBeDefined();
   });
 
+  it('reads the agent product account view and entitlement instances', async () => {
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async (url: any) => {
+      calls.push(String(url));
+      if (String(url).endsWith('/agents/me')) {
+        return new Response(JSON.stringify({
+          user_id: 'user-1',
+          orchestra_user_id: 'orch-1',
+          team_id: 'team-1',
+          plan_id: 'team',
+          auth_type: 'api_key',
+          capabilities: ['agents:read'],
+          auth_capabilities: ['models:inference', 'agents:none'],
+          has_active_subscription: true,
+          key_id: 'key-1',
+          key_name: 'laptop',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (String(url).endsWith('/agents/entitlements/instances')) {
+        return new Response(JSON.stringify({
+          items: [{
+            id: 'ent-1',
+            user_id: 'user-1',
+            plan_id: 'team',
+            status: 'active',
+            tpm_limit: 12000,
+            rpm_limit: 60,
+            slot_grants: { medium: 2 },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error(`unexpected url ${url}`);
+    }) as any;
+
+    const client = new HyperCLI({ apiKey: 'hyper_api_test_key', apiUrl: 'https://api.test.hypercli.dev' });
+
+    await expect(client.agentsMe()).resolves.toMatchObject({
+      userId: 'user-1',
+      orchestraUserId: 'orch-1',
+      teamId: 'team-1',
+      authCapabilities: ['models:inference', 'agents:none'],
+      hasActiveSubscription: true,
+      keyName: 'laptop',
+    });
+    const entitlements = await client.entitlementInstances();
+    expect(entitlements).toHaveLength(1);
+    expect(entitlements[0]).toMatchObject({ id: 'ent-1', userId: 'user-1', tpmLimit: 12000, slotGrants: { medium: 2 } });
+    expect(calls).toEqual([
+      'https://api.test.hypercli.dev/agents/me',
+      'https://api.test.hypercli.dev/agents/entitlements/instances',
+    ]);
+  });
+
   it('should construct client with explicit API key', () => {
     process.env.HYPER_AGENTS_API_KEY = 'hyper_api_agent';
     const client = new HyperCLI({ apiKey: 'hyper_api_explicit_test_key' });
