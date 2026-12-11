@@ -34,6 +34,20 @@ The standard catalog contains exactly five templates:
 | `ltx23` | `video_ltx2_3_i2v` |
 | `ltx23` | `video_ltx2_3_ia2v` |
 
+Required media and output types are:
+
+| Template | Required media | Output |
+| --- | --- | --- |
+| `image_qwen_image_2_1_t2i` | None | `IMAGE` |
+| `image_qwen_image_2_1_image_edit` | `images.image_1` | `IMAGE` |
+| `video_ltx2_3_t2v` | None | `VIDEO` |
+| `video_ltx2_3_i2v` | `input` (first frame) | `VIDEO` |
+| `video_ltx2_3_ia2v` | `input` (first frame), `audio` | `VIDEO` |
+
+Qwen edit accepts up to ten images. Qwen defaults to 1024×1024, 25 steps and
+CFG 1. LTX defaults to 1280×720, five seconds at 25 FPS for T2V/I2V and nine
+seconds at 24 FPS for IA2V.
+
 These are standard Qwen templates, not separately named distilled variants.
 IA2V uses `value` for prompt, `input` for first frame, `audio`, `noise_seed`,
 `start_index` for audio start and `value_4` for duration. Qwen edit's fifth image

@@ -16,6 +16,32 @@ included access uses your entitlement; otherwise it uses the account-billed rout
 If the access check fails, submission stops. `hyper flow create` is the compatibility
 command. For wallet checkout, see the [Python x402 SDK](/sdk/x402).
 
+The other managed templates are:
+
+| Template | What it renders | Required media |
+| --- | --- | --- |
+| `image_qwen_image_2_1_image_edit` | Image editing | `images.image_1`; up to nine more optional images |
+| `video_ltx2_3_t2v` | Video from text | None |
+| `video_ltx2_3_i2v` | Video from a first-frame image | `input` |
+| `video_ltx2_3_ia2v` | Video from an image and audio | `input` and `audio` |
+
+Upload the media with `hyper files upload` to obtain owned file IDs, then bind
+those IDs by their published input names:
+
+```bash
+hyper flow describe ltx23 video_ltx2_3_ia2v
+hyper flow submit ltx23 video_ltx2_3_ia2v \
+  --input 'value=a presenter speaking naturally' \
+  --input value_4=9 \
+  --media input=<owned_image_id> \
+  --media audio=<owned_audio_id>
+```
+
+`value` is the prompt, `input` is the first frame, and `audio` is the audio
+track. `value_4` is the duration in seconds. See
+[Templates](/render/templates) for output types and default dimensions, frame
+rates, and enhancement settings.
+
 ## Poll Status
 
 For an authenticated submission, pass the returned ID to the CLI:

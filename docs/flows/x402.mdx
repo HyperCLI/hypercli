@@ -60,6 +60,14 @@ Rules:
 - Payer wallet is resolved from the signed authorization payload.
 - If the wallet has no account yet, HyperCLI creates or reuses a wallet-backed user for that wallet and links it into the normal backend identity path.
 
+The public `/flows` catalog currently lists seven typed flows:
+`text-to-image`, `image-to-image`, `text-to-video`, `image-to-video`,
+`speaking-video`, `audio-to-text`, and `text-to-speech`. Read its current
+`price_usd` before signing; it is the price source for the exact one-render
+checkout. The newer Qwen and LTX template IDs documented under
+[Templates](/render/templates) belong to the managed catalog flow, not to the
+legacy typed-flow checkout.
+
 Success response:
 
 ```json

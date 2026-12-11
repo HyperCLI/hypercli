@@ -5,13 +5,26 @@ description: The five published Qwen Image 2.1 and LTX 2.3 templates
 
 ## Published catalog
 
-| Family | Template | Task |
-| --- | --- | --- |
-| `qwen21` | `image_qwen_image_2_1_t2i` | Text to image |
-| `qwen21` | `image_qwen_image_2_1_image_edit` | Image editing |
-| `ltx23` | `video_ltx2_3_t2v` | Text to video |
-| `ltx23` | `video_ltx2_3_i2v` | Image to video |
-| `ltx23` | `video_ltx2_3_ia2v` | Image and audio to video |
+| Family | Template | Task | Required media | Output |
+| --- | --- | --- | --- | --- |
+| `qwen21` | `image_qwen_image_2_1_t2i` | Text to image | None | `IMAGE` |
+| `qwen21` | `image_qwen_image_2_1_image_edit` | Image editing | `images.image_1` | `IMAGE` |
+| `ltx23` | `video_ltx2_3_t2v` | Text to video | None | `VIDEO` |
+| `ltx23` | `video_ltx2_3_i2v` | Image to video | `input` (first frame) | `VIDEO` |
+| `ltx23` | `video_ltx2_3_ia2v` | Image and audio to video | `input` (first frame), `audio` | `VIDEO` |
+
+Defaults in the current catalog:
+
+- Qwen text-to-image and edit: 1024×1024, 25 steps, CFG 1, and a 4096-token
+  prompt limit. `negative_prompt`, `seed`, `thinking`, and `refine_prompt` are
+  optional. Qwen edit accepts up to ten images: `images.image_1` is required;
+  `images.image_2` through `images.image_10` are optional.
+- LTX text-to-video: 1280×720, five seconds, 25 FPS, and prompt enhancement
+  enabled.
+- LTX image-to-video: 1280×720, five seconds, 25 FPS, and prompt enhancement
+  disabled.
+- LTX image-and-audio-to-video: 1280×720, nine seconds, 24 FPS, prompt
+  enhancement enabled, and audio starting at 0 seconds.
 
 Discover exact writable input names, types, defaults and required media from
 `client.renders.catalog()` or `hyper flow catalog`. Model selection and GPU

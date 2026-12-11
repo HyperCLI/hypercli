@@ -32,6 +32,22 @@ hyper flow describe <family> <template>
 
 The catalog and each descriptor print as JSON. For every input they give the exact name, type, default, whether you can set it (`writable`), whether it is required, and whether it takes media (`media`). Families and templates are live data: take the names from `catalog`, not from this page. Labels in the output are display text, not input names.
 
+The current five templates and their required media are:
+
+| Template | Required media | Output |
+| --- | --- | --- |
+| `image_qwen_image_2_1_t2i` | None | `IMAGE` |
+| `image_qwen_image_2_1_image_edit` | `images.image_1` | `IMAGE` |
+| `video_ltx2_3_t2v` | None | `VIDEO` |
+| `video_ltx2_3_i2v` | `input` (first frame) | `VIDEO` |
+| `video_ltx2_3_ia2v` | `input` (first frame), `audio` | `VIDEO` |
+
+Qwen edit allows up to ten images, with `images.image_5_1` as the literal fifth
+input name. Qwen defaults to 1024×1024, 25 steps and CFG 1. LTX defaults to
+1280×720: five seconds at 25 FPS for T2V/I2V and nine seconds at 24 FPS for
+IA2V. LTX IA2V uses `value` for the prompt and `value_4` for duration. The
+[template reference](/render/templates) lists enhancement and seed options.
+
 ## Submit a render
 
 ```bash
