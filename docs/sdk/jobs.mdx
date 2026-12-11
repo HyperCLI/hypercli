@@ -132,3 +132,35 @@ from hypercli import find_job, find_by_id, find_by_hostname, find_by_ip
 
 resolved = find_job(client.jobs, job.job_id)
 ```
+
+## Gradio Service Jobs
+
+`GradioJob` extends `BaseJob` for GPU services that expose a Gradio API, such
+as WhisperX transcription. It defaults to port 7860 and the `l4` GPU family:
+
+```python
+from hypercli import HyperCLI, GradioJob
+
+client = HyperCLI()
+
+job = GradioJob.create_for_service(
+    client,
+    image="my-gradio-app:latest",
+    gpu_type="l4",
+    gpu_count=1,
+    runtime=3600,
+    lb=7860,
+    auth=True,
+)
+
+job.wait_ready()
+print(job.base_url)   # https://<hostname> with lb set, http://<hostname>:7860 without
+print(job.job_token)  # bearer token for the Gradio API
+```
+
+`create_for_service()` maps the `lb` port to the public HTTPS load balancer
+and enables bearer-token auth on it when `auth=True`; otherwise the raw
+Gradio port is exposed. Unlike the TypeScript SDK, where `connect()` is
+intentionally unimplemented, the Python `connect()` returns a
+`gradio_client.Client` bound to this instance — but it requires the optional
+`gradio-client` dependency (`pip install gradio-client`).
