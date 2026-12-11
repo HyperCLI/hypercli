@@ -123,7 +123,9 @@ const metrics = await client.jobs.metrics(job.jobId);
 - `system`: CPU and memory usage when available
 
 A `GpuJob` exposes the same native stream, parsed `nvidia-smi`, and pure artifact
-construction from evidence you explicitly captured:
+construction from evidence you explicitly captured. `logs()`, `extend()`, and
+`cancel()` also delegate to the existing Jobs methods, so `VllmJob` inherits the
+same operational surface:
 
 ```ts
 const gpu = client.jobs.gpu(job);
@@ -140,8 +142,12 @@ const status = gpu.statusArtifact({
 
 For vLLM, `await vllm.stats()` parses scheduler, KV-cache, token, and request
 observations for the configured served model. Pass that result to
-`vllm.statusArtifact({ vllm: stats })`. Unknown values stay absent; sparse history
-is never interpolated, and there is no raw vLLM/Prometheus artifact.
+`vllm.statusArtifact({ vllm: stats })` for the full GPU/system capture, or
+`vllm.vllmStatusArtifact({ vllm: stats, metrics: current.done ? undefined : current.value })` for the focused
+three-row token/request and running/waiting/KV-cache view. The focused model also
+accepts observed mean GPU and memory percentages, but no detailed GPU tables.
+Unknown values stay absent; sparse history is never interpolated, and there is no
+raw vLLM/Prometheus artifact.
 
 ## Bearer Token for Protected Services
 

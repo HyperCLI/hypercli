@@ -1570,6 +1570,20 @@ export interface JobStatusArtifactInput {
   readonly canViewLogs: boolean;
 }
 
+/** Focused vLLM scheduler/usage evidence; detailed GPU tables stay on JobStatusArtifact. */
+export interface VllmStatusArtifactInput {
+  readonly job: JobDescriptor;
+  readonly capturedAt: string;
+  readonly vllm: VllmJobStatus;
+  /** Mean utilization of the GPUs actually observed in this capture, when supplied. */
+  readonly gpuUtilizationPercent?: number;
+  /** Mean used/total memory percentage across observed GPUs with a known nonzero total. */
+  readonly gpuMemoryPercent?: number;
+  readonly canCancel: boolean;
+  readonly canExtend: boolean;
+  readonly canViewLogs: boolean;
+}
+
 const JOB_DESCRIPTOR = model({
   jobId: S, state: S, image: S, gpuType: S, gpuCount: integer(1), region: TEXT,
   runtimeSeconds: integer(), elapsedSeconds: integer(), timeLeftSeconds: integer(),
@@ -1592,20 +1606,31 @@ const GPU_METRIC_HISTORY = object({
   at: TIME,
   gpus: array(object({ index: integer(), utilization: number(), memoryPercent: number(), powerDraw: number(0) })),
 });
+const VLLM_JOB_STATUS = object({
+  model: S, running: integer(), waiting: integer(), kvCacheUsagePercent: number(0),
+  promptTokens: integer(), generationTokens: integer(), successfulRequests: integer(),
+}, ['running', 'waiting', 'kvCacheUsagePercent', 'promptTokens', 'generationTokens', 'successfulRequests']);
 const JOB_STATUS = model({
   job: JOB_DESCRIPTOR,
   capturedAt: TIME,
   metrics: object({
     gpus: array(GPU_METRIC), system: SYSTEM_METRIC, smiRaw: TEXT, history: array(GPU_METRIC_HISTORY),
   }, ['system', 'smiRaw', 'history']),
-  vllm: object({
-    model: S, running: integer(), waiting: integer(), kvCacheUsagePercent: number(0),
-    promptTokens: integer(), generationTokens: integer(), successfulRequests: integer(),
-  }, ['running', 'waiting', 'kvCacheUsagePercent', 'promptTokens', 'generationTokens', 'successfulRequests']),
+  vllm: VLLM_JOB_STATUS,
   canCancel: BOOLEAN,
   canExtend: BOOLEAN,
   canViewLogs: BOOLEAN,
 }, ['metrics', 'vllm']);
+const VLLM_STATUS = model({
+  job: JOB_DESCRIPTOR,
+  capturedAt: TIME,
+  vllm: VLLM_JOB_STATUS,
+  gpuUtilizationPercent: number(0),
+  gpuMemoryPercent: number(0),
+  canCancel: BOOLEAN,
+  canExtend: BOOLEAN,
+  canViewLogs: BOOLEAN,
+}, ['gpuUtilizationPercent', 'gpuMemoryPercent']);
 
 export class JobLaunchArtifact extends CatalogArtifact<JobLaunchArtifactInput> {
   static readonly dataType = 'hypercli.job-launch' as const;
@@ -1620,6 +1645,11 @@ export class VllmRecipeArtifact extends CatalogArtifact<VllmRecipeArtifactInput>
 export class JobStatusArtifact extends CatalogArtifact<JobStatusArtifactInput> {
   static readonly dataType = 'hypercli.job-status' as const;
   constructor(data: JobStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(JobStatusArtifact.dataType, data, options, JOB_STATUS); }
+}
+
+export class VllmStatusArtifact extends CatalogArtifact<VllmStatusArtifactInput> {
+  static readonly dataType = 'hypercli.vllm-status' as const;
+  constructor(data: VllmStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(VllmStatusArtifact.dataType, data, options, VLLM_STATUS); }
 }
 
 /** Canonical registry entries carry exact JSON Schema and constructor-validated full v1 examples. */
@@ -1656,7 +1686,7 @@ const REGISTERED_MODELS = [
   [AgentAddedArtifact, AGENT_ADDED], [ApprovalNeededArtifact, APPROVAL_NEEDED], [AccessGrantedArtifact, ACCESS_GRANTED],
   [ConnectionCompleteArtifact, CONNECTION_COMPLETE], [WebsiteArtifact, WEBSITE], [ImageArtifact, IMAGE],
   [VideoArtifact, VIDEO], [PdfArtifact, PDF], [JobLaunchArtifact, JOB_LAUNCH], [VllmRecipeArtifact, VLLM_RECIPE],
-  [JobStatusArtifact, JOB_STATUS],
+  [JobStatusArtifact, JOB_STATUS], [VllmStatusArtifact, VLLM_STATUS],
 ] as unknown as readonly (readonly [RegisteredConstructor, ObjectSchema])[];
 
 const EXAMPLE_JOB_DESCRIPTOR: JobDescriptor = {
@@ -1695,6 +1725,17 @@ const EXAMPLE_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
       model: 'example', running: 1, waiting: 0, kvCacheUsagePercent: 1.5,
       promptTokens: 120, generationTokens: 30, successfulRequests: 2,
     },
+    canCancel: true, canExtend: true, canViewLogs: true,
+  },
+  'hypercli.vllm-status': {
+    job: EXAMPLE_JOB_DESCRIPTOR,
+    capturedAt: '2026-01-01T00:01:00Z',
+    vllm: {
+      model: 'example', running: 1, waiting: 0, kvCacheUsagePercent: 1.5,
+      promptTokens: 120, generationTokens: 30, successfulRequests: 2,
+    },
+    gpuUtilizationPercent: 42,
+    gpuMemoryPercent: 25,
     canCancel: true, canExtend: true, canViewLogs: true,
   },
   'hypercli.research': {

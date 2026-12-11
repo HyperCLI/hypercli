@@ -64,6 +64,7 @@ import {
   UserAddedArtifact,
   VideoArtifact,
   VllmRecipeArtifact,
+  VllmStatusArtifact,
   WebsiteArtifact,
 } from '../src/artifacts.js';
 
@@ -136,6 +137,7 @@ const FIXTURES = [
   { type: 'hypercli.job-launch', model: JobLaunchArtifact, input: { job: { jobId: 'job-1', state: 'running', image: 'vllm/vllm-openai:v0.35.0', gpuType: 'b200', gpuCount: 8, region: 'se', runtimeSeconds: 21600, elapsedSeconds: 60, timeLeftSeconds: 21540, pricePerHour: 45.6395, interruptible: true }, command: 'vllm serve org/model', dryRun: false } },
   { type: 'hypercli.vllm-recipe', model: VllmRecipeArtifact, input: { image: 'vllm/vllm-openai:v0.35.0', model: 'org/model', servedName: 'model', port: 8000, gpuType: 'b200', gpuCount: 8, region: 'se', runtimeSeconds: 21600, interruptible: true, args: ['--max-model-len', '8192'], steps: steps(['hypercli.job-launch', 'hypercli.vllm-recipe', 'hypercli.job-status']) } },
   { type: 'hypercli.job-status', model: JobStatusArtifact, input: { job: { jobId: 'job-1', state: 'running', image: 'vllm/vllm-openai:v0.35.0', gpuType: 'b200', gpuCount: 8, region: 'se', runtimeSeconds: 21600, elapsedSeconds: 60, timeLeftSeconds: 21540, pricePerHour: 45.6395, interruptible: true }, capturedAt: at, metrics: { gpus: [{ index: 0, name: 'NVIDIA B200', utilization: 100, memoryUsed: 178898, memoryTotal: 183359, temperature: 49, powerDraw: 456.2 }] }, vllm: { model: 'model', running: 2, waiting: 0, kvCacheUsagePercent: 1.52698 }, canCancel: true, canExtend: true, canViewLogs: true } },
+  { type: 'hypercli.vllm-status', model: VllmStatusArtifact, input: { job: { jobId: 'job-1', state: 'running', image: 'vllm/vllm-openai:v0.35.0', gpuType: 'b200', gpuCount: 8, region: 'se', runtimeSeconds: 21600, elapsedSeconds: 60, timeLeftSeconds: 21540, pricePerHour: 45.6395, interruptible: true }, capturedAt: at, gpuUtilizationPercent: 100, gpuMemoryPercent: 98, vllm: { model: 'model', running: 2, waiting: 0, kvCacheUsagePercent: 1.52698, promptTokens: 120, generationTokens: 30, successfulRequests: 2 }, canCancel: true, canExtend: true, canViewLogs: true } },
 ] as unknown as readonly Fixture[];
 
 describe('complete inventory registry and constructors', () => {
@@ -145,8 +147,8 @@ describe('complete inventory registry and constructors', () => {
       ...FIXTURES.map(fixture => fixture.type),
     ].sort();
     expect(Object.keys(ARTIFACT_REGISTRY).sort()).toEqual(expected);
-    expect(Object.keys(ARTIFACT_REGISTRY)).toHaveLength(50);
-    expect(new Set(Object.keys(ARTIFACT_REGISTRY)).size).toBe(50);
+    expect(Object.keys(ARTIFACT_REGISTRY)).toHaveLength(51);
+    expect(new Set(Object.keys(ARTIFACT_REGISTRY)).size).toBe(51);
     expect(ARTIFACT_REGISTRY).not.toHaveProperty('hypercli.integration-request');
   });
 

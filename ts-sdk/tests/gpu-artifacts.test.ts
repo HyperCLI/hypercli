@@ -7,6 +7,7 @@ import {
   parseArtifact,
   parseArtifactData,
   VllmRecipeArtifact,
+  VllmStatusArtifact,
   type JobDescriptor,
   type JobLaunchArtifactInput,
   type JobStatusArtifactInput,
@@ -64,10 +65,22 @@ const statusInput = (): JobStatusArtifactInput => ({
   canViewLogs: true,
 });
 
+const vllmStatusInput = () => ({
+  job: descriptor,
+  capturedAt: at,
+  vllm: statusInput().vllm!,
+  gpuUtilizationPercent: 42,
+  gpuMemoryPercent: 25,
+  canCancel: true,
+  canExtend: true,
+  canViewLogs: true,
+});
+
 const models = [
   ['hypercli.job-launch', JobLaunchArtifact, launchInput],
   ['hypercli.vllm-recipe', VllmRecipeArtifact, recipeInput],
   ['hypercli.job-status', JobStatusArtifact, statusInput],
+  ['hypercli.vllm-status', VllmStatusArtifact, vllmStatusInput],
 ] as const;
 
 describe('GPU artifact models', () => {

@@ -114,8 +114,8 @@ describe('TS CLI documentation and generated skill contract', () => {
       'assertInertHtml(',
       'class PartnerPreview extends Artifact',
       'ARTIFACT_AUTHORING_CATALOG',
-      '50 canonical `data.type` values',
-      '51 public',
+      '51 canonical `data.type` values',
+      '52 public',
       'Open\nrevision',
       '/opt/hypercli/sdk',
     ]) expect(page, `artifact reference missing ${contract}`).toContain(contract);

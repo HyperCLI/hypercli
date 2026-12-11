@@ -27,7 +27,7 @@ full v1 example in the SDK-generated catalog. Read it before using a model:
 - Hyper-ACP resource: `hypercli://artifacts/authoring-catalog` through
   `resources/read`.
 
-The catalog has **50 registered `data.type` values, 51 artifact classes, and 49
+The catalog has **51 registered `data.type` values, 52 artifact classes, and 50
 direct-authoring examples**. `HostRequestArtifact` is reference-only because
 Hyper-ACP constructs it inside `host_request`. `IntegrationRequestArtifact` and
 `ConnectionRequestArtifact` intentionally share `hypercli.connection-request`;
@@ -192,6 +192,7 @@ constructor.
 | `JobLaunchArtifact` | `hypercli.job-launch` | `{job,command,dryRun}` with a credential-free `JobDescriptor`; a dry-run receipt never claims a launch. |
 | `VllmRecipeArtifact` | `hypercli.vllm-recipe` | `{job?,image,model,servedName,port,gpuType,gpuCount,region,runtimeSeconds,interruptible,args,steps}`; an inert recipe, not launch authority or a place for environment/registry secrets. |
 | `JobStatusArtifact` | `hypercli.job-status` | `{job,capturedAt,metrics?,vllm?,canCancel,canExtend,canViewLogs}`; preserve sparse observations and omit unknown vLLM counters. Action hints are presentation-only; logs remain a direct callback/popup, and no raw vLLM/Prometheus artifact exists. |
+| `VllmStatusArtifact` | `hypercli.vllm-status` | `{job,capturedAt,vllm,gpuUtilizationPercent?,gpuMemoryPercent?,canCancel,canExtend,canViewLogs}`; focused scheduler/token/request evidence with optional observed mean GPU and memory percentages, never the detailed GPU/system tables. |
 
 `HostRequestArtifact` is reference-only: agents never call
 `materialize_artifact` for it. Hyper-ACP constructs it inside `host_request`.

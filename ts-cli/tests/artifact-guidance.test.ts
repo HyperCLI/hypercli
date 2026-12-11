@@ -17,19 +17,19 @@ const registeredTypes = [...source.matchAll(/static readonly dataType = '([^']+)
 const artifactModels = [...source.matchAll(/export class (\w+Artifact) extends/g)].map(match => match[1]);
 
 describe('public artifact guidance', () => {
-  it('documents every one of the 50 canonical registry types in both agent-facing documents', () => {
-    expect(registeredTypes).toHaveLength(50);
-    expect(new Set(registeredTypes).size).toBe(50);
-    expect(artifactModels).toHaveLength(51); // IntegrationRequest shares connection-request.
+  it('documents every one of the 51 canonical registry types in both agent-facing documents', () => {
+    expect(registeredTypes).toHaveLength(51);
+    expect(new Set(registeredTypes).size).toBe(51);
+    expect(artifactModels).toHaveLength(52); // IntegrationRequest shares connection-request.
 
     for (const [name, document] of Object.entries({ skill, readme, generated: generated.markdown })) {
       for (const type of registeredTypes) expect(document, `${name} missing ${type}`).toContain(type);
       for (const model of artifactModels) expect(document, `${name} missing ${model}`).toContain(model);
     }
     expect(generated.markdown).toBe(skill);
-    expect(readme).toContain('Complete 50-type constructor registry');
+    expect(readme).toContain('Complete 51-type constructor registry');
     for (const document of [agentsSkill, generatedAgents.markdown]) {
-      expect(document).toContain('complete 51-class SDK inventory');
+      expect(document).toContain('complete 52-class SDK inventory');
       expect(document).not.toContain('48-class SDK inventory');
     }
   });

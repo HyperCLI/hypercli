@@ -2,6 +2,7 @@ import {
   JobLaunchArtifact,
   JobStatusArtifact,
   VllmRecipeArtifact,
+  VllmStatusArtifact,
   type GpuMetricHistorySample,
   type JobDescriptor,
   type JobStatusArtifactInput,
@@ -389,6 +390,10 @@ export class GpuJob {
     return await this.jobs.metrics(this.jobId);
   }
 
+  async logs(): Promise<string> {
+    return await this.jobs.logs(this.jobId);
+  }
+
   metricsStream(options: { interval?: number } = {}): AsyncGenerator<JobMetrics> {
     return this.jobs.metricsStream(this.jobId, options);
   }
@@ -580,6 +585,29 @@ export class VllmJob extends GpuJob {
     return new JobStatusArtifact({
       ...this.statusData(options),
       ...(options.vllm !== undefined ? { vllm: options.vllm } : {}),
+    });
+  }
+
+  /** Focused scheduler/usage artifact; the detailed JobStatusArtifact remains available separately. */
+  vllmStatusArtifact(options: VllmStatusArtifactOptions = {}): VllmStatusArtifact {
+    const status = this.statusData(options);
+    const gpus = options.metrics?.gpus ?? options.nvidiaSmi?.rows;
+    const gpuUtilizationPercent = gpus !== undefined && gpus.length > 0
+      ? gpus.reduce((total, gpu) => total + gpu.utilization, 0) / gpus.length
+      : undefined;
+    const memoryObserved = gpus?.filter(gpu => gpu.memoryTotal > 0);
+    const gpuMemoryPercent = memoryObserved !== undefined && memoryObserved.length > 0
+      ? memoryObserved.reduce((total, gpu) => total + gpu.memoryUsed / gpu.memoryTotal * 100, 0) / memoryObserved.length
+      : undefined;
+    return new VllmStatusArtifact({
+      job: status.job,
+      capturedAt: status.capturedAt,
+      vllm: options.vllm ?? { model: this.recipe.servedName },
+      ...(gpuUtilizationPercent !== undefined ? { gpuUtilizationPercent } : {}),
+      ...(gpuMemoryPercent !== undefined ? { gpuMemoryPercent } : {}),
+      canCancel: status.canCancel,
+      canExtend: status.canExtend,
+      canViewLogs: status.canViewLogs,
     });
   }
 }

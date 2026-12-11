@@ -133,7 +133,7 @@ Pass typed constructor data **without** `type`; the model supplies its exact
 `IntegrationRequestArtifact` is a purpose-requiring authoring specialization of
 `ConnectionRequestArtifact`: it emits `reason:purpose` on the shared
 `hypercli.connection-request` type and has no `hypercli.integration-request`
-alias. `ARTIFACT_REGISTRY` has exactly 50 unique canonical types and maps each to
+alias. `ARTIFACT_REGISTRY` has exactly 51 unique canonical types and maps each to
 `{dataType,schema,authoring,example?,fromData(data,options?)}`; the integration
 specialization is not registered twice. `schema` is exact full-data JSON Schema with
 a required discriminator, and `example` is a constructor-validated full v1 dictionary.
@@ -144,7 +144,7 @@ three interaction schemas/examples. `artifactAuthoringCatalogJSON()` emits stabl
 pretty JSON. The same catalog is packaged as
 `@hypercli.com/sdk/artifact-authoring-catalog.json` and served by Hyper-ACP at
 `hypercli://artifacts/authoring-catalog`; the MCP tool references it instead of
-embedding a 50-type oneOf. Generated parity is tested and checked at prepack.
+embedding a 51-type oneOf. Generated parity is tested and checked at prepack.
 
 | API | Exact behavior |
 | --- | --- |
@@ -362,7 +362,7 @@ Notify, Remind, Deploy, Pay, or Revoke—executes that verb. Product answers nev
 synthesize a user bubble, agent acknowledgment, native callback, prompt, turn,
 schedule, deployment, send/publication, grant, or money movement.
 
-#### Complete 50-type constructor registry
+#### Complete 51-type constructor registry
 
 Read exact schemas and constructor-validated full v1 examples from the SDK-generated authoring catalog.
 
@@ -372,7 +372,7 @@ The SDK schema objects also generate `ARTIFACT_AUTHORING_CATALOG`,
 `hypercli://artifacts/authoring-catalog` resource. Every direct-authoring entry has
 exact JSON Schema plus a constructor-validated full v1 example. Host carries only a
 `host_request` reference marker and no direct example. The model tool points to this
-catalog instead of embedding a 50-type oneOf. SDK tests and generated parity validate
+catalog instead of embedding a 51-type oneOf. SDK tests and generated parity validate
 all examples and both JSON copies. `J` remains arbitrary JSON; there is no deep
 keyword blacklist. Closed fields, explicit credential guards, and URL policy supply
 the actual restrictions. Host/connection evidence interactions are rejected by the
@@ -468,6 +468,7 @@ The complete `hypercli.*` registry implied by the inventory is:
 | `JobLaunchArtifact` | `hypercli.job-launch` | `{job:JobDescriptor,command:string,dryRun:boolean}`; command is NUL-free exact supplied text. A dry run is only preflight evidence and never claims a job launched. |
 | `VllmRecipeArtifact` | `hypercli.vllm-recipe` | `{job?:JobDescriptor,image:S,model:S,servedName:S,port:integer,gpuType:S,gpuCount:integer≥1,region:string,runtimeSeconds:integer≥1,interruptible:boolean,args:string[],steps:RecipeStep[1..]}`. Port is 1–65535 and arguments are NUL-free. The recipe is inert and contains no environment values, registry authentication, job key, tags, or authenticated URL. |
 | `JobStatusArtifact` | `hypercli.job-status` | `{job:JobDescriptor,capturedAt:Time,metrics?:{gpus:GpuMetric[],system?:SystemMetric,smiRaw?:string,history?:GpuMetricHistorySample[]},vllm?:{model:S,running?:integer,waiting?:integer,kvCacheUsagePercent?:number≥0,promptTokens?:integer,generationTokens?:integer,successfulRequests?:integer},canCancel:boolean,canExtend:boolean,canViewLogs:boolean}`. Unknown counters and captures stay absent rather than zero; history remains sparse. SMI raw text may be disclosed beside its summary. There is no raw vLLM/Prometheus artifact. Action flags are presentation hints only; the app supplies any Jobs callback, cancellation requires confirmation, and no action runs on render. |
+| `VllmStatusArtifact` | `hypercli.vllm-status` | `{job:JobDescriptor,capturedAt:Time,vllm:{model:S,running?:integer,waiting?:integer,kvCacheUsagePercent?:number≥0,promptTokens?:integer,generationTokens?:integer,successfulRequests?:integer},gpuUtilizationPercent?:number≥0,gpuMemoryPercent?:number≥0,canCancel:boolean,canExtend:boolean,canViewLogs:boolean}`. Focused vLLM evidence without detailed GPU/system tables; GPU values are observed means and remain absent when unknown. |
 
 Rich sources remain inert until deliberate app Load/Open. Only the HyperCLI-reviewed
 viewer may embed, and only with exact-origin CSP and its sandbox; there is no general

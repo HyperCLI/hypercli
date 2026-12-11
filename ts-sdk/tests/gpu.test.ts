@@ -63,12 +63,13 @@ function gpuMetric(index = 0) {
 describe('GpuJob', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('wraps an existing Jobs instance and delegates refresh and native metrics', async () => {
+  it('wraps an existing Jobs instance and delegates refresh, logs, and native metrics', async () => {
     const jobs = new Jobs({} as HTTPClient);
     const updated = fakeJob({ state: 'future_backend_state', elapsed: 61 });
     const get = vi.spyOn(jobs, 'get').mockResolvedValue(updated);
     const snapshot: JobMetrics = { gpus: [gpuMetric()], system: null };
     const metrics = vi.spyOn(jobs, 'metrics').mockResolvedValue(snapshot);
+    const logs = vi.spyOn(jobs, 'logs').mockResolvedValue('literal logs');
     async function* oneSnapshot() { yield snapshot; }
     const metricsStream = vi.spyOn(jobs, 'metricsStream').mockReturnValue(oneSnapshot());
     const cancel = vi.spyOn(jobs, 'cancel');
@@ -83,6 +84,8 @@ describe('GpuJob', () => {
     expect(extend).not.toHaveBeenCalled();
     expect(await wrapped.metrics()).toBe(snapshot);
     expect(metrics).toHaveBeenCalledWith('job-1');
+    expect(await wrapped.logs()).toBe('literal logs');
+    expect(logs).toHaveBeenCalledWith('job-1');
     expect(await wrapped.metricsStream({ interval: 9 }).next()).toEqual({ done: false, value: snapshot });
     expect(metricsStream).toHaveBeenCalledWith('job-1', { interval: 9 });
     expect(await wrapped.refresh()).toBe(wrapped);
@@ -348,6 +351,29 @@ describe('vLLM jobs and exact metrics', () => {
 
     await expect(wrapped.stats()).resolves.toMatchObject({ running: 2, successfulRequests: 1531 });
     expect(rawMetrics).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds focused vLLM status with observed mean GPU utilization and no zero-filled absence', () => {
+    const jobs = new Jobs({} as HTTPClient);
+    const wrapped = jobs.vllm(fakeJob(), { model: 'zai-org/GLM-5.3', servedName: 'glm-53' });
+    const focused = wrapped.vllmStatusArtifact({
+      capturedAt: at,
+      metrics: { gpus: [gpuMetric(0), { ...gpuMetric(1), utilization: 80 }], system: null },
+      vllm: { model: 'glm-53', running: 0, waiting: 0, promptTokens: 120, generationTokens: 30 },
+    });
+    expect(focused.data).toMatchObject({
+      gpuUtilizationPercent: 60,
+      gpuMemoryPercent: 25,
+      vllm: { running: 0, waiting: 0, promptTokens: 120, generationTokens: 30 },
+      canCancel: true,
+      canExtend: true,
+    });
+    expect(focused.data).not.toHaveProperty('metrics');
+
+    const absent = wrapped.vllmStatusArtifact({ capturedAt: at });
+    expect(absent.data.vllm).toEqual({ model: 'glm-53' });
+    expect(absent.data).not.toHaveProperty('gpuUtilizationPercent');
+    expect(absent.data).not.toHaveProperty('gpuMemoryPercent');
   });
 });
 

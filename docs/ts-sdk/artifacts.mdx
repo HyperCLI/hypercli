@@ -23,7 +23,7 @@ never adds HTML to the publication envelope.
 
 ## Registry and authoring catalog
 
-`ARTIFACT_REGISTRY` maps all 50 canonical `data.type` values to their exact JSON
+`ARTIFACT_REGISTRY` maps all 51 canonical `data.type` values to their exact JSON
 Schema and a `fromData(data, options?)` factory. Use it when the type is selected
 programmatically instead of constructing a class directly:
 
@@ -36,7 +36,7 @@ const image = ARTIFACT_REGISTRY["hypercli.image"].fromData({
 });
 ```
 
-<Accordion title="Browse all 50 registered artifact types">
+<Accordion title="Browse all 51 registered artifact types">
   | Class | `data.type` | Authoring |
   | --- | --- | --- |
   | `HostRequestArtifact` | `hypercli.host-request` | Host request |
@@ -89,6 +89,7 @@ const image = ARTIFACT_REGISTRY["hypercli.image"].fromData({
   | `JobLaunchArtifact` | `hypercli.job-launch` | Direct |
   | `VllmRecipeArtifact` | `hypercli.vllm-recipe` | Direct |
   | `JobStatusArtifact` | `hypercli.job-status` | Direct |
+  | `VllmStatusArtifact` | `hypercli.vllm-status` | Direct |
 </Accordion>
 
 `HostRequestArtifact` is reference-only for agent authoring: Hyper-ACP constructs
@@ -374,13 +375,22 @@ const statusArtifact = job.statusArtifact({
   nvidiaSmi,
   vllm: job.parseStats(raw),
 });
+const focusedStatus = job.vllmStatusArtifact({
+  metrics,
+  nvidiaSmi,
+  vllm: job.parseStats(raw),
+});
 ```
 
 `buildNvtopGraph()` and `gpuMetricHistory()` preserve sparse timestamped samples
-without interpolating missing data. Job launch, vLLM recipe, and status artifacts
-exclude job keys, environment values, registry credentials, and tags. `rawMetrics()`
-only supplies capture text to `stats()`/`parseStats`; there is no raw Prometheus
-artifact. Action hints are presentation only; Jobs remains the operation authority.
+without interpolating missing data. Job launch, vLLM recipe, detailed status, and
+focused vLLM status artifacts exclude job keys, environment values, registry
+credentials, and tags. `VllmStatusArtifact` keeps token/request totals and
+running/waiting/KV-cache metrics prominent, with optional observed mean GPU and
+memory percentages; detailed GPU/system evidence remains on `JobStatusArtifact`.
+`rawMetrics()` only supplies capture text to `stats()`/`parseStats`; there is no raw
+Prometheus artifact. Action hints are presentation only; Jobs remains the
+operation authority.
 
 ## Generate a preview
 
@@ -717,7 +727,7 @@ const dataOnly = parseArtifactData(partnerEnvelope.data);
   malformed registered data becomes generic evidence; non-object input returns
   `null`.
 
-`ARTIFACT_REGISTRY` contains the 50 canonical `data.type` values. The 51 public
+`ARTIFACT_REGISTRY` contains the 51 canonical `data.type` values. The 52 public
 classes include the intentional `IntegrationRequestArtifact` /
 `ConnectionRequestArtifact` specialization sharing one wire type. Do not invent
 an HTML alias or register a duplicate type.
