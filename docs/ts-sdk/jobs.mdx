@@ -38,6 +38,40 @@ const job = await client.jobs.create({
 | `dockerfile` | `string` | Base64-encoded Dockerfile payload |
 | `dryRun` | `boolean` | Validate without creating the job |
 
+## GPU and vLLM Helpers
+
+`createGpu()` returns a `GpuJob`; `createVllm()` builds a shell-safe vLLM command
+and returns its `VllmJob` specialization. Both use the existing `Jobs` transport
+and `dryRun` preflight. Remove `dryRun` only for an explicitly approved billable
+launch.
+
+```ts
+const general = await client.jobs.createGpu({
+  image: "nvidia/cuda:12.6.3-runtime-ubuntu22.04",
+  command: "nvidia-smi",
+  gpuType: "l40s",
+  gpuCount: 1,
+  dryRun: true,
+});
+
+const serving = await client.jobs.createVllm({
+  model: "org/model",
+  servedName: "model",
+  gpuType: "b200",
+  gpuCount: 8,
+  runtimeSeconds: 21600,
+  args: ["--max-model-len", "8192"],
+  dryRun: true,
+});
+
+const launchReceipt = general.launchArtifact();
+const reusableRecipe = serving.recipeArtifact();
+```
+
+Wrap an existing job with `client.jobs.gpu(job)` or
+`client.jobs.vllm(job, { model: "org/model" })`; wrapping performs no I/O. These
+artifacts exclude job keys, environment values, registry credentials, and tags.
+
 ## Port Exposure
 
 The SDK forwards the `ports` map directly to the API.
@@ -87,6 +121,27 @@ const metrics = await client.jobs.metrics(job.jobId);
 
 - `gpus`: utilization, VRAM, temperature, power draw
 - `system`: CPU and memory usage when available
+
+A `GpuJob` exposes the same native stream, parsed `nvidia-smi`, and pure artifact
+construction from evidence you explicitly captured:
+
+```ts
+const gpu = client.jobs.gpu(job);
+const stream = gpu.metricsStream({ interval: 5 });
+const current = await stream.next();
+await stream.return(undefined);
+
+const smi = await gpu.nvidiaSmi();
+const status = gpu.statusArtifact({
+  metrics: current.done ? undefined : current.value,
+  nvidiaSmi: smi,
+});
+```
+
+For vLLM, `await vllm.stats()` parses scheduler, KV-cache, token, and request
+observations for the configured served model. Pass that result to
+`vllm.statusArtifact({ vllm: stats })`. Unknown values stay absent; sparse history
+is never interpolated, and there is no raw vLLM/Prometheus artifact.
 
 ## Bearer Token for Protected Services
 

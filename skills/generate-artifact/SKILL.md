@@ -27,7 +27,7 @@ full v1 example in the SDK-generated catalog. Read it before using a model:
 - Hyper-ACP resource: `hypercli://artifacts/authoring-catalog` through
   `resources/read`.
 
-The catalog has **47 registered `data.type` values, 48 artifact classes, and 46
+The catalog has **50 registered `data.type` values, 51 artifact classes, and 49
 direct-authoring examples**. `HostRequestArtifact` is reference-only because
 Hyper-ACP constructs it inside `host_request`. `IntegrationRequestArtifact` and
 `ConnectionRequestArtifact` intentionally share `hypercli.connection-request`;
@@ -189,6 +189,9 @@ constructor.
 | `ImageArtifact` | `hypercli.image` | `{url,alt,width?,height?,sizeBytes?,mediaType?,downloadUrl?}`; alt is always available and missing metadata is not guessed. |
 | `VideoArtifact` | `hypercli.video` | `{url,description,audio?:boolean,durationSeconds?,mediaType?,captions?,posterUrl?,downloadUrl?,sizeBytes?}`; omitted audio is unknown. |
 | `PdfArtifact` | `hypercli.pdf` | `{url,textFallback,pageCount?,downloadUrl?,sizeBytes?}`; fallback is literal supplied text, never fetched extraction. |
+| `JobLaunchArtifact` | `hypercli.job-launch` | `{job,command,dryRun}` with a credential-free `JobDescriptor`; a dry-run receipt never claims a launch. |
+| `VllmRecipeArtifact` | `hypercli.vllm-recipe` | `{job?,image,model,servedName,port,gpuType,gpuCount,region,runtimeSeconds,interruptible,args,steps}`; an inert recipe, not launch authority or a place for environment/registry secrets. |
+| `JobStatusArtifact` | `hypercli.job-status` | `{job,capturedAt,metrics?,vllm?,canCancel,canExtend,canViewLogs}`; preserve sparse observations and omit unknown vLLM counters. Action hints are presentation-only; logs remain a direct callback/popup, and no raw vLLM/Prometheus artifact exists. |
 
 `HostRequestArtifact` is reference-only: agents never call
 `materialize_artifact` for it. Hyper-ACP constructs it inside `host_request`.

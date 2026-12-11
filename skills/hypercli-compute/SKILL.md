@@ -96,6 +96,30 @@ are terminal. Job detail can include the image, command, networking, and
 environment inputs; keep it private when the submission contained
 sensitive values.
 
+## GPU artifacts
+
+For programmatic launches, use the SDK's `Jobs` class: `createGpu()` for a
+general workload and `createVllm()` for the shell-safe vLLM recipe. Wrap an
+existing job with `gpu(job)` or `vllm(job, recipe)` rather than constructing a
+parallel client or transport. Use the existing `dryRun` preflight before a real
+billable create.
+
+Use `JobLaunchArtifact` for the launch receipt, `VllmRecipeArtifact` for the
+reusable model/port/shape/arguments/steps, and `JobStatusArtifact` for the current
+job descriptor plus observed metrics and sparse history. `GpuJob` and `VllmJob`
+construct those models from current data. Read native GPU/system evidence through
+`metrics()` or `metricsStream()`, use `exec` for `nvidia-smi`, and present a small
+summarized result. Do not publish a raw Prometheus workload; vLLM's parsed
+scheduler/KV/token/request observations belong in the status artifact. Job logs
+remain a direct `logs` action or a bounded popup, not a second artifact.
+
+Keep action hints presentational: the app owns any logs/extend/cancel handler,
+and Jobs remains the operation authority. No callback runs on render. Require
+explicit approval for a real launch, runtime extension, exec, or cancellation.
+Never include job keys, environment values, registry credentials, tags, or
+authenticated URLs in these artifacts. Absent metrics stay absent; do not turn
+unknown observations into zero or interpolate missing history.
+
 ## Logs
 
 ```bash
