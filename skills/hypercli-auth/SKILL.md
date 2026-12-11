@@ -19,6 +19,10 @@ commands:
 Load the `hypercli` skill for the operation itself. Use this skill before
 changing a credential, API base, or coding-harness login.
 
+Passwords an account keeps stored on the platform are not this skill's
+subject. Know one rule when you choose a key: an agent's runtime key can
+read every credential its owner has stored.
+
 Keep these authorities separate:
 
 - **HyperCLI product auth** covers identity, jobs, uploads, flows, and
@@ -179,6 +183,14 @@ for a token in-band, select a different account, or claim success before
 the vendor status command succeeds. A running harness process may need an
 operator-approved restart to read newly written sign-in state; do not
 restart it implicitly.
+
+For Codex and Claude Code, `hyper agents login` runs the vendor's own flow
+without a shell: a device URL and one-time code for Codex, a pasted
+`code#state` for Claude Code. `hypercli-agents` owns the command, its flows,
+and what each prints. The rules here still bind: the human completes every
+browser and consent step, the codes are single-use secrets that never enter
+a reply, and a sign-in is claimed only after the vendor's status command
+reports it.
 
 If installed versions disagree with this matrix, stop and inspect their
 current `--help` output and `hyper skills list`. Do not improvise a

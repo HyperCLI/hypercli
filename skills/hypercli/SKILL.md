@@ -1,14 +1,15 @@
 ---
 name: hypercli
 description: >
-  Operate HyperCLI product APIs, GPU jobs, media flows, voice, and managed
-  agents with the `hyper` CLI. Use as the router for identity, credentials,
-  agents, compute, flows, files, and voice operations.
+  Operate HyperCLI product APIs, GPU jobs, media flows, voice, managed
+  agents, and host access with the `hyper` CLI. Use as the router for identity,
+  credentials, agents, compute, flows, files, voice, and host operations.
 commands:
   - hyper --help
   - hyper me
   - hyper configure
   - hyper skills
+  - hyper skills get <skill> <artifact>
 ---
 
 # HyperCLI
@@ -35,12 +36,37 @@ The v1 command tree is deliberately small:
 - `hyper me`: identity, capabilities, and entitlements for the active key.
 - `hyper configure`: write the local product API key to
   `~/.hypercli/config`.
-- `hyper skills`: list and read the skills authorized for your current product key.
-- Groups: `hyper agents`, `hyper routines`, `hyper jobs`, `hyper flow`,
-  `hyper files`, `hyper voice`, `hyper host`, `hyper websearch`.
+- `hyper skills`: the catalog reader, in five forms. Confirm the current
+  one with `hyper skills --help`.
 
-Every command accepts `--json`, and create-style submissions accept
-`--dry-run` for preflight validation. API-base selection —
+| Need | Command | Reads |
+| --- | --- | --- |
+| List the catalog the key may see | `hyper skills [--json]`, `hyper skills ls` (alias `hyper skills list`) | Live served catalog |
+| Read one skill | `hyper skills <name-or-prefix> [--json]` | Live served catalog |
+| Fetch a skill's artifact file | `hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]` | Live served catalog; a sha256-verified file, by default under `/tmp/hypercli-skills/` |
+| Write every bundled skill to a directory | `hyper skills export <dir> [--json]` | Offline: the CLI's bundled snapshot |
+| Copy the bundled skills into an agent | `hyper skills install <agent-id> [--dir PATH] [--json]` | Offline snapshot, pushed into the agent |
+
+The list, the read, and `get` answer at call time and show only what the
+active key may see. `export` and `install` never consult the catalog: they
+carry the snapshot bundled with the installed CLI, which can be older than
+the catalog. `install` writes into an agent and overwrites a same-named
+`SKILL.md`, so obtain approval for the agent and the directory first;
+`hypercli-agents` owns the agent side.
+
+The other groups, in the order `hyper --help` prints them: `hyper acp`,
+`hyper soul`, `hyper user`, `hyper persona`, `hyper memory`,
+`hyper agents`, `hyper host`, `hyper agent`, `hyper routines`,
+`hyper rooms`, `hyper jobs`, `hyper flow`, `hyper files`,
+`hyper integrations`, `hyper credentials`, `hyper voice`, and
+`hyper websearch`. A group with a skill in this catalog is owned by the
+skill named in the paragraph above; for any other group,
+`hyper <group> --help` is the reference, with a docs-site page below where
+one exists. `hyper --help` is the authority for the full list the installed
+CLI actually has.
+
+Every command accepts `--json`; create-style submissions use `--dry-run` for
+preflight validation where current command help lists it. API-base selection —
 `HYPER_API_BASE`, `HYPER_AGENTS_API_BASE` — is owned by the `hypercli-auth`
 skill; change a base only when the user intends it.
 
@@ -75,10 +101,16 @@ configuration; its secret-output and approval rules apply there. Read
 
 - `configure`, `me`, `skills`: https://docs.hypercli.com/cli/configuration
 - `agents`: https://docs.hypercli.com/cli/commands/agents
+- `acp`: https://docs.hypercli.com/cli/commands/acp
+- `host`: https://docs.hypercli.com/cli/commands/host
+- `routines`: https://docs.hypercli.com/cli/commands/routines
+- `rooms`: https://docs.hypercli.com/cli/commands/agents (the Rooms section)
 - `jobs`: https://docs.hypercli.com/cli/commands/jobs
 - `flow`: https://docs.hypercli.com/cli/commands/flow
 - `files`: https://docs.hypercli.com/cli/commands/files
 - `voice`: https://docs.hypercli.com/cli/commands/voice
+- `credentials`: https://docs.hypercli.com/cli/commands/credentials
+- `integrations`: https://docs.hypercli.com/cli/commands/integrations
 
 If the docs site is unreachable, rely on command help rather than
 inventing a contract.

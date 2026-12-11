@@ -38,8 +38,11 @@ describe('TS CLI documentation and generated skill contract', () => {
     expect(generated.commands).toEqual(expect.arrayContaining([
       'hyper agent <id> soul',
       'hyper configure',
-      'hyper wallet balance',
+      'hyper user',
     ]));
+    // `hyper billing`, `hyper keys` and `hyper wallet` are not groups of this
+    // CLI; the account bundle must not index a command under a retired group.
+    expect(generated.commands.filter((command: string) => /^hyper (billing|keys|wallet)\b/.test(command))).toEqual([]);
     // Grant-code redemption moved to the agents family skill; the account
     // bundle must not carry it.
     expect(generated.commands).not.toContain('hyper agents activate <code>');

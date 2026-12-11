@@ -2,12 +2,13 @@
   "skills": [
     {
       "name": "hypercli",
-      "description": "Operate HyperCLI product APIs, GPU jobs, media flows, voice, and managed agents with the `hyper` CLI. Use as the router for identity, credentials, agents, compute, flows, files, and voice operations.",
+      "description": "Operate HyperCLI product APIs, GPU jobs, media flows, voice, managed agents, and host access with the `hyper` CLI. Use as the router for identity, credentials, agents, compute, flows, files, voice, and host operations.",
       "commands": [
         "hyper --help",
         "hyper me",
         "hyper configure",
-        "hyper skills"
+        "hyper skills",
+        "hyper skills get <skill> <artifact>"
       ]
     },
     {
@@ -19,7 +20,7 @@
     },
     {
       "name": "hypercli-account",
-      "description": "Inspect the active HyperCLI identity, capabilities, and entitlements with hyper me, discover live personas with hyper persona list and get, resolve effective persona and owner context through the hypercli-agents MCP server, manage account profile and Agent metadata with hyper user and hyper soul, write the local product API key with hyper configure, and check billing balance, API keys, and wallet with hyper billing, hyper keys, and hyper wallet. Use for who-am-I, capability, entitlement, profile, and balance questions; hypercli-auth owns credential precedence and auth failure diagnosis, and grant-code redemption belongs to hypercli-agents.",
+      "description": "Inspect the active HyperCLI identity, capabilities, and entitlements with hyper me, discover live personas with hyper persona list and get, resolve effective persona and owner context through the hypercli-agents MCP server, manage account profile and Agent metadata with hyper user and hyper soul, and write the local product API key with hyper configure. Use for who-am-I, capability, entitlement, and profile questions; hypercli-auth owns credential precedence and auth failure diagnosis, grant-code redemption belongs to hypercli-agents, and billing, API-key, and wallet reads are not CLI commands in this release.",
       "commands": [
         "hyper me",
         "hyper me --json",
@@ -28,17 +29,15 @@
         "hyper persona resolve",
         "hyper user",
         "hyper agent <id> soul",
-        "hyper configure",
-        "hyper billing balance",
-        "hyper keys list",
-        "hyper wallet balance"
+        "hyper configure"
       ]
     },
     {
       "name": "hypercli-agents",
-      "description": "Create, run, inspect, and control managed HyperCLI agents. Use for `hyper agents` lifecycle and wait, logs, exec, shell, file copies, routines, grant activation with `hyper agents activate`, dynamic routes, archive and restore, the hidden read-only `hyper agents config` dump, and the OpenClaw-only `hyper agents models` catalog. Also use for publishing inspectable evidence in a local agent DM. Credential precedence and API-base selection are owned by `hypercli-auth`.",
+      "description": "Create, run, inspect, and control managed HyperCLI agents. Use for `hyper agents` lifecycle and wait, one-shot prompts and session history with `hyper agents chat` and `hyper agents messages`, logs, exec, shell, file copies, harness sign-in with `hyper agents login`, runtime changes with `hyper agents set runtime`, routines, grant activation with `hyper agents activate`, dynamic routes, archive and restore, the hidden read-only `hyper agents config` dump, and the OpenClaw-only `hyper agents models` catalog. Also use for publishing inspectable evidence in a local agent DM, and for attaching a produced file to the current DM with attach_file or `hyper acp attach`. Credential precedence and API-base selection are owned by `hypercli-auth`.",
       "commands": [
         "hyper agents --help",
+        "hyper acp attach --file <path> --session-id <session-uuid>",
         "hyper agents ls",
         "hyper agents status <agent>",
         "hyper agents create <name> --runtime opencode --dry-run",
@@ -46,6 +45,8 @@
         "hyper agents exec <agent> -- uname -a",
         "hyper agents cp <agent>:/workspace/result.txt ./result.txt",
         "hyper agents token <agent>",
+        "hyper agents messages <session-id> --limit <n>",
+        "hyper agents login <agent> --help",
         "hyper agents routines create --cron \"0 9 * * *\" --prompt <text> --agent <agent>",
         "hyper agents activate <code>",
         "hyper agents routes add <agent> <name> --port N",
@@ -69,7 +70,7 @@
       "commands": [
         "hyper jobs --help",
         "hyper jobs gpus",
-        "hyper jobs create --dry-run",
+        "hyper jobs create --image <image> --dry-run -- <command>",
         "hyper jobs list",
         "hyper jobs get <job>",
         "hyper jobs logs <job>",
@@ -80,7 +81,7 @@
     },
     {
       "name": "hypercli-flows",
-      "description": "Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3 families today). Use for hyper flow catalog and describe discovery, hyper files upload for owned render-input media IDs, exact-input submit-once rendering, and tracking renders with status, wait, get, list, and gated cancel to completed, failed, or cancelled terminal states. Not for durable file storage or shared knowledge workspaces; that is the hypercli-knowledge surface.",
+      "description": "Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3 families today). Use for hyper flow catalog and describe discovery, hyper files upload for owned render-input media IDs, exact-input submit-once rendering, and tracking renders with status, wait, list, and gated cancel to completed, failed, or cancelled terminal states. Not for durable file storage or shared knowledge workspaces; that is the hypercli-knowledge surface.",
       "commands": [
         "hyper flow --help",
         "hyper flow catalog --json",
@@ -127,6 +128,7 @@
       "commands": [
         "hyper files upload ./reference.png",
         "hyper files get <file-id>",
+        "hyper files download-url <file-id>",
         "hyper memory search \"launch notes\" --session-id <session-id> --json",
         "hyper memory summary <session-id> --json",
         "hyper memory chunks <session-id> --limit 50 --json",

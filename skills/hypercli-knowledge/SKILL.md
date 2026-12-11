@@ -11,6 +11,7 @@ description: >
 commands:
   - hyper files upload ./reference.png
   - hyper files get <file-id>
+  - hyper files download-url <file-id>
   - hyper memory search "launch notes" --session-id <session-id> --json
   - hyper memory summary <session-id> --json
   - hyper memory chunks <session-id> --limit 50 --json
@@ -30,6 +31,25 @@ references are:
 - https://docs.hypercli.com/sdk/workspaces
 - https://docs.hypercli.com/cli/commands/memory
 
+## Complete command map
+
+| Area | Command | Effect |
+| --- | --- | --- |
+| Upload a file for renders | `hyper files upload <path> [--json]` | Remote, durable; returns once the file is usable |
+| Inspect a file | `hyper files get <id> [--json]` | Remote read; metadata and a URL |
+| Resolve a download link | `hyper files download-url <id> [--json]` | Remote read; prints a time-limited URL |
+| Delete a file | `hyper files delete <id> [--yes] [--json]` | Remote, durable mutation |
+| Search session memory | `hyper memory search <query...> [--session-id ID] [--agent-id ID] [--cursor CURSOR] [--limit N] [--json]` | Remote read |
+| Read a session summary | `hyper memory summary <ID> [--json]` | Remote read |
+| Read indexed chunks | `hyper memory chunks <ID> [--cursor CURSOR] [--limit N] [--json]` | Remote read |
+| Read recent messages | `hyper memory tail <ID> [--n N] [--json]` | Remote read |
+| Rebuild a summary | `hyper memory rebuild <ID> [--json]` | Remote; limited by the server to once per 24 hours |
+| Durable workspaces, grants, and sync | Python SDK `client.workspaces`; there is no CLI group | SDK only, shown below |
+
+Nine CLI commands exist across the two groups and none is hidden. This CLI
+has no workspace command group, so the workspace row is reached through the
+Python SDK and never through `hyper`.
+
 ## Choose the storage surface
 
 | Need | Surface |
@@ -44,19 +64,23 @@ TypeScript CLI has no workspace command group; use the SDK below.
 
 ## Platform files
 
-Complete commands: `upload`, `get`, and `delete`.
+Complete commands: `upload`, `get`, `download-url`, and `delete`.
 
 ```bash
 hyper files upload ./reference.png
 hyper files get <file-id>
+hyper files download-url <file-id>
 hyper files delete <file-id> --yes
 ```
 
 `upload` requires a readable local file and returns only once processing makes
-the upload usable in renders. All three accept the CLI-wide `--json` machine
+the upload usable in renders. All four accept the CLI-wide `--json` machine
 output flag; under `--json`, `delete` skips the confirmation prompt like
-`--yes`. Capture the returned ID carefully. `get` shows state/error/URL. A
-returned URL may be scoped or time-limited; do not publish it.
+`--yes`. Capture the returned ID carefully. `get` shows state/error/URL.
+`download-url` resolves a fresh download link for one file and prints only
+that link. A returned URL may be scoped or time-limited and anyone holding
+it can fetch the file, so pipe it into the downloading tool and never paste
+it into a reply or a log.
 
 `delete` asks for confirmation unless `--yes` (or `--json`); deletion can break
 pending or reproducible renders. Resolve the exact ID and check its use before

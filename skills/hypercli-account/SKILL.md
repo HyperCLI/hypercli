@@ -5,12 +5,11 @@ description: >
   hyper me, discover live personas with hyper persona list and get, resolve
   effective persona and owner context through the hypercli-agents MCP server,
   manage account profile and Agent metadata with hyper user and hyper soul,
-  write the local product API key with hyper
-  configure, and check billing balance, API keys, and wallet with hyper
-  billing, hyper keys, and hyper wallet. Use for who-am-I, capability,
-  entitlement, profile, and balance questions; hypercli-auth owns credential
-  precedence and auth failure diagnosis, and grant-code redemption belongs
-  to hypercli-agents.
+  and write the local product API key with hyper configure. Use for who-am-I,
+  capability, entitlement, and profile questions; hypercli-auth owns
+  credential precedence and auth failure diagnosis, grant-code redemption
+  belongs to hypercli-agents, and billing, API-key, and wallet reads are not
+  CLI commands in this release.
 commands:
   - hyper me
   - hyper me --json
@@ -20,16 +19,13 @@ commands:
   - hyper user
   - hyper agent <id> soul
   - hyper configure
-  - hyper billing balance
-  - hyper keys list
-  - hyper wallet balance
 ---
 
 # HyperCLI Account
 
 Load the `hypercli` and `hypercli-auth` skills before account work. This
-skill covers identity, profile and Agent metadata, billing, API keys,
-wallet, and local credential commands; `hypercli-auth` owns credential
+skill covers identity, profile and Agent metadata, and local credential
+commands; `hypercli-auth` owns credential
 precedence, environment selection, and failure diagnosis. Reference: the
 configuration page on the docs site
 (https://docs.hypercli.com/cli/configuration). Confirm exact flags against the
@@ -47,13 +43,9 @@ installed `--help` when exactness matters.
 | Agent soul | `hyper soul [--agent <id>] [-f <file>|-]` |
 | Canonical Agent SOUL by ID | `hyper agent <id> soul` |
 | Write the local product API key | `hyper configure` |
-| Balance, invoices, transactions | `hyper billing balance` |
-| API keys | `hyper keys list`, `hyper keys create` |
-| Wallet | `hyper wallet balance`, `hyper wallet topup` |
 
-Map rows without a section below — `hyper keys create`, `hyper wallet
-topup` — are mutations: obtain approval first, and confirm their exact
-flags through `--help` before running.
+Passwords an account keeps stored for tools are not the API keys that sign
+requests.
 
 ## Identity and entitlements
 

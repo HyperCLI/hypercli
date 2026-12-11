@@ -11,7 +11,7 @@ description: >
 commands:
   - hyper jobs --help
   - hyper jobs gpus
-  - hyper jobs create --dry-run
+  - hyper jobs create --image <image> --dry-run -- <command>
   - hyper jobs list
   - hyper jobs get <job>
   - hyper jobs logs <job>
@@ -34,13 +34,14 @@ quote remembered values.
 | --- | --- |
 | Catalog | `hyper jobs gpus` |
 | Submit | `hyper jobs create` (supports `--dry-run`) |
-| Inspect | `hyper jobs list`, `hyper jobs get`, `hyper jobs logs` |
+| Inspect | `hyper jobs list` (alias `ls`), `hyper jobs get`, `hyper jobs logs` |
 | Control | `hyper jobs cancel` |
 | Hidden power | `hyper jobs extend`, `hyper jobs exec` |
 
-The `hyper instances` group and the `hyper launch <image>` shortcut are
-retired from the current CLI; compute is `hyper jobs` only. If installed
-help still lists them, follow help and report the drift.
+`hyper jobs ls` and `hyper jobs list` are one command. The `hyper instances`
+group and the `hyper launch <image>` shortcut are retired from the current
+CLI; compute is `hyper jobs` only. If installed help still lists them,
+follow help and report the drift.
 
 ## Browse the catalog
 
@@ -62,11 +63,13 @@ command are the minimum to confirm with the user:
 hyper jobs create --help
 ```
 
-Preflight with a dry run, then submit once and record the returned job ID:
+`--image` and the command after `--` are required: without either the CLI
+stops with a usage error before any request. Preflight with a dry run, then
+submit once and record the returned job ID:
 
 ```bash
-hyper jobs create --dry-run
-hyper jobs create
+hyper jobs create --image <image> --dry-run -- <command>
+hyper jobs create --image <image> -- <command>
 ```
 
 A dry run validates without billing; re-check the live catalog entry, GPU
@@ -84,8 +87,10 @@ hyper jobs list --json
 hyper jobs get <job>
 ```
 
-Pass the full job ID (a UUID); if you only have a prefix, confirm the match
-against `hyper jobs list` instead of guessing. `running` is transitional —
+Pass the job ID. A full UUID is used as it is. A prefix is accepted when
+exactly one job in `hyper jobs list` has it; when several match, the CLI
+stops and names the candidates, and when none does it says so, so neither
+case reaches the wrong job. `running` is transitional —
 compute still bills; `succeeded`, `failed`, `terminated`, and `canceled`
 are terminal. Job detail can include the image, command, networking, and
 environment inputs; keep it private when the submission contained
