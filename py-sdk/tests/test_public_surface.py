@@ -220,6 +220,11 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "parse_hyper_agent_plan_id",
         "shell_connect",
         "stream_logs",
+        "SESSION_OPENING_META_KEY",
+        "SessionOpeningError",
+        "create_session_opening_metadata",
+        "session_opening_meta",
+        "session_opening_of",
     }
 )
 

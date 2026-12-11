@@ -168,6 +168,13 @@ from .acp import (
     AmbiguousDeliveryError,
     RetryableACPError,
 )
+from .session_opening import (
+    SESSION_OPENING_META_KEY,
+    SessionOpeningError,
+    create_session_opening_metadata,
+    session_opening_meta,
+    session_opening_of,
+)
 __version__ = "0.16.0"
 __all__ = [
     "CHAT_INTEGRATIONS",
@@ -396,4 +403,10 @@ __all__ = [
     "ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE",
     "AmbiguousDeliveryError",
     "RetryableACPError",
+    # Session-opening correlation record (the sole approved _meta extension)
+    "SESSION_OPENING_META_KEY",
+    "SessionOpeningError",
+    "create_session_opening_metadata",
+    "session_opening_meta",
+    "session_opening_of",
 ]

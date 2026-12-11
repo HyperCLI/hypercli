@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import WebSocketException
 
+from .session_opening import session_opening_meta
 from .sessions import _parse_session_setup
 
 logger = logging.getLogger("hypercli.acp")
@@ -326,8 +327,15 @@ class ACPClient:
             return result.model_dump(by_alias=True, exclude_unset=True)
         return await self._dispatch_request(method, params)
 
-    async def new_session(self, *, cwd=_UNSET_CWD, mcp_servers=None) -> str:
-        """Create using the runtime-owned launch default or a verbatim override."""
+    async def new_session(self, *, cwd=_UNSET_CWD, mcp_servers=None,
+                           session_opening=None) -> str:
+        """Create using the runtime-owned launch default or a verbatim override.
+
+        ``session_opening`` optionally carries the approved
+        ``com.hypercli/session-opening`` correlation record; it is sent on this
+        request only and never retained into the stored setup, so a resume of
+        the same session never repeats it.
+        """
         if cwd is _UNSET_CWD:
             if self._resolve_default_cwd is None:
                 raise ACPUnavailableError("session/new", "runtime path discovery is unavailable on this connection")
@@ -335,7 +343,10 @@ class ACPClient:
             if inspect.isawaitable(cwd):
                 cwd = await cwd
         setup = {"cwd": cwd, "mcpServers": deepcopy(mcp_servers or [])}
-        result = await self.request("session/new", setup)
+        params = dict(setup)
+        if session_opening is not None:
+            params.update(session_opening_meta(session_opening))
+        result = await self.request("session/new", params)
         session_id = schema.NewSessionResponse.model_validate(result).session_id
         self._session_setups[session_id] = setup
         if "configOptions" in result:
@@ -398,13 +409,17 @@ class ACPClient:
             self._session_config_options[session_id] = deepcopy(result["configOptions"] or [])
         return result
 
-    async def submit_prompt(self, session_id, prompt, *, timeout=None) -> schema.PromptResponse:
+    async def submit_prompt(self, session_id, prompt, *, timeout=None, session_opening=None) -> schema.PromptResponse:
         """Submit once and await the native terminal stop reason."""
-        return await self._submit(session_id, prompt, timeout=timeout)
+        return await self._submit(session_id, prompt, timeout=timeout, session_opening=session_opening)
 
-    async def _submit(self, session_id, prompt, *, timeout=None) -> schema.PromptResponse:
+    async def _submit(self, session_id, prompt, *, timeout=None,
+                      session_opening=None) -> schema.PromptResponse:
         blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else prompt
         params = {"sessionId": session_id, "prompt": blocks}
+        if session_opening is not None:
+            # The approved correlation record, on this one opening prompt only.
+            params.update(session_opening_meta(session_opening))
         operation = self.request("session/prompt", params)
         result = await asyncio.wait_for(operation, timeout) if timeout is not None else await operation
         try:
@@ -412,9 +427,9 @@ class ACPClient:
         except ValidationError as exc:
             raise ACPError("Invalid native terminal prompt response; input is not retried") from exc
 
-    async def prompt(self, session_id, prompt, *, timeout=None) -> ACPPromptResult:
+    async def prompt(self, session_id, prompt, *, timeout=None, session_opening=None) -> ACPPromptResult:
         """Resolve on this request's terminal response, never activity or history."""
-        result = await self._submit(session_id, prompt, timeout=timeout)
+        result = await self._submit(session_id, prompt, timeout=timeout, session_opening=session_opening)
         return ACPPromptResult(session_id, result.stop_reason,
             result.model_dump(mode="json", by_alias=True, exclude_unset=True))
 
