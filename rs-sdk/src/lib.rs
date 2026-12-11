@@ -42,7 +42,10 @@ pub use acp::{
     AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, ACP_PROTOCOL_VERSION,
     DEFAULT_OPEN_TIMEOUT,
 };
-pub use billing::{Balance, BillingClient, Transaction};
+pub use billing::{
+    Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,
+    TransactionListResponse,
+};
 pub use chat_integrations::{build_chat_integration_config, ChatIntegrationLaunchConfig};
 pub use client::{
     build_browser_desktop_url,
