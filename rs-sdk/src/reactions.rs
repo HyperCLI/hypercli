@@ -645,11 +645,10 @@ mod tests {
             }
             assert!(current_meta(&meta).is_err(), "{key} must be rejected");
         }
-        for mutated in [
-            json!({ "reactions": group, "reactionSupport": "supported", "reactionsComplete": false }),
-        ] {
-            assert!(current_meta(&mutated).is_err());
-        }
+        let mutated = json!({
+            "reactions": group, "reactionSupport": "supported", "reactionsComplete": false,
+        });
+        assert!(current_meta(&mutated).is_err());
     }
 
     #[test]
@@ -742,20 +741,22 @@ mod tests {
         );
         assert_eq!(meta.reaction_updated_at, None);
         // Duplicate keys/actors and unknown members stay rejected under legacy.
-        for broken in [
-            json!({ "reaction": { "kind": "custom", "value": "teams:heart" }, "count": null,
-                    "actors": [ { "actor": { "id": "teams:user", "isBot": false }, "receipt": null } ], "actorsComplete": false }),
-        ] {
-            let with_duplicate = json!({
-                "reactions": [
-                    { "reaction": { "kind": "custom", "value": "teams:heart" }, "count": null,
-                      "actors": [], "actorsComplete": false },
-                    broken,
-                ],
-                "reactionSupport": "supported", "reactionsComplete": false,
-            });
-            assert!(session_message_meta_from_wire(&with_duplicate, true).is_err());
-        }
+        let first_group = json!({
+            "reaction": {"kind": "custom", "value": "teams:heart"}, "count": null,
+            "actors": [], "actorsComplete": false,
+        });
+        let second_group = json!({
+            "reaction": {"kind": "custom", "value": "teams:heart"}, "count": null,
+            "actors": [
+                {"actor": {"id": "teams:user", "isBot": false}, "receipt": null},
+            ],
+            "actorsComplete": false,
+        });
+        let with_duplicate = json!({
+            "reactions": [first_group, second_group],
+            "reactionSupport": "supported", "reactionsComplete": false,
+        });
+        assert!(session_message_meta_from_wire(&with_duplicate, true).is_err());
         let duplicate_actor = json!({
             "reactions": [
                 { "reaction": { "kind": "custom", "value": "teams:heart" }, "count": null,
@@ -777,17 +778,17 @@ mod tests {
         let first = current_meta(&fixture["row"]["meta"]).unwrap();
         let newer = current_meta(&fixture["event"]["meta"]).unwrap();
         assert_eq!(
-            newer_session_message_meta(Some(&first), Some(&newer)).map(SessionMessageMeta::clone),
+            newer_session_message_meta(Some(&first), Some(&newer)).cloned(),
             Some(newer.clone())
         );
         assert_eq!(
-            newer_session_message_meta(Some(&newer), Some(&first)).map(SessionMessageMeta::clone),
+            newer_session_message_meta(Some(&newer), Some(&first)).cloned(),
             Some(newer.clone())
         );
         // Equal timestamps preserve the current snapshot.
         let copy = current_meta(&fixture["event"]["meta"]).unwrap();
         assert_eq!(
-            newer_session_message_meta(Some(&newer), Some(&copy)).map(SessionMessageMeta::clone),
+            newer_session_message_meta(Some(&newer), Some(&copy)).cloned(),
             Some(newer)
         );
     }
