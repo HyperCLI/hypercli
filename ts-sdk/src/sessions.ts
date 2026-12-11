@@ -1240,12 +1240,15 @@ export class SessionsAPI {
    * A fresh enrollment sends one best-effort `room_invite` email to the
    * account address (the typed address when enrolling by email); unverified
    * account emails are skipped, and a retried enrollment never re-sends.
+   * The receipt reports `email_sent`: true only when this request minted the
+   * membership period and the best-effort mail was accepted.
    */
   async enrollRoomMember(roomId: string, target: {email:string} | {user_id:string}) {
     if (!this.http.post) throw new Error('Room enrollment requires a writable HTTP client');
-    const receipt = await this.http.post<{room_id:string; subject_id:string; member_grant_id:string}>(
+    const receipt = await this.http.post<{room_id:string; subject_id:string; member_grant_id:string; email_sent:boolean}>(
       `/rooms/${encodeURIComponent(roomId)}/members`, target, { retries: 1, redirect: 'error' });
     if (receipt.room_id !== roomId || !receipt.subject_id || !receipt.member_grant_id ||
+        typeof receipt.email_sent !== 'boolean' ||
         ('user_id' in target && receipt.subject_id !== target.user_id)) throw new TypeError('Invalid membership receipt');
     return receipt;
   }
