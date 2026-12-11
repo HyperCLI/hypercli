@@ -323,14 +323,15 @@ implicitly redirect platform callbacks or reconnects. Explicit `HYPER_ACP_WS_URL
 wins; otherwise derive from the Agents base, using the product base only when
 no Agents base is supplied. ACP authentication uses the separate runtime key.
 
-The typed Buzz launch contract (`BuzzLaunchConfig`) is TS-SDK-only:
+The typed Buzz launch contract (`BuzzLaunchConfig`) is TS- and Rust-SDK-only:
 `create_agent` accepts no `buzz=` option, and passing a `buzz` keyword raises
-`TypeError`. Use the TS SDK's `createAgent(runtime, { buzz: ... })` for a
-Buzz-managed identity launch, or render the raw contract yourself over the
-generic launch surface: put `BUZZ_PRIVATE_KEY` (and optionally
-`NOSTR_PRIVATE_KEY`) in `env` — `create_agent` promotes both to launch
+`TypeError`. Use the TS SDK's `createAgent(runtime, { buzz: ... })` or the
+Rust SDK's typed launcher for a Buzz-managed identity launch, or render the raw
+contract yourself over the generic launch surface: put `BUZZ_PRIVATE_KEY` (and
+optionally `NOSTR_PRIVATE_KEY`) in `env` — `create_agent` promotes both to launch
 secrets — and pass the remaining `BUZZ_*` keys as launch environment for the
-managed image to parse at boot.
+managed image to parse at boot. The Python SDK intentionally stays
+env/secrets-driven with no typed Buzz launch config.
 
 Caller environment becomes raw deployment environment values.
 The agents backend currently persists them in `Agent.launch_config`, and
