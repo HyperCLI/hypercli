@@ -567,17 +567,24 @@ describe('session observer loopback', () => {
       });
     });
     const snapshots: unknown[] = [];
+    const startedAt = performance.now();
+    let clock = startedAt;
+    const clockSpy = vi.spyOn(performance, 'now').mockImplementation(() => clock);
     try {
       await api.subscribe('s', () => { throw new Error('activity entered canonical history'); }, {
         signal: stop.signal, onTypingChannel: send => send?.(true), onRoomActivity: actors => {
           snapshots.push(actors);
-          if (!actors.length) stop.abort();
+          if (actors.length) clock = startedAt + 51;
+          else stop.abort();
         },
       });
       expect(commands[0].roomActivity).toBe(true);
       expect(commands[1]).toEqual({ type: 'roomTyping', sessionId: 's', requestId: commands[0].requestId, active: true });
       expect(snapshots.slice(0, 2)).toEqual([[{ kind: 'agent', id: 'atlas' }], []]);
-    } finally { stop.abort(); await close(); }
+    } finally {
+      try { stop.abort(); await close(); }
+      finally { clockSpy.mockRestore(); }
+    }
   });
 
   it('drops invalid optional snapshots while retaining good activity and canonical delivery', async () => {
