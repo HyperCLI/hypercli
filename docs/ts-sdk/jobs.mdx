@@ -100,7 +100,7 @@ const tagged = await client.jobs.list({ tags: ["team=ml", "env=prod"] });
 const details = await client.jobs.get(job.jobId);
 ```
 
-Job responses include `tags` as a string array. Orchestra also adds system tags such as `owner=<id>` and `job=<id>`.
+Job responses include `tags` as a string array: your tags plus the automatic `job:<job_id>` system tag. User-supplied `owner=` or `job=` tags are reserved keys and are rejected at creation.
 
 Runtime-related fields are also available on each job:
 

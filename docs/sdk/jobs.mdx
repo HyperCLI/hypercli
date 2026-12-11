@@ -107,7 +107,7 @@ job = client.jobs.get("job_id")
 | `time_left` | `int` | Remaining runtime in seconds, derived defensively by the SDK |
 | `command` | `str \| None` | Decoded command when returned |
 | `env_vars` | `dict \| None` | Environment variables when returned |
-| `tags` | `list[str] \| None` | Tags when present, including auto-tags such as `owner=<id>` and `job=<id>` |
+| `tags` | `list[str] \| None` | Tags when present, including the automatic `job:<job_id>` system tag |
 | `cold_boot` | `bool` | Whether placement required cold provisioning |
 
 `elapsed` and `time_left` are safe to use even against older Orchestra deployments that still return stale runtime counters, because the SDK recomputes them from the job timestamps when needed.
