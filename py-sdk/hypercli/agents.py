@@ -4098,7 +4098,7 @@ class Deployments:
         body = {key: value for key, value in {"title": title, "mode": mode, "meta": meta}.items()
                 if value is not _UNSET}
         return SessionRecord.from_dict(
-            self._post(f"/sessions/{quote(platform_session_id, safe='')}", json=body)
+            self._patch(f"/sessions/{quote(platform_session_id, safe='')}", json=body)
         )
 
     def list_sessions(

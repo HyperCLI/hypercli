@@ -376,7 +376,9 @@ def test_session_update_wire_and_read_meta(monkeypatch, patch):
     monkeypatch.setattr(httpx.Client, "send", send)
     api = HyperCLI(api_key="caller-key", api_url="https://example.com").deployments
     updated = api.update_session("s/id", **patch)
-    assert requests[0].method == "POST"
+    # Canonical partial-update verb: the backend registers PATCH (and a POST
+    # alias) on this handler; rs-sdk sends PATCH.
+    assert requests[0].method == "PATCH"
     assert str(requests[0].url) == "https://example.com/agents/sessions/s%2Fid"
     assert requests[0].headers["Authorization"] == "Bearer caller-key"
     assert json.loads(requests[0].content) == patch
