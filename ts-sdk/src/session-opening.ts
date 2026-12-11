@@ -1,4 +1,5 @@
 /** The single approved product correlation extension; all other ACP behavior stays vanilla. */
+import { randomUUID } from 'node:crypto';
 import { APP_VERSION } from './version.js';
 
 export const SESSION_OPENING_META_KEY = 'com.hypercli/session-opening';
@@ -44,7 +45,7 @@ export function createSessionOpeningMetadata(options: {
   const metadata = validMetadata({
     app: 'hypercli',
     version: options.version ?? APP_VERSION,
-    requestId: options.requestId ?? globalThis.crypto?.randomUUID(),
+    requestId: options.requestId ?? randomUUID(),
     agentId: options.agentId,
     runner: options.runner,
   });

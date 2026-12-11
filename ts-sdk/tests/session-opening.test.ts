@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { APP_VERSION } from '../src/version.js';
 import {
   createSessionOpeningMetadata,
@@ -8,6 +8,8 @@ import {
 } from '../src/session-opening.js';
 
 const requestId = '123e4567-e89b-42d3-a456-426614174000';
+
+afterEach(() => vi.unstubAllGlobals());
 
 it('constructs and reads only the approved session-opening record', () => {
   const opening = createSessionOpeningMetadata({ agentId: 'agent-1', runner: true, version: '1.2.3', requestId });
@@ -24,6 +26,12 @@ it('uses the committed app release and a fresh UUID by default', () => {
   expect(first.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   expect(second.requestId).not.toBe(first.requestId);
   expect(first).not.toHaveProperty('createdAt');
+});
+
+it('uses Node crypto when the global WebCrypto object is absent (Node 18 module shape)', () => {
+  vi.stubGlobal('crypto', undefined);
+  const opening = createSessionOpeningMetadata({ agentId: 'agent-1', runner: false });
+  expect(opening.requestId).toMatch(/^[0-9a-f-]{36}$/i);
 });
 
 it.each([
