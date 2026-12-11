@@ -43,7 +43,7 @@ job = HyperCLI().jobs.create(
     command=("vllm serve zai-org/GLM-5.3 --revision ba32f8c19c8738e2c57c71798c601d477a7bf844 "
              "--tensor-parallel-size 8 --decode-context-parallel-size 8 --dcp-comm-backend ag_rs "
              "--kv-cache-dtype fp8 --max-model-len 1048576 --gpu-memory-utilization 0.95 "
-             "--enable-chunked-prefill --enable-prefix-caching --max-num-seqs 8 "
+             "--enable-chunked-prefill --enable-prefix-caching "
              "--kv-transfer-config '{\"kv_connector\":\"SimpleCPUOffloadConnector\",\"kv_role\":\"kv_both\","
              "\"kv_connector_extra_config\":{\"cpu_bytes_to_use_per_rank\":208305913856,\"lazy_offload\":false}}' "
              "--served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice "
@@ -88,7 +88,7 @@ job = HyperCLI().jobs.create(
     command=("vllm serve nvidia/GLM-5.3-NVFP4 --revision e3b8f9f2fad29727dfa95e766c5cac18ea1414bf "
              "--tensor-parallel-size 8 --decode-context-parallel-size 8 --dcp-comm-backend ag_rs "
              "--kv-cache-dtype fp8 --max-model-len 1048576 --gpu-memory-utilization 0.97 "
-             "--enable-chunked-prefill --enable-prefix-caching --max-num-seqs 10 "
+             "--enable-chunked-prefill --enable-prefix-caching "
              "--kv-transfer-config '{\"kv_connector\":\"SimpleCPUOffloadConnector\",\"kv_role\":\"kv_both\","
              "\"kv_connector_extra_config\":{\"cpu_bytes_to_use_per_rank\":208305913856,\"lazy_offload\":false}}' "
              "--served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice "
@@ -114,7 +114,7 @@ job = HyperCLI().jobs.create(
     command=("vllm serve zai-org/GLM-5.3 --revision ba32f8c19c8738e2c57c71798c601d477a7bf844 "
              "--tensor-parallel-size 8 --decode-context-parallel-size 8 --dcp-comm-backend ag_rs "
              "--kv-cache-dtype fp8 --max-model-len 1048576 --gpu-memory-utilization 0.95 "
-             "--enable-chunked-prefill --enable-prefix-caching --max-num-seqs 8 "
+             "--enable-chunked-prefill --enable-prefix-caching "
              "--kv-transfer-config '{\"kv_connector\":\"SimpleCPUOffloadConnector\",\"kv_role\":\"kv_both\","
              "\"kv_connector_extra_config\":{\"cpu_bytes_to_use_per_rank\":208305913856,\"lazy_offload\":false}}' "
              "--served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice "
@@ -136,9 +136,7 @@ configured request length. 1M is 1,048,576 tokens.
 | H200 | FP8 (Z.ai) | FP8 | 8 | 0.95 | 8 | 5,242,880 | 5.00× |
 
 <Warning>
-Capacity is not concurrency. `--max-num-seqs` caps the scheduler at 8 active
-sequences on B200 and H200 and at 10 on B300, so each pool has room for more
-full 1M-token contexts than the server runs at once. The pool is a memory
+Capacity is not concurrency. The measured runs explicitly capped active sequences at 8 on B200/H200 and 10 on B300. The launch examples omit those benchmark overrides; TP8 and DCP8 do not require them. The pool is a memory
 estimate, not measured simultaneous requests or a long-context quality score,
 and RAM offload is not counted in it.
 </Warning>
@@ -163,7 +161,7 @@ than ten active sequences on B300.
 | `--gpu-memory-utilization` | `0.95` (B300: `0.97`) | Share of GPU memory vLLM may reserve |
 | `--enable-chunked-prefill` | — | Splits long prefills into chunks |
 | `--enable-prefix-caching` | — | Reuses KV cache for shared prompt prefixes |
-| `--max-num-seqs` | `8` (B300: `10`) | Scheduler cap on active sequences |
+| `--max-num-seqs` | Omitted | Leave scheduling to vLLM unless testing a specific concurrency limit |
 | `--kv-transfer-config` | `SimpleCPUOffloadConnector` | Eager CPU offload with a 194 GiB budget per rank. RAM offload is not counted in the GPU KV pool |
 | `--served-model-name glm-53` | `glm-53` | Model name exposed via `/v1/models` |
 | `--tool-call-parser glm47` | — | Parses GLM tool calls for the OpenAI-compatible API |
