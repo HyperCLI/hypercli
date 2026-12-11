@@ -1,0 +1,188 @@
+---
+title: GLM-5.3 on RTX PRO 6000
+description: Launch full GLM-5.3 on 8× RTX PRO 6000 with stock vLLM at 256K, or GLM-5.3-Flash on 4× RTX PRO 6000 with native 1M context.
+---
+
+Use RTX PRO 6000 Blackwell GPUs (96 GB each, SM120) for two stock-vLLM
+recipes:
+
+- **Full GLM-5.3 on 8 GPUs:** Inferact NVFP4 weights, FP8 KV, TP8 and expert
+  parallelism, with a 256K context limit. No DCP8, custom fork, or writer shim.
+- **GLM-5.3-Flash on 4 GPUs:** RedHatAI NVFP4 weights on stock vLLM 0.32,
+  with native 1M context and public text/vision smoke tests. It is not the
+  same model or runtime path as full GLM-5.3.
+
+Run `hyper jobs gpus` for current availability and pricing. These examples
+create billable jobs when you run them; no job is started by this page. Set
+`JOB_HOST` and `JOB_TOKEN` after launch using the
+[connection steps](/examples/index#connect-to-a-launched-job).
+
+## Full GLM-5.3 on 8× RTX PRO 6000
+
+The smoke-tested stock recipe uses `Inferact/GLM-5.3-NVFP4` with FP8 KV and
+TP8 plus expert parallelism. It is not the packed-NVFP4-KV keylabs lane, which
+requires a separate fork and shim and is outside this page's scope.
+
+Use `vllm/vllm-openai:v0.32.0` for this exact command. Newer images can change
+tokenizer and frontend requirements; do not substitute them blindly.
+
+### Launch with the CLI
+
+The CLI defaults to an interruptible job. Its create surface does not expose
+the SDK's `auth` and `ports` options; use the Python alternative when you need
+an authenticated public load balancer.
+
+```bash
+hyper jobs create \
+  --gpu rtxpro6000 \
+  --count 8 \
+  --runtime 7200 \
+  --name glm53-stock-nvfp4 \
+  --image vllm/vllm-openai:v0.32.0 \
+  -- vllm serve Inferact/GLM-5.3-NVFP4 \
+    --tensor-parallel-size 8 \
+    --enable-expert-parallel \
+    --reasoning-parser glm47 \
+    --tool-call-parser glm47 \
+    --enable-auto-tool-choice \
+    --kv-cache-dtype fp8_e4m3 \
+    --served-model-name glm-5.3-nvfp4 \
+    --max-model-len 262144 \
+    --no-enable-flashinfer-autotune \
+    --host 0.0.0.0 --port 8000
+```
+
+Use `hyper jobs get <id>` and `hyper jobs logs <id>` to inspect the job.
+
+### Launch with the Python SDK
+
+The Python SDK creates an authenticated load balancer directly.
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:v0.32.0",
+    gpu_type="rtxpro6000",
+    gpu_count=8,
+    runtime=7200,
+    interruptible=True,
+    auth=True,
+    ports={"lb": 8000},
+    command=(
+        "vllm serve Inferact/GLM-5.3-NVFP4 "
+        "--tensor-parallel-size 8 "
+        "--enable-expert-parallel "
+        "--reasoning-parser glm47 "
+        "--tool-call-parser glm47 "
+        "--enable-auto-tool-choice "
+        "--kv-cache-dtype fp8_e4m3 "
+        "--served-model-name glm-5.3-nvfp4 "
+        "--max-model-len 262144 "
+        "--no-enable-flashinfer-autotune "
+        "--host 0.0.0.0 --port 8000"
+    ),
+)
+print(job.job_id)
+```
+
+### Verify a real completion
+
+A running job can still be loading weights. Inspect logs before sending
+requests, then verify model registration and a real completion.
+
+```bash
+curl "https://${JOB_HOST}/v1/models" \
+  -H "Authorization: Bearer ${JOB_TOKEN}"
+
+curl "https://${JOB_HOST}/v1/chat/completions" \
+  -H "Authorization: Bearer ${JOB_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "glm-5.3-nvfp4",
+    "messages": [{"role": "user", "content": "What is 17 times 23?"}],
+    "max_tokens": 32
+  }'
+```
+
+The expected arithmetic answer is `391`. The source experiment also verified
+Anthropic `/v1/messages` with the same prompt.
+
+### Evidence and limits
+
+The Virginia experiment passed concurrent public OpenAI and Anthropic requests
+for `17 × 23 = 391`, each in about 1.4 seconds. That is an inference smoke test,
+not a throughput, capacity, or long-context qualification.
+
+- The working context limit is 262,144 tokens. A native 1M attempt failed
+  KV-capacity validation.
+- Vision, concurrency, tool calling, streaming, and maximum-context retrieval
+  were not qualified by that experiment.
+- The older experiment is recorded in
+  `docs/agents/upstream-deploy/vllm-recipes-rtxpro6000-2026-10-29.md` and
+  `keylabs-deploy/gpu-operator/RTXPRO6000-RECIPES.md`.
+
+## GLM-5.3-Flash on 4× RTX PRO 6000
+
+The stock recipe uses `vllm/vllm-openai:v0.32.0` and
+`RedHatAI/GLM-5.3-Flash-NVFP4`.
+
+Launch it with the CLI:
+
+```bash
+hyper jobs create \
+  --gpu rtxpro6000 \
+  --count 4 \
+  --runtime 7200 \
+  --name glm53-flash \
+  --image vllm/vllm-openai:v0.32.0 \
+  -- vllm serve RedHatAI/GLM-5.3-Flash-NVFP4 \
+    --served-model-name glm53-flash \
+    --tensor-parallel-size 4 \
+    --no-enable-flashinfer-autotune \
+    --tool-call-parser glm47 \
+    --reasoning-parser glm45 \
+    --enable-auto-tool-choice \
+    --host 0.0.0.0 --port 8000
+```
+
+Or use the Python SDK when you want the authenticated load balancer:
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:v0.32.0",
+    gpu_type="rtxpro6000",
+    gpu_count=4,
+    runtime=7200,
+    interruptible=True,
+    auth=True,
+    ports={"lb": 8000},
+    command=(
+        "vllm serve RedHatAI/GLM-5.3-Flash-NVFP4 "
+        "--served-model-name glm53-flash "
+        "--tensor-parallel-size 4 "
+        "--no-enable-flashinfer-autotune "
+        "--tool-call-parser glm47 "
+        "--reasoning-parser glm45 "
+        "--enable-auto-tool-choice "
+        "--host 0.0.0.0 --port 8000"
+    ),
+)
+print(job.job_id)
+```
+
+Startup resolved the native 1,048,576-token context in the source test. Text
+and image-understanding requests passed through both OpenAI and Anthropic
+APIs. Video, full-context requests, and concurrency were not tested.
+
+Use `glm53-flash` as the `model` in a chat request. The old
+`vllm/vllm-openai:glm53-flash` tag had an SM120 NoPE cache-writer failure; do
+not substitute it for this pinned v0.32 recipe.
+
+<Note>
+LIL Flash variants with NVFP4 KV also exist. Their 256K pool measurements are
+experimental, with quality and concurrency gates outstanding. They are not
+presented here as production-ready defaults.
+</Note>

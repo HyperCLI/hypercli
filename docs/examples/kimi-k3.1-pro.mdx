@@ -1,0 +1,159 @@
+---
+title: Kimi K3.1 Pro on 8× B300
+description: Launch the current 8× B300, 256K-context vLLM configuration for Moonshot AI's Kimi K3.1 Pro.
+---
+
+This page mirrors the current HyperCLI launch configuration for
+[Moonshot AI's Kimi K3.1 Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro).
+It uses one 8× B300 node, tensor parallelism 8, and a 262,144-token
+(256 KiB) context.
+
+The managed configuration sets `replicas: 0`. This is a configured launch
+example, not evidence of an active deployment or a validated serving run.
+Its configured B300 lanes are `or` and `kr`; the examples select `or`.
+
+Configure `hyper` before using the CLI example. The Python alternative
+requires `hypercli-sdk` and `HYPER_API_KEY`. See
+[hyper jobs](/cli/commands/jobs) and the [jobs SDK](/sdk/jobs) for details.
+Run `hyper jobs gpus` to check current B300 availability and pricing.
+
+<Note>
+`hyper jobs create` submits interruptible jobs but has no port, auth, or
+load-balancer flags. It does not create a public endpoint. Use the Python
+alternative when you need the authenticated endpoint used by the smoke test.
+</Note>
+
+## Launch the configured example
+
+The image, environment, and serve arguments below match the current
+configuration. vLLM listens on container port 8000.
+
+### CLI
+
+```bash
+hyper jobs create \
+  --image vllm/vllm-openai:kimi-k31 \
+  --gpu b300 \
+  --count 8 \
+  --region or \
+  --runtime 14400 \
+  --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
+  --env HF_HOME=/models/.cache/huggingface \
+  --env HF_HUB_CACHE=/models/.cache/huggingface/hub \
+  --env HF_HUB_DISABLE_XET=1 \
+  --env VLLM_ALLREDUCE_USE_FLASHINFER=1 \
+  --env VLLM_USE_V2_MODEL_RUNNER=1 \
+  --env VLLM_ENGINE_READY_TIMEOUT_S=10800 \
+  -- vllm serve moonshotai/Kimi-K3.1-Pro \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --tensor-parallel-size 8 \
+    --served-model-name kimi-k31-pro \
+    --max-model-len 262144 \
+    --trust-remote-code \
+    --gpu-memory-utilization 0.95 \
+    --load-format fastsafetensors \
+    --no-enable-flashinfer-autotune \
+    --kv-cache-dtype nvfp4_ds_mla \
+    --enable-prefix-caching \
+    --enable-prompt-tokens-details \
+    --enable-force-include-usage \
+    --enable-auto-tool-choice \
+    --tool-call-parser kimi_k3 \
+    --reasoning-parser kimi_k3
+```
+
+### Python alternative: authenticated public endpoint
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:kimi-k31",
+    gpu_type="b300",
+    gpu_count=8,
+    region="or",
+    runtime=14400,
+    interruptible=True,
+    auth=True,
+    ports={"lb": 8000},
+    env={
+        "LD_LIBRARY_PATH": (
+            "/usr/local/nvidia/lib64:/usr/local/nvidia/lib:"
+            "/usr/lib/x86_64-linux-gnu"
+        ),
+        "HF_HOME": "/models/.cache/huggingface",
+        "HF_HUB_CACHE": "/models/.cache/huggingface/hub",
+        "HF_HUB_DISABLE_XET": "1",
+        "VLLM_ALLREDUCE_USE_FLASHINFER": "1",
+        "VLLM_USE_V2_MODEL_RUNNER": "1",
+        "VLLM_ENGINE_READY_TIMEOUT_S": "10800",
+    },
+    command=(
+        "vllm serve moonshotai/Kimi-K3.1-Pro "
+        "--host 0.0.0.0 "
+        "--port 8000 "
+        "--tensor-parallel-size 8 "
+        "--served-model-name kimi-k31-pro "
+        "--max-model-len 262144 "
+        "--trust-remote-code "
+        "--gpu-memory-utilization 0.95 "
+        "--load-format fastsafetensors "
+        "--no-enable-flashinfer-autotune "
+        "--kv-cache-dtype nvfp4_ds_mla "
+        "--enable-prefix-caching "
+        "--enable-prompt-tokens-details "
+        "--enable-force-include-usage "
+        "--enable-auto-tool-choice "
+        "--tool-call-parser kimi_k3 "
+        "--reasoning-parser kimi_k3"
+    ),
+)
+print(job.job_id)
+```
+
+To use the other configured lane, replace `--region or` with `--region kr`,
+or `region="or"` with `region="kr"`. The served model name is
+`kimi-k31-pro`; the checkpoint is `moonshotai/Kimi-K3.1-Pro`. The
+configuration uses MXFP4 weights and an `nvfp4_ds_mla` KV cache.
+
+<Note>
+The upstream baseline recommends `--max-num-seqs 128`, but the current
+configuration omits that flag. It is intentionally not added here, and its
+use has not been validated by this example.
+</Note>
+
+<Warning>
+A cold start downloads approximately 1.4 TB of weights and can take hours.
+The configured readiness timeout and initial runtime are both 14,400 seconds
+(four hours), while `VLLM_ENGINE_READY_TIMEOUT_S` is 10,800 seconds. Watch
+the logs and allow for the long timeout; a running job is not necessarily a
+ready model server.
+</Warning>
+
+## Inspect the job
+
+Set `JOB_ID` to the ID printed by either launch example, then inspect the
+job and follow its logs:
+
+```bash
+hyper jobs get "$JOB_ID"
+hyper jobs logs "$JOB_ID" --follow
+```
+
+Log following continues until you press Ctrl+C. Use `hyper jobs get` again
+to confirm the final job state.
+
+## Smoke-test the endpoint
+
+After launching with the Python alternative and waiting for the server,
+[set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+Then list the exposed models without printing the service token:
+
+```bash
+curl --fail --silent --show-error \
+  "https://${JOB_HOST}/v1/models" \
+  -H "Authorization: Bearer ${JOB_TOKEN}"
+```
+
+Look for `kimi-k31-pro` in the JSON response.

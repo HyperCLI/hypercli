@@ -1,0 +1,191 @@
+---
+title: Kimi K2.6 on B300 or H200
+description: Run upstream vLLM recipes for Kimi K2.6 on 4× B300 NVFP4 or 8× H200 INT4 with HyperCLI jobs.
+---
+
+The [official vLLM recipe](https://recipes.vllm.ai/moonshotai/Kimi-K2.6)
+provides the 8× H200 INT4 and 4× B300 NVFP4 with Eagle3 configurations
+below. They are upstream-provided and untested on HyperCLI; no launch,
+readiness, output-quality, or performance validation is claimed.
+
+Only `--host 0.0.0.0 --port 8000` is appended to each upstream serve command
+so vLLM listens on container port 8000. The B300 environment variable is
+passed with `--env` or `env` instead of an `export`. All other serve
+arguments and the B300 environment value are copied from upstream.
+
+Configure `hyper` before using the CLI examples. The Python alternatives
+require `hypercli-sdk` and `HYPER_API_KEY`. See
+[hyper jobs](/cli/commands/jobs) and the [jobs SDK](/sdk/jobs) for details.
+The upstream recipe requires vLLM 0.25.0 or newer.
+
+<Warning>
+Both configurations use `vllm/vllm-openai:latest`, as upstream does. This
+tag is mutable, and no local immutable image pin is supplied for these
+recipes. A later launch can therefore resolve to different image contents.
+</Warning>
+
+<Note>
+`hyper jobs create` submits interruptible jobs but has no port, auth, or
+load-balancer flags. It does not create a public endpoint. The Python
+alternatives add the authenticated endpoint used by the smoke test.
+</Note>
+
+The extra JSON escaping in the CLI blocks is intentional. It preserves the
+upstream JSON values through your shell and the job host's second parse.
+
+## 8× H200 INT4
+
+This uses the upstream recipe's default H200 checkpoint,
+`moonshotai/Kimi-K2.6`, with tensor parallelism 8.
+
+### CLI
+
+```bash
+hyper jobs create \
+  --image vllm/vllm-openai:latest \
+  --gpu h200 \
+  --count 8 \
+  --runtime 14400 \
+  -- vllm serve moonshotai/Kimi-K2.6 \
+    --trust-remote-code \
+    --tensor-parallel-size 8 \
+    --tool-call-parser kimi_k2 \
+    --enable-auto-tool-choice \
+    --reasoning-parser kimi_k2 \
+    --speculative-config \
+      "'{\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\",\"method\":\"eagle3\",\"num_speculative_tokens\":3}'" \
+    --mm-encoder-tp-mode data \
+    --host 0.0.0.0 \
+    --port 8000
+```
+
+### Python alternative: authenticated public endpoint
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:latest",
+    gpu_type="h200",
+    gpu_count=8,
+    runtime=14400,
+    interruptible=True,
+    auth=True,
+    ports={"lb": 8000},
+    command=(
+        "vllm serve moonshotai/Kimi-K2.6 "
+        "--trust-remote-code "
+        "--tensor-parallel-size 8 "
+        "--tool-call-parser kimi_k2 "
+        "--enable-auto-tool-choice "
+        "--reasoning-parser kimi_k2 "
+        "--speculative-config "
+        "'{\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\","
+        "\"method\":\"eagle3\",\"num_speculative_tokens\":3}' "
+        "--mm-encoder-tp-mode data "
+        "--host 0.0.0.0 --port 8000"
+    ),
+)
+print(job.job_id)
+```
+
+## 4× B300 NVFP4
+
+This uses the upstream guide's **NVIDIA B300: NVFP4 with Eagle3** command,
+not the query builder's 8× B300 default. It serves
+`nvidia/Kimi-K2.6-NVFP4` with tensor parallelism 4.
+
+### CLI
+
+```bash
+hyper jobs create \
+  --image vllm/vllm-openai:latest \
+  --gpu b300 \
+  --count 4 \
+  --runtime 14400 \
+  --env VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm \
+  -- vllm serve nvidia/Kimi-K2.6-NVFP4 \
+    --tensor-parallel-size 4 \
+    --trust-remote-code \
+    --kv-cache-dtype fp8 \
+    --block-size 64 \
+    --attention-backend TOKENSPEED_MLA \
+    --attention-config \
+      "'{\"use_prefill_query_quantization\":true}'" \
+    --compilation-config \
+      "'{\"cudagraph_mode\":\"FULL_AND_PIECEWISE\",\"custom_ops\":[\"all\"]}'" \
+    --max-cudagraph-capture-size 2048 \
+    --speculative-config \
+      "'{\"method\":\"eagle3\",\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\",\"num_speculative_tokens\":4}'" \
+    --host 0.0.0.0 \
+    --port 8000
+```
+
+### Python alternative: authenticated public endpoint
+
+```python
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="vllm/vllm-openai:latest",
+    gpu_type="b300",
+    gpu_count=4,
+    runtime=14400,
+    interruptible=True,
+    auth=True,
+    ports={"lb": 8000},
+    env={"VLLM_FLASHINFER_ALLREDUCE_BACKEND": "trtllm"},
+    command=(
+        "vllm serve nvidia/Kimi-K2.6-NVFP4 "
+        "--tensor-parallel-size 4 "
+        "--trust-remote-code "
+        "--kv-cache-dtype fp8 "
+        "--block-size 64 "
+        "--attention-backend TOKENSPEED_MLA "
+        "--attention-config "
+        "'{\"use_prefill_query_quantization\":true}' "
+        "--compilation-config "
+        "'{\"cudagraph_mode\":\"FULL_AND_PIECEWISE\","
+        "\"custom_ops\":[\"all\"]}' "
+        "--max-cudagraph-capture-size 2048 "
+        "--speculative-config "
+        "'{\"method\":\"eagle3\","
+        "\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\","
+        "\"num_speculative_tokens\":4}' "
+        "--host 0.0.0.0 --port 8000"
+    ),
+)
+print(job.job_id)
+```
+
+The four-hour runtime is a launch allowance, not a measured startup time.
+Neither CLI example sets `--region`, and neither Python example sets
+`region`. Run `hyper jobs gpus` for current availability and pricing, then
+add the appropriate region option if you want to pin a listed region.
+
+## Inspect the job
+
+Set `JOB_ID` to the ID printed by your launch example, then inspect the job
+and follow its logs:
+
+```bash
+hyper jobs get "$JOB_ID"
+hyper jobs logs "$JOB_ID" --follow
+```
+
+Log following continues until you press Ctrl+C. Use `hyper jobs get` again
+to confirm the final job state.
+
+## Smoke-test either endpoint
+
+After launching with a Python alternative and waiting for the server,
+[set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+Then list its models without printing the service token:
+
+```bash
+curl --fail --silent --show-error \
+  "https://${JOB_HOST}/v1/models" \
+  -H "Authorization: Bearer ${JOB_TOKEN}"
+```
+
+Look for the selected checkpoint's model ID in the JSON response.

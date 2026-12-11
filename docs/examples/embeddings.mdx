@@ -17,19 +17,71 @@ vLLM supports running embedding models with an OpenAI-compatible `/v1/embeddings
 
 ### Quick Launch
 
+Use the CLI with the current CUDA 13 image and Blackwell-compatible driver
+library path:
+
+```bash
+hyper jobs create \
+  --gpu l40s \
+  --count 1 \
+  --region se \
+  --runtime 3600 \
+  --name qwen3-embedding-4b \
+  --image vllm/vllm-openai:v0.20.0-cu130 \
+  --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
+  -- vllm serve Qwen/Qwen3-Embedding-4B \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --served-model-name qwen3-embedding-4b \
+    --trust-remote-code \
+    --runner pooling
+```
+
+Or create the same endpoint with an authenticated load balancer through the
+Python SDK:
+
 ```python
+import os
+
 from hypercli import HyperCLI
 
 job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:v0.15.1",
+    image="vllm/vllm-openai:v0.20.0-cu130",
     gpu_type="l40s", gpu_count=1, region="se", runtime=3600,
     interruptible=True, auth=True, ports={"lb": 8000},
+    env={
+        "LD_LIBRARY_PATH": "/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu",
+    },
     command=("vllm serve Qwen/Qwen3-Embedding-4B "
              "--host 0.0.0.0 --port 8000 --served-model-name qwen3-embedding-4b "
              "--trust-remote-code --runner pooling"),
 )
 print(job.job_id)
 ```
+
+### L4 alternative
+
+For a smaller 24 GB Ada GPU, replace the GPU type with `l4`:
+
+```bash
+hyper jobs create \
+  --gpu l4 \
+  --count 1 \
+  --runtime 3600 \
+  --name qwen3-embedding-4b-l4 \
+  --image vllm/vllm-openai:v0.20.0-cu130 \
+  --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
+  -- vllm serve Qwen/Qwen3-Embedding-4B \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --served-model-name qwen3-embedding-4b \
+    --trust-remote-code \
+    --runner pooling
+```
+
+For Python, use `gpu_type="l4"` with the same image, environment, and command.
+L4 is a launch candidate, not a locally validated default: readiness, driver
+compatibility, and throughput still need a live check.
 
 ### Usage
 
@@ -105,13 +157,10 @@ print(job.job_id)
 
 On a single L40S with Qwen3-Embedding-4B:
 - **Throughput:** ~2,000 embeddings/sec (short texts)
-- **Dimensions:** 2,048
+- **Dimensions:** 2,560
 - **Boot time:** ~3 minutes (image pull + model download)
 
-## Spot Pricing
+## Availability and pricing
 
-| GPU | Spot $/hr |
-|---|---|
-| 🇸🇪 L40S Stockholm | ~$0.70 |
-| 🇺🇸 L40S Ohio | ~$0.80 |
-| 🇺🇸 L40S Oregon | ~$0.90 |
+Run `hyper jobs gpus` for live availability and spot or on-demand prices for
+L40S, L4, and other supported GPU types.

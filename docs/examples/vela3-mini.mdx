@@ -1,0 +1,135 @@
+---
+title: Vela 3 Mini decisions on L40S and RTX 4000 Ada
+description: Run the Vela 3 Mini structured decision model with the actual HyperCLI L40S and RTX 4000 SFF Ada launch configuration.
+---
+
+[Vela 3 Mini](https://huggingface.co/vllm-sr/vela3-mini) backs the HyperCLI
+`decision` model. It returns labels and probabilities from text or image
+evidence instead of generating a chat answer. Choosing an action does not
+execute it.
+
+The current operator configuration uses:
+
+- `rtx4000sffada` on `rtx4k1.hypercli.com` for the hosted lane.
+- One L40S for each primary lane in `kr`, `oh`, and `va`.
+- One L40S fallback lane in `fi` when hosted capacity is unavailable.
+
+The image is `git.nedos.co/hypercli/hypercli-vllm-vela:prod`, and its entrypoint
+is `python3 /opt/vela/serve.py`. It is not a `vllm serve` launch.
+
+<Note>
+Registry access is required for this private image. The Python example passes
+`registry_auth`; the CLI example assumes the job host already has access. The
+server also requires `VLLM_API_KEY` for the decision API.
+</Note>
+
+## Launch with the CLI
+
+The CLI defaults to an interruptible job. It uses the same image, model,
+memory utilization, and 65,536-token context as the operator configuration.
+
+```bash
+hyper jobs create \
+  --gpu l40s \
+  --count 1 \
+  --runtime 1800 \
+  --name vela3-mini \
+  --image git.nedos.co/hypercli/hypercli-vllm-vela:prod \
+  --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
+  --env "PYTORCH_ALLOC_CONF=expandable_segments:True" \
+  -- python3 /opt/vela/serve.py \
+    --gpu-memory-utilization 0.92 \
+    --max-model-len 65536
+```
+
+For the current hosted GPU family, replace `--gpu l40s` with
+`--gpu rtx4000sffada` when `hyper jobs gpus` lists that type. Keep the count at
+one. Use `hyper jobs get <id>` and `hyper jobs logs <id>` to inspect the job
+and wait for application readiness.
+
+## Launch with the Python SDK
+
+This variant supplies private-registry credentials and an authenticated load
+balancer. Set `REGISTRY_USERNAME`, `REGISTRY_PASSWORD`, and `VLLM_API_KEY` in
+the environment; do not put their values in source.
+
+```python
+import os
+
+from hypercli import HyperCLI
+
+job = HyperCLI().jobs.create(
+    image="git.nedos.co/hypercli/hypercli-vllm-vela:prod",
+    registry_auth={
+        "username": os.environ["REGISTRY_USERNAME"],
+        "password": os.environ["REGISTRY_PASSWORD"],
+    },
+    gpu_type="l40s",
+    gpu_count=1,
+    runtime=1800,
+    interruptible=True,
+    auth=True,
+    ports={"lb": 8000},
+    env={
+        "VLLM_API_KEY": os.environ["VLLM_API_KEY"],
+        "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+    },
+    command=(
+        "python3 /opt/vela/serve.py "
+        "--gpu-memory-utilization 0.92 "
+        "--max-model-len 65536"
+    ),
+)
+print(job.job_id)
+```
+
+To reproduce the hosted GPU family, use `gpu_type="rtx4000sffada"` instead.
+For a public L40S alternative, choose an available region from
+`hyper jobs gpus`; the existing primary lanes are `kr`, `oh`, and `va`.
+
+## Ask for a structured decision
+
+After setting `JOB_HOST` and `JOB_TOKEN` with the
+[connection steps](/examples/index#connect-to-a-launched-job), send the
+evidence and the exact allowed labels to `/v1/systemone`:
+
+```bash
+curl "https://${JOB_HOST}/v1/systemone" \
+  -H "Authorization: Bearer ${JOB_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "decision",
+    "state": "Two tests are still running.",
+    "questions": {
+      "release": {
+        "type": "choice",
+        "instructions": "Is the build ready to release?",
+        "criteria": {
+          "ready": "All tests passed",
+          "wait": "Tests are pending or failed"
+        }
+      }
+    }
+  }'
+```
+
+Read `answers.release.choice` for the selected label and
+`answers.release.probabilities` for the probability of each label. The same
+endpoint also accepts `noul`, `score`, and `span` question types; see the
+[structured decision model API](https://docs.vllm.ai/en/latest/models/structured_decisions_models/).
+
+The model service requires Bearer authentication on `/health`, `/v1/models`,
+and `/v1/systemone`. A running job is not ready until a real decision request
+succeeds.
+
+## Implementation notes
+
+- The service loads `vllm-sr/vela3-mini` at the pinned model revision recorded
+  in `services/hypercli-vllm-vela/serve.py`.
+- `--max-model-len 65536` sets the request context, not a generated answer
+  length.
+- `PYTORCH_ALLOC_CONF=expandable_segments:True` matches the operator
+  environment.
+- The source launch configuration is in `pulumi/pulumi-agents-k8s/gpus.yaml`
+  under `vela3-mini`; the decision request shape is documented under
+  [Models](/inference/models#decision-model).
