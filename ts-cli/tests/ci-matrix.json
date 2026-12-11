@@ -236,6 +236,7 @@
         { "argv": ["--help"] },
         { "argv": ["ls", "--help"] },
         { "argv": ["search", "--help"] },
+        { "argv": ["stat", "--help"] },
         { "argv": ["get", "--help"] },
         { "argv": ["set", "--help"] }
       ]

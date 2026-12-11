@@ -63,6 +63,16 @@ describe('generic integration commands', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(chunks.join('')).toBe('');
   });
+  it('import still requires --file and never falls back to stdin', async () => {
+    // Reading stdin is set's default alone. A stand-in counts any read of this process's stdin.
+    const reads = vi.fn();
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue({ [Symbol.asyncIterator]: reads } as unknown as NodeJS.ReadStream);
+    await expect(run(ctx(), ['import', 'fourth'])).rejects.toThrow('--file is required; use - for stdin');
+    await expect(run(ctx(), ['import', 'fourth', '--file', ''])).rejects.toThrow('--file is required; use - for stdin');
+    expect(reads).not.toHaveBeenCalled();
+    expect(readFile).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it('does not echo provider error bodies containing submitted credentials', async () => {
     fetchMock.mockResolvedValue(response({ detail: 'synthetic-private-input' }, 400));
     const error = await run(ctx(), ['call', 'fourth', 'POST', 'v1/search', '{}']).catch((err: unknown) => err);

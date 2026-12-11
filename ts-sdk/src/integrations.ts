@@ -41,6 +41,8 @@ export interface ConnectionInfo {
   label: string | null;
   tags?: Record<string, string>;
   createdAt: string | null;
+  /** When the facade last accepted a write to this connection. Absent for a row it never stamped. */
+  updatedAt?: string | null;
 }
 
 export interface ConnectionEntry extends Provider {
@@ -122,7 +124,7 @@ function tagMatches(row: ConnectionInfo, tags: Record<string, string>): boolean 
 }
 
 function connectionInfoFromDict(data: any): ConnectionInfo {
-  return {
+  const row: ConnectionInfo = {
     id: String(data?.id ?? data?.connection_id ?? ''),
     errors: Array.isArray(data?.errors) ? data.errors.map(String) : [],
     hyperEnabled: data?.hyper_enabled ?? data?.hyperEnabled ?? (typeof data?.enabled === 'boolean' ? data.enabled : null),
@@ -130,6 +132,10 @@ function connectionInfoFromDict(data: any): ConnectionInfo {
     tags: data?.tags === undefined ? undefined : connectionTags(data.tags, 502),
     createdAt: stringOrNull(data?.created_at ?? data?.createdAt),
   };
+  // Emitted only when the facade sent it: a row with no stamp has no key at all.
+  const updatedAt = data?.updated_at ?? data?.updatedAt;
+  if (updatedAt !== undefined) row.updatedAt = stringOrNull(updatedAt);
+  return row;
 }
 
 function connectionEntryFromDict(name: string, data: any): ConnectionEntry {

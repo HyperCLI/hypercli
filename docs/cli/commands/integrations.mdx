@@ -133,6 +133,7 @@ hyper integrations import <provider> --file ./credentials.json --connection <id>
 ```
 
 - `--file` is required. `-` reads stdin to EOF and leaves nothing on disk.
+  Only `hyper credentials set` reads stdin without `--file`.
 - The document allows exactly `credentials` and an optional
   `connection_config`. One that is unreadable, is not JSON, or carries any
   other key exits 2 before any request, and none of it is echoed.
@@ -151,7 +152,8 @@ hyper integrations unset <provider> --agent <agent>
 - With `--agent`, `enable` and `disable` write that one agent's override and
   leave the account's connection alone.
 - Without `--agent`, they flip the account's connection for everyone, using
-  `--connection ID` to pick which one.
+  `--connection ID` to pick which one, and record the time of that write on the
+  connection.
 - `--agent` and `--connection` cannot be combined: an override is per provider,
   not per connection.
 - `unset` removes the override, which is the only thing it can do, so it
@@ -177,6 +179,13 @@ of a pair, or neither, exits 2. A `--tag` list replaces the whole tag set, so
 omit `--tag` to keep the existing tags. `disconnect` removes the connection,
 and every tool that used it fails from then on.
 
+Each connection also has a last-written time: when its latest write through the
+platform landed. An import, a rename, a retag, and switching a connection on or
+off each move it. An agent's override does not touch the connection, and neither
+does a refused or failed write. It says when, never what. `search --json` and
+`connections --json` print it as `updatedAt` for a connection that has one; for
+a stored password, `hyper credentials stat` shows it as `UPDATED_AT`.
+
 ## Stored Passwords And Their Management
 
 The `password` provider stores BASIC username and password credentials. Read
@@ -185,7 +194,7 @@ the provider-keyed forms below do what that family cannot:
 
 | Need | Command |
 | --- | --- |
-| Say whether one exact name is taken | `hyper integrations resolve password <name>` |
+| Print only the ID of one exact name, or say that it is free or tied | `hyper integrations resolve password <name>` |
 | Create under a name, or replace by ID, with no name lookup | `hyper integrations import password --file <path> --label <name>`, or the same command with `--connection <id>` |
 | Read by provider and selector | `hyper integrations credentials password --field <field>` |
 | Delete | `hyper integrations disconnect password --connection <id>` |

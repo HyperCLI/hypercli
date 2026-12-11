@@ -102,6 +102,7 @@ describe('IntegrationsAPI', () => {
   it('keeps legacy fixtures compatible without treating missing tags as an empty map', async () => {
     const row: ConnectionInfo = { id: 'c1', errors: [], hyperEnabled: true, label: null, createdAt: null };
     expect(row.tags).toBeUndefined();
+    expect(row.updatedAt).toBeUndefined();
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'password': {
       connected: true, backend_available: true,
       connections: [{ connection_id: 'c1', label: 'Legacy', enabled: true }],
@@ -317,6 +318,22 @@ describe('IntegrationsAPI', () => {
     for (const invalid of CONTRACT.invalid_tags) {
       await expect(api.updateConnection('password', 'c1', { tags: invalid.value })).rejects.toThrow('Invalid connection tags');
     }
+  });
+
+  it('carries updatedAt only for a row the facade stamped', async () => {
+    const unstamped = { connection_id: 'old', enabled: true };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ connections: { 'password': {
+      connected: true, backend_available: true,
+      connections: [unstamped, { ...unstamped, connection_id: 'new', updated_at: '2026-12-10T08:00:00.000Z' }],
+    } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new IntegrationsAPI('key', { apiBase: 'http://integrations.test/integrations' });
+    const [entry] = await api.listConnections({ provider: 'password' });
+    const [oldRow, stamped] = entry.connections ?? [];
+    // A row with no stamp has no key: not in the object, not in its JSON.
+    expect(oldRow).not.toHaveProperty('updatedAt');
+    expect(JSON.stringify(oldRow)).not.toContain('updatedAt');
+    expect(stamped.updatedAt).toBe('2026-12-10T08:00:00.000Z');
   });
 
   it('never chooses arbitrarily among duplicate exact labels', async () => {
