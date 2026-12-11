@@ -210,6 +210,42 @@
         { "argv": ["delete", "--help"] }
       ]
     },
+    "workspaces": {
+      "tests": ["workspaces"],
+      "windows": false,
+      "smokes": [
+        { "argv": ["--help"] },
+        { "argv": ["list", "--help"] },
+        { "argv": ["get", "--help"] },
+        { "argv": ["search", "--help"] },
+        { "argv": ["create", "--help"] },
+        { "argv": ["ensure", "--help"] },
+        { "argv": ["update", "--help"] },
+        { "argv": ["delete", "--help"] },
+        { "argv": ["grant", "--help"] },
+        { "argv": ["grants", "--help"] },
+        { "argv": ["update-grant", "--help"] },
+        { "argv": ["revoke", "--help"] },
+        { "argv": ["accept-invite", "--help"] },
+        { "argv": ["access", "--help"] },
+        { "argv": ["agents", "--help"] },
+        { "argv": ["display", "--help"] },
+        { "argv": ["manifest", "--help"] },
+        { "argv": ["sync", "--help"] },
+        { "argv": ["download", "--help"] },
+        { "argv": ["download-url", "--help"] },
+        { "argv": ["wait", "--help"] },
+        { "argv": ["files", "list", "--help"] },
+        { "argv": ["files", "get", "--help"] },
+        { "argv": ["files", "update", "--help"] },
+        { "argv": ["files", "upload", "--help"] },
+        { "argv": ["files", "search", "--help"] },
+        { "argv": ["files", "regenerate", "--help"] },
+        { "argv": ["files", "meta", "--help"] },
+        { "argv": ["files", "markdown", "--help"] },
+        { "argv": ["files", "delete", "--help"] }
+      ]
+    },
     "integrations": {
       "tests": ["integrations", "integrations-mcp", "integrations-contract"],
       "windows": false,

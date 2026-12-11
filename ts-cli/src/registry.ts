@@ -10,6 +10,7 @@ import agent from './commands/agent.js';
 import * as acp from './commands/acp.js';
 import * as configure from './commands/configure.js';
 import * as files from './commands/files.js';
+import * as workspaces from './commands/workspaces.js';
 import * as flow from './commands/flow.js';
 import * as host from './commands/host.js';
 import * as integrations from './commands/integrations.js';
@@ -46,6 +47,7 @@ export const GROUPS: readonly CommandGroup[] = [
   jobs,
   flow,
   files,
+  workspaces,
   integrations,
   credentials,
   voice,
