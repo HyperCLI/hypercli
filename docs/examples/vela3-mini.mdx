@@ -138,12 +138,13 @@ succeeds.
 
 ## Implementation notes
 
-- The service loads `vllm-sr/vela3-mini` at the pinned model revision recorded
-  in `services/hypercli-vllm-vela/serve.py`.
+- The service loads `vllm-sr/vela3-mini` at the revision pinned inside the
+  `hypercli-vllm-vela` image used in the launch blocks above; its entrypoint is
+  `python3 /opt/vela/serve.py`.
 - `--max-model-len 65536` sets the request context, not a generated answer
   length.
 - `PYTORCH_ALLOC_CONF=expandable_segments:True` matches the operator
   environment.
-- The source launch configuration is in `pulumi/pulumi-agents-k8s/gpus.yaml`
-  under `vela3-mini`; the decision request shape is documented under
-  [Models](/inference/models#decision-model).
+- The launch blocks above mirror the deployed lanes; confirm the live GPU
+  families and regions with `hyper jobs gpus`. The decision request shape is
+  documented under [Models](/inference/models#decision-model).
