@@ -475,6 +475,14 @@ export {
   type CodingAgentAcpTarget,
   type SessionSnapshot,
 } from './acp.js';
+export {
+  createSessionOpeningMetadata,
+  SESSION_OPENING_META_KEY,
+  sessionOpeningMeta,
+  sessionOpeningOf,
+  type SessionOpeningMeta,
+  type SessionOpeningMetadata,
+} from './acp.js';
 export { CodingAgentAcpPool, type AcpLease } from './acp-pool.js';
 export { buildAdditionalMcpEnv, buildSessionMcpServers } from './mcp.js';
 export { defaultAcpProxyWsUrl } from './agent-urls.js';

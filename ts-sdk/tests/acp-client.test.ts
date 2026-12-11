@@ -3,7 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { Agent, Deployments } from '../src/agents.js';
 import type { HTTPClient } from '../src/http.js';
-import { CodingAgentAcpClient, CodingAgentAcpConnectionError, CodingAgentSessionStartupError, type CodingAgentAcpConnectOptions, type CodingAgentAcpDiagnostic } from '../src/acp.js';
+import { CodingAgentAcpClient, CodingAgentAcpConnectionError, CodingAgentSessionStartupError, createSessionOpeningMetadata, sessionOpeningOf, type CodingAgentAcpConnectOptions, type CodingAgentAcpDiagnostic } from '../src/acp.js';
 import { CodingAgentAcpPool } from '../src/acp-pool.js';
 import { buildAdditionalMcpEnv } from '../src/mcp.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
@@ -160,6 +160,24 @@ it('constructs exact v1 initialize/new/prompt/resume requests with no private wi
   expect(f.urls[0].pathname).toBe('/ws/acp');
   expect(f.urls[0].searchParams.get('token')).toBe('test-token');
   expect(f.urls[0].searchParams.has('session_id')).toBe(false);
+});
+
+it('adds only approved opening metadata to new and its deliberate prompt, never resume or later turns', async () => {
+  const f = await fixture(), client = await f.connect();
+  const sessionOpening = createSessionOpeningMetadata({ agentId: 'agent', runner: false, version: 'test-release' });
+  const { sessionId } = await client.newSession({ sessionOpening });
+  await client.prompt(sessionId, 'Initialize this session and introduce yourself.', { sessionOpening });
+  await client.prompt(sessionId, 'A real later user turn');
+  await client.resumeSession(sessionId);
+
+  const created = f.calls('session/new')[0];
+  const opening = f.calls('session/prompt')[0];
+  expect(sessionOpeningOf(created.params)).toEqual(sessionOpening);
+  expect(sessionOpeningOf(opening.params)).toEqual(sessionOpening);
+  expect(created.params).toMatchObject({ cwd: '/platform', mcpServers: [] });
+  expect(opening.params.prompt).toEqual([{ type: 'text', text: 'Initialize this session and introduce yourself.' }]);
+  expect(f.calls('session/prompt')[1].params).toEqual({ sessionId, prompt: [{ type: 'text', text: 'A real later user turn' }] });
+  expect(f.calls('session/resume')[0].params).toEqual({ sessionId, cwd: '/platform', mcpServers: [] });
 });
 
 it('keeps source in the platform query only', async () => {

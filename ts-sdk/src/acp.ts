@@ -2,7 +2,10 @@
 import NodeWebSocket from 'ws';
 import * as acp from '@agentclientprotocol/sdk';
 import { createWebSocketStream, MemoryAcpCookieStore, type WebSocketConstructor, type WebSocketLike } from '@agentclientprotocol/sdk/experimental/ws-client';
+import { sessionOpeningMeta, type SessionOpeningMetadata } from './session-opening.js';
 
+export { createSessionOpeningMetadata, SESSION_OPENING_META_KEY, sessionOpeningMeta, sessionOpeningOf } from './session-opening.js';
+export type { SessionOpeningMeta, SessionOpeningMetadata } from './session-opening.js';
 export type { ContentBlock, SessionNotification, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 export type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk';
 export type CodingAgentAcpProtocolVersion = 1;
@@ -251,7 +254,7 @@ export class CodingAgentAcpClient {
       throw error;
     }
   }
-  async newSession(options: { cwd?: string; mcpServers?: acp.McpServer[] } = {}): Promise<acp.NewSessionResponse> {
+  async newSession(options: { cwd?: string; mcpServers?: acp.McpServer[]; sessionOpening?: SessionOpeningMetadata } = {}): Promise<acp.NewSessionResponse> {
     const cwd = await this.observe('cwd', async () => {
       const supplied = options.cwd ?? this.options.cwd;
       if (supplied !== undefined) return supplied;
@@ -261,7 +264,9 @@ export class CodingAgentAcpClient {
     // No composed defaults: the Hyper-ACP host hydrates the session MCP set
     // from pod launch env, so an unspecified list means "no client additions".
     const mcpServers = structuredClone(options.mcpServers ?? this.options.mcpServers ?? []);
-    const result = await this.observe('new', () => this.request<acp.NewSessionResponse>('session/new', { cwd, mcpServers }));
+    const result = await this.observe('new', () => this.request<acp.NewSessionResponse>('session/new', {
+      cwd, mcpServers, ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
+    }));
     this.sessions.set(result.sessionId, { cwd, mcpServers });
     if (result.configOptions) this.sessionConfig.set(result.sessionId, result.configOptions);
     return result;
@@ -319,7 +324,8 @@ export class CodingAgentAcpClient {
     if (result.configOptions) this.sessionConfig.set(sessionId, result.configOptions);
     return result;
   }
-  async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[]): Promise<acp.PromptResponse> {
+  async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[],
+    options: { sessionOpening?: SessionOpeningMetadata } = {}): Promise<acp.PromptResponse> {
     const pending = { sessionId, controller: new AbortController() };
     this.pendingPrompts.add(pending);
     try {
@@ -327,7 +333,9 @@ export class CodingAgentAcpClient {
       pending.controller.signal.throwIfAborted();
     } finally { this.pendingPrompts.delete(pending); }
     const blocks = typeof prompt === 'string' ? [{ type: 'text' as const, text: prompt }] : Array.isArray(prompt) ? prompt : [prompt];
-    return this.observe('prompt', () => this.request<acp.PromptResponse>('session/prompt', { sessionId, prompt: blocks }));
+    return this.observe('prompt', () => this.request<acp.PromptResponse>('session/prompt', {
+      sessionId, prompt: blocks, ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
+    }));
   }
   async cancel(sessionId: string): Promise<void> {
     for (const pending of this.pendingPrompts) {
