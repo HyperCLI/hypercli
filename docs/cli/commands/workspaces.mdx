@@ -1,10 +1,96 @@
 ---
-title: Workspace APIs
-description: Manage shared knowledge through supported SDKs.
+title: hyper workspaces
+description: Create and manage shared knowledge workspaces: upload documents, search their Markdown projections, manage grants and invites, sync to disk.
 ---
 
-The former `hyper workspaces` command was removed with the Python CLI.
-Use the [Python Workspace SDK](/sdk/workspaces) or
-[TypeScript Workspace SDK](/ts-sdk/workspaces) for workspace files, search,
-grants, manifests, downloads, and synchronization. The supported TypeScript
-CLI does not register a `workspaces` group.
+`hyper workspaces` manages shared knowledge Workspaces: durable document collections with versioned originals, generated Markdown (`.tomd`) projections, keyword search, and explicit grants to users and agents. Every command accepts `--json`.
+
+A workspace is addressed by `<ref>`: a workspace UUID, your own display slug for it, or its owner-scoped slug. Ambiguous slugs are answered by the backend with a `409` asking for the workspace ID. File paths are workspace-relative, like `projects/example/report.pdf`.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper workspaces list` | Lists every workspace your key can see | Read-only |
+| `hyper workspaces get <ref>` | Shows one workspace's metadata and your role | Read-only |
+| `hyper workspaces search <query...>` | Finds workspaces by name, slug, description, file path, or keywords | Read-only |
+| `hyper workspaces create <name> --slug S --description D` | Creates a workspace | Creates |
+| `hyper workspaces ensure <name>` | Creates the workspace, or reuses the existing match | Creates or reuses |
+| `hyper workspaces update <ref>` | Changes name, slug, or description with `--name`, `--slug`, `--description` | Mutates |
+| `hyper workspaces delete <ref> --yes` | Deletes a workspace permanently | Deletes |
+| `hyper workspaces grant <ref> <user\|agent> <subject>` | Grants a role; agent subjects accept ids and names | Grants |
+| `hyper workspaces grants <ref>` | Lists grants on a workspace (admins only, enforced server-side) | Read-only |
+| `hyper workspaces update-grant <ref> <grant-id>` | Changes a grant's role and/or expiry | Mutates |
+| `hyper workspaces revoke <ref> <grant-id> --yes` | Revokes a grant | Mutates |
+| `hyper workspaces accept-invite <grant-id>` | Accepts a pending invite emailed to you | Mutates |
+| `hyper workspaces access <ref>` | Shows a point-in-time access snapshot | Read-only |
+| `hyper workspaces agents <ref>` | Lists agent associations (admins only) | Read-only |
+| `hyper workspaces display <ref> --name N --slug S` | Sets your own display alias for a workspace | Mutates |
+| `hyper workspaces manifest <ref>` | Shows the Markdown projection snapshot | Read-only |
+| `hyper workspaces sync [<ref>] --output-dir DIR [--all]` | Writes Markdown projections to a local directory | Local write |
+| `hyper workspaces download <ref> <path>` | Downloads Markdown projections or originals | Read-only |
+| `hyper workspaces download-url <ref> <path>` | Prints a fresh signed download link | Read-only |
+| `hyper workspaces wait <ref> <file-ref>` | Waits for a file's processing to finish | Read-only |
+| `hyper workspaces files list <ref>` | Lists a workspace's files | Read-only |
+| `hyper workspaces files get <ref> <path>` | Shows one file's metadata | Read-only |
+| `hyper workspaces files update <ref> <path>` | Sets display name, keywords, or summary | Mutates |
+| `hyper workspaces files upload <ref> <path>` | Uploads a document and waits for processing | Creates |
+| `hyper workspaces files search <ref> <query...>` | Searches files inside one workspace | Read-only |
+| `hyper workspaces files regenerate <ref> <path>` | Requeues a file's Markdown projection | Mutates |
+| `hyper workspaces files meta <ref> <path>` | Prints raw server metadata for a file | Read-only |
+| `hyper workspaces files markdown <ref> <path>` | Prints the file's Markdown projection | Read-only |
+| `hyper workspaces files delete <ref> <path> --yes` | Deletes a workspace file | Deletes |
+
+No command is hidden from `hyper workspaces --help`. Delete and revoke commands confirm on an interactive terminal; `--yes` (or `--json`) skips the question, and a non-interactive invocation without either refuses to act.
+
+## Search
+
+```bash
+hyper workspaces search "launch handoff"
+hyper workspaces files search team-knowledge "visual language"
+```
+
+Both searches are keyword-ranked today: they match names, slugs, descriptions, paths, and extracted keywords. There is no vector ranking flag, and `files search` answers with up to 50 results; the backend has no cursor paging on this route yet. Scores and match reasons are relevance hints, not exact answers — retrieve the projection with `files markdown` before citing it.
+
+## Uploads and processing
+
+```bash
+hyper workspaces files upload team-knowledge ./report.pdf --ws-path projects/example/report.pdf
+```
+
+`files upload` waits for processing to finish by default, like `hyper files upload`; pass `--no-wait` to return while processing continues and poll with `hyper workspaces wait` (its `--timeout` and `--poll-interval` take seconds; the defaults are 300 and 2). A failed or deleted processing state surfaces as a plain error with the file's state.
+
+## Grants and invites
+
+```bash
+hyper workspaces grant team-knowledge agent research-agent --role contributor
+hyper workspaces grant team-knowledge user bob@example.com --email --role viewer
+hyper workspaces grants team-knowledge
+```
+
+Roles are `viewer`, `contributor`, and `admin` (the default is `viewer`); only users create workspaces, and grant management requires an admin grant on the workspace. Agent subjects accept everything `hyper agents ls` accepts — full id, unique id prefix, name, handle, or hostname — resolved before the grant call. User subjects are granted by user id, or invited by email with `--email`: the backend creates a pending grant (`subject_id` like `email:bob@example.com`) and emails an accept link. Invites are accepted with `accept-invite <grant-id>`; there is no pending-invite listing endpoint, so the grant id arrives from the invite email or `grants <ref>`.
+
+`grant --expires-at` takes an ISO 8601 timestamp (and `'none'` on `update-grant` clears it). Grants to the workspace owner cannot be modified or revoked through these routes.
+
+## Downloads and sync
+
+```bash
+hyper workspaces download team-knowledge projects/example/report.pdf
+hyper workspaces download team-knowledge projects/example/report.pdf --raw --dest ./report.pdf
+hyper workspaces download-url team-knowledge projects/example/report.pdf
+```
+
+`download` writes the Markdown projection by default (appending `.md` to the file's name unless `--dest` names a file) and the original upload with `--raw`. `download-url` prints one time-limited signed link: anyone holding it can fetch the file, so keep it out of logs and shared output. Projection frontmatter may carry a `download_command` hint naming the older spellings of this same command.
+
+`sync` writes each processed projection to `<dir>/<workspace-slug>/<path>.md`, one workspace (`<ref>`) or every workspace you can see (`--all`); `--ready-only` skips unprocessed files. It writes to your disk and overwrites existing files — check the destination first. Nothing in this CLI runs a background sync; hosted agent sync is a separate launch configuration (see [Workspaces for agents](/agents/workspaces#hosted-agent-sync)).
+
+## When something goes wrong
+
+- **Stop on `401` or `403`.** The key was rejected or lacks access to the workspace or grant. Fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)); retrying does not help.
+- **`409` on create or update.** The slug is taken, or the slug/display-slug ref was ambiguous; the backend's message says which. Use the workspace ID.
+- **Invite errors.** `404` names an unknown grant, `403` a wrong-email or agent caller, `409` a revoked, expired, or already-accepted invite. The backend's message is preserved verbatim.
+- **Exit status 2 is a usage error.** Nothing was sent — usually a missing ref, a bad role, or an unparseable `--expires-at`.
+- **`download` reports `no download URL available`.** The file is not processed yet; wait, then retry.
+- **`hyper workspaces --help` disagrees with this page.** Follow the help and report the difference.
+
+For lower-level access use the [TypeScript Workspace SDK](/ts-sdk/workspaces) or [Python Workspace SDK](/sdk/workspaces). For render inputs, use `hyper files` instead; a workspace path is not a flow input.

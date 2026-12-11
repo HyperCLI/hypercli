@@ -2,16 +2,21 @@
 name: hypercli-knowledge
 description: >
   Upload and inspect platform files, manage durable HyperCLI shared knowledge
-  workspaces through the Python SDK, search/sync/download Markdown projections,
-  control grants, and
+  workspaces through hyper workspaces commands (upload, list, search, Markdown
+  projections, grants, sync), and
   search session memory, inspect history, and request summary rebuilds. Use for hyper
-  files and hyper memory commands, and SDK workspace workflows. When a file exists only
+  files, hyper workspaces, and hyper memory commands. When a file exists only
   as an input to media rendering, use the hypercli-flows skill instead; this
   skill owns durable knowledge, not render inputs.
 commands:
   - hyper files upload ./reference.png
   - hyper files get <file-id>
   - hyper files download-url <file-id>
+  - hyper workspaces list --json
+  - hyper workspaces files upload <workspace-ref> ./report.pdf --ws-path <path> --json
+  - hyper workspaces files search <workspace-ref> "visual language" --json
+  - hyper workspaces files markdown <workspace-ref> <path> --json
+  - hyper workspaces grants <workspace-ref> --json
   - hyper memory search "launch notes" --session-id <session-id> --json
   - hyper memory summary <session-id> --json
   - hyper memory chunks <session-id> --limit 50 --json
@@ -28,7 +33,7 @@ help and this skill disagree, follow help and report the drift. Docs-site
 references are:
 
 - https://docs.hypercli.com/cli/commands/files
-- https://docs.hypercli.com/sdk/workspaces
+- https://docs.hypercli.com/cli/commands/workspaces
 - https://docs.hypercli.com/cli/commands/memory
 
 ## Complete command map
@@ -37,30 +42,41 @@ references are:
 | --- | --- | --- |
 | Upload a file for renders | `hyper files upload <path> [--json]` | Remote, durable; returns once the file is usable |
 | Inspect a file | `hyper files get <id> [--json]` | Remote read; metadata and a URL |
-| Resolve a download link | `hyper files download-url <id> [--json]` | Remote read; prints a time-limited URL |
-| Delete a file | `hyper files delete <id> [--yes] [--json]` | Remote, durable mutation |
+| Resolve a render-file download link | `hyper files download-url <id> [--json]` | Remote read; prints a time-limited URL |
+| Delete a render file | `hyper files delete <id> [--yes] [--json]` | Remote, durable mutation |
+| List workspaces | `hyper workspaces list [--json]` | Remote read |
+| Inspect one workspace | `hyper workspaces get <workspace-ref> [--json]` | Remote read |
+| Create or reuse a workspace | `hyper workspaces ensure <name> [--slug S] [--json]` | Remote, idempotent |
+| Upload a document | `hyper workspaces files upload <ref> <path> [--ws-path P] [--json]` | Remote; waits for processing by default |
+| Wait for processing | `hyper workspaces wait <ref> <file-ref> [--timeout 300] [--json]` | Remote read |
+| List workspace files | `hyper workspaces files list <ref> [--json]` | Remote read |
+| Search workspace files | `hyper workspaces files search <ref> <query...> [--json]` | Remote read; keyword-ranked, up to 50 results |
+| Read a Markdown projection | `hyper workspaces files markdown <ref> <path> [--json]` | Remote read |
+| Read a manifest | `hyper workspaces manifest <ref> [--json]` | Remote read |
+| Download or resolve a link | `hyper workspaces download <ref> <path> [--raw] [--dest P] [--json]`, `hyper workspaces download-url <ref> <path> [--json]` | Remote read; signed URL is a capability |
+| Sync projections to disk | `hyper workspaces sync [<ref>] --output-dir DIR [--all] [--ready-only] [--json]` | Local write |
+| Manage grants and invites | `hyper workspaces grant|grants|revoke <ref> …`, `hyper workspaces accept-invite <grant-id>` | Remote mutations |
 | Search session memory | `hyper memory search <query...> [--session-id ID] [--agent-id ID] [--cursor CURSOR] [--limit N] [--json]` | Remote read |
 | Read a session summary | `hyper memory summary <ID> [--json]` | Remote read |
 | Read indexed chunks | `hyper memory chunks <ID> [--cursor CURSOR] [--limit N] [--json]` | Remote read |
 | Read recent messages | `hyper memory tail <ID> [--n N] [--json]` | Remote read |
 | Rebuild a summary | `hyper memory rebuild <ID> [--json]` | Remote; limited by the server to once per 24 hours |
-| Durable workspaces, grants, and sync | Python SDK `client.workspaces`; there is no CLI group | SDK only, shown below |
 
-Nine CLI commands exist across the two groups and none is hidden. This CLI
-has no workspace command group, so the workspace row is reached through the
-Python SDK and never through `hyper`.
+Workspace commands accept a `<ref>` of workspace ID, your display slug, or
+owner-scoped slug; ambiguous slugs are rejected server-side with a 409 that
+names the workspace ID to use. File paths are workspace-relative. No workspace
+command is hidden from `hyper workspaces --help`.
 
 ## Choose the storage surface
 
 | Need | Surface |
 | --- | --- |
 | Reusable upload ID for flows/renders | `hyper files` |
-| Durable originals, Markdown projections, search, grants, agent sync | Python SDK `client.workspaces` |
+| Durable originals, Markdown projections, search, grants, sync | `hyper workspaces` (or the Workspace SDKs) |
 | Indexed session memory, summaries, and recent conversation history | `hyper memory` |
 
 These are not interchangeable. A platform file ID is not a Workspace path or
-session ID. Memory commands use the remote session-memory API. The supported
-TypeScript CLI has no workspace command group; use the SDK below.
+session ID. Memory commands use the remote session-memory API.
 
 ## Platform files
 
@@ -86,119 +102,44 @@ it into a reply or a log.
 pending or reproducible renders. Resolve the exact ID and check its use before
 approval.
 
-## Workspace Python SDK
+## Shared knowledge workspaces
 
-Use the source-built `hypercli-sdk` package from the public repository's
-`py-sdk` directory (Python 3.10+). From a checked-out `HyperCLI/hypercli` root:
+`hyper workspaces` manages durable document collections with Markdown
+projections, keyword search, and explicit grants.
 
 ```bash
-python3 -m pip install ./py-sdk
+hyper workspaces ensure "Team Knowledge" --slug team-knowledge
+hyper workspaces files upload team-knowledge ./report.pdf --ws-path projects/example/report.pdf
+hyper workspaces files search team-knowledge "visual language"
+hyper workspaces files markdown team-knowledge projects/example/report.pdf
+hyper workspaces sync team-knowledge --output-dir ~/shared --ready-only
 ```
 
-The examples below share this setup and use configured credentials without
-embedding keys:
+- `files upload` waits for processing by default; `--no-wait` returns
+  immediately, and `hyper workspaces wait <ref> <file-ref>` polls with
+  `--timeout`/`--poll-interval` in seconds.
+- File and workspace search are keyword-ranked today (match reasons and scores
+  are hints); `files search` answers up to 50 results. Retrieve the projection
+  with `files markdown` before citing it.
+- `download` writes the Markdown projection by default (`--raw` fetches the
+  original); `download-url` prints a time-limited signed link — treat it as a
+  credential and never paste it into a reply or log.
+- `sync` writes to `<dir>/<workspace-slug>/<path>.md` and overwrites existing
+  files; check the destination first and report partial results if a sync
+  fails.
+- Grants: `grant <ref> <user|agent> <subject> [--role viewer|contributor|admin]`
+  (agent subjects accept `hyper agents` refs), `grants <ref>` lists (admin),
+  `revoke <ref> <grant-id>` removes. User invites by email:
+  `grant <ref> user <email> --email --role <role>` creates a pending grant and
+  mails an accept link; `accept-invite <grant-id>` accepts it. Grant management
+  needs an admin grant, enforced server-side.
+- Delete a file with `files delete <ref> <path> --yes` and a workspace with
+  `delete <ref> --yes`; both ask for confirmation without `--yes` (or `--json`).
 
-```python
-from pathlib import Path
-from hypercli import HyperCLI
-
-client = HyperCLI()
-ws = client.workspaces
-workspace = "team-knowledge"  # workspace slug or ID
-source = "projects/acme/report.pdf"
-```
-
-The supported methods and signatures live in `py-sdk/hypercli/workspaces.py`.
-Workspace calls authenticate with the client's key; `user_id` and `agent_id`
-parameters do not override the bearer identity.
-
-### Discovery and workspace management
-
-```python
-created = ws.create(name="Team Knowledge", slug="team-knowledge")
-workspaces = ws.list()
-details = ws.get(workspace)
-updated = ws.update(workspace, description="Current launch context")
-matches = ws.search("launch notes")
-files = ws.search_files(workspace, "visual language", vector=False)
-```
-
-`search` spans accessible workspaces; `search_files` is scoped to one. Both
-default to `vector=True`. Scores and match reasons are relevance signals;
-retrieve the selected projection before citing it. `create`, `get`, and
-`update` return Workspace records; searches return lists of records.
-`ensure_workspace(name=..., slug=...)` can reuse an existing workspace and
-returns a result with `workspace` and `created` fields.
-
-### Upload and processing
-
-```python
-uploaded = ws.upload(workspace, "./report.pdf", workspace_path=source)
-ready = ws.wait_until_processed(workspace, uploaded.path,
-                                timeout=300, poll_interval=2)
-manifest = ws.manifest(workspace)
-```
-
-Upload stores the original and queues its Markdown projection. Retain the
-workspace-relative path/file ID. Upload success is not conversion success:
-`wait_until_processed` requires both file and processing states to be
-`processed`, raises on failed/deleted states, and times out otherwise.
-`manifest.markdown_files` contains projection entries and states.
-
-To regenerate a projection, call `ws.regenerate_file(workspace, source)` and
-then `ws.wait_until_processed(workspace, source)` before consumption.
-`ws.get_file(workspace, source)` and `ws.list_files(workspace)` inspect sources.
-
-### Download and signed URLs
-
-```python
-Path("report.md").write_bytes(ws.download(workspace, source))
-Path("report.pdf").write_bytes(ws.download(workspace, source, raw=True))
-metadata, markdown = ws.markdown_file(workspace, source)
-signed = ws.download_url(workspace, source)
-```
-
-`download` returns bytes (Markdown by default, original with `raw=True`);
-it does not choose or write a local destination. `markdown_file` returns a
-metadata dictionary and decoded Markdown text. Choose explicit destinations;
-`Path.write_bytes` overwrites existing files and requires parent directories
-to exist. A returned `signed.url` is a time-limited bearer capability: do not
-publish it or blindly execute a returned `download_command` string.
-
-### Sync
-
-```python
-root = str(Path("~/workspaces").expanduser())
-written = ws.sync_manifest(workspace, root, ready_only=True)
-all_written = ws.sync_all(root, ready_only=True)
-```
-
-`sync_manifest` returns written paths; `sync_all` returns paths keyed by
-workspace slug. The layout is
-`<output_dir>/<workspace-slug>/<manifest-entry-path>.md`. `ready_only=True`
-skips entries not marked `processed` and missing Markdown responses. Sync
-creates parent directories and overwrites files; inspect destination ownership
-first. A failed sync can leave earlier files written; report partial results.
-
-### Grants and deletion
-
-```python
-grant = ws.grant(workspace, subject_type="agent", subject_id="<agent-id>",
-                 role="viewer")
-grants = ws.list_grants(workspace)
-# When revocation is intended:
-ws.revoke_grant(workspace, grant.id)
-```
-
-Use `subject_type="user"` and the user ID for a user grant. Roles are `viewer`,
-`contributor`, and `admin`. Use least privilege and inspect grants afterward.
-`ws.access_snapshot(workspace)` distinguishes an admin's direct-access listing
-from the current-access-only view available to other roles.
-
-`ws.delete_file(workspace, source)` deletes a source;
-`ws.delete_workspace(workspace)` deletes the workspace. These SDK methods and
-`revoke_grant` have no interactive confirmation. Confirm the exact target and
-downstream consumers before deletion or revocation.
+The same capabilities are available for embedding through the
+[TypeScript](https://docs.hypercli.com/ts-sdk/workspaces) and
+[Python](https://docs.hypercli.com/sdk/workspaces) Workspace SDKs; prefer the
+CLI commands when driving `hyper` directly.
 
 ## Session memory
 

@@ -55,8 +55,13 @@ Workspace files and projections move through a small lifecycle:
 - conversion tasks and projections use `pending`, `running`, `finished`, `failed`, and `deleted`
 - a file is ready for sync when the file is processed and the projection is finished
 
-Use the [Python SDK](/sdk/workspaces) before a workflow depends on generated
-Markdown. Install `hypercli-sdk` and configure `HYPER_API_KEY`:
+Use `hyper workspaces` (see [the CLI reference](/cli/commands/workspaces)) or the [Python SDK](/sdk/workspaces) before a workflow depends on generated
+Markdown. Configure `HYPER_API_KEY`:
+
+```bash
+hyper workspaces files upload team-knowledge ./report.pdf --ws-path projects/example/report.pdf
+hyper workspaces wait team-knowledge projects/example/report.pdf
+```
 
 ```python
 from hypercli import HyperCLI
@@ -82,7 +87,7 @@ Use `raw=True` when you need the original uploaded file:
 Path("report.pdf").write_bytes(workspaces.download("team-knowledge", "projects/example/report.pdf", raw=True))
 ```
 
-Use the SDK call above for the original file. Older `download_command` metadata refers to the retired `hyper workspaces` CLI.
+Use `hyper workspaces download team-knowledge projects/example/report.pdf --raw` for the original file. Projection frontmatter may carry a `download_command` hint from the older Python-CLI era; the current equivalent is `hyper workspaces download <ref> <path> --raw`.
 
 ## Sync
 
@@ -124,7 +129,8 @@ workspaces.search_files("team-knowledge", "visual language", vector=False)
 
 Search uses paths, filenames, keywords, summaries, projection metadata, and
 vector matches when enabled. Use `vector=False` for exact-only matching.
-The former CLI-only local enrichment-payload helper has been removed.
+There is no enrichment command: the former CLI-only local enrichment-payload
+helper has been removed and does not ship in `hyper workspaces`.
 
 ## Grants
 
