@@ -524,6 +524,37 @@ describe('hyper workspaces', () => {
     expect(stdout()).not.toContain('"content"');
   });
 
+  it('download: accepts the backend-advertised joined form <ref>/<path>', async () => {
+    const downloadFileBytes = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), path: 'docs/report.pdf', name: 'report.pdf' }));
+    const client = fakeClient({ workspaces: { downloadFileBytes } as never });
+    const ctx = makeCtx(client, 'json');
+    const dest = join(workDir, 'joined-report.pdf');
+    await workspaces.run(ctx, ['download', 'team-knowledge/docs/report.pdf', '--raw', '--dest', dest, '--json']);
+    // The combined positional splits at the first slash; file paths keep theirs.
+    expect(downloadFileBytes).toHaveBeenCalledWith('team-knowledge', 'docs/report.pdf', {}, { raw: true });
+    expect(JSON.parse(stdout())).toMatchObject({ path: 'docs/report.pdf', raw: true });
+  });
+
+  it('download: with both positionals a first containing "/" is never split', async () => {
+    const downloadFileBytes = vi.fn(async () => ({ content: new Uint8Array([4]), path: 'doc.md', name: 'doc.md' }));
+    const client = fakeClient({ workspaces: { downloadFileBytes } as never });
+    const ctx = makeCtx(client, 'json');
+    const dest = join(workDir, 'plain-doc.md');
+    await workspaces.run(ctx, ['download', 'weird/ref', 'doc.md', '--dest', dest, '--json']);
+    expect(downloadFileBytes).toHaveBeenCalledWith('weird/ref', 'doc.md', {}, { raw: false });
+  });
+
+  it('download: a lone positional without a "/" is a usage error, never a fetch', async () => {
+    const downloadFileBytes = vi.fn(async () => ({ content: new Uint8Array(), path: 'x', name: 'x' }));
+    const client = fakeClient({ workspaces: { downloadFileBytes } as never });
+    const err = await failure(workspaces.run(makeCtx(client, 'table'), ['download', 'team-knowledge']));
+    expect(exitCodeFor(err)).toBe(2);
+    // "slug/" splits but leaves an empty path: still a usage error.
+    const trailing = await failure(workspaces.run(makeCtx(client, 'table'), ['download', 'team-knowledge/']));
+    expect(exitCodeFor(trailing)).toBe(2);
+    expect(downloadFileBytes).not.toHaveBeenCalled();
+  });
+
   it('download-url: prints only the URL; a null URL is an honest error', async () => {
     const ctx = makeCtx(fakeClient(), 'json');
     await workspaces.run(ctx, ['download-url', 'ws', 'docs/report.pdf', '--json']);

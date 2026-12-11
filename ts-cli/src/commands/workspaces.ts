@@ -66,6 +66,7 @@ export const usage = [
   'hyper workspaces manifest <ref> [--json]',
   'hyper workspaces sync [<ref>] --output-dir DIR [--all] [--ready-only] [--json]',
   'hyper workspaces download <ref> <path> [--raw] [--dest PATH] [--json]',
+  'hyper workspaces download <ref>/<path> [--raw] [--dest PATH] [--json]',
   'hyper workspaces download-url <ref> <path> [--json]',
   'hyper workspaces wait <ref> <file-ref> [--timeout SECONDS] [--poll-interval SECONDS] [--json]',
   'hyper workspaces files list <ref> [--json]',
@@ -703,9 +704,26 @@ async function download(ctx: CommandContext, args: string[]): Promise<void> {
     dest: { type: 'string' },
   });
   if (parsed.help) return printHelp();
-  const [ref, path, ...rest] = parsed.positionals;
+  const [first, second, ...rest] = parsed.positionals;
+  // The backend advertises `hyper workspaces download <slug>/<path> --raw` in
+  // download_command / meta / tomd frontmatter. Workspace refs (UUIDs, slugs,
+  // display slugs) cannot contain '/', so a lone first positional with a '/'
+  // splits unambiguously into ref + path; with both positionals given nothing
+  // is split.
+  let ref: string | undefined;
+  let path: string | undefined;
+  if (second === undefined) {
+    const splitAt = first !== undefined ? first.indexOf('/') : -1;
+    if (splitAt > 0) {
+      ref = first.slice(0, splitAt);
+      path = first.slice(splitAt + 1);
+    }
+  } else {
+    ref = first;
+    path = second;
+  }
   if (!ref || !path || rest.length > 0) {
-    throw new UsageError('usage: hyper workspaces download <ref> <path> [--raw] [--dest PATH] [--json]');
+    throw new UsageError('usage: hyper workspaces download <ref> <path> | <ref>/<path> [--raw] [--dest PATH] [--json]');
   }
   const raw = parsed.values.raw === true;
   const client = await ctx.client();

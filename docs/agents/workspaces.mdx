@@ -87,7 +87,7 @@ Use `raw=True` when you need the original uploaded file:
 Path("report.pdf").write_bytes(workspaces.download("team-knowledge", "projects/example/report.pdf", raw=True))
 ```
 
-Use `hyper workspaces download team-knowledge projects/example/report.pdf --raw` for the original file. Projection frontmatter may carry a `download_command` hint from the older Python-CLI era; the current equivalent is `hyper workspaces download <ref> <path> --raw`.
+Use `hyper workspaces download team-knowledge/projects/example/report.pdf --raw` for the original file. Projection frontmatter, `meta`, and downloaded-file metadata advertise exactly this `download_command` literal; the current CLI accepts it directly (`<ref>/<path>` joined, or `<ref> <path>` as two arguments).
 
 ## Sync
 

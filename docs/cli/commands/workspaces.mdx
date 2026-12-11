@@ -28,7 +28,7 @@ A workspace is addressed by `<ref>`: a workspace UUID, your own display slug for
 | `hyper workspaces display <ref> --name N --slug S` | Sets your own display alias for a workspace | Mutates |
 | `hyper workspaces manifest <ref>` | Shows the Markdown projection snapshot | Read-only |
 | `hyper workspaces sync [<ref>] --output-dir DIR [--all]` | Writes Markdown projections to a local directory | Local write |
-| `hyper workspaces download <ref> <path>` | Downloads Markdown projections or originals | Read-only |
+| `hyper workspaces download <ref> <path>` | Downloads Markdown projections or originals; `<ref>/<path>` also works | Read-only |
 | `hyper workspaces download-url <ref> <path>` | Prints a fresh signed download link | Read-only |
 | `hyper workspaces wait <ref> <file-ref>` | Waits for a file's processing to finish | Read-only |
 | `hyper workspaces files list <ref>` | Lists a workspace's files | Read-only |
@@ -76,11 +76,11 @@ Roles are `viewer`, `contributor`, and `admin` (the default is `viewer`); only u
 
 ```bash
 hyper workspaces download team-knowledge projects/example/report.pdf
-hyper workspaces download team-knowledge projects/example/report.pdf --raw --dest ./report.pdf
+hyper workspaces download team-knowledge/projects/example/report.pdf --raw --dest ./report.pdf
 hyper workspaces download-url team-knowledge projects/example/report.pdf
 ```
 
-`download` writes the Markdown projection by default (appending `.md` to the file's name unless `--dest` names a file) and the original upload with `--raw`. `download-url` prints one time-limited signed link: anyone holding it can fetch the file, so keep it out of logs and shared output. Projection frontmatter may carry a `download_command` hint naming the older spellings of this same command.
+`download` takes `<ref> <path>` or the joined `<ref>/<path>` — the exact form file metadata, `meta`, and projection frontmatter advertise as `download_command` — with `--raw` selecting the original upload instead of the Markdown projection, and `--dest` choosing where the bytes land (an existing directory receives the file, any other path is written as given; by default the projection is written next to you under an `.md` name). Because workspace refs (IDs, slugs, display slugs) never contain `/`, splitting a lone `<ref>/<path>` at its first slash is unambiguous; when both positionals are given, nothing is split. `download-url` prints one time-limited signed link: anyone holding it can fetch the file, so keep it out of logs and shared output.
 
 `sync` writes each processed projection to `<dir>/<workspace-slug>/<path>.md`, one workspace (`<ref>`) or every workspace you can see (`--all`); `--ready-only` skips unprocessed files. It writes to your disk and overwrites existing files — check the destination first. Nothing in this CLI runs a background sync; hosted agent sync is a separate launch configuration (see [Workspaces for agents](/agents/workspaces#hosted-agent-sync)).
 
