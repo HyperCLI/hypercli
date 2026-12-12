@@ -22,6 +22,7 @@ import { Deployments } from './agents.js';
 import { ModelsAPI } from './models.js';
 import { WorkspacesAPI } from './workspaces.js';
 import { RoutinesAPI } from './routines.js';
+import { WebhooksAPI } from './webhooks.js';
 import { RunnersAPI } from './runners.js';
 import { SessionsAPI } from './sessions.js';
 import { MemoryAPI } from './memory.js';
@@ -101,6 +102,7 @@ export class HyperCLI {
   public readonly models: ModelsAPI;
   public readonly workspaces: WorkspacesAPI;
   public readonly routines: RoutinesAPI;
+  public readonly webhooks: WebhooksAPI;
   public readonly runners: RunnersAPI;
   /** §15 session read surface (catalog + history); the `/ws/acp` proxy is the write path. */
   public readonly sessions: SessionsAPI;
@@ -153,6 +155,10 @@ export class HyperCLI {
       timeout: options.timeout,
     });
     this.routines = new RoutinesAPI(this._apiKey, {
+      agentsApiBase: resolvedAgentsApiBase,
+      timeout: options.timeout,
+    });
+    this.webhooks = new WebhooksAPI(this._apiKey, {
       agentsApiBase: resolvedAgentsApiBase,
       timeout: options.timeout,
     });

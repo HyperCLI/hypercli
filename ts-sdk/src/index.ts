@@ -256,6 +256,14 @@ export {
 } from './routines.js';
 
 export {
+  WebhooksAPI,
+  type Webhook,
+  type WebhookKind,
+  type WebhookRegisterOptions,
+  type WebhookRegistration,
+} from './webhooks.js';
+
+export {
   IntegrationsAPI,
   deriveIntegrationsApiBase,
   type Provider,
