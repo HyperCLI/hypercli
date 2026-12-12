@@ -2,7 +2,12 @@ use futures_util::{SinkExt, StreamExt};
 use hypercli_sdk::host_access::*;
 use serde_json::{json, Value};
 use std::{num::NonZeroU16, time::Duration};
-use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    task::JoinHandle,
+    time::timeout,
+};
 use tokio_tungstenite::{
     accept_async,
     tungstenite::{protocol::frame::coding::CloseCode, protocol::CloseFrame, Message},
@@ -35,6 +40,30 @@ async fn send_json(socket: &mut WebSocketStream<tokio::net::TcpStream>, value: V
     socket.send(Message::text(value.to_string())).await.unwrap();
 }
 
+fn selected_tab_wire(value: &Value) -> Vec<u8> {
+    let json = serde_json::to_vec(value).unwrap();
+    assert!(!json.is_empty() && json.len() <= 1024 * 1024);
+    let mut wire = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
+    wire.extend(json);
+    wire
+}
+
+fn decode_selected_tab(buffer: &mut Vec<u8>, frames: &mut Vec<Value>) {
+    loop {
+        if buffer.len() < 4 {
+            return;
+        }
+        let length = u32::from_be_bytes(buffer[..4].try_into().unwrap()) as usize;
+        assert!(length > 0 && length <= 1024 * 1024);
+        let end = 4 + length;
+        if buffer.len() < end {
+            return;
+        }
+        frames.push(serde_json::from_slice(&buffer[4..end]).unwrap());
+        buffer.drain(..end);
+    }
+}
+
 fn request() -> HostAccessRequest {
     HostAccessRequest {
         host: "workstation".into(),
@@ -47,7 +76,7 @@ fn request() -> HostAccessRequest {
 }
 
 #[tokio::test]
-async fn interactive_connect_puts_only_the_scoped_approval_in_the_request_line() {
+async fn interactive_connect_preserves_approval_scope_and_selected_tab_byte_streams() {
     use jsonwebtoken::{encode, get_current_timestamp, EncodingKey, Header};
     use tokio_tungstenite::{
         accept_hdr_async,
@@ -67,6 +96,7 @@ async fn interactive_connect_puts_only_the_scoped_approval_in_the_request_line()
     )
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (release_peer, wait_for_client) = tokio::sync::oneshot::channel();
     let runtime = HostRuntime::new(
         format!("ws://{}/ws", listener.local_addr().unwrap())
             .parse()
@@ -109,9 +139,57 @@ async fn interactive_connect_puts_only_the_scoped_approval_in_the_request_line()
         )
         .await;
         assert_eq!(next_json(&mut ws).await["type"], "ready");
+
+        let opened = next_json(&mut ws).await;
+        assert_eq!(opened["type"], "open");
+        send_json(
+            &mut ws,
+            json!({"type":"open","client_id":opened["client_id"],"ticket":"selected-tab-ticket"}),
+        )
+        .await;
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut paired = accept_hdr_async(stream, accept("/ws/hosts/streams".into()))
+            .await
+            .unwrap();
+        let hello = next_json(&mut paired).await;
+        assert_eq!(hello["ticket"], "selected-tab-ticket");
+        paired.send(Message::text("ready")).await.unwrap();
+
+        // The runtime emits arbitrary TCP reads, not one WebSocket message per
+        // JSON document. Reassemble split and coalesced selected-tab commands.
+        let mut uploaded = Vec::new();
+        let mut commands = Vec::new();
+        while commands.len() < 2 {
+            let message = timeout(Duration::from_secs(5), paired.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Message::Binary(bytes) = message else {
+                panic!("expected selected-tab bytes, got {message:?}");
+            };
+            assert!(bytes.len() <= 32768);
+            uploaded.extend(&bytes);
+            decode_selected_tab(&mut uploaded, &mut commands);
+        }
+        assert_eq!(commands[0]["command"]["id"], "split");
+        assert_eq!(commands[1]["command"]["id"], "coalesced");
+
+        let result = json!({
+            "type":"selected-tab/commandResult","commandId":"oversized",
+            "result":{"result":{"value":"x".repeat(70100)}}
+        });
+        let wire = selected_tab_wire(&result);
+        for chunk in wire.chunks(64 * 1024) {
+            paired.send(Message::binary(chunk.to_vec())).await.unwrap();
+        }
+        // Keep the relay control and paired sockets alive until the real TCP
+        // client has consumed the result; otherwise their close can cancel the
+        // runtime bridge before the fixture observes the downloaded bytes.
+        wait_for_client.await.unwrap();
     });
     runtime.request_access(request()).await.unwrap();
-    let _forward = runtime
+    let forward = runtime
         .connect(ConnectRequest {
             host: "workstation".into(),
             port: 5173.try_into().unwrap(),
@@ -119,7 +197,51 @@ async fn interactive_connect_puts_only_the_scoped_approval_in_the_request_line()
         })
         .await
         .unwrap();
-    peer.await.unwrap();
+    let mut client = TcpStream::connect(forward.address).await.unwrap();
+    let split = selected_tab_wire(&json!({
+        "type":"selected-tab/command","command":{"id":"split"}
+    }));
+    let mut offset = 0;
+    for size in [1, 2, 3, 5, 8, 13] {
+        client
+            .write_all(&split[offset..offset + size])
+            .await
+            .unwrap();
+        offset += size;
+    }
+    let mut coalesced = split[offset..].to_vec();
+    coalesced.extend(selected_tab_wire(&json!({
+        "type":"selected-tab/command","command":{"id":"coalesced"}
+    })));
+    client.write_all(&coalesced).await.unwrap();
+
+    let mut downloaded = Vec::new();
+    let mut results = Vec::new();
+    let mut chunk = [0; 7777];
+    while results.is_empty() {
+        let read = timeout(Duration::from_secs(5), client.read(&mut chunk))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read > 0);
+        downloaded.extend(&chunk[..read]);
+        decode_selected_tab(&mut downloaded, &mut results);
+    }
+    assert_eq!(results[0]["commandId"], "oversized");
+    assert_eq!(
+        results[0]["result"]["result"]["value"]
+            .as_str()
+            .unwrap()
+            .len(),
+        70100
+    );
+    release_peer.send(()).unwrap();
+    drop(client);
+    drop(forward);
+    timeout(Duration::from_secs(5), peer)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 async fn relay(listener: TcpListener, interactive: bool, allow: bool) -> JoinHandle<()> {
