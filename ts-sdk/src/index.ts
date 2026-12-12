@@ -277,6 +277,18 @@ export {
   type RunnerRegisterOptions,
 } from './runners.js';
 
+export {
+  WebhooksAPI,
+  deriveWebhooksApiBase,
+  type Webhook,
+  type WebhookCreateOptions,
+  type WebhookKind,
+  type WebhookRegistration,
+  type WebhookRevokeReceipt,
+  type WebhookState,
+  type WebhooksAPIOptions,
+} from './webhooks.js';
+
 // Logs
 export {
   LogStream,
