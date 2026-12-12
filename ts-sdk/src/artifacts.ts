@@ -1839,9 +1839,9 @@ function exampleValue(schema: Schema, path: string): unknown {
 
 function registerModel(Model: RegisteredConstructor, modelSchema: ObjectSchema): ArtifactTypeRegistration {
   const fromData = (data: Record<string, unknown>, options: ArtifactEnvelopeOptions = {}) => {
-    // Wire input must already conform, before a status constructor projects SDK receipt metadata.
-    if (modelSchema.fields.vllm === VLLM_JOB_STATUS && data.vllm !== undefined) {
-      validateSchema(data.vllm, VLLM_JOB_STATUS, `${Model.dataType}.vllm`);
+    // Status constructors strip the SDK receipt when authoring, but it is never a wire field.
+    if (modelSchema.fields.vllm === VLLM_JOB_STATUS && isRecord(data.vllm) && Object.hasOwn(data.vllm, 'fetchedAt')) {
+      invalid(`${Model.dataType}.vllm has unknown fields`);
     }
     return new Model(data as never, options as never);
   };
