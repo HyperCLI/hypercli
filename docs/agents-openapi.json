@@ -14277,6 +14277,18 @@
               }
             ],
             "title": "Label"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionid"
           }
         },
         "additionalProperties": false,

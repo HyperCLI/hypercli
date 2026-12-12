@@ -23,6 +23,8 @@ export interface WebhookCreateOptions {
   kind: WebhookKind;
   provider?: string | null;
   label?: string | null;
+  /** Optional destination session id for trigger webhooks (null = new session per delivery). */
+  sessionId?: string | null;
   /** Forwarded as the `Idempotency-Key` request header, never placed in the JSON body. */
   idempotencyKey?: string;
 }
@@ -37,6 +39,7 @@ export interface WebhookRegistration {
   kind: WebhookKind;
   provider: string | null;
   label: string | null;
+  sessionId: string | null;
 }
 
 /** Metadata item returned inside `{"items": [...]}` from `GET /agents/deployments/{agent_id}/webhooks`. */
@@ -45,6 +48,7 @@ export interface Webhook {
   kind: WebhookKind;
   provider: string | null;
   label: string | null;
+  sessionId: string | null;
   state: WebhookState;
   createdAt: string | null;
   updatedAt: string | null;
@@ -57,6 +61,7 @@ export interface WebhookRevokeReceipt {
   kind: WebhookKind;
   provider: string | null;
   label: string | null;
+  sessionId: string | null;
 }
 
 export function deriveWebhooksApiBase(agentsApiBase?: string): string {
@@ -118,6 +123,7 @@ function webhookRegistrationFromWire(data: unknown): WebhookRegistration {
     kind: requireKind(record, context),
     provider: requireNullableString(record, 'provider', context),
     label: requireNullableString(record, 'label', context),
+    sessionId: requireNullableString(record, 'sessionId', context),
   };
   if ('secret' in record) {
     if (typeof record.secret !== 'string' || record.secret.length === 0) {
@@ -136,6 +142,7 @@ function webhookFromWire(data: unknown): Webhook {
     kind: requireKind(record, context),
     provider: requireNullableString(record, 'provider', context),
     label: requireNullableString(record, 'label', context),
+    sessionId: requireNullableString(record, 'sessionId', context),
     state: requireState(record, context),
     createdAt: requireNullableString(record, 'createdAt', context),
     updatedAt: requireNullableString(record, 'updatedAt', context),
@@ -151,6 +158,7 @@ function webhookRevokeReceiptFromWire(data: unknown): WebhookRevokeReceipt {
     kind: requireKind(record, context),
     provider: requireNullableString(record, 'provider', context),
     label: requireNullableString(record, 'label', context),
+    sessionId: requireNullableString(record, 'sessionId', context),
   };
 }
 
@@ -215,6 +223,9 @@ export class WebhooksAPI {
     }
     if (options.label !== undefined && options.label !== null) {
       payload.label = options.label;
+    }
+    if (options.sessionId !== undefined && options.sessionId !== null) {
+      payload.sessionId = options.sessionId;
     }
     const extraHeaders = options.idempotencyKey !== undefined
       ? { 'Idempotency-Key': options.idempotencyKey }

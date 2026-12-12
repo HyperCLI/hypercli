@@ -183,13 +183,15 @@ function expectedDetailText(detail: unknown): string {
 // ---------- fixture inventories ----------
 
 describe('shared webhook fixture inventories', () => {
-  it('loads all 17 registration cases and all 11 results cases', () => {
+  it('loads all 20 registration cases and all 11 results cases', () => {
     expect(Object.keys(regFixture.cases).sort()).toEqual([
       'createChatTelegram',
       'createTriggerFresh',
       'createTriggerIdempotentReplay',
       'createTriggerWithIdempotencyKey',
+      'createTriggerWithSessionId',
       'error400ChatProviderUnavailable',
+      'error400ChatSessionIdForbidden',
       'error400IdempotencyKeyInvalid',
       'error400ProviderInvalid',
       'error401MissingAuth',
@@ -198,6 +200,7 @@ describe('shared webhook fixture inventories', () => {
       'error404AgentNotFound',
       'error404WebhookNotFound',
       'error409IdempotencyKeyConflict',
+      'error409LabelSessionIdConflict',
       'error409ProviderConflict',
       'error422ExtraFieldForbidden',
       'listWebhooks',
@@ -240,11 +243,13 @@ describe('hyper webhooks list', () => {
     expect(out).toContain('KIND');
     expect(out).toContain('PROVIDER');
     expect(out).toContain('LABEL');
+    expect(out).toContain('SESSION');
     expect(out).toContain('STATE');
     expect(out).toContain('CREATED');
     expect(out).toContain('4605cffe-8222-4c84-aec7-0d968a87d66e');
     expect(out).toContain('github');
     expect(out).toContain('ci-hook');
+    expect(out).toContain('11111111-2222-4333-8444-555555555555');
     expect(out).toContain('active');
     expect(out).toContain('2026-12-12T00:00:00+00:00');
     expect(out).toContain('6941e475-592b-4ab3-938d-8dec02912ea7');
@@ -270,6 +275,7 @@ describe('hyper webhooks list', () => {
         kind: 'trigger',
         provider: 'github',
         label: 'ci-hook',
+        sessionId: '11111111-2222-4333-8444-555555555555',
         state: 'active',
         createdAt: '2026-12-12T00:00:00+00:00',
         updatedAt: '2026-12-12T00:00:00+00:00',
@@ -279,6 +285,7 @@ describe('hyper webhooks list', () => {
         kind: 'chat',
         provider: 'telegram',
         label: 'ops-bot',
+        sessionId: null,
         state: 'revoked',
         createdAt: '2026-12-12T00:01:00+00:00',
         updatedAt: '2026-12-12T00:02:00+00:00',
@@ -404,9 +411,34 @@ describe('hyper webhooks register', () => {
       kind: 'trigger',
       provider: 'github',
       label: 'ci-hook',
+      sessionId: null,
     });
     expect(stderr()).toContain('store it now — not retrievable later');
     expect(stderr()).not.toContain('whsec_fixture_display_once_trigger_idem_02');
+  });
+
+  it('createTriggerWithSessionId: forwards --session as sessionId and prints destination row', async () => {
+    const c = regFixture.cases.createTriggerWithSessionId;
+    const fetchMock = stubJsonFetch(c.response.status, c.response.body);
+    const { ctx } = makeRealClientCtx('table');
+
+    await webhooks.run(ctx, [
+      'register',
+      '--agent',
+      regFixture.agentId,
+      '--label',
+      'nightly-bound',
+      '--session',
+      '11111111-2222-4333-8444-555555555555',
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${regFixture.baseUrl}${c.request.path}`);
+    expect(init?.method).toBe(c.request.method);
+    expect(JSON.parse(String(init?.body))).toEqual(c.request.body);
+    expect(stdout()).toContain('session');
+    expect(stdout()).toContain('11111111-2222-4333-8444-555555555555');
   });
 
   it('createTriggerIdempotentReplay: omits secret in stdout and JSON and notes replay on stderr', async () => {
@@ -442,6 +474,7 @@ describe('hyper webhooks register', () => {
       kind: 'trigger',
       provider: 'github',
       label: 'ci-hook',
+      sessionId: null,
     });
     expect(stderr()).toContain('idempotent replay');
     expect(stderr()).not.toContain('store it now');
@@ -499,6 +532,22 @@ describe('hyper webhooks register', () => {
     expect(
       await runErr(throwingClientCtx(), ['register', '--agent', regFixture.agentId, '--idempotency-key', '']),
     ).toBeInstanceOf(UsageError);
+    expect(
+      await runErr(throwingClientCtx(), ['register', '--agent', regFixture.agentId, '--session', '   ']),
+    ).toBeInstanceOf(UsageError);
+    expect(
+      await runErr(throwingClientCtx(), [
+        'register',
+        '--agent',
+        regFixture.agentId,
+        '--kind',
+        'chat',
+        '--provider',
+        'telegram',
+        '--session',
+        '11111111-2222-4333-8444-555555555555',
+      ]),
+    ).toBeInstanceOf(UsageError);
     // Caller-supplied secrets are forbidden; --secret is not a register flag.
     expect(
       await runErr(throwingClientCtx(), ['register', '--agent', regFixture.agentId, '--secret', 'caller']),
@@ -529,6 +578,7 @@ describe('hyper webhooks revoke', () => {
     expect(out).toContain('trigger');
     expect(out).toContain('github');
     expect(out).toContain('ci-hook');
+    expect(out).toContain('11111111-2222-4333-8444-555555555555');
   });
 
   it('--json bypasses confirmation and emits the exact WebhookRevokeReceipt', async () => {
@@ -548,6 +598,7 @@ describe('hyper webhooks revoke', () => {
         kind: 'trigger',
         provider: 'github',
         label: 'ci-hook',
+        sessionId: '11111111-2222-4333-8444-555555555555',
       });
     });
   });
@@ -649,6 +700,19 @@ describe('hyper webhooks registration error contract (shared fixture)', () => {
         String(c.request.body?.label),
         '--idempotency-key',
         c.request.headers['Idempotency-Key'],
+      ],
+      expectedAction: 'register webhook failed',
+    },
+    {
+      name: 'error409LabelSessionIdConflict',
+      argv: (c) => [
+        'register',
+        '--agent',
+        regFixture.agentId,
+        '--label',
+        String(c.request.body?.label),
+        '--session',
+        String(c.request.body?.sessionId),
       ],
       expectedAction: 'register webhook failed',
     },

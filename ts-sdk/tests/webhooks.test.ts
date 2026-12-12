@@ -124,11 +124,41 @@ describe('WebhooksAPI wire contract', () => {
       kind: 'trigger',
       provider: null,
       label: null,
+      sessionId: null,
     });
 
     for (const spy of consoleSpies) {
       expect(spy).not.toHaveBeenCalled();
     }
+  });
+
+  it('creates a trigger webhook bound to a destination sessionId', async () => {
+    const c = fixture.cases.createTriggerWithSessionId;
+    const reqBody = requestBody(c);
+    const fetchMock = stubFetch(c.response.status, c.response.body);
+
+    const api = new WebhooksAPI(API_KEY, { apiBase: fixture.baseUrl });
+    const created = await api.create(fixture.agentId, {
+      kind: reqBody.kind as WebhookKind,
+      label: reqBody.label as string,
+      sessionId: reqBody.sessionId as string,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${fixture.baseUrl}${c.request.path}`);
+    expect(init?.method).toBe(c.request.method);
+    expect(JSON.parse(String(init?.body))).toEqual(reqBody);
+    expect(created).toEqual({
+      id: '5716d00f-9333-4d95-bfd8-1e079b98e77f',
+      url: 'https://api.hypercli.com/agents/webhooks/5716d00f-9333-4d95-bfd8-1e079b98e77f',
+      secret: 'whsec_fixture_display_once_trigger_session_04',
+      state: 'active',
+      kind: 'trigger',
+      provider: null,
+      label: 'nightly-bound',
+      sessionId: '11111111-2222-4333-8444-555555555555',
+    });
   });
 
   it('creates a trigger webhook with Idempotency-Key and strips any smuggled secret from the body', async () => {
@@ -167,6 +197,7 @@ describe('WebhooksAPI wire contract', () => {
       kind: 'trigger',
       provider: 'github',
       label: 'ci-hook',
+      sessionId: null,
     });
   });
 
@@ -198,6 +229,7 @@ describe('WebhooksAPI wire contract', () => {
       kind: 'trigger',
       provider: 'github',
       label: 'ci-hook',
+      sessionId: null,
     });
   });
 
@@ -228,6 +260,7 @@ describe('WebhooksAPI wire contract', () => {
       kind: 'chat',
       provider: 'telegram',
       label: 'ops-bot',
+      sessionId: null,
     });
   });
 
@@ -250,6 +283,7 @@ describe('WebhooksAPI wire contract', () => {
         kind: 'trigger',
         provider: 'github',
         label: 'ci-hook',
+        sessionId: '11111111-2222-4333-8444-555555555555',
         state: 'active',
         createdAt: '2026-12-12T00:00:00+00:00',
         updatedAt: '2026-12-12T00:00:00+00:00',
@@ -259,6 +293,7 @@ describe('WebhooksAPI wire contract', () => {
         kind: 'chat',
         provider: 'telegram',
         label: 'ops-bot',
+        sessionId: null,
         state: 'revoked',
         createdAt: '2026-12-12T00:01:00+00:00',
         updatedAt: '2026-12-12T00:02:00+00:00',
@@ -292,6 +327,7 @@ describe('WebhooksAPI wire contract', () => {
       kind: 'trigger',
       provider: 'github',
       label: 'ci-hook',
+      sessionId: '11111111-2222-4333-8444-555555555555',
     });
   });
 
@@ -332,6 +368,17 @@ describe('WebhooksAPI wire contract', () => {
         return api.create(fixture.agentId, {
           kind: body.kind as WebhookKind,
           provider: body.provider as string,
+        });
+      },
+    },
+    {
+      name: 'error400ChatSessionIdForbidden',
+      invoke: (api, c) => {
+        const body = requestBody(c);
+        return api.create(fixture.agentId, {
+          kind: body.kind as WebhookKind,
+          provider: body.provider as string,
+          sessionId: body.sessionId as string,
         });
       },
     },
@@ -384,6 +431,17 @@ describe('WebhooksAPI wire contract', () => {
           provider: body.provider as string,
           label: body.label as string,
           idempotencyKey: c.request.headers['Idempotency-Key'],
+        });
+      },
+    },
+    {
+      name: 'error409LabelSessionIdConflict',
+      invoke: (api, c) => {
+        const body = requestBody(c);
+        return api.create(fixture.agentId, {
+          kind: body.kind as WebhookKind,
+          label: body.label as string,
+          sessionId: body.sessionId as string,
         });
       },
     },

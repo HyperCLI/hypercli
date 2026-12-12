@@ -99,6 +99,8 @@ pub struct CreateWebhookRequest {
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     /// Forwarded as the `Idempotency-Key` HTTP header, never serialized in the JSON body.
     #[serde(skip_serializing)]
     pub idempotency_key: Option<String>,
@@ -110,6 +112,7 @@ impl CreateWebhookRequest {
             kind: WebhookKind::Trigger,
             provider: None,
             label: None,
+            session_id: None,
             idempotency_key: None,
         }
     }
@@ -119,6 +122,7 @@ impl CreateWebhookRequest {
             kind: WebhookKind::Chat,
             provider: Some(provider.into()),
             label: None,
+            session_id: None,
             idempotency_key: None,
         }
     }
@@ -130,6 +134,11 @@ impl CreateWebhookRequest {
 
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = Some(session_id.into());
         self
     }
 
@@ -156,6 +165,8 @@ pub struct WebhookRegistration {
     pub provider: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub label: Option<String>,
+    #[serde(rename = "sessionId", deserialize_with = "Option::deserialize")]
+    pub session_id: Option<String>,
 }
 
 impl fmt::Debug for WebhookRegistration {
@@ -168,6 +179,7 @@ impl fmt::Debug for WebhookRegistration {
             .field("kind", &self.kind)
             .field("provider", &self.provider)
             .field("label", &self.label)
+            .field("session_id", &self.session_id)
             .finish()
     }
 }
@@ -182,6 +194,8 @@ pub struct Webhook {
     pub provider: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub label: Option<String>,
+    #[serde(rename = "sessionId", deserialize_with = "Option::deserialize")]
+    pub session_id: Option<String>,
     pub state: WebhookState,
     #[serde(rename = "createdAt", deserialize_with = "Option::deserialize")]
     pub created_at: Option<String>,
@@ -204,6 +218,8 @@ pub struct WebhookRevokeReceipt {
     pub provider: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub label: Option<String>,
+    #[serde(rename = "sessionId", deserialize_with = "Option::deserialize")]
+    pub session_id: Option<String>,
 }
 
 /// Percent-encode a single path segment (spaces encode as `%20`).

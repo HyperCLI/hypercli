@@ -52,6 +52,9 @@ fn build_create_request(req: &Value) -> CreateWebhookRequest {
     if let Some(label) = body.get("label").and_then(Value::as_str) {
         create = create.with_label(label);
     }
+    if let Some(session_id) = body.get("sessionId").and_then(Value::as_str) {
+        create = create.with_session_id(session_id);
+    }
     if let Some(key) = req["headers"]
         .get("Idempotency-Key")
         .and_then(Value::as_str)
@@ -110,12 +113,18 @@ fn create_request_never_serializes_secret_or_idempotency_key_in_body() {
     let req = CreateWebhookRequest::trigger()
         .with_provider("github")
         .with_label("ci-hook")
+        .with_session_id("11111111-2222-4333-8444-555555555555")
         .with_idempotency_key("idem-1");
     let body = serde_json::to_value(&req).unwrap();
     let obj = body.as_object().unwrap();
     assert_eq!(obj.get("kind").and_then(Value::as_str), Some("trigger"));
     assert_eq!(obj.get("provider").and_then(Value::as_str), Some("github"));
     assert_eq!(obj.get("label").and_then(Value::as_str), Some("ci-hook"));
+    assert_eq!(
+        obj.get("sessionId").and_then(Value::as_str),
+        Some("11111111-2222-4333-8444-555555555555")
+    );
+    assert!(!obj.contains_key("session_id"));
     assert!(!obj.contains_key("secret"));
     assert!(!obj.contains_key("idempotency_key"));
     assert!(!obj.contains_key("idempotencyKey"));
@@ -171,6 +180,7 @@ async fn creates_fresh_trigger_returns_display_once_secret_and_redacts_debug() {
             kind: WebhookKind::Trigger,
             provider: None,
             label: None,
+            session_id: None,
         }
     );
     let debug = format!("{created:?}");
@@ -179,6 +189,51 @@ async fn creates_fresh_trigger_returns_display_once_secret_and_redacts_debug() {
         "Debug formatting must redact the display-once secret: {debug}"
     );
     assert!(debug.contains("[REDACTED]"));
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn creates_trigger_with_destination_session_id() {
+    let fixture = load_fixture();
+    let agent_id = fixture["agentId"].as_str().unwrap();
+    let case = &fixture["cases"]["createTriggerWithSessionId"];
+    let req_spec = &case["request"];
+    let resp_spec = &case["response"];
+
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock(
+            req_spec["method"].as_str().unwrap(),
+            req_spec["path"].as_str().unwrap(),
+        )
+        .match_header("authorization", format!("Bearer {API_KEY}").as_str())
+        .match_header("content-type", "application/json")
+        .match_body(Matcher::Json(req_spec["body"].clone()))
+        .with_status(resp_spec["status"].as_u64().unwrap() as usize)
+        .with_header("content-type", "application/json")
+        .with_body(resp_spec["body"].to_string())
+        .expect(1)
+        .create_async()
+        .await;
+
+    let created = client_for(&server)
+        .create(agent_id, &build_create_request(req_spec))
+        .await
+        .unwrap();
+    assert_eq!(
+        created,
+        WebhookRegistration {
+            id: "5716d00f-9333-4d95-bfd8-1e079b98e77f".to_owned(),
+            url: "https://api.hypercli.com/agents/webhooks/5716d00f-9333-4d95-bfd8-1e079b98e77f"
+                .to_owned(),
+            secret: Some("whsec_fixture_display_once_trigger_session_04".to_owned()),
+            state: WebhookState::Active,
+            kind: WebhookKind::Trigger,
+            provider: None,
+            label: Some("nightly-bound".to_owned()),
+            session_id: Some("11111111-2222-4333-8444-555555555555".to_owned()),
+        }
+    );
     mock.assert_async().await;
 }
 
@@ -226,6 +281,7 @@ async fn creates_trigger_with_idempotency_key_and_handles_replay_without_secret(
             kind: WebhookKind::Trigger,
             provider: Some("github".to_owned()),
             label: Some("ci-hook".to_owned()),
+            session_id: None,
         }
     );
     fresh_mock.assert_async().await;
@@ -270,6 +326,7 @@ async fn creates_trigger_with_idempotency_key_and_handles_replay_without_secret(
             kind: WebhookKind::Trigger,
             provider: Some("github".to_owned()),
             label: Some("ci-hook".to_owned()),
+            session_id: None,
         }
     );
     replay_mock.assert_async().await;
@@ -313,6 +370,7 @@ async fn creates_chat_telegram_webhook() {
             kind: WebhookKind::Chat,
             provider: Some("telegram".to_owned()),
             label: Some("ops-bot".to_owned()),
+            session_id: None,
         }
     );
     mock.assert_async().await;
@@ -347,6 +405,7 @@ async fn lists_webhooks_unwrapping_items_and_mapping_camel_case_timestamps() {
                 kind: WebhookKind::Trigger,
                 provider: Some("github".to_owned()),
                 label: Some("ci-hook".to_owned()),
+                session_id: Some("11111111-2222-4333-8444-555555555555".to_owned()),
                 state: WebhookState::Active,
                 created_at: Some("2026-12-12T00:00:00+00:00".to_owned()),
                 updated_at: Some("2026-12-12T00:00:00+00:00".to_owned()),
@@ -356,6 +415,7 @@ async fn lists_webhooks_unwrapping_items_and_mapping_camel_case_timestamps() {
                 kind: WebhookKind::Chat,
                 provider: Some("telegram".to_owned()),
                 label: Some("ops-bot".to_owned()),
+                session_id: None,
                 state: WebhookState::Revoked,
                 created_at: Some("2026-12-12T00:01:00+00:00".to_owned()),
                 updated_at: Some("2026-12-12T00:02:00+00:00".to_owned()),
@@ -420,6 +480,7 @@ async fn revokes_webhook_and_returns_typed_200_receipt() {
             kind: WebhookKind::Trigger,
             provider: Some("github".to_owned()),
             label: Some("ci-hook".to_owned()),
+            session_id: Some("11111111-2222-4333-8444-555555555555".to_owned()),
         }
     );
     mock.assert_async().await;
@@ -460,6 +521,7 @@ async fn surfaces_every_error_status_and_detail_from_shared_fixture() {
 
     let error_cases = [
         "error400ChatProviderUnavailable",
+        "error400ChatSessionIdForbidden",
         "error400ProviderInvalid",
         "error400IdempotencyKeyInvalid",
         "error401MissingAuth",
@@ -468,6 +530,7 @@ async fn surfaces_every_error_status_and_detail_from_shared_fixture() {
         "error404AgentNotFound",
         "error404WebhookNotFound",
         "error409IdempotencyKeyConflict",
+        "error409LabelSessionIdConflict",
         "error409ProviderConflict",
         "error422ExtraFieldForbidden",
     ];

@@ -36,7 +36,7 @@ export const name = 'webhooks';
 export const summary = 'Register agent webhooks, read trigger results, and revoke them.';
 export const usage = [
   'hyper webhooks list --agent NAME|ID [--json]',
-  'hyper webhooks register --agent NAME|ID [--kind trigger|chat] [--provider NAME] [--label TEXT] [--idempotency-key KEY] [--json]',
+  'hyper webhooks register --agent NAME|ID [--kind trigger|chat] [--provider NAME] [--label TEXT] [--session ID] [--idempotency-key KEY] [--json]',
   'hyper webhooks revoke <webhook-id> --agent NAME|ID [--yes] [--json]',
   'hyper webhooks results <webhook-id> <request-id> (--secret SECRET | --secret-stdin) [--json]',
 ];
@@ -166,12 +166,13 @@ async function cmdList(ctx: CommandContext, args: string[]): Promise<void> {
     webhooks.length === 0
       ? 'No webhooks found.'
       : {
-          columns: ['ID', 'KIND', 'PROVIDER', 'LABEL', 'STATE', 'CREATED'],
+          columns: ['ID', 'KIND', 'PROVIDER', 'LABEL', 'SESSION', 'STATE', 'CREATED'],
           rows: webhooks.map((w) => [
             w.id,
             w.kind,
             w.provider ?? '',
             w.label ?? '',
+            w.sessionId ?? '',
             w.state,
             w.createdAt ?? '',
           ]),
@@ -189,6 +190,7 @@ async function cmdRegister(ctx: CommandContext, args: string[]): Promise<void> {
     kind: { type: 'string' },
     provider: { type: 'string' },
     label: { type: 'string' },
+    session: { type: 'string' },
     'idempotency-key': { type: 'string' },
   });
   if (parsed.help) return printHelp();
@@ -218,6 +220,14 @@ async function cmdRegister(ctx: CommandContext, args: string[]): Promise<void> {
     throw new UsageError('--label must not be empty');
   }
 
+  const sessionId = str(parsed, 'session');
+  if (sessionId !== undefined && sessionId.trim() === '') {
+    throw new UsageError('--session must not be empty');
+  }
+  if (kind === 'chat' && sessionId !== undefined) {
+    throw new UsageError('--session is only valid when --kind is trigger');
+  }
+
   const idempotencyKey = str(parsed, 'idempotency-key');
   if (idempotencyKey !== undefined && idempotencyKey.trim() === '') {
     throw new UsageError('--idempotency-key must not be empty');
@@ -229,6 +239,7 @@ async function cmdRegister(ctx: CommandContext, args: string[]): Promise<void> {
     kind,
     ...(provider !== undefined ? { provider } : {}),
     ...(label !== undefined ? { label } : {}),
+    ...(sessionId !== undefined ? { sessionId } : {}),
     ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
   };
   const registration: WebhookRegistration = await api('register webhook', () =>
@@ -253,6 +264,7 @@ async function cmdRegister(ctx: CommandContext, args: string[]): Promise<void> {
     ['kind', registration.kind],
     ...(registration.provider !== null ? ([['provider', registration.provider]] as const) : []),
     ...(registration.label !== null ? ([['label', registration.label]] as const) : []),
+    ...(registration.sessionId !== null ? ([['session', registration.sessionId]] as const) : []),
   ];
   ctx.output.result(registration, recordLabelValue(rows));
 }
@@ -291,6 +303,7 @@ async function cmdRevoke(ctx: CommandContext, args: string[]): Promise<void> {
     ['kind', receipt.kind],
     ...(receipt.provider !== null ? ([['provider', receipt.provider]] as const) : []),
     ...(receipt.label !== null ? ([['label', receipt.label]] as const) : []),
+    ...(receipt.sessionId !== null ? ([['session', receipt.sessionId]] as const) : []),
   ];
   ctx.output.result(receipt, recordLabelValue(rows));
 }

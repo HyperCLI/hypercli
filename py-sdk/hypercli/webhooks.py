@@ -84,6 +84,7 @@ class WebhookRegistration:
     kind: WebhookKind
     provider: str | None = None
     label: str | None = None
+    session_id: str | None = None
     secret: str | None = field(default=None, repr=False)
 
     @classmethod
@@ -103,6 +104,7 @@ class WebhookRegistration:
             kind=_require_kind(record, context),
             provider=_require_nullable_str(record, "provider", context),
             label=_require_nullable_str(record, "label", context),
+            session_id=_require_nullable_str(record, "sessionId", context),
             secret=secret,
         )
 
@@ -118,6 +120,7 @@ class Webhook:
     state: WebhookState
     created_at: str | None
     updated_at: str | None
+    session_id: str | None = None
 
     @classmethod
     def from_dict(cls, data: Any) -> Webhook:
@@ -128,6 +131,7 @@ class Webhook:
             kind=_require_kind(record, context),
             provider=_require_nullable_str(record, "provider", context),
             label=_require_nullable_str(record, "label", context),
+            session_id=_require_nullable_str(record, "sessionId", context),
             state=_require_state(record, context),
             created_at=_require_nullable_str(record, "createdAt", context),
             updated_at=_require_nullable_str(record, "updatedAt", context),
@@ -143,6 +147,7 @@ class WebhookRevokeReceipt:
     kind: WebhookKind
     provider: str | None = None
     label: str | None = None
+    session_id: str | None = None
 
     @classmethod
     def from_dict(cls, data: Any) -> WebhookRevokeReceipt:
@@ -154,6 +159,7 @@ class WebhookRevokeReceipt:
             kind=_require_kind(record, context),
             provider=_require_nullable_str(record, "provider", context),
             label=_require_nullable_str(record, "label", context),
+            session_id=_require_nullable_str(record, "sessionId", context),
         )
 
 
@@ -220,6 +226,7 @@ class WebhooksAPI:
         kind: WebhookKind,
         provider: str | None = None,
         label: str | None = None,
+        session_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> WebhookRegistration:
         """Register a deployment webhook (`POST /agents/deployments/{agent_id}/webhooks`)."""
@@ -228,6 +235,8 @@ class WebhooksAPI:
             payload["provider"] = provider
         if label is not None:
             payload["label"] = label
+        if session_id is not None:
+            payload["sessionId"] = session_id
         extra_headers = {"Idempotency-Key": idempotency_key} if idempotency_key is not None else None
         data = self._request(
             "POST",

@@ -22,7 +22,33 @@
           "state": "active",
           "kind": "trigger",
           "provider": null,
-          "label": null
+          "label": null,
+          "sessionId": null
+        }
+      }
+    },
+    "createTriggerWithSessionId": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger",
+          "label": "nightly-bound",
+          "sessionId": "11111111-2222-4333-8444-555555555555"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "5716d00f-9333-4d95-bfd8-1e079b98e77f",
+          "url": "https://api.hypercli.com/agents/webhooks/5716d00f-9333-4d95-bfd8-1e079b98e77f",
+          "secret": "whsec_fixture_display_once_trigger_session_04",
+          "state": "active",
+          "kind": "trigger",
+          "provider": null,
+          "label": "nightly-bound",
+          "sessionId": "11111111-2222-4333-8444-555555555555"
         }
       }
     },
@@ -48,7 +74,8 @@
           "state": "active",
           "kind": "trigger",
           "provider": "github",
-          "label": "ci-hook"
+          "label": "ci-hook",
+          "sessionId": null
         }
       }
     },
@@ -73,7 +100,8 @@
           "state": "active",
           "kind": "trigger",
           "provider": "github",
-          "label": "ci-hook"
+          "label": "ci-hook",
+          "sessionId": null
         }
       }
     },
@@ -97,7 +125,8 @@
           "state": "active",
           "kind": "chat",
           "provider": "telegram",
-          "label": "ops-bot"
+          "label": "ops-bot",
+          "sessionId": null
         }
       }
     },
@@ -116,6 +145,7 @@
               "kind": "trigger",
               "provider": "github",
               "label": "ci-hook",
+              "sessionId": "11111111-2222-4333-8444-555555555555",
               "state": "active",
               "createdAt": "2026-12-12T00:00:00+00:00",
               "updatedAt": "2026-12-12T00:00:00+00:00"
@@ -125,6 +155,7 @@
               "kind": "chat",
               "provider": "telegram",
               "label": "ops-bot",
+              "sessionId": null,
               "state": "revoked",
               "createdAt": "2026-12-12T00:01:00+00:00",
               "updatedAt": "2026-12-12T00:02:00+00:00"
@@ -146,7 +177,8 @@
           "state": "revoked",
           "kind": "trigger",
           "provider": "github",
-          "label": "ci-hook"
+          "label": "ci-hook",
+          "sessionId": "11111111-2222-4333-8444-555555555555"
         }
       }
     },
@@ -164,6 +196,24 @@
         "status": 400,
         "body": {
           "detail": "Webhook chat provider is not available"
+        }
+      }
+    },
+    "error400ChatSessionIdForbidden": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "chat",
+          "provider": "telegram",
+          "sessionId": "11111111-2222-4333-8444-555555555555"
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "detail": "Webhook sessionId is only supported for trigger webhooks"
         }
       }
     },
@@ -290,6 +340,24 @@
         "status": 409,
         "body": {
           "detail": "Webhook idempotency key is already in use"
+        }
+      }
+    },
+    "error409LabelSessionIdConflict": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger",
+          "label": "nightly-bound",
+          "sessionId": "22222222-3333-4444-8555-666666666666"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "detail": "Webhook label is already in use with a different sessionId"
         }
       }
     },

@@ -86,11 +86,42 @@ def test_create_trigger_fresh_returns_display_once_secret_and_never_logs_it(capl
         kind="trigger",
         provider=None,
         label=None,
+        session_id=None,
         secret="whsec_fixture_display_once_trigger_fresh_01",
     )
     assert created.secret == "whsec_fixture_display_once_trigger_fresh_01"
     assert created.secret not in repr(created)
     assert created.secret not in caplog.text
+
+
+def test_create_trigger_with_session_id():
+    fixture = _load_fixture()
+    case = fixture["cases"]["createTriggerWithSessionId"]
+    transport, captured = _make_transport(case["response"]["status"], case["response"]["body"])
+    api = WebhooksAPI(API_KEY, api_base=fixture["baseUrl"], transport=transport)
+
+    created = api.create(
+        fixture["agentId"],
+        kind=case["request"]["body"]["kind"],
+        label=case["request"]["body"]["label"],
+        session_id=case["request"]["body"]["sessionId"],
+    )
+
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.method == case["request"]["method"]
+    assert str(req.url) == f"{fixture['baseUrl']}{case['request']['path']}"
+    assert json.loads(req.content) == case["request"]["body"]
+    assert created == WebhookRegistration(
+        id="5716d00f-9333-4d95-bfd8-1e079b98e77f",
+        url="https://api.hypercli.com/agents/webhooks/5716d00f-9333-4d95-bfd8-1e079b98e77f",
+        state="active",
+        kind="trigger",
+        provider=None,
+        label="nightly-bound",
+        session_id="11111111-2222-4333-8444-555555555555",
+        secret="whsec_fixture_display_once_trigger_session_04",
+    )
 
 
 def test_create_rejects_caller_secret_keyword():
@@ -133,6 +164,7 @@ def test_create_trigger_with_idempotency_key_forwards_header():
         kind="trigger",
         provider="github",
         label="ci-hook",
+        session_id=None,
         secret="whsec_fixture_display_once_trigger_idem_02",
     )
 
@@ -165,6 +197,7 @@ def test_create_idempotent_replay_returns_registration_without_secret():
         kind="trigger",
         provider="github",
         label="ci-hook",
+        session_id=None,
         secret=None,
     )
 
@@ -197,6 +230,7 @@ def test_create_chat_telegram():
         kind="chat",
         provider="telegram",
         label="ops-bot",
+        session_id=None,
         secret="whsec_fixture_display_once_chat_telegram_03",
     )
 
@@ -222,6 +256,7 @@ def test_list_webhooks_unwraps_items_and_maps_camel_case_timestamps():
             kind="trigger",
             provider="github",
             label="ci-hook",
+            session_id="11111111-2222-4333-8444-555555555555",
             state="active",
             created_at="2026-12-12T00:00:00+00:00",
             updated_at="2026-12-12T00:00:00+00:00",
@@ -231,6 +266,7 @@ def test_list_webhooks_unwraps_items_and_maps_camel_case_timestamps():
             kind="chat",
             provider="telegram",
             label="ops-bot",
+            session_id=None,
             state="revoked",
             created_at="2026-12-12T00:01:00+00:00",
             updated_at="2026-12-12T00:02:00+00:00",
@@ -269,6 +305,7 @@ def test_revoke_webhook_returns_typed_200_receipt():
         kind="trigger",
         provider="github",
         label="ci-hook",
+        session_id="11111111-2222-4333-8444-555555555555",
     )
 
 
@@ -315,6 +352,7 @@ def test_mutations_do_not_retry_on_transport_error():
     "case_name",
     [
         "error400ChatProviderUnavailable",
+        "error400ChatSessionIdForbidden",
         "error400ProviderInvalid",
         "error400IdempotencyKeyInvalid",
         "error401MissingAuth",
@@ -323,6 +361,7 @@ def test_mutations_do_not_retry_on_transport_error():
         "error404AgentNotFound",
         "error404WebhookNotFound",
         "error409IdempotencyKeyConflict",
+        "error409LabelSessionIdConflict",
         "error409ProviderConflict",
         "error422ExtraFieldForbidden",
     ],
@@ -348,6 +387,7 @@ def test_error_responses_surface_api_error_with_status_and_detail(case_name: str
                 kind=body["kind"],
                 provider=body.get("provider"),
                 label=body.get("label"),
+                session_id=body.get("sessionId"),
                 idempotency_key=req_spec["headers"].get("Idempotency-Key"),
             )
 

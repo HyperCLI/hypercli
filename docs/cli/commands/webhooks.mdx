@@ -17,7 +17,7 @@ trigger request's result, and revoke a webhook you no longer want.
 | Command | What it does | Effect |
 | --- | --- | --- |
 | `hyper webhooks list --agent NAME\|ID` | List one agent's webhook registrations (metadata only). | Read |
-| `hyper webhooks register --agent NAME\|ID [--kind trigger\|chat] [--provider NAME] [--label TEXT] [--idempotency-key KEY]` | Register a trigger or Telegram chat webhook for an agent. | Durable. Accepts inbound POSTs |
+| `hyper webhooks register --agent NAME\|ID [--kind trigger\|chat] [--provider NAME] [--label TEXT] [--session ID] [--idempotency-key KEY]` | Register a trigger or Telegram chat webhook for an agent. | Durable. Accepts inbound POSTs |
 | `hyper webhooks revoke <webhook-id> --agent NAME\|ID [--yes]` | Revoke an active webhook: irreversible flip to `revoked`. | Destructive |
 | `hyper webhooks results <webhook-id> <request-id> (--secret SECRET \| --secret-stdin)` | Read one trigger request's state and settled result. | Read (webhook-secret auth) |
 
@@ -36,9 +36,9 @@ listing. `--agent` takes a full agent UUID, an exact name, handle, or
 hostname, or an unambiguous prefix, resolved the way `hyper agents` resolves
 it.
 
-List returns metadata only (`id`, `kind`, `provider`, `label`, `state`,
-`createdAt`, `updatedAt`) for both `active` and `revoked` rows. It never
-returns a secret or receiver URL. Owner authentication is required on all
+List returns metadata only (`id`, `kind`, `provider`, `label`, `sessionId`,
+`state`, `createdAt`, `updatedAt`) for both `active` and `revoked` rows. It
+never returns a secret or receiver URL. Owner authentication is required on all
 registration routes, including `list`: agent runtime keys and service
 credentials are refused with `HTTP 403`.
 
@@ -47,6 +47,7 @@ credentials are refused with `HTTP 403`.
 ```bash
 hyper webhooks register --agent <agent>
 hyper webhooks register --agent <agent> --provider github --label ci-hook --idempotency-key idem-trigger-ci-1 --json
+hyper webhooks register --agent <agent> --label nightly-bound --session <session-id> --json
 hyper webhooks register --agent <agent> --kind chat --provider telegram --label ops-bot --json
 ```
 
@@ -59,6 +60,10 @@ hyper webhooks register --agent <agent> --kind chat --provider telegram --label 
   is not part of this CLI. Only one active webhook per provider may exist on
   a given agent (`HTTP 409` on conflict).
 - `--label` is an optional human label (up to 128 characters).
+- `--session` is an optional destination session ID (up to 255 characters) for
+  `trigger` webhooks only (`--kind chat` rejects `--session`). Omitted or
+  `null` creates a new session per delivery; a set session ID resumes that
+  session on every delivery (matching `hyper routines`).
 - `--idempotency-key` (up to 128 characters) is sent as the `Idempotency-Key`
   HTTP header and never placed in the JSON request body.
 
@@ -67,15 +72,16 @@ SHA-256 hash. There is no `--secret` flag on `register`; caller-supplied
 secrets are forbidden by the API.
 
 - On a **fresh create**, stdout carries the registration receipt including
-  `id`, `url`, `secret`, `state`, `kind`, `provider`, and `label` exactly
-  once, and stderr prints `secret for webhook <id> shown once — store it now
-  — not retrievable later`.
+  `id`, `url`, `secret`, `state`, `kind`, `provider`, `label`, and `sessionId`
+  exactly once, and stderr prints `secret for webhook <id> shown once — store
+  it now — not retrievable later`.
 - On an **idempotent replay** (re-sending the same active `--idempotency-key`
-  with identical `kind`, `provider`, and `label`, or re-sending an active
-  `--label` with matching `kind` and `provider` and no idempotency key), the
-  platform returns the existing registration **without `secret`**, and stderr
-  notes that the secret is not shown again. Reusing an active idempotency key
-  with different fields returns `HTTP 409`.
+  with identical `kind`, `provider`, `label`, and `sessionId`, or re-sending an
+  active `--label` with matching `kind`, `provider`, and `sessionId` and no
+  idempotency key), the platform returns the existing registration **without
+  `secret`**, and stderr notes that the secret is not shown again. Reusing an
+  active idempotency key or label with a different destination returns
+  `HTTP 409`.
 
 <Warning>
 Save the secret immediately in a password manager or secret store. It is
@@ -131,7 +137,7 @@ hyper webhooks revoke <webhook-id> --agent <agent> --json
 
 Revoke is destructive and irreversible: it flips the registration's state from
 `active` to `revoked` and prints the revocation receipt (`id`, `state`,
-`kind`, `provider`, `label`). Rows are never hard-deleted so intake retains
+`kind`, `provider`, `label`, `sessionId`). Rows are never hard-deleted so intake retains
 endpoint history, but once revoked the receiver answers `HTTP 404`
 (`Webhook endpoint not found`) identically to an unknown webhook, and a second
 `revoke` returns `HTTP 404` (`Webhook not found`).
