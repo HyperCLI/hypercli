@@ -29,6 +29,7 @@ from .models import ModelsAPI
 from .workspaces import WorkspacesAPI
 from .routines import RoutinesAPI
 from .runners import RunnersAPI
+from .webhooks import WebhooksAPI
 from .instances import AvailableGPU
 
 
@@ -148,6 +149,11 @@ class HyperCLI:
         self.runners = RunnersAPI(
             self._api_key,
             agents_api_base=resolved_agents_api_base,
+        )
+        self.webhooks = WebhooksAPI(
+            self._api_key,
+            agents_api_base=resolved_agents_api_base,
+            timeout=resolved_timeout,
         )
         self.agent = HyperAgent(
             self._http,

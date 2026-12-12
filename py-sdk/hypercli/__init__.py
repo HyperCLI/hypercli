@@ -91,6 +91,15 @@ from .workspaces import (
 )
 from .routines import Routine, RoutinesAPI
 from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
+from .webhooks import (
+    Webhook,
+    WebhookKind,
+    WebhookRegistration,
+    WebhookRevokeReceipt,
+    WebhookState,
+    WebhooksAPI,
+    derive_webhooks_api_base,
+)
 from .x402 import X402Client, X402JobLaunch, X402FlowCreate, FlowCatalogItem
 from .files import File
 from .user import AuthMe, RuntimeIdentity, User, UserAPI, UserProfile
@@ -339,6 +348,14 @@ __all__ = [
     "RunnerMeta",
     "RunnerUiMeta",
     "RunnersAPI",
+    # Webhooks API
+    "Webhook",
+    "WebhookKind",
+    "WebhookRegistration",
+    "WebhookRevokeReceipt",
+    "WebhookState",
+    "WebhooksAPI",
+    "derive_webhooks_api_base",
     # x402 API
     "X402Client",
     "X402JobLaunch",
