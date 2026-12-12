@@ -1,6 +1,6 @@
 ---
 title: hyper rooms
-description: Create and read multiparty agent rooms, edit the brief or policy, and post owner messages.
+description: Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.
 ---
 
 A room is an explicit conversation between you and one or more of your agents.
@@ -11,7 +11,7 @@ status, manages who can read them, and posts your messages.
 `hyper rooms` does not chat with a single agent. For one prompt and one reply
 use [`hyper agents chat`](/cli/commands/agents#send-one-prompt-and-read-the-session).
 
-`hyper rooms --help` prints one usage block for all ten subcommands, and
+`hyper rooms --help` prints one usage block for all subcommands, and
 `hyper rooms <subcommand> --help` prints the same block.
 
 ## Commands
@@ -20,6 +20,8 @@ use [`hyper agents chat`](/cli/commands/agents#send-one-prompt-and-read-the-sess
 | --- | --- | --- |
 | `hyper rooms create [agent-id...] [flags]` | Create a room, with its first agents if you name any. | Durable |
 | `hyper rooms get <room-id>` | Read the room. | Read |
+| `hyper rooms invite <room-id> <email>` | Enroll an existing account in the parent room. | Access change, best-effort email |
+| `hyper rooms participant <session-id> <email> [--member-grant-id ID]` | Give a current member access to one child session. | Access change |
 | `hyper rooms children <room-id>` | List the room's child sessions. | Read |
 | `hyper rooms child-create <room-id> <agent-id...> [--title TITLE]` | Open one more child session for some of the members. | Durable |
 | `hyper rooms message <session-id> <body...> [--reply-to MESSAGE-ID]` | Post your message to a child session. | Spends turns |
@@ -177,18 +179,26 @@ hyper rooms revoke sessions <session-id> <grant-id>
 `grant` takes five arguments, or six for `sessions`. `revoke` takes three and
 `grants` two. A wrong count or order changes nothing and exits 2.
 
-Adding a person to a room's roster is not a `hyper rooms` command. In the
-[desktop app](/agents/desktop-app#rooms) the owner uses **Invite people**. Over
-the API the room owner makes two calls, described with examples in the
-[Python SDK](/sdk/agents#rooms) and [TypeScript SDK](/ts-sdk/agents#rooms):
+## Invite a person and grant access to one conversation
 
-1. `POST /agents/rooms/{room_id}/members` with body `{"email": "<address>"}`
-   (or `{"user_id": "<id>"}`; exactly one of the two). This enrolls an existing
-   account in the room and returns a receipt with `subject_id` and
-   `member_grant_id`.
-2. `POST /agents/sessions/{session_id}/room/participants` with body
-   `{"user_id": "<subject_id>", "member_grant_id": "<member_grant_id>"}`. This
-   gives the person access to one conversation of the room.
+Both steps require the room owner: use human authentication or a non-runtime
+owner key with effective `agents:*` or `*:*` authority.
+
+```bash
+hyper rooms invite <room-id> person@example.org --json
+hyper rooms participant <session-id> person@example.org --member-grant-id <member_grant_id> --json
+```
+
+`invite` enrolls the account in the parent only. It returns `room_id`,
+`subject_id`, `member_grant_id` and `email_sent`. A fresh enrollment can send
+one best-effort email. `true` means the mail service accepted it, not that it
+arrived. `false` can still mean successful enrollment. Repeating the request
+for a current member does not resend mail.
+
+`participant` grants access to just the named child and sends no email.
+Copy `member_grant_id` from the first receipt to require that exact membership
+period. Omit the flag to use the current membership. The receipt contains only
+`room_id` and `session_id`.
 
 An address that does not match exactly one existing HyperCLI account is
 refused with HTTP 404 `room_person_not_added`; no invitation is created or
@@ -198,7 +208,7 @@ sent.
 
 - A room id comes from a `create` receipt. A child session id comes from a
   `create` or `child-create` receipt or from `children`. Use the room id for
-  `get`, `update` and `grants rooms`; use a child session id for `message`,
+  `get`, `invite`, `update` and `grants rooms`; use a child session id for `message`, `participant`,
   `session-budget` and `grants sessions`.
 - A message id comes from a `message` receipt. A period id comes from your own
   `grant` or from `grants`.
@@ -214,7 +224,7 @@ sent.
 | --- | --- | --- |
 | `get`, `children` | Room titles and session ids | Not secret. Share them as you would the room's name |
 | `create`, `child-create`, `update`, `session-budget` | Ids and the brief you sent | Not secret |
-| `grants`, `grant`, `revoke` | Who can read the conversation | Share narrowly, and widen a grant only on purpose |
+| `invite`, `participant`, `grants`, `grant`, `revoke` | Membership and access details | Share narrowly, and widen a grant only on purpose |
 | `message` | Your words and the per-agent delivery map | The text is whatever you wrote; share it as you would that message |
 
 A delivery map shows whether each agent received a message, not whether it

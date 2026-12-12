@@ -110,8 +110,8 @@ for the connected server's authoritative names, descriptions, and input schemas:
 | `hyper_soul` | Read canonical Agent soul, with optional explicit `agent_id` (read-only) |
 | `hyper_role` | Read canonical Agent role identifier, with optional explicit `agent_id` (read-only) |
 | `create_room` | Create a multi-participant agent room scoped to the authenticated owner; the Backend resolves and authorizes the owner and every selected agent |
-| `room_invite` | Enroll one existing account into a room by its sign-in email (owner, human authentication only); one best-effort invite mail per fresh enrollment |
-| `room_participant_add` | Add one enrolled parent member to a child room session by email (owner, human authentication only); the child grant sends no invite mail |
+| `room_invite` | Enroll an existing account in the parent room by sign-in email. Only the room owner may call it, using human authentication or a non-runtime key with effective `agents:*` or `*:*` authority. Fresh enrollment attempts one best-effort email; `email_sent` reports acceptance, not delivery. |
+| `room_participant_add` | Add an enrolled parent member to one child session by email. Requires the same room-owner authority as `room_invite` and sends no email. |
 
 The [Models page](/inference/models#decision-model) explains which model powers
 `decide` and shows the equivalent inference API call.

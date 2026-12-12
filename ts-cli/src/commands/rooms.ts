@@ -14,10 +14,12 @@ import type { CommandContext } from '../core/types.js';
 import type { HyperCLI, RoomMessage } from '@hypercli.com/sdk';
 
 export const name = 'rooms';
-export const summary = 'Create and read multiparty agent rooms, edit the brief or policy, and post owner messages.';
+export const summary = 'Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.';
 export const usage = [
   'hyper rooms create [agent-id...] [--title TITLE] [--purpose TEXT] [--style TEXT] [--rule TEXT]... [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
   'hyper rooms get <room-id> [--json]',
+  'hyper rooms invite <room-id> <email> [--json]',
+  'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
   'hyper rooms grants <rooms|sessions> <resource-id>',
   'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id]',
   'hyper rooms revoke <rooms|sessions> <resource-id> <grant-id>',
@@ -37,11 +39,14 @@ const ARG_SPEC = {
   'agent-turn-limit': { type: 'string' },
   status: { type: 'string' },
   'reply-to': { type: 'string' },
+  'member-grant-id': { type: 'string', multiple: true },
 } as const;
 
 const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   create: ['title', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit'],
   get: [],
+  invite: [],
+  participant: ['member-grant-id'],
   grants: [], grant: [], revoke: [],
   children: [],
   'session-budget': ['token-limit', 'agent-turn-limit'],
@@ -122,6 +127,13 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   }
   if (command === 'child-create' && rest.length < 2) throw new UsageError('child-create requires room ID and agents');
   if (rest.some(value => !value.trim())) throw new UsageError('Empty argument');
+  if ((command === 'invite' || command === 'participant') && rest.length !== 2) {
+    throw new UsageError(`rooms ${command} requires a ${command === 'invite' ? 'room' : 'session'} ID and an email`);
+  }
+  const memberGrantIds = parsed.values['member-grant-id'] as string[] | undefined;
+  if (memberGrantIds && (memberGrantIds.length !== 1 || !memberGrantIds[0].trim())) {
+    throw new UsageError('--member-grant-id requires one nonblank membership period ID');
+  }
   if (['get', 'update', 'children'].includes(command) && rest.length !== 1) {
     throw new UsageError(`rooms ${command} requires one room ID`);
   }
@@ -134,6 +146,17 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const client = await ctx.client();
   const sessions = client.sessions;
   switch (command) {
+    case 'invite': {
+      const receipt = await sessions.enrollRoomMember(rest[0], { email: rest[1].trim() });
+      ctx.output.result(receipt, rowsBlock(Object.entries(receipt).map(([key, value]) => [key, String(value)])).join('\n'));
+      return;
+    }
+    case 'participant': {
+      const room = await sessions.addParticipantByEmail(rest[0], rest[1].trim(), memberGrantIds?.[0]);
+      const receipt = { room_id: room.roomId, session_id: room.sessionId };
+      ctx.output.result(receipt, rowsBlock(Object.entries(receipt)).join('\n'));
+      return;
+    }
     case 'grants':
     case 'grant':
     case 'revoke': {

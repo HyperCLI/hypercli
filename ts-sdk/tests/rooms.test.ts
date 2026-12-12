@@ -188,6 +188,41 @@ describe('room read and owner updates', () => {
     ]);
   });
 
+  it.each([false, true])('pins child access to the parent receipt regardless of email_sent=%s', async (email_sent) => {
+    const room_id = '44444444-4444-4444-8444-444444444444';
+    const receipt = { room_id, subject_id: USER_B, member_grant_id: '55555555-5555-4555-8555-555555555555', email_sent };
+    const post = vi.fn().mockResolvedValueOnce(receipt).mockResolvedValueOnce(roomRow({ room_id }));
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    const target = { email: 'rae@example.com' };
+    const member = await api.enrollRoomMember(room_id, target);
+    expect(member).toEqual(receipt);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${room_id}/members`, target, { retries: 1, redirect: 'error' });
+    const child = await api.addParticipantByEmail(ROOM_ID, target.email, member.member_grant_id);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith(`/sessions/${ROOM_ID}/room/participants`, {
+      email: target.email, member_grant_id: receipt.member_grant_id,
+    });
+    expect(child).toMatchObject({ roomId: room_id, sessionId: ROOM_ID });
+  });
+
+  it.each([{ room_id: ROOM_ID }, { subject_id: 1 }, { member_grant_id: ' ' }, { email_sent: 'false' }])(
+    'rejects malformed parent receipt %j', async (invalid) => {
+      const post = vi.fn().mockResolvedValue({
+        room_id: OWNER_ID, subject_id: USER_B, member_grant_id: AGENT_A, email_sent: false, ...invalid,
+      });
+      await expect(new SessionsAPI({ get: vi.fn(), post }).enrollRoomMember(OWNER_ID, { email: 'rae@example.com' }))
+        .rejects.toThrow('Invalid membership receipt');
+    },
+  );
+
+  it('never drops a blank period or accepts a different child receipt', async () => {
+    const post = vi.fn().mockResolvedValue(roomRow());
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    await expect(api.addParticipantByEmail(ROOM_ID, 'rae@example.com', ' ')).rejects.toThrow('member grant ID');
+    expect(post).not.toHaveBeenCalled();
+    await expect(api.addParticipantByEmail(AGENT_B, 'rae@example.com')).rejects.toThrow('Invalid participant receipt');
+  });
+
   it('owner-adds a participant by email and maps the refreshed roster back', async () => {
     const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow()) };
     const room = await new SessionsAPI(http).addParticipantByEmail(ROOM_ID, '  rae@example.com  ');

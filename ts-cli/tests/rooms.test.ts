@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RoomMessage, RoomParent } from '@hypercli.com/sdk';
-import type { HyperCLI } from '@hypercli.com/sdk';
+import { SessionsAPI, type HyperCLI, type RoomMessage, type RoomParent } from '@hypercli.com/sdk';
 import * as rooms from '../src/commands/rooms.js';
 import { UsageError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
@@ -77,17 +76,75 @@ function setup(format: 'table' | 'json' = 'table') {
   return { api, deployments, ctx, client };
 }
 
+function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'json' = 'json'): CommandContext {
+  const sessions = new SessionsAPI({ get: vi.fn(), post });
+  return { client: async () => ({ sessions }) as HyperCLI, format, output: createOutput(format) };
+}
+
 describe('hyper rooms', () => {
   it('registers in root help', () => {
     expect(findGroup('rooms')).toBe(rooms);
     expect(renderRootHelp(GROUPS)).toContain('rooms');
   });
 
-  it.each(['--help', 'create', 'get', 'update', 'message'])('prints offline help for %s', async (command) => {
+  it.each(['--help', 'create', 'get', 'update', 'message', 'invite', 'participant'])('prints offline help for %s', async (command) => {
     const { ctx, client } = setup();
     await rooms.run(ctx, command === '--help' ? [command] : [command, '--help']);
     expect(stdout).toContain(`hyper rooms ${command === '--help' ? 'create' : command}`);
     expect(stdout).toContain('multiparty');
+    expect(client).not.toHaveBeenCalled();
+  });
+
+  const member = { room_id: PARENT_ID, subject_id: OWNER_ID, member_grant_id: PARENT_MEMBER_PERIOD, email_sent: false };
+  const child = {
+    ...parent, kind: 'room', id: SESSION_ID, session_id: SESSION_ID, room_id: PARENT_ID,
+    configured_token_limit: null, configured_agent_turn_limit: null,
+    agents: [], users: [{ user_id: OWNER_ID, name: 'Private', role: 'owner' }], setup_revision: 1,
+  };
+
+  it('enrolls only the parent and preserves a false mail result without exposing extra fields', async () => {
+    const post = vi.fn().mockResolvedValue({ ...member, email: 'private@example.org' });
+    await rooms.run(membershipContext(post), ['invite', PARENT_ID, ' person@example.org ', '--json']);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${PARENT_ID}/members`, { email: 'person@example.org' },
+      { retries: 1, redirect: 'error' });
+    expect(JSON.parse(stdout)).toEqual(member);
+  });
+
+  it('reports mail acceptance without claiming delivery', async () => {
+    const post = vi.fn().mockResolvedValue({ ...member, email_sent: true });
+    await rooms.run(membershipContext(post, 'table'), ['invite', PARENT_ID, 'person@example.org']);
+    expect(stdout).toMatch(/email_sent\s+true/);
+    expect(stdout).not.toMatch(/deliver|person@example/i);
+  });
+
+  it.each([true, false])('grants only the child and omits the roster (pinned=%s)', async (pinned) => {
+    const post = vi.fn().mockResolvedValue(child);
+    const flags = pinned ? ['--member-grant-id', PARENT_MEMBER_PERIOD] : [];
+    await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'person@example.org', ...flags, '--json']);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/${SESSION_ID}/room/participants`, {
+      email: 'person@example.org', ...(pinned ? { member_grant_id: PARENT_MEMBER_PERIOD } : {}),
+    });
+    expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID });
+  });
+
+  it.each([
+    ['invite', PARENT_ID, { ...member, email_sent: null }],
+    ['participant', SESSION_ID, { ...child, session_id: AGENT_A, id: AGENT_A }],
+  ] as const)('prints no success on an invalid %s receipt', async (command, id, response) => {
+    const post = vi.fn().mockResolvedValue(response);
+    await expect(rooms.run(membershipContext(post), [command, id, 'person@example.org'])).rejects.toThrow('receipt');
+    expect(stdout).toBe('');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['invite', PARENT_ID], ['invite', PARENT_ID, '  '], ['participant', SESSION_ID, 'a@b.org', 'extra'],
+    ['invite', PARENT_ID, 'a@b.org', '--member-grant-id', PARENT_MEMBER_PERIOD],
+    ['participant', SESSION_ID, 'a@b.org', '--member-grant-id', ' '],
+    ['participant', SESSION_ID, 'a@b.org', '--member-grant-id', 'a', '--member-grant-id', 'b'],
+  ])('refuses invalid membership arguments offline: %s %s %s', async (...args) => {
+    const { ctx, client } = setup();
+    await expect(rooms.run(ctx, args)).rejects.toThrow(UsageError);
     expect(client).not.toHaveBeenCalled();
   });
 

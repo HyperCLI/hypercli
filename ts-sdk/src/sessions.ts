@@ -1247,10 +1247,13 @@ export class SessionsAPI {
     if (!this.http.post) throw new Error('Room enrollment requires a writable HTTP client');
     const receipt = await this.http.post<{room_id:string; subject_id:string; member_grant_id:string; email_sent:boolean}>(
       `/rooms/${encodeURIComponent(roomId)}/members`, target, { retries: 1, redirect: 'error' });
-    if (receipt.room_id !== roomId || !receipt.subject_id || !receipt.member_grant_id ||
+    if (receipt?.room_id !== roomId || !roomId.trim() ||
+        typeof receipt.subject_id !== 'string' || !receipt.subject_id.trim() ||
+        typeof receipt.member_grant_id !== 'string' || !receipt.member_grant_id.trim() ||
         typeof receipt.email_sent !== 'boolean' ||
         ('user_id' in target && receipt.subject_id !== target.user_id)) throw new TypeError('Invalid membership receipt');
-    return receipt;
+    const { room_id, subject_id, member_grant_id, email_sent } = receipt;
+    return { room_id, subject_id, member_grant_id, email_sent };
   }
 
   /** Grant access to this child only. The user must already be a current parent member;
@@ -1270,16 +1273,22 @@ export class SessionsAPI {
    * resolve to exactly one existing HyperCLI account; anything else gets the
    * backend's single 404 `room_person_not_added`. The invitation email belongs
    * to the parent enrollment (`enrollRoomMember`): this child grant sends none.
+   * Pass memberGrantId to require the exact parent enrollment period.
    * The authenticated caller must be the room owner; agent runtime keys are
    * refused.
    */
-  async addParticipantByEmail(sessionId: string, email: string): Promise<RoomRecord> {
+  async addParticipantByEmail(sessionId: string, email: string, memberGrantId?: string): Promise<RoomRecord> {
     if (!this.http.post) throw new Error('Room participants require a writable HTTP client');
+    if (memberGrantId !== undefined && !memberGrantId.trim()) throw new TypeError('Expected a member grant ID');
     const payload = await this.http.post<Record<string, unknown>>(
       `/sessions/${encodeURIComponent(sessionId)}/room/participants`,
-      { email: email.trim() },
+      { email: email.trim(), ...(memberGrantId !== undefined ? { member_grant_id: memberGrantId } : {}) },
     );
-    return roomFromWire(payload);
+    const room = roomFromWire(payload);
+    if (!room.roomId.trim() || !room.sessionId.trim() || room.sessionId !== sessionId) {
+      throw new TypeError('Invalid participant receipt');
+    }
+    return room;
   }
 
   /**
