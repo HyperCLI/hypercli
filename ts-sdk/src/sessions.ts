@@ -1263,6 +1263,7 @@ export class SessionsAPI {
     const payload = await this.http.post<Record<string, unknown>>(
       `/sessions/${encodeURIComponent(sessionId)}/room/participants`,
       { user_id: userId, ...(memberGrantId ? { member_grant_id: memberGrantId } : {}) },
+      { retries: 1, redirect: 'error' },
     );
     return roomFromWire(payload);
   }
@@ -1283,6 +1284,7 @@ export class SessionsAPI {
     const payload = await this.http.post<Record<string, unknown>>(
       `/sessions/${encodeURIComponent(sessionId)}/room/participants`,
       { email: email.trim(), ...(memberGrantId !== undefined ? { member_grant_id: memberGrantId } : {}) },
+      { retries: 1, redirect: 'error' },
     );
     const room = roomFromWire(payload);
     if (!room.roomId.trim() || !room.sessionId.trim() || room.sessionId !== sessionId) {

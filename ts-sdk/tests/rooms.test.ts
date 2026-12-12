@@ -181,7 +181,7 @@ describe('room read and owner updates', () => {
   it('owner-adds a participant and maps the refreshed roster back', async () => {
     const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow()) };
     const room = await new SessionsAPI(http).addParticipant(ROOM_ID, USER_B);
-    expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/participants`, { user_id: USER_B });
+    expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/participants`, { user_id: USER_B }, { retries: 1, redirect: 'error' });
     expect(room.users).toEqual([
       { userId: OWNER_ID, name: 'Dmitry', role: 'owner' },
       { userId: USER_B, name: 'Grace Hopper', role: 'user' },
@@ -201,7 +201,7 @@ describe('room read and owner updates', () => {
     expect(post).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenLastCalledWith(`/sessions/${ROOM_ID}/room/participants`, {
       email: target.email, member_grant_id: receipt.member_grant_id,
-    });
+    }, { retries: 1, redirect: 'error' });
     expect(child).toMatchObject({ roomId: room_id, sessionId: ROOM_ID });
   });
 
@@ -226,7 +226,7 @@ describe('room read and owner updates', () => {
   it('owner-adds a participant by email and maps the refreshed roster back', async () => {
     const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow()) };
     const room = await new SessionsAPI(http).addParticipantByEmail(ROOM_ID, '  rae@example.com  ');
-    expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/participants`, { email: 'rae@example.com' });
+    expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/participants`, { email: 'rae@example.com' }, { retries: 1, redirect: 'error' });
     expect(room.users).toEqual([
       { userId: OWNER_ID, name: 'Dmitry', role: 'owner' },
       { userId: USER_B, name: 'Grace Hopper', role: 'user' },
@@ -238,6 +238,7 @@ describe('room read and owner updates', () => {
     await new SessionsAPI(http).addParticipant('room/odd id?#%', USER_B);
     expect(http.post).toHaveBeenCalledWith(
       '/sessions/room%2Fodd%20id%3F%23%25/room/participants', { user_id: USER_B },
+      { retries: 1, redirect: 'error' },
     );
   });
 
@@ -465,6 +466,23 @@ it('default POST retries the simulated lost receipt', async () => {
     const http = new HTTPClient('https://example.test/agents', 'test');
     await expect(http.post('/control', {}, { backoff: 0 })).resolves.toEqual({ ok: true });
     expect(fetch).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([
+  ['ID', (api: SessionsAPI) => api.addParticipant(ROOM_ID, USER_B)],
+  ['email', (api: SessionsAPI) => api.addParticipantByEmail(ROOM_ID, 'rae@example.com', AGENT_B)],
+] as const)('propagates receipt loss after one participant POST by %s', async (_, add) => {
+  const reset = resetAfterCommit();
+  const fetch = vi.fn().mockRejectedValue(reset);
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'test'));
+    await expect(add(api)).rejects.toBe(reset);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://example.test/agents/sessions/${ROOM_ID}/room/participants`,
+      expect.objectContaining({ method: 'POST', redirect: 'error' }),
+    );
   } finally { vi.unstubAllGlobals(); }
 });
 
