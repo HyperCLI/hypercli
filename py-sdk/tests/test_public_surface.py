@@ -180,8 +180,6 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "RunnerMeta",
         "RunnerUiMeta",
         "RunnersAPI",
-        "Webhook",
-        "WebhooksAPI",
         "RuntimeAuthClient",
         "RuntimeAuthMethod",
         "RuntimeAuthStatus",

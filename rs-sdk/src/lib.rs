@@ -33,7 +33,6 @@ mod reactions;
 mod renders;
 mod rooms;
 mod routines;
-mod webhooks;
 mod runners;
 mod runtime_auth;
 mod sessions;
@@ -159,10 +158,6 @@ pub use renders::{
 pub use routines::{
     derive_routines_api_base, Routine, RoutineCreate, RoutinePatch, RoutinesApiClient,
     RoutinesApiError,
-};
-pub use webhooks::{
-    derive_webhooks_api_base, Webhook, WebhookCreate, WebhookRegistration, WebhooksApiClient,
-    WebhooksApiError,
 };
 pub use runners::{Runner, RunnerPlatform, RunnerRegisterRequest, RunnersClient};
 pub use runtime_auth::{
