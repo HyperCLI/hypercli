@@ -1,7 +1,7 @@
 """Pure tests for the per-surface OpenAPI merge.
 
 The Agents backend is never imported. Each exporter replays one surface of
-main.app.openapi() into the committed docs/agents-openapi.json; here both
+main.app.openapi() into the committed docs/agents-openapi.json; here all
 surfaces are small synthetic documents, replayed in any order over a stale
 committed snapshot.
 """
@@ -12,21 +12,26 @@ import unittest
 import _agents_openapi
 from export_agents_rooms_openapi import room_path
 from export_agents_skills_openapi import skills_path
+from export_agents_webhooks_openapi import webhooks_path
 
 
 SKILLS = {"path_filter": skills_path, "owned_prefix": "Skill", "noun": "skills"}
 ROOMS = {"path_filter": room_path, "owned_prefix": "Room", "noun": "room"}
+WEBHOOKS = {"path_filter": webhooks_path, "owned_prefix": "Webhook", "noun": "webhooks"}
+SURFACES = (SKILLS, ROOMS, WEBHOOKS)
 
 ORDERS = (
-    ("skills, rooms", SKILLS, ROOMS),
-    ("rooms, skills", ROOMS, SKILLS),
-    ("skills, rooms, doubled", SKILLS, ROOMS, SKILLS, ROOMS),
-    ("rooms, skills, doubled", ROOMS, SKILLS, ROOMS, SKILLS),
+    ("skills, rooms, webhooks", SKILLS, ROOMS, WEBHOOKS),
+    ("rooms, webhooks, skills", ROOMS, WEBHOOKS, SKILLS),
+    ("webhooks, skills, rooms", WEBHOOKS, SKILLS, ROOMS),
+    ("webhooks, rooms, skills, doubled", WEBHOOKS, ROOMS, SKILLS, WEBHOOKS, ROOMS, SKILLS),
 )
 
 SKILL_REMOVED = "/agents/skills/{skill_id}"
 ROOM_ADDED = "/agents/rooms/{room_id}/members"
-# Belongs to neither surface and drifted upstream: not theirs to publish.
+WEBHOOK_COLLECTION = "/agents/deployments/{agent_id}/webhooks"
+WEBHOOK_ITEM = "/agents/deployments/{agent_id}/webhooks/{webhook_id}"
+# Belongs to no surface and drifted upstream: not theirs to publish.
 UNOWNED_DRIFT = "/agents/sessions/{session_id}"
 
 
@@ -44,10 +49,10 @@ def get(schema, **operation):
 
 
 def backend():
-    """main.app.openapi() today: both surfaces moved, and so did one unowned path."""
+    """main.app.openapi() today: all surfaces moved, and so did one unowned path."""
     return {
         "openapi": "3.1.0",
-        # Document-level fields are not part of either surface.
+        # Document-level fields are not part of any surface.
         "info": {"title": "HyperCLI Agents", "version": "exported"},
         "paths": {
             "/agents": get("Error"),
@@ -55,6 +60,8 @@ def backend():
             "/agents/rooms/{room_id}": get("RoomOut"),
             ROOM_ADDED: get("RoomMemberOut"),
             "/agents/skills": get("SkillOut", security=[{"AgentKey": []}]),
+            WEBHOOK_COLLECTION: get("WebhookRegistration", security=[{"AgentKey": []}]),
+            WEBHOOK_ITEM: get("WebhookRegistration", security=[{"AgentKey": []}]),
             UNOWNED_DRIFT: get("Error", summary="drifted upstream"),
             "/agents/sessions/{session_id}/artifacts": get("Error"),
         },
@@ -64,6 +71,11 @@ def backend():
                 "SkillOut": {"type": "object", "properties": {"artifacts": {"type": "array"}}},
                 "RoomOut": {"type": "object", "properties": {"budgets": {"type": "array"}}},
                 "RoomMemberOut": {"type": "object"},
+                "WebhookRegistration": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string", "enum": ["trigger", "chat"]}},
+                    "additionalProperties": False,
+                },
             },
             "securitySchemes": {"AgentKey": {"type": "http", "scheme": "bearer"}},
         },
@@ -71,8 +83,8 @@ def backend():
 
 
 def committed():
-    """docs/agents-openapi.json as last committed: stale in both surfaces, with
-    a path of each surface ahead of, between and behind the other's."""
+    """docs/agents-openapi.json as last committed: stale in all surfaces, with
+    paths of each surface ahead of, between and behind the others'."""
     return {
         "openapi": "3.1.0",
         "info": {"title": "HyperCLI Agents", "version": "committed"},
@@ -80,9 +92,11 @@ def committed():
             "/agents": get("Error"),
             "/agents/skills": get("SkillOut"),
             "/agents/rooms/{room_id}": get("RoomOut"),
+            WEBHOOK_COLLECTION: get("WebhookRegistration"),
             SKILL_REMOVED: get("SkillOut"),
             UNOWNED_DRIFT: get("Error"),
             "/agents/rooms": get("RoomOut"),
+            WEBHOOK_ITEM: get("WebhookRegistration"),
             "/agents/sessions/{session_id}/artifacts": get("Error"),
         },
         "components": {
@@ -90,6 +104,7 @@ def committed():
                 "Error": {"type": "object"},
                 "SkillOut": {"type": "object"},
                 "RoomOut": {"type": "object"},
+                "WebhookRegistration": {"type": "object"},
             },
             "securitySchemes": {"AgentKey": {"type": "http", "scheme": "bearer"}},
         },
@@ -108,27 +123,46 @@ class SurfaceMerge(unittest.TestCase):
             self.merge(snapshot, surface, generated)
         return _agents_openapi.render(snapshot)
 
+    def test_webhooks_path_selects_only_registration_routes(self):
+        self.assertTrue(webhooks_path(WEBHOOK_COLLECTION))
+        self.assertTrue(webhooks_path(WEBHOOK_ITEM))
+        for excluded in (
+            "/agents/deployments/{agent_id}/webhooks/teams",
+            "/agents/deployments/{agent_id}/webhooks/telegram",
+            "/agents/deployments/{agent_id}/webhooks/telegram/register",
+            "/agents/deployments/{agent_id}/webhooks/telegram/revoke",
+            "/agents/webhooks/{webhook_id}",
+            "/agents/webhooks/teams/{webhook_id}",
+            "/agents/webhooks/{webhook_id}/results/{request_id}",
+        ):
+            with self.subTest(excluded=excluded):
+                self.assertFalse(webhooks_path(excluded))
+
     def test_replays_of_a_stale_snapshot_agree_in_either_order(self):
         settled = self.replay(committed(), ORDERS[0][1:])
         for label, *order in ORDERS:
             with self.subTest(order=label):
                 self.assertEqual(self.replay(committed(), order), settled)
-        # Both surfaces moved to the backend's output; unrelated drift did not.
+        # All surfaces moved to the backend's output; unrelated drift did not.
         paths = dict(backend()["paths"])
         paths[UNOWNED_DRIFT] = committed()["paths"][UNOWNED_DRIFT]
         self.assertEqual(json.loads(settled), {
             **committed(), "paths": paths, "components": backend()["components"],
         })
 
-    def test_the_settled_snapshot_is_a_fixed_point_of_both_surfaces(self):
+    def test_the_settled_snapshot_is_a_fixed_point_of_all_surfaces(self):
         snapshot = committed()
-        settled = self.replay(snapshot, (SKILLS, ROOMS))
-        for surface in (SKILLS, ROOMS, SKILLS, ROOMS):
+        settled = self.replay(snapshot, SURFACES)
+        for surface in (*SURFACES, *SURFACES):
             self.merge(snapshot, surface)
             self.assertEqual(_agents_openapi.render(snapshot), settled)
 
-    def test_a_surface_leaves_the_other_surface_and_unowned_paths_as_committed(self):
-        for surface, foreign in ((SKILLS, "RoomOut"), (ROOMS, "SkillOut")):
+    def test_a_surface_leaves_other_surfaces_and_unowned_paths_as_committed(self):
+        for surface, foreigns in (
+            (SKILLS, ("RoomOut", "WebhookRegistration")),
+            (ROOMS, ("SkillOut", "WebhookRegistration")),
+            (WEBHOOKS, ("SkillOut", "RoomOut")),
+        ):
             with self.subTest(surface=surface["owned_prefix"]):
                 snapshot, reference = committed(), committed()
                 owned, _ = self.merge(snapshot, surface)
@@ -144,9 +178,10 @@ class SurfaceMerge(unittest.TestCase):
                                  foreign_paths)
                 for path in foreign_paths:
                     self.assertEqual(snapshot["paths"][path], reference["paths"][path])
-                # The other surface's components are not re-published either.
-                self.assertEqual(snapshot["components"]["schemas"][foreign],
-                                 reference["components"]["schemas"][foreign])
+                # Other surfaces' components are not re-published either.
+                for foreign in foreigns:
+                    self.assertEqual(snapshot["components"]["schemas"][foreign],
+                                     reference["components"]["schemas"][foreign])
 
     def test_a_surface_replaces_its_paths_where_they_stood(self):
         snapshot = committed()
@@ -157,36 +192,49 @@ class SurfaceMerge(unittest.TestCase):
             "/agents",
             "/agents/skills",
             "/agents/rooms/{room_id}",
+            WEBHOOK_COLLECTION,
             UNOWNED_DRIFT,
             "/agents/rooms",
+            WEBHOOK_ITEM,
+            "/agents/sessions/{session_id}/artifacts",
+        ])
+        self.merge(snapshot, WEBHOOKS)
+        self.assertEqual(list(snapshot["paths"]), [
+            "/agents",
+            "/agents/skills",
+            "/agents/rooms/{room_id}",
+            WEBHOOK_COLLECTION,
+            UNOWNED_DRIFT,
+            "/agents/rooms",
+            WEBHOOK_ITEM,
             "/agents/sessions/{session_id}/artifacts",
         ])
         self.merge(snapshot, ROOMS)
         # A new path is appended, after everything that stood.
         self.assertEqual(list(snapshot["paths"])[-1], ROOM_ADDED)
 
-    def test_additions_on_both_surfaces_settle_to_equal_documents(self):
-        # A path new on both surfaces at once is appended by whichever
+    def test_additions_on_multiple_surfaces_settle_to_equal_documents(self):
+        # A path new on multiple surfaces at once is appended by whichever
         # exporter runs first, so the two settled files may order that tail
         # differently. They are equal as documents, and either one satisfies
-        # both --check runs.
+        # every --check run.
         generated = backend()
         generated["paths"]["/agents/skills/{skill_id}/versions"] = get("SkillVersionOut")
         generated["components"]["schemas"]["SkillVersionOut"] = {"type": "object"}
         documents = []
-        for order in ((SKILLS, ROOMS), (ROOMS, SKILLS)):
+        for order in ((SKILLS, ROOMS, WEBHOOKS), (WEBHOOKS, ROOMS, SKILLS)):
             snapshot = committed()
             settled = self.replay(snapshot, order, generated)
-            for surface in (SKILLS, ROOMS):
+            for surface in SURFACES:
                 self.merge(snapshot, surface, generated)
                 self.assertEqual(_agents_openapi.render(snapshot), settled)
             documents.append(json.loads(settled))
         self.assertEqual(documents[0], documents[1])
 
     def test_owned_components_follow_the_surface_and_shared_drift_fails(self):
-        # SkillOut and RoomOut changed upstream and were published above; a
-        # changed Error, which both surfaces reference, is not theirs to publish.
-        for surface in (SKILLS, ROOMS):
+        # Owned components changed upstream and were published above; a
+        # changed Error, which all surfaces reference, is not theirs to publish.
+        for surface in SURFACES:
             with self.subTest(surface=surface["owned_prefix"]):
                 generated = backend()
                 generated["components"]["schemas"]["Error"] = {

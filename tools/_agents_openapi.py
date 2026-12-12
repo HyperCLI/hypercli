@@ -1,8 +1,9 @@
 """Shared machinery of the per-surface Agents OpenAPI exporters.
 
-export_agents_rooms_openapi.py and export_agents_skills_openapi.py each
-refresh exactly one surface of docs/agents-openapi.json. Both need the same
-steps, so they live here once:
+export_agents_rooms_openapi.py, export_agents_skills_openapi.py and
+export_agents_webhooks_openapi.py each refresh exactly one surface of
+docs/agents-openapi.json. All three need the same steps, so they live here
+once:
 
   run(...)         the command line: --backend, --check, read the committed
                    snapshot, export, refresh, check or write, summary.

@@ -1,0 +1,341 @@
+{
+  "baseUrl": "https://api.hypercli.com",
+  "agentId": "7f1e2d3c-4b5a-4987-8654-3210fedcba98",
+  "missingAgentId": "9a9b9c9d-9e9f-4a9b-8c9d-9e9f9a9b9c9d",
+  "missingWebhookId": "8a8b8c8d-8e8f-4a8b-8c8d-8e8f8a8b8c8d",
+  "cases": {
+    "createTriggerFresh": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "3c8f1a2b-7e4d-4c9a-9b1e-5a6f7c8d9e0f",
+          "url": "https://api.hypercli.com/agents/webhooks/3c8f1a2b-7e4d-4c9a-9b1e-5a6f7c8d9e0f",
+          "secret": "whsec_fixture_display_once_trigger_fresh_01",
+          "state": "active",
+          "kind": "trigger",
+          "provider": null,
+          "label": null
+        }
+      }
+    },
+    "createTriggerWithIdempotencyKey": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {
+          "Idempotency-Key": "idem-trigger-ci-1"
+        },
+        "body": {
+          "kind": "trigger",
+          "provider": "github",
+          "label": "ci-hook"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "4605cffe-8222-4c84-aec7-0d968a87d66e",
+          "url": "https://api.hypercli.com/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e",
+          "secret": "whsec_fixture_display_once_trigger_idem_02",
+          "state": "active",
+          "kind": "trigger",
+          "provider": "github",
+          "label": "ci-hook"
+        }
+      }
+    },
+    "createTriggerIdempotentReplay": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {
+          "Idempotency-Key": "idem-trigger-ci-1"
+        },
+        "body": {
+          "kind": "trigger",
+          "provider": "github",
+          "label": "ci-hook"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "4605cffe-8222-4c84-aec7-0d968a87d66e",
+          "url": "https://api.hypercli.com/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e",
+          "state": "active",
+          "kind": "trigger",
+          "provider": "github",
+          "label": "ci-hook"
+        }
+      }
+    },
+    "createChatTelegram": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "chat",
+          "provider": "telegram",
+          "label": "ops-bot"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "6941e475-592b-4ab3-938d-8dec02912ea7",
+          "url": "https://api.hypercli.com/agents/webhooks/6941e475-592b-4ab3-938d-8dec02912ea7",
+          "secret": "whsec_fixture_display_once_chat_telegram_03",
+          "state": "active",
+          "kind": "chat",
+          "provider": "telegram",
+          "label": "ops-bot"
+        }
+      }
+    },
+    "listWebhooks": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "id": "4605cffe-8222-4c84-aec7-0d968a87d66e",
+              "kind": "trigger",
+              "provider": "github",
+              "label": "ci-hook",
+              "state": "active",
+              "createdAt": "2026-12-12T00:00:00+00:00",
+              "updatedAt": "2026-12-12T00:00:00+00:00"
+            },
+            {
+              "id": "6941e475-592b-4ab3-938d-8dec02912ea7",
+              "kind": "chat",
+              "provider": "telegram",
+              "label": "ops-bot",
+              "state": "revoked",
+              "createdAt": "2026-12-12T00:01:00+00:00",
+              "updatedAt": "2026-12-12T00:02:00+00:00"
+            }
+          ]
+        }
+      }
+    },
+    "revokeWebhook": {
+      "request": {
+        "method": "DELETE",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "4605cffe-8222-4c84-aec7-0d968a87d66e",
+          "state": "revoked",
+          "kind": "trigger",
+          "provider": "github",
+          "label": "ci-hook"
+        }
+      }
+    },
+    "error400ChatProviderUnavailable": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "chat",
+          "provider": "teams"
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "detail": "Webhook chat provider is not available"
+        }
+      }
+    },
+    "error400ProviderInvalid": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger",
+          "provider": "ppppppppppppppppppppppppppppppppp"
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "detail": "Webhook provider is invalid"
+        }
+      }
+    },
+    "error400IdempotencyKeyInvalid": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {
+          "Idempotency-Key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        },
+        "body": {
+          "kind": "trigger"
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "detail": "Webhook idempotency key is invalid"
+        }
+      }
+    },
+    "error401MissingAuth": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "detail": "Missing authorization header"
+        }
+      }
+    },
+    "error403OwnerAccessRequired": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger"
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "detail": "Webhook registration requires owner agents:* access"
+        }
+      }
+    },
+    "error403ServiceCredentialForbidden": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger"
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "detail": "Service credential cannot manage webhooks"
+        }
+      }
+    },
+    "error404AgentNotFound": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/deployments/9a9b9c9d-9e9f-4a9b-8c9d-9e9f9a9b9c9d/webhooks",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "detail": "Agent not found"
+        }
+      }
+    },
+    "error404WebhookNotFound": {
+      "request": {
+        "method": "DELETE",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks/8a8b8c8d-8e8f-4a8b-8c8d-8e8f8a8b8c8d",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "detail": "Webhook not found"
+        }
+      }
+    },
+    "error409IdempotencyKeyConflict": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {
+          "Idempotency-Key": "idem-trigger-ci-1"
+        },
+        "body": {
+          "kind": "trigger",
+          "provider": "linear",
+          "label": "other"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "detail": "Webhook idempotency key is already in use"
+        }
+      }
+    },
+    "error409ProviderConflict": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "chat",
+          "provider": "telegram"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "detail": "An active webhook already exists for this provider"
+        }
+      }
+    },
+    "error422ExtraFieldForbidden": {
+      "request": {
+        "method": "POST",
+        "path": "/agents/deployments/7f1e2d3c-4b5a-4987-8654-3210fedcba98/webhooks",
+        "headers": {},
+        "body": {
+          "kind": "trigger",
+          "secret": "caller-secret"
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "detail": [
+            {
+              "type": "extra_forbidden",
+              "loc": [
+                "body",
+                "secret"
+              ],
+              "msg": "Extra inputs are not permitted",
+              "input": "caller-secret"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
