@@ -344,13 +344,35 @@ describe('vLLM jobs and exact metrics', () => {
     expect(parseVllmMetrics(raw, 'glm-53')).toEqual({ model: 'glm-53', running: 0 });
   });
 
-  it('stats() captures through rawMetrics() and parses the result', async () => {
+  it('dates the stats receipt while keeping both artifact captures independent', async () => {
     const jobs = new Jobs({} as HTTPClient);
     const wrapped = jobs.vllm(fakeJob(), { model: 'zai-org/GLM-5.3', servedName: 'glm-53' });
-    const rawMetrics = vi.spyOn(wrapped, 'rawMetrics').mockResolvedValue(fixture);
-
-    await expect(wrapped.stats()).resolves.toMatchObject({ running: 2, successfulRequests: 1531 });
-    expect(rawMetrics).toHaveBeenCalledTimes(1);
+    const receipt = '2026-12-10T23:59:00.123Z';
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(at));
+      const rawMetrics = vi.spyOn(wrapped, 'rawMetrics').mockImplementation(async () => {
+        vi.setSystemTime(new Date(receipt));
+        return fixture;
+      });
+      const stats = await wrapped.stats();
+      const parsed = wrapped.parseStats(fixture);
+      expect(parsed).not.toHaveProperty('fetchedAt');
+      expect(stats).toEqual({ ...parsed, fetchedAt: receipt });
+      const options = { capturedAt: at, vllm: stats };
+      for (const artifact of [wrapped.statusArtifact(options), wrapped.vllmStatusArtifact(options)]) {
+        expect(artifact.data.capturedAt).toBe(at);
+        expect(artifact.data.vllm).toEqual(parsed);
+      }
+      expect(stats.fetchedAt).toBe(receipt);
+      expect(rawMetrics).toHaveBeenCalledTimes(1);
+      rawMetrics.mockResolvedValueOnce('no matching samples');
+      await expect(wrapped.stats()).resolves.toEqual({ model: 'glm-53', fetchedAt: receipt });
+      rawMetrics.mockRejectedValueOnce(new Error('exec failed'));
+      await expect(wrapped.stats()).rejects.toThrow('exec failed');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('builds focused vLLM status with observed mean GPU utilization and no zero-filled absence', () => {

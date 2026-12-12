@@ -457,7 +457,13 @@ export class GpuJob {
 export type VllmStats = VllmJobStatus;
 
 export interface VllmStatusArtifactOptions extends GpuStatusArtifactOptions {
-  readonly vllm?: VllmJobStatus;
+  readonly vllm?: VllmJobStatus & { readonly fetchedAt?: string };
+}
+
+function artifactVllmStatus(
+  { fetchedAt: _fetchedAt, ...status }: NonNullable<VllmStatusArtifactOptions['vllm']>,
+): VllmJobStatus {
+  return status;
 }
 
 interface PrometheusSample {
@@ -573,8 +579,10 @@ export class VllmJob extends GpuJob {
     return parseVllmMetrics(raw, this.recipe.servedName);
   }
 
-  async stats(): Promise<VllmStats> {
-    return this.parseStats(await this.rawMetrics());
+  async stats(): Promise<VllmStats & { readonly fetchedAt: string }> {
+    const raw = await this.rawMetrics();
+    const fetchedAt = new Date().toISOString();
+    return { ...this.parseStats(raw), fetchedAt };
   }
 
   recipeArtifact(): VllmRecipeArtifact {
@@ -584,7 +592,7 @@ export class VllmJob extends GpuJob {
   override statusArtifact(options: VllmStatusArtifactOptions = {}): JobStatusArtifact {
     return new JobStatusArtifact({
       ...this.statusData(options),
-      ...(options.vllm !== undefined ? { vllm: options.vllm } : {}),
+      ...(options.vllm !== undefined ? { vllm: artifactVllmStatus(options.vllm) } : {}),
     });
   }
 
@@ -602,7 +610,7 @@ export class VllmJob extends GpuJob {
     return new VllmStatusArtifact({
       job: status.job,
       capturedAt: status.capturedAt,
-      vllm: options.vllm ?? { model: this.recipe.servedName },
+      vllm: artifactVllmStatus(options.vllm ?? { model: this.recipe.servedName }),
       ...(gpuUtilizationPercent !== undefined ? { gpuUtilizationPercent } : {}),
       ...(gpuMemoryPercent !== undefined ? { gpuMemoryPercent } : {}),
       canCancel: status.canCancel,
