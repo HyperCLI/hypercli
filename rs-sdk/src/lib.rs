@@ -45,6 +45,7 @@ pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole
 mod types;
 mod user;
 mod voice;
+mod webhooks;
 mod workspaces;
 
 pub use acp::{
@@ -224,6 +225,10 @@ pub use voice::{
     VoiceTranscribeOptions,
 };
 pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserUpdate};
+pub use webhooks::{
+    derive_webhooks_api_base, CreateWebhookRequest, Webhook, WebhookKind, WebhookRegistration,
+    WebhookRevokeReceipt, WebhookState, WebhooksApiClient, WebhooksApiError,
+};
 pub use workspaces::{
     derive_workspaces_api_base, CreateWorkspaceGrantRequest, CreateWorkspaceRequest,
     DownloadWorkspaceFileOptions, EnsureWorkspaceOptions, EnsureWorkspaceResult,

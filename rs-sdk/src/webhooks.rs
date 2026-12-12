@@ -1,0 +1,442 @@
+//! Agent deployment webhook registrations API.
+//!
+//! Wire contract: `agents/backend/agents/webhooks/registration_routes.py`
+//! - `POST   /agents/deployments/{agent_id}/webhooks`
+//! - `GET    /agents/deployments/{agent_id}/webhooks`
+//! - `DELETE /agents/deployments/{agent_id}/webhooks/{webhook_id}`
+
+use std::fmt;
+use std::time::Duration;
+
+use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::{Method, StatusCode};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+use url::Url;
+
+use crate::HyperCliClient;
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const IDEMPOTENCY_KEY_HEADER: HeaderName = HeaderName::from_static("idempotency-key");
+
+/// Resolve the agents API base URL for deployment webhook routes (ensuring `/agents`).
+///
+/// When `agents_api_base` is provided, preserves its origin while normalizing a
+/// trailing `/api` or bare origin to `/agents`. When omitted, discovers the
+/// configured agents API base via [`crate::config::discover_agents_api_base`].
+pub fn derive_webhooks_api_base(agents_api_base: Option<&str>) -> Result<Url, WebhooksApiError> {
+    match agents_api_base
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+    {
+        Some(raw) => crate::config::normalize_explicit_agents_api_base(raw)
+            .map_err(|_| WebhooksApiError::InvalidBaseUrl),
+        None => Ok(crate::config::discover_agents_api_base()?),
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum WebhooksApiError {
+    #[error("API key required for webhooks")]
+    MissingApiKey,
+    #[error("webhooks base URL must be an http(s) hierarchical URL")]
+    InvalidBaseUrl,
+    #[error("could not resolve the agents API base for webhooks derivation: {0}")]
+    BaseDiscovery(#[from] crate::config::ConfigError),
+    #[error("invalid webhooks request header: {0}")]
+    InvalidHeader(String),
+    #[error("webhooks request could not be sent: {0}")]
+    Transport(String),
+    #[error("webhooks returned HTTP {status}: {detail}")]
+    Api { status: StatusCode, detail: String },
+    #[error("webhooks returned an invalid response: {0}")]
+    InvalidResponse(String),
+}
+
+impl WebhooksApiError {
+    pub fn status(&self) -> Option<StatusCode> {
+        match self {
+            Self::Api { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Api { detail, .. } => Some(detail.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Registration kind accepted by `WebhookRegistration` on the backend.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum WebhookKind {
+    Trigger,
+    Chat,
+}
+
+/// Lifecycle state of a webhook registration row.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum WebhookState {
+    Active,
+    Revoked,
+}
+
+/// Request payload for `POST /agents/deployments/{agent_id}/webhooks`.
+///
+/// The backend enforces `extra="forbid"` and mints the display-once secret
+/// server-side; this type intentionally omits any `secret` field, and
+/// `idempotency_key` is forwarded only as the `Idempotency-Key` request header.
+#[derive(Clone, Debug, Serialize, Eq, PartialEq)]
+pub struct CreateWebhookRequest {
+    pub kind: WebhookKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Forwarded as the `Idempotency-Key` HTTP header, never serialized in the JSON body.
+    #[serde(skip_serializing)]
+    pub idempotency_key: Option<String>,
+}
+
+impl CreateWebhookRequest {
+    pub fn trigger() -> Self {
+        Self {
+            kind: WebhookKind::Trigger,
+            provider: None,
+            label: None,
+            idempotency_key: None,
+        }
+    }
+
+    pub fn chat(provider: impl Into<String>) -> Self {
+        Self {
+            kind: WebhookKind::Chat,
+            provider: Some(provider.into()),
+            label: None,
+            idempotency_key: None,
+        }
+    }
+
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = Some(provider.into());
+        self
+    }
+
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
+    }
+}
+
+/// Response from `POST /agents/deployments/{agent_id}/webhooks`.
+///
+/// `secret` is minted server-side and returned once on fresh creation; an
+/// idempotent replay omits it (`None`). `Debug` redacts `secret` so it cannot
+/// leak into logs.
+#[derive(Clone, Deserialize, Eq, PartialEq)]
+pub struct WebhookRegistration {
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    pub secret: Option<String>,
+    pub state: WebhookState,
+    pub kind: WebhookKind,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub provider: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub label: Option<String>,
+}
+
+impl fmt::Debug for WebhookRegistration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookRegistration")
+            .field("id", &self.id)
+            .field("url", &self.url)
+            .field("secret", &self.secret.as_ref().map(|_| "[REDACTED]"))
+            .field("state", &self.state)
+            .field("kind", &self.kind)
+            .field("provider", &self.provider)
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+/// Metadata item returned inside `{"items": [...]}` from
+/// `GET /agents/deployments/{agent_id}/webhooks`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct Webhook {
+    pub id: String,
+    pub kind: WebhookKind,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub provider: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub label: Option<String>,
+    pub state: WebhookState,
+    #[serde(rename = "createdAt", deserialize_with = "Option::deserialize")]
+    pub created_at: Option<String>,
+    #[serde(rename = "updatedAt", deserialize_with = "Option::deserialize")]
+    pub updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WebhookListEnvelope {
+    items: Vec<Webhook>,
+}
+
+/// Receipt returned by `DELETE /agents/deployments/{agent_id}/webhooks/{webhook_id}`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct WebhookRevokeReceipt {
+    pub id: String,
+    pub state: WebhookState,
+    pub kind: WebhookKind,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub provider: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub label: Option<String>,
+}
+
+/// Percent-encode a single path segment (spaces encode as `%20`).
+fn encode_ref(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
+}
+
+fn response_error_detail(status: StatusCode, text: &str) -> String {
+    if text.is_empty() {
+        return status
+            .canonical_reason()
+            .unwrap_or("request failed")
+            .to_owned();
+    }
+    if let Ok(payload) = serde_json::from_str::<Value>(text) {
+        if let Some(detail) = ["detail", "message", "error"]
+            .iter()
+            .filter_map(|key| payload.get(key))
+            .find(|value| !value.is_null())
+        {
+            if let Some(detail) = detail.as_str() {
+                return detail.to_owned();
+            }
+            return serde_json::to_string(detail).unwrap_or_else(|_| text.to_owned());
+        }
+    }
+    text.to_owned()
+}
+
+async fn handle_response(response: reqwest::Response) -> Result<Value, WebhooksApiError> {
+    let status = response.status();
+    if status.as_u16() >= 400 {
+        let text = response.text().await.unwrap_or_default();
+        return Err(WebhooksApiError::Api {
+            status,
+            detail: response_error_detail(status, &text),
+        });
+    }
+    let text = response
+        .text()
+        .await
+        .map_err(|error| WebhooksApiError::Transport(error.without_url().to_string()))?;
+    if text.trim().is_empty() {
+        return Err(WebhooksApiError::InvalidResponse(
+            "webhooks response body was empty".to_owned(),
+        ));
+    }
+    serde_json::from_str(&text)
+        .map_err(|error| WebhooksApiError::InvalidResponse(error.to_string()))
+}
+
+/// Async client for deployment webhook registrations mounted under the agents API base.
+#[derive(Clone)]
+pub struct WebhooksApiClient {
+    api_base: Url,
+    api_key: SecretString,
+    http: reqwest::Client,
+}
+
+impl fmt::Debug for WebhooksApiClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhooksApiClient")
+            .field("api_base", &self.api_base)
+            .field("api_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl HyperCliClient {
+    /// Async client for deployment webhook registrations sharing this client's
+    /// agents API base, credential, and async HTTP transport.
+    pub fn webhooks(&self) -> WebhooksApiClient {
+        WebhooksApiClient {
+            api_base: self.api_base.clone(),
+            api_key: self.api_key.clone(),
+            http: self.async_http.clone(),
+        }
+    }
+}
+
+impl WebhooksApiClient {
+    pub fn new(api_base: Url, api_key: impl Into<SecretString>) -> Result<Self, WebhooksApiError> {
+        Self::with_timeout(api_base, api_key, DEFAULT_TIMEOUT)
+    }
+
+    pub fn with_timeout(
+        api_base: Url,
+        api_key: impl Into<SecretString>,
+        timeout: Duration,
+    ) -> Result<Self, WebhooksApiError> {
+        if !matches!(api_base.scheme(), "http" | "https") || api_base.cannot_be_a_base() {
+            return Err(WebhooksApiError::InvalidBaseUrl);
+        }
+        let api_key = api_key.into();
+        if api_key.expose_secret().is_empty() {
+            return Err(WebhooksApiError::MissingApiKey);
+        }
+        let http = reqwest::Client::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| WebhooksApiError::Transport(error.to_string()))?;
+        Ok(Self {
+            api_base,
+            api_key,
+            http,
+        })
+    }
+
+    /// Build a client from an agents API base URL (ensuring `/agents` is present).
+    pub fn from_agents_api_base(
+        agents_api_base: Option<&str>,
+        api_key: impl Into<SecretString>,
+    ) -> Result<Self, WebhooksApiError> {
+        Self::new(derive_webhooks_api_base(agents_api_base)?, api_key)
+    }
+
+    pub fn base_url(&self) -> &Url {
+        &self.api_base
+    }
+
+    fn endpoint(&self, path: &str) -> String {
+        format!("{}{path}", self.api_base.as_str().trim_end_matches('/'))
+    }
+
+    async fn request<B>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+        idempotency_key: Option<&str>,
+    ) -> Result<Value, WebhooksApiError>
+    where
+        B: Serialize + ?Sized,
+    {
+        let mut builder = self
+            .http
+            .request(method, self.endpoint(path))
+            .bearer_auth(self.api_key.expose_secret());
+        if let Some(key) = idempotency_key {
+            let value = HeaderValue::from_str(key)
+                .map_err(|error| WebhooksApiError::InvalidHeader(error.to_string()))?;
+            builder = builder.header(IDEMPOTENCY_KEY_HEADER, value);
+        }
+        if let Some(body) = body {
+            builder = builder.json(body);
+        }
+        let response = builder
+            .send()
+            .await
+            .map_err(|error| WebhooksApiError::Transport(error.without_url().to_string()))?;
+        handle_response(response).await
+    }
+
+    fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, WebhooksApiError> {
+        serde_json::from_value(data)
+            .map_err(|error| WebhooksApiError::InvalidResponse(error.to_string()))
+    }
+
+    /// Register a deployment webhook (`POST /agents/deployments/{agent_id}/webhooks`).
+    ///
+    /// Mutations are sent once (never automatically retried).
+    pub async fn create(
+        &self,
+        agent_id: &str,
+        request: &CreateWebhookRequest,
+    ) -> Result<WebhookRegistration, WebhooksApiError> {
+        let data = self
+            .request(
+                Method::POST,
+                &format!("/deployments/{}/webhooks", encode_ref(agent_id)),
+                Some(request),
+                request.idempotency_key.as_deref(),
+            )
+            .await?;
+        let registration: WebhookRegistration = Self::decode(data)?;
+        if registration.id.is_empty() || registration.url.is_empty() {
+            return Err(WebhooksApiError::InvalidResponse(
+                "webhook registration response missing required id or url".to_owned(),
+            ));
+        }
+        if matches!(registration.secret.as_deref(), Some("")) {
+            return Err(WebhooksApiError::InvalidResponse(
+                "webhook registration response contained an empty secret".to_owned(),
+            ));
+        }
+        Ok(registration)
+    }
+
+    /// List metadata for all webhooks registered on a deployment
+    /// (`GET /agents/deployments/{agent_id}/webhooks`).
+    pub async fn list(&self, agent_id: &str) -> Result<Vec<Webhook>, WebhooksApiError> {
+        let data = self
+            .request(
+                Method::GET,
+                &format!("/deployments/{}/webhooks", encode_ref(agent_id)),
+                Option::<&()>::None,
+                None,
+            )
+            .await?;
+        let envelope: WebhookListEnvelope = Self::decode(data)?;
+        Ok(envelope.items)
+    }
+
+    /// Revoke an active webhook registration
+    /// (`DELETE /agents/deployments/{agent_id}/webhooks/{webhook_id}`).
+    ///
+    /// Mutations are sent once (never automatically retried).
+    pub async fn revoke(
+        &self,
+        agent_id: &str,
+        webhook_id: &str,
+    ) -> Result<WebhookRevokeReceipt, WebhooksApiError> {
+        let data = self
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/deployments/{}/webhooks/{}",
+                    encode_ref(agent_id),
+                    encode_ref(webhook_id),
+                ),
+                Option::<&()>::None,
+                None,
+            )
+            .await?;
+        let receipt: WebhookRevokeReceipt = Self::decode(data)?;
+        if receipt.id.is_empty() {
+            return Err(WebhooksApiError::InvalidResponse(
+                "webhook revoke response missing required id".to_owned(),
+            ));
+        }
+        Ok(receipt)
+    }
+}
