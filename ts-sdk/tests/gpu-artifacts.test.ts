@@ -154,6 +154,25 @@ describe('GPU artifact models', () => {
     expect(status.toJSON().data.vllm).not.toHaveProperty('latency');
   });
 
+  it.each([JobStatusArtifact, VllmStatusArtifact])('keeps receipt metadata local to typed authoring: %s', Model => {
+    const input = { job: descriptor, capturedAt: at, canCancel: true, canExtend: true, canViewLogs: true };
+    const vllm = { model: 'example', running: 0, fetchedAt: at };
+    expect(new Model({ ...input, vllm }).data.vllm).toEqual({ model: 'example', running: 0 });
+    const unexpected = { ...vllm, extra: true };
+    expect(() => new Model({ ...input, vllm: unexpected })).toThrow(/unknown fields/);
+    const malformed = { ...vllm, fetchedAt: 'not a timestamp' };
+    expect(() => new Model({ ...input, vllm: malformed })).toThrow(/timestamp/);
+
+    const raw = { ...input, vllm };
+    const envelope = { v: 1, data: { type: Model.dataType, ...raw } };
+    expect(() => ARTIFACT_REGISTRY[Model.dataType].fromData(raw)).toThrow(/unknown fields/);
+    expect(() => Artifact.fromJSON(envelope)).toThrow(/unknown fields/);
+    for (const parsed of [parseArtifact(envelope), parseArtifactData(envelope.data)]) {
+      expect(parsed?.constructor).toBe(Artifact);
+      expect(parsed?.toJSON()).toEqual(envelope);
+    }
+  });
+
   it.each([
     { ...launchInput(), jobKey: 'no' },
     { ...launchInput(), env: { HF_TOKEN: 'no' } },

@@ -1642,14 +1642,30 @@ export class VllmRecipeArtifact extends CatalogArtifact<VllmRecipeArtifactInput>
   constructor(data: VllmRecipeArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(VllmRecipeArtifact.dataType, data, options, VLLM_RECIPE); }
 }
 
+// A fetched SDK observation can be used to author a status artifact. Its
+// receipt time belongs to the fetch, not the artifact's closed wire format.
+function statusArtifactData<T extends JobStatusArtifactInput | VllmStatusArtifactInput>(data: T): T {
+  if (!isRecord(data) || !isRecord(data.vllm) || !Object.hasOwn(data.vllm, 'fetchedAt')) return data;
+  if (Object.getOwnPropertySymbols(data).length || Object.getOwnPropertySymbols(data.vllm).length) {
+    invalid('symbol keys are not JSON');
+  }
+  const { fetchedAt, ...vllm } = data.vllm;
+  validateTime(fetchedAt, 'vllm.fetchedAt');
+  return { ...data, vllm };
+}
+
 export class JobStatusArtifact extends CatalogArtifact<JobStatusArtifactInput> {
   static readonly dataType = 'hypercli.job-status' as const;
-  constructor(data: JobStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(JobStatusArtifact.dataType, data, options, JOB_STATUS); }
+  constructor(data: JobStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) {
+    super(JobStatusArtifact.dataType, statusArtifactData(data), options, JOB_STATUS);
+  }
 }
 
 export class VllmStatusArtifact extends CatalogArtifact<VllmStatusArtifactInput> {
   static readonly dataType = 'hypercli.vllm-status' as const;
-  constructor(data: VllmStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) { super(VllmStatusArtifact.dataType, data, options, VLLM_STATUS); }
+  constructor(data: VllmStatusArtifactInput, options: ArtifactEnvelopeOptions = {}) {
+    super(VllmStatusArtifact.dataType, statusArtifactData(data), options, VLLM_STATUS);
+  }
 }
 
 /** Canonical registry entries carry exact JSON Schema and constructor-validated full v1 examples. */
@@ -1822,7 +1838,13 @@ function exampleValue(schema: Schema, path: string): unknown {
 }
 
 function registerModel(Model: RegisteredConstructor, modelSchema: ObjectSchema): ArtifactTypeRegistration {
-  const fromData = (data: Record<string, unknown>, options: ArtifactEnvelopeOptions = {}) => new Model(data as never, options as never);
+  const fromData = (data: Record<string, unknown>, options: ArtifactEnvelopeOptions = {}) => {
+    // Wire input must already conform, before a status constructor projects SDK receipt metadata.
+    if (modelSchema.fields.vllm === VLLM_JOB_STATUS && data.vllm !== undefined) {
+      validateSchema(data.vllm, VLLM_JOB_STATUS, `${Model.dataType}.vllm`);
+    }
+    return new Model(data as never, options as never);
+  };
   const hostOwned = modelSchema.hostOwned === true;
   const exampleData = EXAMPLE_OVERRIDES[Model.dataType] ?? modelSchema.example ?? exampleValue(modelSchema, Model.dataType) as Record<string, unknown>;
   // Protected-handoff examples demonstrate the real product's ordinary Not now

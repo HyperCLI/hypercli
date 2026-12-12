@@ -360,9 +360,17 @@ describe('vLLM jobs and exact metrics', () => {
       expect(parsed).not.toHaveProperty('fetchedAt');
       expect(stats).toEqual({ ...parsed, fetchedAt: receipt });
       const options = { capturedAt: at, vllm: stats };
-      for (const artifact of [wrapped.statusArtifact(options), wrapped.vllmStatusArtifact(options)]) {
+      const input = {
+        ...options, job: wrapped.descriptor, canCancel: true, canExtend: true, canViewLogs: true,
+      };
+      for (const artifact of [
+        wrapped.statusArtifact(options), wrapped.vllmStatusArtifact(options),
+        new root.JobStatusArtifact(input), new root.VllmStatusArtifact(input),
+      ]) {
         expect(artifact.data.capturedAt).toBe(at);
         expect(artifact.data.vllm).toEqual(parsed);
+        expect(artifact.toJSON().data.vllm).toEqual(parsed);
+        expect(root.Artifact.fromJSON(artifact.toJSON()).toJSON()).toEqual(artifact.toJSON());
       }
       expect(stats.fetchedAt).toBe(receipt);
       expect(rawMetrics).toHaveBeenCalledTimes(1);

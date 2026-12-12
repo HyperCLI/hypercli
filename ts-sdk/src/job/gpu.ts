@@ -460,12 +460,6 @@ export interface VllmStatusArtifactOptions extends GpuStatusArtifactOptions {
   readonly vllm?: VllmJobStatus & { readonly fetchedAt?: string };
 }
 
-function artifactVllmStatus(
-  { fetchedAt: _fetchedAt, ...status }: NonNullable<VllmStatusArtifactOptions['vllm']>,
-): VllmJobStatus {
-  return status;
-}
-
 interface PrometheusSample {
   readonly name: string;
   readonly labels: Readonly<Record<string, string>>;
@@ -592,7 +586,7 @@ export class VllmJob extends GpuJob {
   override statusArtifact(options: VllmStatusArtifactOptions = {}): JobStatusArtifact {
     return new JobStatusArtifact({
       ...this.statusData(options),
-      ...(options.vllm !== undefined ? { vllm: artifactVllmStatus(options.vllm) } : {}),
+      ...(options.vllm !== undefined ? { vllm: options.vllm } : {}),
     });
   }
 
@@ -610,7 +604,7 @@ export class VllmJob extends GpuJob {
     return new VllmStatusArtifact({
       job: status.job,
       capturedAt: status.capturedAt,
-      vllm: artifactVllmStatus(options.vllm ?? { model: this.recipe.servedName }),
+      vllm: options.vllm ?? { model: this.recipe.servedName },
       ...(gpuUtilizationPercent !== undefined ? { gpuUtilizationPercent } : {}),
       ...(gpuMemoryPercent !== undefined ? { gpuMemoryPercent } : {}),
       canCancel: status.canCancel,
