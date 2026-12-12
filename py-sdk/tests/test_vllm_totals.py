@@ -81,3 +81,25 @@ def test_job_totals_errors(monkeypatch):
         jobs.vllm_totals("job-1", "alpha")
     with pytest.raises(RuntimeError, match="vLLM metrics exec exited 2: unavailable"):
         jobs.vllm_totals("job-1", "alpha")
+
+
+@pytest.mark.parametrize(("wire_status", "error"), [
+    ({"exit_code": False}, "non-integer exit_code"),
+    ({"exit_code": 0.0}, "non-integer exit_code"),
+    ({"exit_code": None}, "non-integer exit_code"),
+    ({}, "exec exited -1"),
+    ({"exit_code": "0"}, "non-integer exit_code"),
+    ({"exit_code": 7}, "exec exited 7"),
+    ({"exit_code": 0}, None),
+])
+def test_totals_receipt_requires_integer_zero_from_exec_response(wire_status, error):
+    http = Mock()
+    http.post.return_value = {"stdout": FIXTURE.read_text(), **wire_status}
+    jobs = Jobs(http)
+    if error is not None:
+        with pytest.raises(RuntimeError, match=error):
+            jobs.vllm_totals("job-1", "alpha")
+    else:
+        totals = jobs.vllm_totals("job-1", "alpha")
+        assert totals.prompt_tokens == 200
+        assert totals.fetched_at.endswith("Z")

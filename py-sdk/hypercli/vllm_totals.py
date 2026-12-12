@@ -88,6 +88,8 @@ def fetch_vllm_totals(jobs: Jobs, job_id: str, model: str, port: int, timeout: i
         raise ValueError("port must be an integer from 1 through 65535")
     endpoint = f"http://127.0.0.1:{port}/metrics"
     result = jobs.exec(job_id, ["python3", "-c", _FETCH_SCRIPT, endpoint], timeout)
+    if type(result.exit_code) is not int:
+        raise RuntimeError("vLLM metrics exec returned a non-integer exit_code")
     if result.exit_code != 0:
         raise RuntimeError(f"vLLM metrics exec exited {result.exit_code}: {result.stderr.strip()}")
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
