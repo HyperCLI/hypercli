@@ -1,0 +1,250 @@
+{
+  "baseUrl": "https://api.hypercli.com",
+  "agentId": "7f1e2d3c-4b5a-4987-8654-3210fedcba98",
+  "webhookId": "4605cffe-8222-4c84-aec7-0d968a87d66e",
+  "otherWebhookId": "6941e475-592b-4ab3-938d-8dec02912ea7",
+  "revokedWebhookId": "2d4e6f8a-1b3c-4d5e-8f7a-9b0c1d2e3f4a",
+  "teamsWebhookId": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9",
+  "unknownWebhookId": "8a8b8c8d-8e8f-4a8b-8c8d-8e8f8a8b8c8d",
+  "webhookSecret": "whsec_fixture_results_bearer_secret_01",
+  "otherWebhookSecret": "whsec_fixture_results_other_secret_02",
+  "queuedRequestId": "1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+  "settledCompletedRequestId": "2b2c2d2e-3f3a-4444-8555-66666666bbbb",
+  "settledFailedRequestId": "3c3d3e3f-4a4b-4555-8666-77777777cccc",
+  "unknownRequestId": "99999999-aaaa-4bbb-8ccc-dddddddddddd",
+  "cases": {
+    "queuedUnsettled": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store, private",
+          "retry-after": "1"
+        },
+        "absentHeaders": [],
+        "body": {
+          "requestId": "1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+          "state": "queued"
+        }
+      }
+    },
+    "settledCompleted": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/2b2c2d2e-3f3a-4444-8555-66666666bbbb",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store, private"
+        },
+        "absentHeaders": [
+          "retry-after"
+        ],
+        "body": {
+          "requestId": "2b2c2d2e-3f3a-4444-8555-66666666bbbb",
+          "state": "completed",
+          "settledAt": "2026-12-12T00:05:00+00:00",
+          "usage": 512,
+          "stopReason": "end_turn",
+          "message": "Deploy completed on staging."
+        }
+      }
+    },
+    "settledFailed": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/3c3d3e3f-4a4b-4555-8666-77777777cccc",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store, private"
+        },
+        "absentHeaders": [
+          "retry-after"
+        ],
+        "body": {
+          "requestId": "3c3d3e3f-4a4b-4555-8666-77777777cccc",
+          "state": "failed",
+          "settledAt": "2026-12-12T00:06:00+00:00",
+          "usage": null,
+          "error": {
+            "code": "turn_failed",
+            "message": "Runtime turn aborted before completion"
+          }
+        }
+      }
+    },
+    "error401MissingSecret": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook secret verification failed"
+        }
+      }
+    },
+    "error401WrongSecret": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {
+          "Authorization": "Bearer wrong-secret-probe"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook secret verification failed"
+        }
+      }
+    },
+    "error404UnknownWebhook": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/8a8b8c8d-8e8f-4a8b-8c8d-8e8f8a8b8c8d/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook endpoint not found"
+        }
+      }
+    },
+    "error404RevokedWebhook": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/2d4e6f8a-1b3c-4d5e-8f7a-9b0c1d2e3f4a/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook endpoint not found"
+        }
+      }
+    },
+    "error404RefusedChatWebhook": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook endpoint not found"
+        }
+      }
+    },
+    "error404ForeignRequestPair": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/6941e475-592b-4ab3-938d-8dec02912ea7/results/1a1b1c1d-2e2f-4333-8444-55555555aaaa",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_other_secret_02"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook request not found"
+        }
+      }
+    },
+    "error404UnknownRequest": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/99999999-aaaa-4bbb-8ccc-dddddddddddd",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook request not found"
+        }
+      }
+    },
+    "error404MalformedRequestId": {
+      "request": {
+        "method": "GET",
+        "path": "/agents/webhooks/4605cffe-8222-4c84-aec7-0d968a87d66e/results/not-a-uuid",
+        "headers": {
+          "Authorization": "Bearer whsec_fixture_results_bearer_secret_01"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {},
+        "absentHeaders": [
+          "retry-after",
+          "cache-control"
+        ],
+        "body": {
+          "detail": "Webhook request not found"
+        }
+      }
+    }
+  }
+}

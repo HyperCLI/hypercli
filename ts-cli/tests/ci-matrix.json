@@ -151,6 +151,17 @@
         { "argv": ["delete", "--help"] }
       ]
     },
+    "webhooks": {
+      "tests": ["webhooks"],
+      "windows": false,
+      "smokes": [
+        { "argv": ["--help"] },
+        { "argv": ["list", "--help"] },
+        { "argv": ["register", "--help"] },
+        { "argv": ["revoke", "--help"] },
+        { "argv": ["results", "--help"] }
+      ]
+    },
     "rooms": {
       "tests": ["rooms"],
       "windows": false,

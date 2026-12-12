@@ -1,0 +1,183 @@
+---
+title: hyper webhooks
+description: Register agent webhooks, read trigger results, and revoke them.
+---
+
+A webhook is an inbound HTTPS address bound to one of your agent deployments:
+the platform receives the POST, verifies it, appends it durably, and forwards
+it to the agent runtime. `hyper webhooks` manages those registrations — list
+what exists on an agent, register a trigger or Telegram chat webhook, read a
+trigger request's result, and revoke a webhook you no longer want.
+
+`hyper webhooks --help` prints one usage block for all four subcommands, and
+`hyper webhooks <subcommand> --help` prints the same block.
+
+## Commands
+
+| Command | What it does | Effect |
+| --- | --- | --- |
+| `hyper webhooks list --agent NAME\|ID` | List one agent's webhook registrations (metadata only). | Read |
+| `hyper webhooks register --agent NAME\|ID [--kind trigger\|chat] [--provider NAME] [--label TEXT] [--idempotency-key KEY]` | Register a trigger or Telegram chat webhook for an agent. | Durable. Accepts inbound POSTs |
+| `hyper webhooks revoke <webhook-id> --agent NAME\|ID [--yes]` | Revoke an active webhook: irreversible flip to `revoked`. | Destructive |
+| `hyper webhooks results <webhook-id> <request-id> (--secret SECRET \| --secret-stdin)` | Read one trigger request's state and settled result. | Read (webhook-secret auth) |
+
+Every subcommand accepts `--json`.
+
+## List
+
+```bash
+hyper webhooks list --agent <agent>
+hyper webhooks list --agent <agent> --json
+```
+
+`--agent` is required: registrations are deployment-scoped
+(`/agents/deployments/{agent_id}/webhooks`), so there is no cross-agent
+listing. `--agent` takes a full agent UUID, an exact name, handle, or
+hostname, or an unambiguous prefix, resolved the way `hyper agents` resolves
+it.
+
+List returns metadata only (`id`, `kind`, `provider`, `label`, `state`,
+`createdAt`, `updatedAt`) for both `active` and `revoked` rows. It never
+returns a secret or receiver URL. Owner authentication is required on all
+registration routes, including `list`: agent runtime keys and service
+credentials are refused with `HTTP 403`.
+
+## Register
+
+```bash
+hyper webhooks register --agent <agent>
+hyper webhooks register --agent <agent> --provider github --label ci-hook --idempotency-key idem-trigger-ci-1 --json
+hyper webhooks register --agent <agent> --kind chat --provider telegram --label ops-bot --json
+```
+
+`register` creates a webhook on the target agent deployment:
+
+- `--kind` is `trigger` (default) or `chat`.
+- `--provider` is an optional free-form label (up to 32 characters) for
+  `trigger`, and required for `chat`. Day-one chat registration supports
+  `telegram` only; Microsoft Teams uses a separate token-attested route that
+  is not part of this CLI. Only one active webhook per provider may exist on
+  a given agent (`HTTP 409` on conflict).
+- `--label` is an optional human label (up to 128 characters).
+- `--idempotency-key` (up to 128 characters) is sent as the `Idempotency-Key`
+  HTTP header and never placed in the JSON request body.
+
+The platform always mints the webhook secret server-side and stores only its
+SHA-256 hash. There is no `--secret` flag on `register`; caller-supplied
+secrets are forbidden by the API.
+
+- On a **fresh create**, stdout carries the registration receipt including
+  `id`, `url`, `secret`, `state`, `kind`, `provider`, and `label` exactly
+  once, and stderr prints `secret for webhook <id> shown once — store it now
+  — not retrievable later`.
+- On an **idempotent replay** (re-sending the same active `--idempotency-key`
+  with identical `kind`, `provider`, and `label`, or re-sending an active
+  `--label` with matching `kind` and `provider` and no idempotency key), the
+  platform returns the existing registration **without `secret`**, and stderr
+  notes that the secret is not shown again. Reusing an active idempotency key
+  with different fields returns `HTTP 409`.
+
+<Warning>
+Save the secret immediately in a password manager or secret store. It is
+printed once on fresh creation and cannot be retrieved again. If it is lost,
+revoke the webhook and register a new one.
+</Warning>
+
+Keep the `id` and `url` from the receipt: `url` is the receiver endpoint
+third parties POST to, `id` is what `results` and `revoke` take, and `revoke`
+also requires `--agent`.
+
+## Read a trigger result
+
+```bash
+printf '%s' "$WEBHOOK_SECRET" | hyper webhooks results <webhook-id> <request-id> --secret-stdin --json
+hyper webhooks results <webhook-id> <request-id> --secret "$WEBHOOK_SECRET"
+```
+
+Every accepted trigger POST returns a `requestId`. `results` is a CLI-only
+wrapper (not part of the SDK) that calls
+`GET /agents/webhooks/{webhook_id}/results/{request_id}` authenticated with
+the webhook secret as a Bearer credential (`Authorization: Bearer <secret>`).
+It does not read your HyperCLI account key and works from any machine that
+holds the webhook secret.
+
+Prefer `--secret-stdin` piped from a secret store so the secret stays out of
+command arguments, shell history, and process listings. `--secret-stdin`
+refuses an interactive terminal (exit 2) so the secret is never echoed.
+
+- **While unsettled**, the server answers `HTTP 200` (never `404`-as-pending)
+  with `{"requestId": "<id>", "state": "queued"}`, `Cache-Control: no-store,
+  private`, and an advisory `Retry-After: 1` header. Poll respectfully with a
+  bounded stop condition; do not re-POST the trigger to advance a queued
+  request.
+- **Once settled**, the server answers `HTTP 200` with `Cache-Control:
+  no-store, private` (and no `Retry-After` header) and a flat write-once
+  receipt containing `requestId`, terminal `state` (`completed`, `failed`, or
+  `cancelled`), `settledAt`, `usage` (integer token total or `null`), and
+  optional `stopReason`, `message`, or `error` (`{code, message}`).
+- **Errors**: the receiver never returns `403`. A missing or wrong secret
+  returns `HTTP 401` (`Webhook secret verification failed`). An unknown,
+  malformed, revoked, or non-shared-secret chat webhook returns `HTTP 404`
+  (`Webhook endpoint not found`) before secret verification. Once
+  authenticated against an active webhook, an unknown, foreign, or malformed
+  `request-id` returns `HTTP 404` (`Webhook request not found`).
+
+## Revoke
+
+```bash
+hyper webhooks revoke <webhook-id> --agent <agent> --yes
+hyper webhooks revoke <webhook-id> --agent <agent> --json
+```
+
+Revoke is destructive and irreversible: it flips the registration's state from
+`active` to `revoked` and prints the revocation receipt (`id`, `state`,
+`kind`, `provider`, `label`). Rows are never hard-deleted so intake retains
+endpoint history, but once revoked the receiver answers `HTTP 404`
+(`Webhook endpoint not found`) identically to an unknown webhook, and a second
+`revoke` returns `HTTP 404` (`Webhook not found`).
+
+`--agent` is required because deletion rides the deployment-scoped route. Take
+both ids from `list` or the `register` receipt, never from memory.
+
+<Warning>
+`revoke` prompts on an interactive terminal. Pass `--yes` (`-y`) or `--json`
+to skip the prompt; a non-interactive call without either refuses with exit 1
+before contacting the API.
+</Warning>
+
+## Identifiers and states
+
+- A webhook id comes from `register` or `list`. Registration verbs (`list`,
+  `register`, `revoke`) require `--agent`; `results` addresses the webhook id
+  and request id with the webhook secret alone.
+- A registration's state is `active` until revoked, then `revoked`
+  (forward-only; revocation cannot be undone).
+- A trigger request reports `queued` while unsettled, then settles once into
+  a terminal state (`completed`, `failed`, or `cancelled`).
+- `list` and `results` are safe to repeat. `register` with an explicit
+  `--idempotency-key` replays safely without minting a second row (and without
+  re-displaying the secret); an unlabeled `register` without an idempotency
+  key mints a new webhook on every call. `revoke` is sent once.
+
+The minted secret, receiver URL, and trigger results are private material —
+keep them out of shared logs and transcripts.
+
+## When to stop
+
+1. **The `register` response is lost.** Read
+   `hyper webhooks list --agent <agent> --json` under the same identity before
+   retrying. If you passed `--idempotency-key`, replaying returns the existing
+   registration without the secret — if the original secret was never saved,
+   revoke that webhook and register a new one.
+2. **`HTTP 401` from `results`.** The presented webhook secret was refused.
+   Verify the stored secret; if it is lost, revoke and re-register.
+3. **`HTTP 401` or `HTTP 403` from `list`, `register`, or `revoke`.** Your
+   account credential was refused or lacks owner `agents:*` access (runtime
+   keys and service credentials cannot manage webhooks). See
+   [diagnosing 401 errors](/cli/configuration#diagnosing-401-errors).
+4. **`--agent` matches no agent, or more than one.** Nothing was changed.
+   Resolve the full id with `hyper agents ls`.
+5. **A request stays `queued`.** Stop polling at your timeout bound;
+   re-POSTing the trigger creates a new request rather than advancing the old
+   one.
+6. **This page disagrees with `hyper webhooks --help`.** Help wins. Follow it.

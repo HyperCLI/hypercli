@@ -20,6 +20,7 @@ import * as me from './commands/me.js';
 import * as memory from './commands/memory.js';
 import persona from './commands/persona.js';
 import * as routines from './commands/routines.js';
+import * as webhooks from './commands/webhooks.js';
 import * as rooms from './commands/rooms.js';
 import role from './commands/role.js';
 import soul from './commands/soul.js';
@@ -43,6 +44,7 @@ export const GROUPS: readonly CommandGroup[] = [
   host,
   agent,
   routines,
+  webhooks,
   rooms,
   jobs,
   flow,

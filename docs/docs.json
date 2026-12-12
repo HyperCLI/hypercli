@@ -262,6 +262,7 @@
               "cli/commands/renders",
               "cli/commands/role",
               "cli/commands/routines",
+              "cli/commands/webhooks",
               "cli/commands/rooms",
               "cli/commands/soul",
               "cli/commands/voice",
