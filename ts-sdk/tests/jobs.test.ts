@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { Jobs, TERMINAL_JOB_STATES } from '../src/jobs.js';
 import type { HTTPClient } from '../src/http.js';
 import { BaseJob } from '../src/job/base.js';
@@ -52,6 +53,40 @@ describe('Jobs API', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     wsMock.MockWebSocket.instances = [];
+  });
+
+  it('fetches cumulative vLLM counters once via exec and stamps the receipt', async () => {
+    const stdout = readFileSync(new URL('../../tests/fixtures/vllm-totals.prom', import.meta.url), 'utf8');
+    const jobs = new Jobs({} as HTTPClient);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const fetchedAt = '2026-01-01T01:00:00.000Z';
+    const exec = vi.spyOn(jobs, 'exec').mockImplementation(async () => {
+      vi.setSystemTime(new Date(fetchedAt));
+      return { jobId: 'job-1', exitCode: 0, stdout, stderr: '' };
+    });
+    expect(await jobs.vllmTotals('job-1', 'alpha', 8123, 17)).toEqual({
+      model: 'alpha', fetchedAt, promptTokens: 200, generationTokens: 7, successfulRequests: 7,
+      preemptions: 0, prefixCacheQueries: 22, prefixCacheHits: 5,
+    });
+    const script = "import sys, urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))";
+    expect(exec).toHaveBeenCalledExactlyOnceWith('job-1', ['python3', '-c', script, 'http://127.0.0.1:8123/metrics'], 17);
+    expect(await jobs.vllmTotals('job-1', 'beta"v2')).toEqual({ model: 'beta"v2', fetchedAt, generationTokens: 0 });
+    expect(exec).toHaveBeenLastCalledWith('job-1', ['python3', '-c', script, 'http://127.0.0.1:8000/metrics'], 30);
+    expect(await jobs.vllmTotals('job-1', 'missing')).toEqual({ model: 'missing', fetchedAt });
+    await expect(jobs.vllmTotals('job-1', 'conflict')).rejects.toThrow('conflicting samples');
+  });
+
+  it('rejects invalid vLLM targets and propagates transport and exec errors', async () => {
+    const jobs = new Jobs({} as HTTPClient);
+    const exec = vi.spyOn(jobs, 'exec');
+    await expect(jobs.vllmTotals('job-1', ' ')).rejects.toThrow('model');
+    await expect(jobs.vllmTotals('job-1', 'alpha', 65536)).rejects.toThrow('port');
+    expect(exec).not.toHaveBeenCalled();
+    exec.mockRejectedValueOnce(new Error('transport failed'));
+    await expect(jobs.vllmTotals('job-1', 'alpha')).rejects.toThrow('transport failed');
+    exec.mockResolvedValueOnce({ jobId: 'job-1', exitCode: 2, stdout: '', stderr: 'unavailable' });
+    await expect(jobs.vllmTotals('job-1', 'alpha')).rejects.toThrow('vLLM metrics exec exited 2: unavailable');
   });
 
   it('forwards an encoded Dockerfile unchanged in the create payload', async () => {

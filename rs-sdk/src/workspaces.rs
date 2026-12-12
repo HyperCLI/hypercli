@@ -592,7 +592,7 @@ fn parse_timestamp_millis(value: &str) -> Option<i64> {
     Some(local - offset_minutes * 60_000)
 }
 
-fn format_timestamp_millis(ms: i64) -> String {
+pub(crate) fn format_timestamp_millis(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let millis = ms.rem_euclid(1000);
     let days = secs.div_euclid(86_400);

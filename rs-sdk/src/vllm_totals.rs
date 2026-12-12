@@ -1,0 +1,178 @@
+use crate::{workspaces::format_timestamp_millis, HyperCliError, JobsClient};
+use regex::Regex;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Cumulative observations from one model on one job-local vLLM server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VllmTotals {
+    pub model: String,
+    /// UTC client receipt time, in RFC 3339 format.
+    pub fetched_at: String,
+    pub prompt_tokens: Option<u64>,
+    pub generation_tokens: Option<u64>,
+    pub successful_requests: Option<u64>,
+    pub preemptions: Option<u64>,
+    pub prefix_cache_queries: Option<u64>,
+    pub prefix_cache_hits: Option<u64>,
+}
+
+const FETCH_SCRIPT: &str = "import sys, urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))";
+const FAMILIES: [&[&str]; 6] = [
+    &["vllm:prompt_tokens_total"],
+    &["vllm:generation_tokens_total"],
+    &["vllm:request_success_total"],
+    &["vllm:num_preemptions_total", "vllm:num_preemptions"],
+    &[
+        "vllm:prefix_cache_queries_total",
+        "vllm:prefix_cache_queries",
+    ],
+    &["vllm:prefix_cache_hits_total", "vllm:prefix_cache_hits"],
+];
+static SAMPLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([a-zA-Z_:][a-zA-Z_0-9:]*)\{(.*)\}\s+([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(?:\s+[+-]?[0-9]+)?$").unwrap()
+});
+static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^\s*([a-zA-Z_][a-zA-Z_0-9]*)\s*=\s*"((?:[^"\\]|\\["\\n])*)"\s*(?:,|$)"#).unwrap()
+});
+
+fn labels(mut text: &str) -> Option<BTreeMap<&str, String>> {
+    let mut labels = BTreeMap::new();
+    while !text.is_empty() {
+        let label = LABEL.captures(text)?;
+        let mut value = String::new();
+        let mut chars = label[2].chars();
+        while let Some(c) = chars.next() {
+            value.push(match c {
+                '\\' => match chars.next()? {
+                    'n' => '\n',
+                    escaped => escaped,
+                },
+                other => other,
+            });
+        }
+        if labels.insert(label.get(1)?.as_str(), value).is_some() {
+            return None;
+        }
+        text = &text[label.get(0)?.end()..];
+    }
+    Some(labels)
+}
+
+fn totals(raw: &str, model: &str, fetched_at: String) -> Result<VllmTotals, HyperCliError> {
+    let mut series = HashMap::<_, HashMap<_, u64>>::new();
+    for line in raw.lines() {
+        let Some(row) = SAMPLE.captures(line.trim()) else {
+            continue;
+        };
+        let name = row.get(1).unwrap().as_str();
+        if !FAMILIES.iter().any(|family| family.contains(&name)) {
+            continue;
+        }
+        let Some(labels) = labels(row.get(2).unwrap().as_str()) else {
+            continue;
+        };
+        if labels.get("model_name").map(String::as_str) != Some(model) {
+            continue;
+        }
+        let count = if let Ok(integer) = row[3].parse::<u64>() {
+            integer
+        } else {
+            let Ok(value) = row[3].parse::<f64>() else {
+                continue;
+            };
+            if !value.is_finite() || value < 0.0 || value.fract() != 0.0 {
+                continue;
+            }
+            if value > 9_007_199_254_740_991.0 {
+                return Err(HyperCliError::InvalidResponse(format!(
+                    "{name} exceeds safe integer range"
+                )));
+            }
+            value as u64
+        };
+        let previous = series.entry(name).or_default().insert(labels, count);
+        if previous.is_some_and(|previous| previous != count) {
+            return Err(HyperCliError::InvalidResponse(format!(
+                "conflicting samples for {name}"
+            )));
+        }
+    }
+    let mut sums = [None; 6];
+    for (sum, names) in sums.iter_mut().zip(FAMILIES) {
+        let mut observed = HashMap::new();
+        for name in names.iter().rev() {
+            if let Some(values) = series.get(name) {
+                observed.extend(values.iter().map(|(key, value)| (key, *value)));
+            }
+        }
+        if !observed.is_empty() {
+            *sum = Some(
+                observed
+                    .into_values()
+                    .try_fold(0u64, u64::checked_add)
+                    .ok_or_else(|| {
+                        HyperCliError::InvalidResponse(format!("{} exceeds u64 range", names[0]))
+                    })?,
+            );
+        }
+    }
+    let [prompt_tokens, generation_tokens, successful_requests, preemptions, prefix_cache_queries, prefix_cache_hits] =
+        sums;
+    Ok(VllmTotals {
+        model: model.to_owned(),
+        fetched_at,
+        prompt_tokens,
+        generation_tokens,
+        successful_requests,
+        preemptions,
+        prefix_cache_queries,
+        prefix_cache_hits,
+    })
+}
+
+impl JobsClient<'_> {
+    /// Fetch cumulative vLLM counters; `None` uses port 8000 and a 30-second exec timeout.
+    pub fn vllm_totals(
+        &self,
+        job_id: &str,
+        model: &str,
+        port: Option<u16>,
+        timeout: Option<u32>,
+    ) -> Result<VllmTotals, HyperCliError> {
+        if model.trim().is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "model must be a nonblank string".into(),
+            ));
+        }
+        let port = port.unwrap_or(8000);
+        if port == 0 {
+            return Err(HyperCliError::InvalidResponse(
+                "port must be an integer from 1 through 65535".into(),
+            ));
+        }
+        let argv = [
+            "python3".into(),
+            "-c".into(),
+            FETCH_SCRIPT.into(),
+            format!("http://127.0.0.1:{port}/metrics"),
+        ];
+        let result = self.exec(job_id, &argv, timeout.unwrap_or(30))?;
+        if result.exit_code != 0 {
+            return Err(HyperCliError::InvalidResponse(format!(
+                "vLLM metrics exec exited {}: {}",
+                result.exit_code,
+                result.stderr.trim()
+            )));
+        }
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
+        totals(
+            &result.stdout,
+            model,
+            format_timestamp_millis(elapsed.as_millis() as i64),
+        )
+    }
+}

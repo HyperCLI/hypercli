@@ -27,6 +27,7 @@ from .jobs import (
     JobLifecycleEvent,
     JobListPage,
     JobMetrics,
+    VllmTotals,
     GPUMetrics,
     find_job,
     find_by_id,
@@ -301,6 +302,7 @@ __all__ = [
     "Job",
     "JobListPage",
     "JobMetrics",
+    "VllmTotals",
     "GPUMetrics",
     "JobLifecycleEvent",
     # Renders API

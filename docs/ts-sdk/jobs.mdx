@@ -190,3 +190,18 @@ import {
 ```
 
 These are useful when you accept job IDs, hostnames, or IP addresses from user input.
+
+## Live vLLM cumulative totals
+
+```ts
+const totals = await client.jobs.vllmTotals(jobId, "glm-53"); // port 8000, timeout 30s
+console.log(totals.fetchedAt, totals.promptTokens, totals.generationTokens);
+```
+
+This makes one job exec call to read the container's loopback `/metrics`. Pass a
+third argument for the vLLM port and a fourth for the exec timeout in seconds.
+`fetchedAt` is the client's UTC receipt time. For the exact served model, the SDK
+sums reported series across engines and request finish reasons. Each of
+`promptTokens`, `generationTokens`, `successfulRequests`, `preemptions`,
+`prefixCacheQueries`, and `prefixCacheHits` is absent if unreported; an observed
+zero stays zero. These counters can reset when the serving process restarts.

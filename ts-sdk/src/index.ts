@@ -83,6 +83,7 @@ export {
   type VllmRecipe,
   type VllmRecipeOptions,
   type VllmStats,
+  type VllmTotals,
   type VllmStatusArtifactOptions,
   type ListJobsOptions,
   ShellSession,

@@ -16,6 +16,8 @@ import {
 } from './job-codecs.js';
 export { TERMINAL_JOB_STATES } from './job-codecs.js';
 import { GpuJob, VllmJob, vllmCommand, vllmRecipe } from './job/gpu.js';
+import { fetchVllmTotals, type VllmTotals } from './job/vllm-totals.js';
+export type { VllmTotals } from './job/vllm-totals.js';
 import type {
   CreateVllmJobOptions,
   GpuJobLaunchOptions,
@@ -459,6 +461,11 @@ export class Jobs {
   async token(jobId: string): Promise<string> {
     const data = await this.http.get(`/api/jobs/${jobId}/token`);
     return data.token || '';
+  }
+
+  /** Fetch one model's cumulative counters from the running job's vLLM server. */
+  vllmTotals(jobId: string, model: string, port = 8000, timeout = 30): Promise<VllmTotals> {
+    return fetchVllmTotals(this, jobId, model, port, timeout);
   }
 
   /**

@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from .vllm_totals import VllmTotals, fetch_vllm_totals
+
 if TYPE_CHECKING:
     from .http import HTTPClient
 
@@ -404,6 +406,12 @@ class Jobs:
         """Get job auth token"""
         data = self._http.get(f"/api/jobs/{job_id}/token")
         return data.get("token", "")
+
+    def vllm_totals(
+        self, job_id: str, model: str, *, port: int = 8000, timeout: int = 30
+    ) -> VllmTotals:
+        """Fetch one model's cumulative counters from the running job's vLLM server."""
+        return fetch_vllm_totals(self, job_id, model, port, timeout)
 
     def exec(self, job_id: str, command: list[str], timeout: int = 30) -> ExecResult:
         """Execute a command non-interactively on a running job container.

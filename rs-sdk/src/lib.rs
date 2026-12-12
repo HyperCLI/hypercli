@@ -44,6 +44,8 @@ pub mod talk;
 pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole, TalkSession};
 mod types;
 mod user;
+mod vllm_totals;
+pub use vllm_totals::VllmTotals;
 mod voice;
 mod webhooks;
 mod workspaces;

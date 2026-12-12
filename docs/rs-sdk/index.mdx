@@ -89,3 +89,19 @@ ACP prompt completion is the native terminal response; REST history is a
 separate surface. Optional runtime capabilities remain runtime-dependent.
 See [deployment concepts](/agents/index), [image channels](/agents/images), and
 [Buzz configuration](/agents/buzz).
+
+## Live vLLM cumulative totals
+
+```rust
+let totals = client.jobs().vllm_totals(job_id, "glm-53", None, None)?;
+println!("{}: {:?} prompt tokens", totals.fetched_at, totals.prompt_tokens);
+```
+
+The blocking helper uses one job exec to read loopback `/metrics`. Supply a
+port and exec timeout in seconds with `Some(...)`; defaults are 8000 and 30.
+`fetched_at` is the client's UTC receipt time. For the exact served model,
+the SDK sums distinct series across engines and request finish reasons.
+`prompt_tokens`, `generation_tokens`, `successful_requests`, `preemptions`,
+`prefix_cache_queries`, and `prefix_cache_hits` are independently `Option<u64>`:
+`None` means unreported, `Some(0)` means observed zero. The counters can reset
+when the serving process restarts.

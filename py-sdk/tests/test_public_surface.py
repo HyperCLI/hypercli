@@ -220,6 +220,7 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "TalkUpdate",
         "User",
         "UserAPI",
+        "VllmTotals",
         "VoiceAPI",
         "VoiceChunk",
         "VoiceSession",

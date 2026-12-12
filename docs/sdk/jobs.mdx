@@ -164,3 +164,18 @@ Gradio port is exposed. Unlike the TypeScript SDK, where `connect()` is
 intentionally unimplemented, the Python `connect()` returns a
 `gradio_client.Client` bound to this instance — but it requires the optional
 `gradio-client` dependency (`pip install gradio-client`).
+
+## Live vLLM cumulative totals
+
+```python
+totals = client.jobs.vllm_totals(job_id, "glm-53", port=8000, timeout=30)
+print(totals.fetched_at, totals.prompt_tokens, totals.generation_tokens)
+```
+
+The synchronous helper reads `/metrics` on the job's loopback interface through
+one exec call. Port and exec timeout (seconds) are optional. `fetched_at` is
+the client's UTC receipt time. The SDK sums distinct series for the exact
+served model, including engines and request finish reasons. Each count
+(`prompt_tokens`, `generation_tokens`, `successful_requests`, `preemptions`,
+`prefix_cache_queries`, `prefix_cache_hits`) is `None` if unreported. Zero is
+preserved. These counts can reset when the serving process restarts.
