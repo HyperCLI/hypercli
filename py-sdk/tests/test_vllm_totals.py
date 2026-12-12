@@ -7,7 +7,7 @@ import pytest
 from hypercli import VllmTotals
 from hypercli.jobs import ExecResult, Jobs
 
-FIXTURE = Path(__file__).resolve().parents[2] / "tests/fixtures/vllm-totals.prom"
+FIXTURE = Path(__file__).resolve().parents[2] / "rs-sdk/tests/fixtures/vllm-totals.prom"
 SCRIPT = (
     "import sys, urllib.request; "
     "sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))"
@@ -36,6 +36,35 @@ def test_job_totals_exec_and_receipt(monkeypatch):
     assert absent == VllmTotals("missing", absent.fetched_at)
     with pytest.raises(ValueError, match="conflicting samples"):
         jobs.vllm_totals("job-1", "conflict")
+
+
+def test_exact_counters_in_crlf_scrape(monkeypatch):
+    jobs = Jobs(Mock())
+    raw = FIXTURE.read_text().replace("\n", "\r\n")
+    monkeypatch.setattr(jobs, "exec", Mock(return_value=ExecResult("job-1", raw, "", 0)))
+    exact = jobs.vllm_totals("job-1", "exact")
+    assert exact == VllmTotals(
+        "exact", exact.fetched_at, successful_requests=11, preemptions=0, prefix_cache_hits=1234
+    )
+    assert jobs.vllm_totals("job-1", "wide").prompt_tokens == 2**53
+    assert jobs.vllm_totals("job-1", "max_u64").prompt_tokens == 2**64 - 1
+    assert jobs.vllm_totals("job-1", "above_u64").prompt_tokens == 2**64
+    with pytest.raises(OverflowError):
+        jobs.vllm_totals("job-1", "excessive")
+
+
+def test_python_counter_expansion_bound(monkeypatch):
+    jobs = Jobs(Mock())
+    metric = 'vllm:prompt_tokens_total{model_name="large"} '
+    execute = Mock(side_effect=[
+        ExecResult("job-1", metric + value, "", 0)
+        for value in ("1e4299", "1e4300", "1e1000000000")
+    ])
+    monkeypatch.setattr(jobs, "exec", execute)
+    assert jobs.vllm_totals("job-1", "large").prompt_tokens == 10**4299
+    for _ in range(2):
+        with pytest.raises(OverflowError, match="decimal expansion limit"):
+            jobs.vllm_totals("job-1", "large")
 
 
 def test_job_totals_errors(monkeypatch):

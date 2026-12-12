@@ -56,7 +56,7 @@ describe('Jobs API', () => {
   });
 
   it('fetches cumulative vLLM counters once via exec and stamps the receipt', async () => {
-    const stdout = readFileSync(new URL('../../tests/fixtures/vllm-totals.prom', import.meta.url), 'utf8');
+    const stdout = readFileSync(new URL('../../rs-sdk/tests/fixtures/vllm-totals.prom', import.meta.url), 'utf8');
     const jobs = new Jobs({} as HTTPClient);
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
@@ -75,6 +75,13 @@ describe('Jobs API', () => {
     expect(exec).toHaveBeenLastCalledWith('job-1', ['python3', '-c', script, 'http://127.0.0.1:8000/metrics'], 30);
     expect(await jobs.vllmTotals('job-1', 'missing')).toEqual({ model: 'missing', fetchedAt });
     await expect(jobs.vllmTotals('job-1', 'conflict')).rejects.toThrow('conflicting samples');
+    expect(await jobs.vllmTotals('job-1', 'exact')).toEqual({
+      model: 'exact', fetchedAt, successfulRequests: 11, preemptions: 0, prefixCacheHits: 1234,
+    });
+    expect((await jobs.vllmTotals('job-1', 'safe')).promptTokens).toBe(Number.MAX_SAFE_INTEGER);
+    for (const model of ['wide', 'max_u64', 'above_u64', 'excessive']) {
+      await expect(jobs.vllmTotals('job-1', model)).rejects.toThrow('exceeds safe integer range');
+    }
   });
 
   it('rejects invalid vLLM targets and propagates transport and exec errors', async () => {

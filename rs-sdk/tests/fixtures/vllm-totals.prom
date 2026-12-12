@@ -27,3 +27,16 @@ vllm:prefix_cache_hits_total{model_name="alpha",model_name="alpha"} 999
 vllm:generation_tokens_total{note="comma, brace}, quote\"",model_name="beta\"v2"} 0 1700000000000
 vllm:prompt_tokens_total{model_name="conflict",engine="0"} 2
 vllm:prompt_tokens_total{engine="0",model_name="conflict"} 3
+vllm:prompt_tokens_total{model_name="exact"} 1e-400
+vllm:generation_tokens_total{model_name="exact"} 1.0000000000000001
+vllm:num_preemptions_total{model_name="exact"} -0e99999999999999999999999999999
+vllm:prefix_cache_hits_total{model_name="exact"} 1234000e-3
+vllm:prefix_cache_queries_total{model_name="exact"} 1e-9999999999999999999999999
+vllm:request_success_total{model_name="exact",note="ab"} .11e2
+vllm:prompt_tokens_total{model_name="wide"} 9007199254740992
+vllm:prompt_tokens_total{model_name="wide"} 9007199254740992.0
+vllm:prompt_tokens_total{model_name="wide"} 9.007199254740992e15
+vllm:prompt_tokens_total{model_name="max_u64"} 18446744073709551615.000
+vllm:prompt_tokens_total{model_name="safe"} 900719925474099100e-2
+vllm:prompt_tokens_total{model_name="above_u64"} 1.8446744073709551616e19
+vllm:prompt_tokens_total{model_name="excessive"} 1e99999999999999999999999999999

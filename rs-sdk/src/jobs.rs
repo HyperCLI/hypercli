@@ -513,7 +513,6 @@ pub struct JobExecResult {
     pub stdout: String,
     #[serde(default)]
     pub stderr: String,
-    #[serde(default)]
     pub exit_code: i64,
 }
 

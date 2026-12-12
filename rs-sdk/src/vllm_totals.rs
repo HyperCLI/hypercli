@@ -60,6 +60,43 @@ fn labels(mut text: &str) -> Option<BTreeMap<&str, String>> {
     Some(labels)
 }
 
+fn counter(text: &str, name: &str) -> Result<Option<u64>, HyperCliError> {
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let unsigned = mantissa.trim_start_matches(['+', '-']);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = format!("{whole}{fraction}");
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Ok(Some(0));
+    }
+    if mantissa.starts_with('-') {
+        return Ok(None);
+    }
+    // Strip powers of ten before checking integrality. The result is the
+    // significant digits times 10^power; a negative power is fractional.
+    let significant = digits.trim_end_matches('0');
+    let trailing_zeros = digits.len() - significant.len();
+    let exponent = exponent
+        .parse::<i64>()
+        .unwrap_or(if exponent.starts_with('-') {
+            i64::MIN
+        } else {
+            i64::MAX
+        });
+    let power = exponent.saturating_add(trailing_zeros as i64 - fraction.len() as i64);
+    if power < 0 {
+        return Ok(None);
+    }
+    let overflow = || HyperCliError::InvalidResponse(format!("{name} exceeds u64 range"));
+    if power > 19 {
+        return Err(overflow());
+    }
+    let base = significant.parse::<u64>().map_err(|_| overflow())?;
+    base.checked_mul(10_u64.pow(power as u32))
+        .map(Some)
+        .ok_or_else(overflow)
+}
+
 fn totals(raw: &str, model: &str, fetched_at: String) -> Result<VllmTotals, HyperCliError> {
     let mut series = HashMap::<_, HashMap<_, u64>>::new();
     for line in raw.lines() {
@@ -76,21 +113,8 @@ fn totals(raw: &str, model: &str, fetched_at: String) -> Result<VllmTotals, Hype
         if labels.get("model_name").map(String::as_str) != Some(model) {
             continue;
         }
-        let count = if let Ok(integer) = row[3].parse::<u64>() {
-            integer
-        } else {
-            let Ok(value) = row[3].parse::<f64>() else {
-                continue;
-            };
-            if !value.is_finite() || value < 0.0 || value.fract() != 0.0 {
-                continue;
-            }
-            if value > 9_007_199_254_740_991.0 {
-                return Err(HyperCliError::InvalidResponse(format!(
-                    "{name} exceeds safe integer range"
-                )));
-            }
-            value as u64
+        let Some(count) = counter(&row[3], name)? else {
+            continue;
         };
         let previous = series.entry(name).or_default().insert(labels, count);
         if previous.is_some_and(|previous| previous != count) {

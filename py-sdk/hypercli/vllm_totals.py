@@ -5,7 +5,6 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from math import isfinite
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -43,6 +42,30 @@ _FETCH_SCRIPT = (
     "sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))"
 )
 
+# Bound decimal-to-integer work independently of the spelling (literal or
+# exponent). This matches CPython's default limit for decimal integer strings.
+_MAX_EXPANDED_DIGITS = 4300
+
+
+def _counter(text: str) -> int | None:
+    mantissa, _, exponent = text.lower().partition("e")
+    if not re.search("[1-9]", mantissa):
+        return 0
+    if mantissa.startswith("-"):
+        return None
+    try:
+        value = Decimal(text)
+    except InvalidOperation as error:
+        # A nonzero mantissa with an exponent outside Decimal's entire range.
+        if exponent.startswith("-"):
+            return None
+        raise OverflowError("vLLM counter exponent exceeds supported range") from error
+    if value != value.to_integral_value():
+        return None
+    if value.adjusted() >= _MAX_EXPANDED_DIGITS:
+        raise OverflowError("vLLM counter exceeds decimal expansion limit")
+    return int(value)
+
 
 def _labels(text: str) -> dict[str, str] | None:
     labels = {}
@@ -69,26 +92,21 @@ def fetch_vllm_totals(jobs: Jobs, job_id: str, model: str, port: int, timeout: i
         raise RuntimeError(f"vLLM metrics exec exited {result.exit_code}: {result.stderr.strip()}")
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     series: dict[str, dict[tuple, int]] = {}
-    for line in result.stdout.splitlines():
+    for line in result.stdout.split("\n"):
         row = _SAMPLE.fullmatch(line.strip())
         if not row or row[1] not in _NAMES:
             continue
         labels = _labels(row[2])
         if not labels or labels.get("model_name") != model:
             continue
-        if not isfinite(float(row[3])):
-            continue
-        try:
-            count = Decimal(row[3])
-        except InvalidOperation:
-            continue
-        if count < 0 or count != count.to_integral_value():
+        count = _counter(row[3])
+        if count is None:
             continue
         key = tuple(sorted(labels.items()))
         values = series.setdefault(row[1], {})
         if key in values and values[key] != count:
             raise ValueError(f"conflicting samples for {row[1]}")
-        values[key] = int(count)
+        values[key] = count
     totals = {}
     for field, names in _FAMILIES.items():
         observed = {}

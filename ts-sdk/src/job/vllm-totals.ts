@@ -1,4 +1,5 @@
 import type { Jobs } from '../jobs.js';
+import { fetchRawVllmMetrics } from './vllm-metrics.js';
 
 export interface VllmTotals {
   model: string;
@@ -21,8 +22,20 @@ const families = {
   prefixCacheHits: ['vllm:prefix_cache_hits_total', 'vllm:prefix_cache_hits'],
 } as const;
 const names = new Set<string>(Object.values(families).flat());
-const sample = /^(\S+?)\{(.*)\}\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\s+[+-]?\d+)?$/;
-const fetchScript = "import sys, urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))";
+const sample = /^(\S+?)\{(.*)\}\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\s+[+-]?\d+)?$/s;
+
+function counter(text: string, name: string): number | undefined {
+  const [mantissa, exponent = '0'] = text.split(/[eE]/);
+  if (!/[1-9]/.test(mantissa)) return 0;
+  if (mantissa.startsWith('-')) return undefined;
+  // Only zero digits may remain to the right of the shifted decimal point.
+  const fraction = mantissa.split('.')[1] ?? '';
+  const fractionalPlaces = fraction.length - Number(exponent);
+  if (fractionalPlaces > 0 && /[1-9]/.test(mantissa.replace('.', '').slice(-fractionalPlaces))) return undefined;
+  const value = Number(text);
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${name} exceeds safe integer range`);
+  return value;
+}
 
 function parseLabels(text: string): Map<string, string> | undefined {
   const label = /\s*([A-Za-z_][A-Za-z_0-9]*)\s*=\s*"((?:[^"\\]|\\["\\n])*)"\s*(?:,|$)/y;
@@ -40,18 +53,16 @@ export async function fetchVllmTotals(
 ): Promise<VllmTotals> {
   if (typeof model !== 'string' || !model.trim()) throw new TypeError('model must be a nonblank string');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RangeError('port must be an integer from 1 through 65535');
-  const endpoint = `http://127.0.0.1:${port}/metrics`;
-  const result = await jobs.exec(jobId, ['python3', '-c', fetchScript, endpoint], timeout);
-  if (result.exitCode !== 0) throw new Error(`vLLM metrics exec exited ${result.exitCode}: ${result.stderr.trim()}`);
+  const raw = await fetchRawVllmMetrics(jobs, jobId, port, timeout);
   const totals: VllmTotals = { model, fetchedAt: new Date().toISOString() };
   const series = new Map<string, Map<string, number>>();
-  for (const line of result.stdout.split('\n')) {
+  for (const line of raw.split('\n')) {
     const row = sample.exec(line.trim());
     if (!row || !names.has(row[1])) continue;
     const labels = parseLabels(row[2]);
     if (!labels || labels.get('model_name') !== model) continue;
-    const count = Number(row[3]);
-    if (!Number.isFinite(count) || count < 0 || !Number.isInteger(count)) continue;
+    const count = counter(row[3], row[1]);
+    if (count === undefined) continue;
     const key = JSON.stringify([...labels].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
     const values = series.get(row[1]) ?? new Map<string, number>();
     if (values.has(key) && values.get(key) !== count) throw new Error(`conflicting samples for ${row[1]}`);

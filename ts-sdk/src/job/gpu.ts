@@ -13,6 +13,7 @@ import {
 } from '../artifacts.js';
 import type { GPUMetrics, Job, JobMetrics } from '../job-codecs.js';
 import type { CreateJobOptions, Jobs } from '../jobs.js';
+import { fetchRawVllmMetrics } from './vllm-metrics.js';
 
 export const DEFAULT_VLLM_IMAGE = 'vllm/vllm-openai:v0.35.0';
 export const NVIDIA_SMI_ARGV = Object.freeze([
@@ -547,8 +548,6 @@ export function parseVllmMetrics(raw: string, model: string): VllmStats {
   };
 }
 
-const VLLM_METRICS_SCRIPT = "import sys, urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))";
-
 export class VllmJob extends GpuJob {
   readonly recipe: VllmRecipe;
 
@@ -562,11 +561,8 @@ export class VllmJob extends GpuJob {
     return vllmRecipe(options);
   }
 
-  async rawMetrics(timeout = 30): Promise<string> {
-    const endpoint = `http://127.0.0.1:${this.recipe.port}/metrics`;
-    const result = await this.jobs.exec(this.jobId, ['python3', '-c', VLLM_METRICS_SCRIPT, endpoint], timeout);
-    if (result.exitCode !== 0) throw new Error(`vLLM metrics exec exited ${result.exitCode}: ${result.stderr.trim()}`);
-    return result.stdout;
+  rawMetrics(timeout = 30): Promise<string> {
+    return fetchRawVllmMetrics(this.jobs, this.jobId, this.recipe.port, timeout);
   }
 
   parseStats(raw: string): VllmStats {

@@ -179,3 +179,5 @@ served model, including engines and request finish reasons. Each count
 (`prompt_tokens`, `generation_tokens`, `successful_requests`, `preemptions`,
 `prefix_cache_queries`, `prefix_cache_hits`) is `None` if unreported. Zero is
 preserved. These counts can reset when the serving process restarts.
+Fractional samples are ignored. An integer sample exceeding 4,300 decimal
+digits raises `OverflowError` rather than expanding an unbounded exponent.

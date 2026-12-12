@@ -4,7 +4,7 @@ use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
 
-const RAW: &str = include_str!("../../tests/fixtures/vllm-totals.prom");
+const RAW: &str = include_str!("fixtures/vllm-totals.prom");
 const SCRIPT: &str = "import sys, urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode('utf-8'))";
 
 fn client(server: &ServerGuard) -> HyperCliClient {
@@ -78,6 +78,57 @@ fn live_totals_sum_distinct_counter_series_and_stamp_receipt() {
         .to_string()
         .contains("conflicting samples"));
     default_exec.assert();
+}
+
+#[test]
+fn counters_use_exact_decimal_values_within_the_u64_range() {
+    let mut server = Server::new();
+    let exec = mock_exec(&mut server, 8000, 30).expect(5);
+    let client = client(&server);
+    let jobs = client.jobs();
+    let exact = jobs.vllm_totals("job-1", "exact", None, None).unwrap();
+    assert_eq!(
+        exact,
+        VllmTotals {
+            model: "exact".into(),
+            fetched_at: exact.fetched_at.clone(),
+            successful_requests: Some(11),
+            preemptions: Some(0),
+            prefix_cache_hits: Some(1234),
+            ..Default::default()
+        }
+    );
+    for (model, expected) in [("wide", 1 << 53), ("max_u64", u64::MAX)] {
+        assert_eq!(
+            jobs.vllm_totals("job-1", model, None, None)
+                .unwrap()
+                .prompt_tokens,
+            Some(expected)
+        );
+    }
+    for model in ["above_u64", "excessive"] {
+        assert!(jobs
+            .vllm_totals("job-1", model, None, None)
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds u64 range"));
+    }
+    exec.assert();
+}
+
+#[test]
+fn missing_exec_exit_code_cannot_produce_a_receipt() {
+    let mut server = Server::new();
+    let exec = server
+        .mock("POST", "/api/jobs/job-1/exec")
+        .with_body(json!({"stdout": RAW}).to_string())
+        .create();
+    let client = client(&server);
+    assert!(client
+        .jobs()
+        .vllm_totals("job-1", "alpha", None, None)
+        .is_err());
+    exec.assert();
 }
 
 #[test]
