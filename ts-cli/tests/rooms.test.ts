@@ -123,7 +123,7 @@ describe('hyper rooms', () => {
     await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'person@example.org', ...flags, '--json']);
     expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/${SESSION_ID}/room/participants`, {
       email: 'person@example.org', ...(pinned ? { member_grant_id: PARENT_MEMBER_PERIOD } : {}),
-    });
+    }, { retries: 1, redirect: 'error' });
     expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID });
   });
 
