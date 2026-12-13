@@ -6,9 +6,7 @@ agent is intentionally a Buzz/Nostr agent.
 
 This is the canonical human architecture document for these images. `AGENTS.md`
 contains maintainer guardrails. Use `hyper skills` for current skill guidance.
-The images seed no instruction file: hosted-agent instructions and mode guidance
-are Backend documents that Hyper-ACP prepends to each ACP session prompt (see
-"Runtime instruction roots").
+The images seed no instruction file. Do not prepend guidance to user turns.
 
 Image integration tests take parent-owned inputs explicitly. From the private
 mono root, set `HYPERCLI_TEST_LAUNCH_CONTRACT` to the absolute path of
@@ -239,8 +237,7 @@ error without upstream response bodies or secrets.
 | Pi | `hypercli-pi:local` (local gate) / `ghcr.io/hypercli/hypercli-pi:latest` (hosted) | `pi-acp` | `/opt/hypercli/bin/pi-acp` | none | none | none — passthrough | `.pi/agent` |
 
 Hyper-acp forwards ordinary ACP turns without injecting system instructions.
-Instructions belong in native runtime configuration and in the Backend base
-documents Hyper-ACP prepends as ordinary prompt text (below). The Buzz plugin
+System instructions belong in native runtime configuration. The Buzz plugin
 supplies no compiled prompt asset; see
 `acp/hyper-acp/plugins/buzz/README.md` for its execution/signing boundary.
 
@@ -325,10 +322,8 @@ The shared entrypoint `exec`s the default or caller-supplied command, and its
 exit status becomes the container exit status. Intentional Nostr callers can
 still supply `/usr/local/bin/hyper-acp` explicitly.
 
-User and Buzz turns use ordinary ACP prompts. Platform identity, file and
-environment instructions belong in native runtime configuration and in the
-Backend `AGENT` base document, delivered as ordinary prompt text rather than
-host-authored ACP extensions.
+User and Buzz turns use ordinary ACP prompts. Keep routing and attribution
+out of message text.
 Hosted Buzz sessions send `mcpServers: []`; the connector publishes completed
 replies locally. Retired context-injection assets are not part of this path.
 
@@ -340,16 +335,9 @@ ephemeral `/tmp/hypercli-skills/<skill>/` copy. The `hyper_skills` and
 which hyper-acp attaches to hosted OpenCode sessions only. The images
 preserve native user skills and do not seed bundled bodies.
 
-No image seeds an instruction file. Hosted-agent instructions are the Backend
-base document `AGENT` (`hypercli-base/AGENT.md`), which Hyper-ACP fetches at
-session setup and prepends ahead of the mode guidance on each ACP session
-prompt. Turns that drive the runtime over a raw pipe (the chat adapters for
-Slack, Telegram, Teams and Buzz) are not composed and receive none of these
-documents. `AGENT` is runtime-neutral and directs the runtime to resolve context
-through the `hypercli-agents` MCP server first (`hyper_persona_resolve`,
-`hyper_user`, `hyper_soul`), reading Backend-owned metadata with
-`hyper persona resolve` at session start only as the fallback when those MCP
-tools are not exposed. The resolver returns current owner USER and effective
+Read context through the local `hypercli-agents` MCP server where available
+(`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) or the authenticated
+CLI `hyper persona resolve`. The resolver returns current owner USER and effective
 SOUL (selected catalog persona or canonical Agent SOUL). Resolver output is used
 in memory, never persisted into native identity files. Runtime self keys cannot
 mutate SOUL or persona selection. Empty context and resolver failures are
@@ -401,9 +389,7 @@ the entrypoint and must receive the matching native variable separately.
 
 The relative filenames name each runtime's native instruction file at the
 resolved native root. The platform writes none of them: a file there is
-user-owned and left exactly as it is. Hosted-agent instructions and the context
-contract (`hypercli-agents` MCP tools first; `hyper persona resolve`
-as the CLI fallback) arrive from the Backend as prompt text. Existing config
+user-owned and left exactly as it is. Existing config
 templates follow the resolved native root and retain their existing
 ownership/protection rules. Coding cwd remains `/home/node`; selecting a root
 does not update sync mounts, other state roots, or Pi adapter state at
@@ -417,10 +403,7 @@ loads generic `AGENTS.md` from workspace cwd (default `/home/hermes`), not from
 `HERMES_HOME` (`/home/hermes/.hermes`). Its CLI and ACP workspace controls
 need separate verification against the pinned August image before mapping them.
 
-Hermes seeds no instruction file either; the same Backend `AGENT` document
-directs effective context reads through the `hypercli-agents` MCP server first,
-with `hyper persona resolve` as the CLI fallback. OpenClaw's existing skill seed carries that
-guidance in `hypercli-account`; existing skill directories are preserved too.
+Hermes seeds no instruction file either. OpenClaw preserves existing skill directories.
 OpenClaw supports workspace `AGENTS.md` bootstrap instructions, but this image
 does not seed a platform instruction file there. Skill availability is not proof
 of automatic native loading. Both native runtimes can still load retained native
@@ -564,7 +547,7 @@ additions to hosted OpenCode sessions; OpenClaw's bridge refuses session
 MCP, and the Buzz and chat legs run MCP-less. For a hosted OpenCode
 session the composed list carries the local
 `hypercli-agents` entry, the product `hypercli` entry (canonical product base plus
-`/mcp`, runtime bearer) and `hypercli-docs` (static), plus the user's saved
+`/mcp`, nonblank launch `HYPER_API_KEY` or runtime fallback) and `hypercli-docs` (static), plus the user's saved
 servers from the `HYPER_ADDITIONAL_MCP_SERVERS` launch env. Clients send
 `mcpServers: []`; a caller-supplied entry with the same name shadows the host
 entry. Images do not seed product/docs MCP defaults; there is no private MCP
@@ -674,7 +657,7 @@ Provider, SDK, ACP, or image changes must verify:
    fail this gate.
 6. No instruction file is seeded. Existing user-managed files at the native
     instruction paths survive initialization unchanged. System instructions
-    belong in native configuration and the Backend base documents; ACP carries
+    belong in native configuration; ACP carries
     ordinary user turns.
 7. The real `tini` and setup entrypoint chain terminates promptly and preserves
    the launched command's nonzero exit status.

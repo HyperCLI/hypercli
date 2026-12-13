@@ -245,10 +245,8 @@ the `hypercli/*` contract; the additive provider is selectable, never a
 default, and existing user-managed configuration is preserved.
 
 Hyper-ACP composes the full session `mcpServers` list host-side from launch
-environment: the local `hypercli-agents` server with the runtime credential
-(also the dictated context path for `hyper_persona_resolve`, `hyper_user`,
-and `hyper_soul` reads), the product `hypercli` entry (canonical product base
-plus `/mcp`, runtime bearer),
+environment: the local `hypercli-agents` server with host-managed credentials,
+the product `hypercli` entry (canonical product base plus `/mcp`),
 `hypercli-docs`, and the user's saved servers from
 `HYPER_ADDITIONAL_MCP_SERVERS`. Clients send `mcpServers: []`; same-named
 caller entries shadow host additions. Images do not seed these entries.

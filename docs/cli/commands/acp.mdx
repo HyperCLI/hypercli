@@ -15,20 +15,20 @@ exist.
 
 | Command | What it does | Effect |
 | --- | --- | --- |
-| `hyper acp attach --file PATH [--session-id UUID]` | Attach one local file to one conversation. | Publishes the file to that conversation's audience |
+| `hyper acp attach --file PATH [--id SESSION_ID]` | Attach one local file to one conversation. | Publishes the file to that conversation's audience |
 
 ## Attach a file
 
 ```bash
 printenv HYPER_SESSION_ID
-hyper acp attach --file /absolute/path/report.pdf --session-id <session-uuid>
+hyper acp attach --file /absolute/path/report.pdf --id <session-uuid>
 hyper acp attach --file ./report.pdf
 ```
 
 - `--file` is required. The path is resolved on the machine running the
   command, so a relative path works. The file must exist and be a regular file
   within the tool's size limit.
-- `--session-id` is the product conversation UUID. Omit it when
+- `--id` (alias `--session-id`) is the product conversation UUID. Omit it when
   `HYPER_SESSION_ID` is set: the command falls back to that value. Use the
   exact id and never guess one.
 
@@ -48,8 +48,9 @@ file out of the agent; use `hyper acp attach`.
 
 | Variable | Role |
 | --- | --- |
-| `HYPER_AGENTS_API_KEY` | Required. It authenticates the call to the local listener. |
-| `HYPER_SESSION_ID` | Fallback for `--session-id`. |
+| `HYPER_API_KEY` | Preferred nonblank environment key for the local listener. |
+| `HYPER_AGENTS_API_KEY` | Runtime fallback. With distinct keys the listener must support the preferred key before upgrading the CLI. |
+| `HYPER_SESSION_ID` | Fallback for `--id`. |
 | `HYPER_ACP_MCP_PORT` | Port of the local listener. Default `18521`. |
 | `HYPER_ACP_MCP_SERVER` | If set, it must equal `http://127.0.0.1:<port>/mcp`. |
 
@@ -62,9 +63,9 @@ host tool operation, not an ACP protocol extension. See
 1. **`Local attachment request failed; delivery may be uncertain`.** The file
    may already be in the conversation. Inspect it before retrying: a retry
    adds another copy, because publication is not deduplicated.
-2. **`HYPER_SESSION_ID or --session-id is required`, or `--file is required`.**
+2. **Missing session UUID or `--file`.**
    A usage error, exit 2. Nothing was sent. Pass the missing value.
-3. **`HYPER_AGENTS_API_KEY is required for the local host`.** You are outside
+3. **`HYPER_API_KEY or HYPER_AGENTS_API_KEY is required for the local host`.** You are outside
    a hosted runtime, or the key is not in the environment.
 4. **`HYPER_ACP_MCP_SERVER must match the loopback listener`, or
    `Invalid HYPER_ACP_MCP_PORT`.** Fix the variable. The command refuses to call

@@ -129,7 +129,7 @@ they run immediately.
 ```bash
 hyper agents chat docs-demo "Summarize the project" --permissions auto
 hyper agents chat docs-demo "Continue" --session work --permissions auto
-hyper agents messages <session-id> --limit 20
+hyper agents messages --id <session-id> --limit 20
 ```
 
 `chat` prints the reply on stdout and progress on stderr. It is a real turn
@@ -149,6 +149,9 @@ an explicit value is set before prompting and persists until changed.
 `--permissions ask` is refused.
 
 The result carries the `session_id`. `messages` reads that session, read-only.
+Use `--id SESSION_ID` (alias `--session-id`) or a positional session UUID.
+If omitted, it reads `HYPER_SESSION_ID`. This is paginated history, not a
+dedicated first-human-message lookup.
 `--limit N` takes 1 to 200 messages, 20 by default. `--cursor` pages with the
 `nextCursor` of `--json` output. `--follow` (or `-f`) reprints the snapshot when
 it changes, until Ctrl+C. The table lists sequence, message id, role and
@@ -339,7 +342,7 @@ routine in place; its flags are on the routines page.
 
 ## Launch-context debug overrides
 
-Canonical context lives in the Backend. To debug an agent's prompt, you can opt
+Canonical context lives in the Backend. To debug local context reads, you can opt
 one launch into local context overrides. While the agent is `STOPPED`, set
 exactly one key, `HYPER_ACP_CONTEXT_DEBUG=1`, with the SDK's per-key launch
 environment, then start it and open a fresh session. Existing sessions do not
@@ -348,9 +351,9 @@ pick the flag up. The context directory is `$HYPER_HOME/context` when
 with `hyper agents cp`, by a sync-root-relative path, and read them back.
 
 While the flag is exactly `1`, a nonblank regular UTF-8 file there overrides
-one plane: `USER.md`, `SOUL.md` and the selected `PERSONA.md` (256 KiB each),
-`AGENT.md`, `DM.md` and `MULTI.md` (16 KiB each), and the debug-only `ROOMS.md`
-overlay (16 KiB). The Backend value is still fetched first, so a Backend
+one plane: `USER.md`, `SOUL.md` or the selected `PERSONA.md` (256 KiB each).
+This does not configure a session opening or a Room brief.
+The Backend value is still fetched first, so a Backend
 failure is never hidden. A file that is blank, oversized, unreadable or not a
 regular UTF-8 file falls back to the Backend with a diagnostic, as does a
 symlinked file or directory. `PERSONA.md` is ignored while no persona is
@@ -360,8 +363,7 @@ overrides.
 `hyper persona get` and `hyper persona resolve` always show Backend state, not
 the override. File existence is not proof of use: confirm it through the
 agent-side context read, or a `hypercli-agents context:` log line that reports
-`source=local-override`. To clean up, delete the file with
-`hyper agents exec docs-demo -- rm -- .hypercli/context/PERSONA.md`, then stop,
+`source=local-override`. To clean up, remove only files you staged, then stop,
 wait for `STOPPED`, remove the flag with `deleteEnv` or `delete_env`, and start
 a fresh session.
 

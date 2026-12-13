@@ -16,37 +16,12 @@ The main agent-related namespaces in the TS SDK are:
 `client.sessions` covers session history, explicit rooms, exact artifact revision
 reads, and human artifact resolutions.
 
-## Base prompt resolution and overrides
-
-Resolve the effective public default or per-Agent override through Backend on
-every call:
-
-```ts
-const resolved = await client.deployments.resolvePrompt(agentId);
-// A hydrated Agent has the same convenience:
-const sameAgentPrompt = await agent.resolvePrompt();
-```
-
-Both call `GET /agents/base/resolve?agent_id=<exact>`. The typed result contains
-`schema`, `appVersion`, `revision`, `digest`, `source` (`"default"` or
-`"override"`), nullable `agentId`, and exact `prompt` text. Empty string is a
-real empty prompt, never a request to substitute the default. Invalid records,
-request failures, and unavailable Backends raise errors; the SDK has no bundled
-Markdown or offline fallback.
-
-Create accepts `meta.prompt`. Update uses the top-level `prompt` option:
-
-```ts
-await client.deployments.create({ meta: { prompt: "Follow the team runbook." } });
-await client.deployments.update(agentId, { prompt: null }); // public default
-await client.deployments.update(agentId, { prompt: "" });   // intentional empty override
-```
-
-Omitting `prompt` on update preserves the stored override. Prompt writes require
-`agents:*` owner access; Agent runtime self-writes are denied. This base prompt
-is separate from canonical SOUL and persona selection.
+Legacy `resolvePrompt` has no supported Backend resolver. Deployment prompt
+fields do not configure a session opening. Send only the caller's content.
 
 ## Artifact Reads And Replies
+
+These product artifact SDK operations are TypeScript-only.
 
 Read one immutable revision, inspect a textual artifact reference, or answer the
 exact pending revision through `client.sessions`:
@@ -78,8 +53,14 @@ construction, publication, preview, and complete interaction examples.
 
 ## Rooms
 
-Rooms are explicitly created owner-scoped conversations with one or more agent
-UUIDs owned by the authenticated user. A one-agent room is still a room; adding
+`formatRoomPrompt` formats a complete draft; `unrollRoomPrompt` keeps raw
+Markdown unless the guided fields round-trip exactly. Inspect `prompt` and
+the conflict flag (`prompt_conflict` on the parent, `promptConflict` on the
+session view) when present. See [Room write compatibility](/cli/commands/rooms#room-write-compatibility)
+before sending `prompt`; reads never require an automatic rewrite.
+
+Rooms can start empty or with agent UUIDs owned by the authenticated user.
+A one-agent room is still a room; adding
 participants to a DM does not convert it into a room.
 
 The owner can also add people who already have a HyperCLI account, by email.

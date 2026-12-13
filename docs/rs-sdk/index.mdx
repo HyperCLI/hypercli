@@ -69,21 +69,14 @@ for how this differs from running a command inside a deployment.
   from runtime paths. `resume_session_stored(session_id)` uses retained
   or discovered setup for that existing session.
 
-### Base prompt resolution and overrides
+Legacy `resolve_prompt` has no supported Backend resolver. Deployment prompt
+fields do not configure a session opening. Send only the caller's content.
 
-`HyperCliClient::resolve_prompt(exact_agent_id)` calls authenticated
-`GET /agents/base/resolve?agent_id=<exact>` and returns `AgentPromptResolution`.
-Its `source` is `AgentPromptSource::Default` or `Override`, `agent_id` is
-nullable, and `prompt` is exact text. Empty string is an intentional empty
-prompt, not a fallback signal. Invalid responses and request failures are
-errors; the crate bundles no Markdown or offline fallback.
-
-`CreateDeploymentRequest::set_prompt(Nullable<String>)` writes `meta.prompt`
-without discarding other metadata. `UpdateDeploymentRequest::prompt` uses
-`Option<Nullable<String>>`: `None` preserves, `Some(Nullable::Null)` selects the
-public default, and `Some(Nullable::Value(text))` writes any exact string,
-including empty. Prompt writes require owner access; runtime self-writes are
-denied. This base prompt is separate from canonical SOUL and persona selection.
+`get_room_with_prompt` and `get_room_session_with_prompt` expose Markdown and
+optional `prompt_conflict`. `format_room_prompt` and `unroll_room_prompt`
+preserve raw text when a guided draft cannot round-trip. Check
+[Room write compatibility](/cli/commands/rooms#room-write-compatibility)
+before using `create_room_with_prompt` or `update_room_with_prompt`.
 
 ACP prompt completion is the native terminal response; REST history is a
 separate surface. Optional runtime capabilities remain runtime-dependent.
