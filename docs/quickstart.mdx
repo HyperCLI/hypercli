@@ -30,8 +30,7 @@ hyper me
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 ```
 
-`hyper jobs create` submits an interruptible (spot) job; the CLI has no
-on-demand flag. For an on-demand job use the jobs SDK with `interruptible=False`.
+Spot capacity is the default. Add `--on-demand` before `--` for an on-demand job.
 
 ## 5. Run A Flow
 

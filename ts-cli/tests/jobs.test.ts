@@ -85,6 +85,7 @@ interface FakeHandlers {
   list?: () => Promise<Job[]>;
   get?: (id: string) => Promise<Job>;
   create?: (options: unknown) => Promise<Job>;
+  token?: (id: string) => Promise<string>;
   cancel?: (id: string) => Promise<unknown>;
   extend?: (id: string, runtime: number) => Promise<Job>;
   logs?: (id: string) => Promise<string>;
@@ -99,6 +100,7 @@ function fakeClient(handlers: FakeHandlers = {}): HyperCLI {
       list: handlers.list ?? (async () => []),
       get: handlers.get ?? (async () => jobFixture()),
       create: handlers.create ?? (async () => jobFixture()),
+      token: handlers.token ?? (async () => 'test-job-token'),
       cancel: handlers.cancel ?? (async () => ({})),
       extend: handlers.extend ?? (async () => jobFixture()),
       logs: handlers.logs ?? (async () => ''),
@@ -198,6 +200,78 @@ describe('hyper jobs', () => {
       tags: { name: 'train' },
     });
     expect(JSON.parse(stdout()).jobId).toBe(ID_FULL);
+  });
+
+  it('create forwards on-demand, port, and load-balancer auth options', async () => {
+    const create = vi.fn(async () => jobFixture());
+    const ctx = makeCtx(fakeClient({ create }), 'json');
+
+    await jobs.run(ctx, [
+      'create', '--image', 'img:1', '--on-demand',
+      '--port', 'lb=8000', '--port', '2222/tcp=2222', '--auth', '--json', '--', 'serve',
+    ]);
+
+    expect(create).toHaveBeenCalledWith({
+      image: 'img:1',
+      command: 'serve',
+      interruptible: false,
+      ports: { lb: 8000, '2222/tcp': 2222 },
+      auth: true,
+    });
+  });
+
+  it('create shell-quotes argv so JSON, spaces, quotes, and empty arguments survive', async () => {
+    const create = vi.fn(async () => jobFixture());
+    const ctx = makeCtx(fakeClient({ create }), 'json');
+
+    await jobs.run(ctx, [
+      'create', '--image', 'img:1', '--json', '--',
+      'vllm', 'serve', '--kv-transfer-config',
+      '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both"}',
+      'two words', "it's", '',
+    ]);
+
+    expect(create).toHaveBeenCalledWith({
+      image: 'img:1',
+      command: `vllm serve --kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both"}' 'two words' 'it'"'"'s' ''`,
+    });
+  });
+
+  it('create rejects invalid ports and auth without a load balancer before client access', async () => {
+    const ctx = makeCtx(fakeClient(), 'table');
+
+    for (const port of ['8000', '=8000', 'lb=', 'lb=0', 'lb=65536', 'lb=nope']) {
+      await expect(jobs.run(ctx, [
+        'create', '--image', 'img:1', '--port', port, '--', 'serve',
+      ])).rejects.toThrow('--port');
+    }
+    await expect(jobs.run(ctx, [
+      'create', '--image', 'img:1', '--auth', '--', 'serve',
+    ])).rejects.toThrow('--auth requires --port lb=PORT');
+    await expect(jobs.run(ctx, [
+      'create', '--image', 'img:1', '--port', '8000/tcp=8000', '--auth', '--', 'serve',
+    ])).rejects.toThrow('--auth requires --port lb=PORT');
+    expect(ctx.client).not.toHaveBeenCalled();
+  });
+
+  it('token prints only the service token for command substitution', async () => {
+    const token = vi.fn(async () => 'service-token');
+    const ctx = makeCtx(fakeClient({ token }), 'table');
+
+    await jobs.run(ctx, ['token', ID_FULL]);
+
+    expect(token).toHaveBeenCalledWith(ID_FULL);
+    expect(stdout()).toBe('service-token\n');
+    expect(stderr()).toBe('');
+  });
+
+  it('token --json returns a named field and rejects an empty token', async () => {
+    const ctx = makeCtx(fakeClient({ token: async () => 'service-token' }), 'json');
+    await jobs.run(ctx, ['token', ID_FULL, '--json']);
+    expect(JSON.parse(stdout())).toEqual({ token: 'service-token' });
+
+    const emptyCtx = makeCtx(fakeClient({ token: async () => '' }), 'table');
+    await expect(jobs.run(emptyCtx, ['token', ID_FULL])).rejects.toThrow('empty service token');
   });
 
   it('create -f reads the Dockerfile and submits it base64-encoded', async () => {
@@ -336,6 +410,61 @@ describe('hyper jobs', () => {
     expect(stderr()).toContain('2 jobs: running=1 queued=1');
   });
 
+  it('mocks every subcommand with stable, nonduplicated human output', async () => {
+    const cases: Array<[string, string[], FakeHandlers?]> = [
+      ['gpus', ['gpus'], {
+        listAvailable: async () => [gpuFixture()],
+        capacity: async () => ({ idle: { l40s: { us: 3 } } }),
+      }],
+      ['create', [
+        'create', '--image', 'img:1', '--gpu', 'b200', '--count', '8',
+        '--port', 'lb=8000', '--auth', '--', 'serve',
+      ], {
+        create: async () => jobFixture({
+          dockerImage: 'img:1', gpuType: 'b200', gpuCount: 8, hostname: 'job.example.com',
+        }),
+      }],
+      ['create-dry-run', [
+        'create', '--image', 'img:1', '--on-demand', '--port', 'lb=8000', '--auth',
+        '--dry-run', '--', 'vllm', 'serve', '--kv-transfer-config', '{"kv_role":"kv_both"}',
+      ]],
+      ['list', ['list'], { list: async () => [jobFixture({ tags: ['name=train'] })] }],
+      ['get', ['get', ID_FULL], {
+        get: async () => jobFixture({ hostname: 'job.example.com', pricePerHour: 0 }),
+      }],
+      ['token', ['token', ID_FULL], { token: async () => 'service-token' }],
+      ['logs', ['logs', ID_FULL, '--tail', '1'], { logs: async () => 'line1\nline2\n' }],
+      ['cancel', ['cancel', ID_FULL, '--yes']],
+      ['extend', ['extend', ID_FULL, '--seconds', '7200'], {
+        extend: async () => jobFixture({ runtime: 7200, timeLeft: 7190 }),
+      }],
+      ['exec', ['exec', ID_FULL, '--', 'nvidia-smi'], {
+        exec: async () => ({ jobId: ID_FULL, stdout: 'GPU 0\n', stderr: 'warning\n', exitCode: 0 }),
+      }],
+      ['exec-silent', ['exec', ID_FULL, '--', 'true'], {
+        exec: async () => ({ jobId: ID_FULL, stdout: '', stderr: '', exitCode: 0 }),
+      }],
+      ['help', ['--help']],
+    ];
+    const rendered: Record<string, { stdout: string; stderr: string; exitCode: number }> = {};
+
+    for (const [label, argv, handlers = {}] of cases) {
+      stdoutChunks = [];
+      stderrChunks = [];
+      const result = await jobs.run(makeCtx(fakeClient(handlers), 'table'), argv);
+      rendered[label] = { stdout: stdout(), stderr: stderr(), exitCode: result ?? 0 };
+    }
+
+    expect(rendered.cancel).toEqual({ stdout: `Canceled ${ID_FULL}\n`, stderr: '', exitCode: 0 });
+    expect(`${rendered.cancel.stdout}${rendered.cancel.stderr}`.match(/canceled/gi)).toHaveLength(1);
+    expect(rendered.create.stderr).toBe('');
+    expect(rendered.extend.stderr).toBe('');
+    expect(rendered.get.stdout).toContain('$0.00');
+    expect(rendered.get.stdout).not.toMatch(/^\s*(name|completed_at|tags)\s*$/m);
+    expect(rendered['exec-silent']).toEqual({ stdout: '', stderr: '', exitCode: 0 });
+    expect(rendered).toMatchSnapshot();
+  });
+
   it('--help prints help without touching the API', async () => {
     const client = fakeClient();
     const ctx = makeCtx(client, 'table');
@@ -344,5 +473,8 @@ describe('hyper jobs', () => {
 
     expect(ctx.client).not.toHaveBeenCalled();
     expect(stdout()).toContain('hyper jobs');
+    expect(stdout()).toContain('Create options:');
+    expect(stdout()).toContain('--on-demand');
+    expect(stdout()).toContain('--port, -p NAME=PORT');
   });
 });

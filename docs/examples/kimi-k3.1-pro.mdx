@@ -17,11 +17,9 @@ requires `hypercli-sdk` and `HYPER_API_KEY`. See
 [hyper jobs](/cli/commands/jobs) and the [jobs SDK](/sdk/jobs) for details.
 Run `hyper jobs gpus` to check current B300 availability and pricing.
 
-<Note>
-`hyper jobs create` submits interruptible jobs but has no port, auth, or
-load-balancer flags. It does not create a public endpoint. Use the Python
-alternative when you need the authenticated endpoint used by the smoke test.
-</Note>
+Both launch forms include an authenticated HTTPS endpoint. Jobs use spot
+capacity by default; add `--on-demand` before `--` in the CLI form for
+on-demand capacity.
 
 ## Launch the configured example
 
@@ -37,6 +35,7 @@ hyper jobs create \
   --count 8 \
   --region or \
   --runtime 14400 \
+  --port lb=8000 --auth \
   --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
   --env HF_HOME=/models/.cache/huggingface \
   --env HF_HUB_CACHE=/models/.cache/huggingface/hub \
@@ -63,7 +62,7 @@ hyper jobs create \
     --reasoning-parser kimi_k3
 ```
 
-### Python alternative: authenticated public endpoint
+### Python alternative
 
 ```python
 from hypercli import HyperCLI

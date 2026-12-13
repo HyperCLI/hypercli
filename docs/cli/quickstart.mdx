@@ -70,10 +70,9 @@ you no longer need it. The command asks for confirmation:
 hyper jobs cancel <job_id>
 ```
 
-`hyper jobs create` submits an interruptible (spot) job. The CLI has no flag
-for on-demand capacity, exposed ports, load-balancer authentication, or a load
-balancer; those launch options are in the
-[TypeScript jobs SDK](/ts-sdk/jobs) and the [Python jobs SDK](/sdk/jobs). See
+Spot capacity is the default. Use `--on-demand` for on-demand capacity,
+`--port lb=8000 --auth` for an authenticated HTTPS endpoint, and
+`hyper jobs token <job_id>` to retrieve its service token. See
 [hyper jobs](/cli/commands/jobs) for the full command table.
 
 Account purchases are available through the

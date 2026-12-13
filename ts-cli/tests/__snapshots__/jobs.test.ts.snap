@@ -1,0 +1,155 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`hyper jobs > mocks every subcommand with stable, nonduplicated human output 1`] = `
+{
+  "cancel": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "Canceled 11111111-2222-3333-4444-555555555555
+",
+  },
+  "create": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "  id              11111111-2222-3333-4444-555555555555
+  state           running
+  image           img:1
+  gpu             b200 x8
+  region          us
+  interruptible   yes
+  price_per_hour  $0.80
+  runtime_s       3600
+  elapsed_s       10
+  time_left_s     3590
+  hostname        job.example.com
+  created_at      2023-11-14T22:13:20.000Z
+  started_at      2023-11-14T22:13:25.000Z
+",
+  },
+  "create-dry-run": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "{
+  "image": "img:1",
+  "command": "vllm serve --kv-transfer-config '{\\"kv_role\\":\\"kv_both\\"}'",
+  "interruptible": false,
+  "ports": {
+    "lb": 8000
+  },
+  "auth": true
+}
+",
+  },
+  "exec": {
+    "exitCode": 0,
+    "stderr": "warning
+",
+    "stdout": "GPU 0
+",
+  },
+  "exec-silent": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "",
+  },
+  "extend": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "  id              11111111-2222-3333-4444-555555555555
+  state           running
+  image           nvidia/cuda:12.6.3
+  gpu             l40s x1
+  region          us
+  interruptible   yes
+  price_per_hour  $0.80
+  runtime_s       7200
+  elapsed_s       10
+  time_left_s     7190
+  created_at      2023-11-14T22:13:20.000Z
+  started_at      2023-11-14T22:13:25.000Z
+",
+  },
+  "get": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "  id              11111111-2222-3333-4444-555555555555
+  state           running
+  image           nvidia/cuda:12.6.3
+  gpu             l40s x1
+  region          us
+  interruptible   yes
+  price_per_hour  $0.00
+  runtime_s       3600
+  elapsed_s       10
+  time_left_s     3590
+  hostname        job.example.com
+  created_at      2023-11-14T22:13:20.000Z
+  started_at      2023-11-14T22:13:25.000Z
+",
+  },
+  "gpus": {
+    "exitCode": 0,
+    "stderr": "1 GPU configuration
+",
+    "stdout": "GPU_TYPE  REGION  MEM_GB  PRICE/HR  AVAILABLE
+l40s      us      128     $0.80     3
+",
+  },
+  "help": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "hyper jobs — Run and manage GPU jobs.
+
+Usage:
+  hyper jobs gpus [--json]
+  hyper jobs create --image IMG [options] -- CMD...
+  hyper jobs list [--state S] [--json]
+  hyper jobs get <id> [--json]
+  hyper jobs token <id> [--json]
+  hyper jobs logs <id> [-f|--follow] [--tail N]
+  hyper jobs cancel <id> [--yes] [--json]
+
+Universal flags:
+  --json            machine output: single JSON value on stdout
+  --output, -o FMT  'table' (default) or 'json'
+  --help, -h        show help
+
+Create options:
+  --image IMG           Docker image (required)
+  --gpu, -g TYPE        GPU type (default: l40s)
+  --count, -n N         GPU count (default: 1)
+  --region, -r REGION   Region code
+  --runtime SEC         Maximum runtime in seconds
+  --on-demand           Use on-demand instead of spot capacity
+  --port, -p NAME=PORT  Expose a port; repeatable (use lb=PORT for HTTPS)
+  --auth                Require the service token; requires --port lb=PORT
+  --env, -e KEY=VALUE   Container environment variable; repeatable
+  --name NAME           Display name
+  --constraint K=V      Placement constraint; repeatable
+  --cpu-vendor VENDOR   Shorthand for --constraint cpu_vendor=VENDOR
+  --dockerfile, -f PATH Build from a Dockerfile (no build context)
+  --dry-run             Print the request without creating a job
+",
+  },
+  "list": {
+    "exitCode": 0,
+    "stderr": "1 job: running=1
+",
+    "stdout": "ID                                    NAME   IMAGE               GPU      STATE    CREATED
+11111111-2222-3333-4444-555555555555  train  nvidia/cuda:12.6.3  l40s x1  running  2023-11-14T22:13:20.000Z
+",
+  },
+  "logs": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "line2
+",
+  },
+  "token": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "service-token
+",
+  },
+}
+`;

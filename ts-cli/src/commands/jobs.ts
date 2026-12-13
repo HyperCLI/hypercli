@@ -17,18 +17,35 @@ export const name = 'jobs';
 export const summary = 'Run and manage GPU jobs.';
 export const usage = [
   'hyper jobs gpus [--json]',
-  'hyper jobs create --image IMG [--runtime SEC] [--gpu T] [--region R] [--count N] [--name N] [--env K=V ...] [--constraint K=V ...] [--cpu-vendor V] [-f PATH] [--dry-run] -- CMD...',
+  'hyper jobs create --image IMG [options] -- CMD...',
   'hyper jobs list [--state S] [--json]',
   'hyper jobs get <id> [--json]',
+  'hyper jobs token <id> [--json]',
   'hyper jobs logs <id> [-f|--follow] [--tail N]',
   'hyper jobs cancel <id> [--yes] [--json]',
 ];
 
 const HIDDEN_COMMANDS = ['extend', 'exec'];
-const COMMANDS = ['gpus', 'create', 'list', 'get', 'logs', 'cancel', ...HIDDEN_COMMANDS];
+const COMMANDS = ['gpus', 'create', 'list', 'get', 'token', 'logs', 'cancel', ...HIDDEN_COMMANDS];
+
+const CREATE_OPTIONS_HELP = `Create options:
+  --image IMG           Docker image (required)
+  --gpu, -g TYPE        GPU type (default: l40s)
+  --count, -n N         GPU count (default: 1)
+  --region, -r REGION   Region code
+  --runtime SEC         Maximum runtime in seconds
+  --on-demand           Use on-demand instead of spot capacity
+  --port, -p NAME=PORT  Expose a port; repeatable (use lb=PORT for HTTPS)
+  --auth                Require the service token; requires --port lb=PORT
+  --env, -e KEY=VALUE   Container environment variable; repeatable
+  --name NAME           Display name
+  --constraint K=V      Placement constraint; repeatable
+  --cpu-vendor VENDOR   Shorthand for --constraint cpu_vendor=VENDOR
+  --dockerfile, -f PATH Build from a Dockerfile (no build context)
+  --dry-run             Print the request without creating a job`;
 
 function printHelp(): void {
-  process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
+  process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n\n${CREATE_OPTIONS_HELP}\n`);
 }
 
 function describeError(err: unknown): string {
@@ -90,6 +107,31 @@ function parseEnv(entries: unknown): Record<string, string> | undefined {
   return env;
 }
 
+function parsePorts(entries: unknown): Record<string, number> | undefined {
+  if (!Array.isArray(entries) || entries.length === 0) return undefined;
+  const ports: Record<string, number> = {};
+  for (const entry of entries) {
+    const text = String(entry);
+    const eq = text.indexOf('=');
+    const key = eq > 0 ? text.slice(0, eq).trim() : '';
+    const rawPort = eq > 0 ? text.slice(eq + 1).trim() : '';
+    const port = Number(rawPort);
+    if (!key || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new UsageError(`invalid --port '${text}' (expected NAME=PORT, with PORT from 1 to 65535)`);
+    }
+    ports[key] = port;
+  }
+  return ports;
+}
+
+/** Preserve argv boundaries through the job host's POSIX-style command parsing. */
+function shellCommand(command: string[]): string {
+  return command.map((argument) => {
+    if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(argument)) return argument;
+    return `'${argument.replace(/'/g, `'"'"'`)}'`;
+  }).join(' ');
+}
+
 function parseConstraints(entries: unknown, cpuVendor: unknown): Record<string, string> | undefined {
   const constraints: Record<string, string> = {};
   if (Array.isArray(entries)) {
@@ -107,8 +149,9 @@ function parseConstraints(entries: unknown, cpuVendor: unknown): Record<string, 
 }
 
 function rowsBlock(rows: ReadonlyArray<readonly [string, string]>): string {
-  const width = Math.max(0, ...rows.map(([key]) => key.length));
-  return rows.map(([key, value]) => `  ${key.padEnd(width)}  ${value}`.trimEnd()).join('\n');
+  const visible = rows.filter(([, value]) => value !== '');
+  const width = Math.max(0, ...visible.map(([key]) => key.length));
+  return visible.map(([key, value]) => `  ${key.padEnd(width)}  ${value}`).join('\n');
 }
 
 function detailBlock(job: Job): string {
@@ -120,7 +163,7 @@ function detailBlock(job: Job): string {
     ['gpu', `${job.gpuType} x${job.gpuCount}`],
     ['region', job.region],
     ['interruptible', job.interruptible ? 'yes' : 'no'],
-    ['price_per_hour', job.pricePerHour ? `$${job.pricePerHour.toFixed(2)}` : ''],
+    ['price_per_hour', Number.isFinite(job.pricePerHour) ? `$${job.pricePerHour.toFixed(2)}` : ''],
     ['runtime_s', String(job.runtime)],
     ['elapsed_s', String(job.elapsed)],
     ['time_left_s', String(job.timeLeft)],
@@ -195,6 +238,9 @@ async function create(ctx: CommandContext, args: string[]): Promise<void> {
     env: { type: 'string', short: 'e', multiple: true },
     constraint: { type: 'string', multiple: true },
     'cpu-vendor': { type: 'string' },
+    'on-demand': { type: 'boolean', default: false },
+    port: { type: 'string', short: 'p', multiple: true },
+    auth: { type: 'boolean', default: false },
     dockerfile: { type: 'string', short: 'f' },
     'dry-run': { type: 'boolean', default: false },
   });
@@ -213,13 +259,20 @@ async function create(ctx: CommandContext, args: string[]): Promise<void> {
   if (!image) throw new UsageError('create requires --image IMG');
 
   const options: CreateJobOptions = { image };
-  if (command.length > 0) options.command = command.join(' ');
+  if (command.length > 0) options.command = shellCommand(command);
   const gpu = str(parsed.values.gpu);
   if (gpu) options.gpuType = gpu;
   if (parsed.values.count !== undefined) options.gpuCount = positiveInt(parsed.values.count, 'count');
   const region = str(parsed.values.region);
   if (region) options.region = region;
   if (parsed.values.runtime !== undefined) options.runtime = positiveInt(parsed.values.runtime, 'runtime');
+  if (parsed.values['on-demand'] === true) options.interruptible = false;
+  const ports = parsePorts(parsed.values.port);
+  if (ports) options.ports = ports;
+  if (parsed.values.auth === true) {
+    if (!ports || ports.lb === undefined) throw new UsageError('--auth requires --port lb=PORT');
+    options.auth = true;
+  }
   const env = parseEnv(parsed.values.env);
   if (env) options.env = env;
   const constraints = parseConstraints(parsed.values.constraint, parsed.values['cpu-vendor']);
@@ -244,7 +297,6 @@ async function create(ctx: CommandContext, args: string[]): Promise<void> {
   } catch (err) {
     throw new CliError(`failed to create job: ${describeError(err)}`);
   }
-  ctx.output.info(`created ${job.jobId} (${job.state})`);
   ctx.output.result(job, detailBlock(job));
 }
 
@@ -302,6 +354,25 @@ async function get(ctx: CommandContext, args: string[]): Promise<void> {
     throw new CliError(`failed to get job ${jobId}: ${describeError(err)}`);
   }
   ctx.output.result(job, detailBlock(job));
+}
+
+async function token(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args);
+  if (parsed.help) return printHelp();
+  const [id, ...rest] = parsed.positionals;
+  if (!id || rest.length > 0) throw new UsageError('usage: hyper jobs token <id> [--json]');
+
+  const client = await ctx.client();
+  const jobId = await resolveJobId(client.jobs, id);
+  let serviceToken: string;
+  try {
+    serviceToken = await client.jobs.token(jobId);
+  } catch (err) {
+    throw new CliError(`failed to get service token for ${jobId}: ${describeError(err)}`);
+  }
+  if (!serviceToken) throw new CliError(`job ${jobId} returned an empty service token`);
+  // Pipe-safe: table mode prints only the token for JOB_TOKEN=$(hyper jobs token ...).
+  ctx.output.result({ token: serviceToken }, serviceToken);
 }
 
 function lastLines(text: string, n: number): string {
@@ -429,7 +500,6 @@ async function cancel(ctx: CommandContext, args: string[]): Promise<void> {
   } catch (err) {
     throw new CliError(`failed to cancel job ${jobId}: ${describeError(err)}`);
   }
-  ctx.output.info(`canceled ${jobId}`);
   ctx.output.result({ id: jobId, canceled: true }, `Canceled ${jobId}`);
 }
 
@@ -451,7 +521,6 @@ async function extend(ctx: CommandContext, args: string[]): Promise<void> {
   } catch (err) {
     throw new CliError(`failed to extend job ${jobId}: ${describeError(err)}`);
   }
-  ctx.output.info(`extended ${jobId}: runtime ${job.runtime}s`);
   ctx.output.result(job, detailBlock(job));
 }
 
@@ -481,10 +550,10 @@ async function exec(ctx: CommandContext, args: string[]): Promise<number | void>
   } catch (err) {
     throw new CliError(`exec on ${jobId} failed: ${describeError(err)}`);
   }
-  if (result.stderr) ctx.output.info(result.stderr);
+  if (result.stderr) ctx.output.info(trimFinalNewline(result.stderr));
   ctx.output.result(
     { jobId: result.jobId, stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode },
-    result.stdout || `(exit ${result.exitCode})`,
+    result.stdout,
   );
   if (result.exitCode !== 0) {
     return result.exitCode >= 1 && result.exitCode <= 255 ? result.exitCode : 1;
@@ -511,6 +580,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
       return list(ctx, subArgs);
     case 'get':
       return get(ctx, subArgs);
+    case 'token':
+      return token(ctx, subArgs);
     case 'logs':
       return logs(ctx, subArgs);
     case 'cancel':

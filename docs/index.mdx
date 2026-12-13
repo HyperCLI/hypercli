@@ -161,5 +161,4 @@ hyper flow describe qwen21 image_qwen_image_2_1_t2i
 hyper me
 ```
 
-`hyper jobs create` submits an interruptible (spot) job; the CLI has no
-on-demand flag. For an on-demand job use the jobs SDK with `interruptible=False`.
+GPU jobs use spot capacity by default; add `--on-demand` before `--` to change that. See [hyper jobs](/cli/commands/jobs) for ports and authenticated endpoints.

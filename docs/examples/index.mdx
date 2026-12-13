@@ -5,22 +5,21 @@ description: Real-world deployment examples for GPU workloads on HyperCLI.
 
 # Examples
 
-The deployment recipes below use the [Python jobs SDK](/sdk/jobs) for
-authenticated load balancers and model-specific launch options. Install
-`hypercli-sdk` and configure `HYPER_API_KEY` before running them.
-For command-line job management, use [hyper jobs](/cli/commands/jobs).
+The deployment recipes use [hyper jobs](/cli/commands/jobs) or show the
+[Python jobs SDK](/sdk/jobs) where a programmatic launch is useful. Configure
+the CLI with `hyper configure`; SDK examples also need `hypercli-sdk` and
+`HYPER_API_KEY`.
 
 ## Connect to a launched job
 
-The launch examples print a job ID. Set `JOB_ID` to that value in the shell
-where you will run the usage examples. Inspect `hyper jobs get "$JOB_ID"`:
-wait until the job is running and has a hostname. If it fails, inspect the
-job logs rather than submitting a duplicate. Then set:
+Set `JOB_ID` to the printed ID. Wait until `hyper jobs get "$JOB_ID"` reports
+a running job and hostname; inspect logs instead of resubmitting after a
+failure. Then set the endpoint credentials with the CLI and `jq`:
 
 ```bash
-export JOB_ID
-export JOB_HOST=$(python -c 'import os; from hypercli import HyperCLI; print(HyperCLI().jobs.get(os.environ["JOB_ID"]).hostname)')
-export JOB_TOKEN=$(python -c 'import os; from hypercli import HyperCLI; print(HyperCLI().jobs.token(os.environ["JOB_ID"]))')
+export JOB_ID=<job-id>
+export JOB_HOST="$(hyper jobs get "$JOB_ID" --json | jq -r '.hostname // empty')"
+export JOB_TOKEN="$(hyper jobs token "$JOB_ID")"
 ```
 
 `JOB_HOST` is the complete hostname. `JOB_TOKEN` authenticates requests to
@@ -80,8 +79,3 @@ for application readiness before sending your first request.
 <Card title="ComfyUI (Image Generation)" icon="image" href="/examples/comfyui">
   Generate images with ComfyUI on a single L40S using the Python SDK's workflow helpers.
 </Card>
-
-## Coming Soon
-
-- DeepSeek V3/R1 on H200
-- Qwen3 on L40S

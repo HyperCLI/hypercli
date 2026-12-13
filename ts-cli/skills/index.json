@@ -66,17 +66,18 @@
     },
     {
       "name": "hypercli-compute",
-      "description": "Browse the live GPU catalog and create, inspect, and control GPU compute with hyper jobs. Use for hyper jobs gpus inventory, job submission preflighted with --dry-run, job list/get/logs, cancellation, and the hidden extend and exec power commands. Named hypercli-compute, not hypercli-jobs, for its former breadth across hyper jobs and the retired hyper instances group. Not for media renders (hypercli-flows) or managed agent runtimes (hypercli-agents).",
+      "description": "Browse live GPU inventory and create, inspect, connect to, and control GPU jobs with hyper jobs. Use for GPU capacity, job submission, authenticated endpoints, logs, exec, extension, and cancellation. Not for media renders or managed agent runtimes.",
       "commands": [
         "hyper jobs --help",
         "hyper jobs gpus",
         "hyper jobs create --image <image> --dry-run -- <command>",
         "hyper jobs list",
         "hyper jobs get <job>",
+        "hyper jobs token <job>",
         "hyper jobs logs <job>",
-        "hyper jobs cancel <job> --yes",
         "hyper jobs extend <job> --seconds N",
-        "hyper jobs exec <job> -- nvidia-smi"
+        "hyper jobs exec <job> -- nvidia-smi",
+        "hyper jobs cancel <job> --yes"
       ]
     },
     {

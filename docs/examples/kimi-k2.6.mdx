@@ -24,14 +24,10 @@ tag is mutable, and no local immutable image pin is supplied for these
 recipes. A later launch can therefore resolve to different image contents.
 </Warning>
 
-<Note>
-`hyper jobs create` submits interruptible jobs but has no port, auth, or
-load-balancer flags. It does not create a public endpoint. The Python
-alternatives add the authenticated endpoint used by the smoke test.
-</Note>
-
-The extra JSON escaping in the CLI blocks is intentional. It preserves the
-upstream JSON values through your shell and the job host's second parse.
+Both launch forms include an authenticated HTTPS endpoint. Jobs use spot
+capacity by default; add `--on-demand` before `--` in the CLI form for
+on-demand capacity. CLI JSON arguments use ordinary shell quoting; the CLI
+preserves their boundaries through the job host's parser.
 
 ## 8× H200 INT4
 
@@ -46,6 +42,7 @@ hyper jobs create \
   --gpu h200 \
   --count 8 \
   --runtime 14400 \
+  --port lb=8000 --auth \
   -- vllm serve moonshotai/Kimi-K2.6 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
@@ -53,13 +50,13 @@ hyper jobs create \
     --enable-auto-tool-choice \
     --reasoning-parser kimi_k2 \
     --speculative-config \
-      "'{\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\",\"method\":\"eagle3\",\"num_speculative_tokens\":3}'" \
+      '{"model":"lightseekorg/kimi-k2.6-eagle3-mla","method":"eagle3","num_speculative_tokens":3}' \
     --mm-encoder-tp-mode data \
     --host 0.0.0.0 \
     --port 8000
 ```
 
-### Python alternative: authenticated public endpoint
+### Python alternative
 
 ```python
 from hypercli import HyperCLI
@@ -103,6 +100,7 @@ hyper jobs create \
   --gpu b300 \
   --count 4 \
   --runtime 14400 \
+  --port lb=8000 --auth \
   --env VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm \
   -- vllm serve nvidia/Kimi-K2.6-NVFP4 \
     --tensor-parallel-size 4 \
@@ -111,17 +109,17 @@ hyper jobs create \
     --block-size 64 \
     --attention-backend TOKENSPEED_MLA \
     --attention-config \
-      "'{\"use_prefill_query_quantization\":true}'" \
+      '{"use_prefill_query_quantization":true}' \
     --compilation-config \
-      "'{\"cudagraph_mode\":\"FULL_AND_PIECEWISE\",\"custom_ops\":[\"all\"]}'" \
+      '{"cudagraph_mode":"FULL_AND_PIECEWISE","custom_ops":["all"]}' \
     --max-cudagraph-capture-size 2048 \
     --speculative-config \
-      "'{\"method\":\"eagle3\",\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\",\"num_speculative_tokens\":4}'" \
+      '{"method":"eagle3","model":"lightseekorg/kimi-k2.6-eagle3-mla","num_speculative_tokens":4}' \
     --host 0.0.0.0 \
     --port 8000
 ```
 
-### Python alternative: authenticated public endpoint
+### Python alternative
 
 ```python
 from hypercli import HyperCLI

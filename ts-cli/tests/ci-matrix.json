@@ -190,6 +190,7 @@
         { "argv": ["create", "--help"] },
         { "argv": ["list", "--help"] },
         { "argv": ["get", "--help"] },
+        { "argv": ["token", "--help"] },
         { "argv": ["logs", "--help"] },
         { "argv": ["cancel", "--help"] },
         { "argv": ["ls", "--help"], "alias": true },

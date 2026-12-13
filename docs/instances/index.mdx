@@ -3,8 +3,8 @@ title: GPU Instances
 description: Run GPU workloads on HyperCLI
 ---
 
-Use [hyper jobs](/cli/commands/jobs) from the TypeScript CLI, or the
-[Python SDK](/sdk/jobs) for advanced launch options.
+Use [hyper jobs](/cli/commands/jobs) from the CLI, or the
+[Python SDK](/sdk/jobs) for programmatic launches.
 
 ## Overview
 
@@ -16,34 +16,16 @@ HyperCLI provides on-demand and spot GPU instances across multiple regions world
 # Create a job with L40S GPU
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu l40s -- nvidia-smi
 
-# Create with H100 GPU
-hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --count 8 -- nvidia-smi
+# Create an on-demand job with 8 H100 GPUs
+hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu h100 --count 8 --on-demand -- nvidia-smi
 ```
 
-Both commands submit interruptible (spot) jobs. The CLI has no on-demand
-flag; for an on-demand job use the jobs SDK with `interruptible=False`.
+Spot capacity is the default. Add `--on-demand` before `--` for on-demand capacity.
 
 ## Instance Types
 
-Memory sizes match the GPU `description` returned by `GET /instances/types`.
-The table is a reference, not a promise of capacity: run `hyper jobs gpus`
-for the GPUs and regions available right now, and `hyper jobs gpus --json`
-for full records with spot and on-demand prices.
-
-| GPU | VRAM | Architecture |
-|-----|------|--------------|
-| B300 | 288GB HBM3e | Blackwell |
-| B200 | 180GB HBM3e | Blackwell |
-| H200 | 141GB HBM3e | Hopper |
-| H100 | 80GB HBM3 | Hopper |
-| RTX PRO 6000 | 96GB GDDR7 | Blackwell |
-| RTX 6000 Ada | 48GB GDDR6 | Ada Lovelace |
-| A100 80GB | 80GB HBM2e | Ampere |
-| A100 40GB | 40GB HBM2e | Ampere |
-| L40S | 48GB GDDR6 | Ada Lovelace |
-| A6000 | 48GB GDDR6 | Ampere |
-| L4 | 24GB GDDR6 | Ada Lovelace |
-| V100 | 16GB HBM2 | Volta |
+See [GPU types](/instances/types) for hardware details. Run `hyper jobs gpus`
+for current capacity and `hyper jobs gpus --json` for spot and on-demand prices.
 
 ## Regions
 
@@ -56,11 +38,8 @@ that is available right now.
 - **Spot instances** (default): Lower cost, may be preempted
 - **On-demand instances**: Higher cost, guaranteed availability
 
-`hyper jobs create` submits spot jobs only; the CLI has no on-demand flag. To
-select on-demand, use the [jobs SDK](/sdk/jobs) `interruptible` option: spot is
-`True` (the default) and on-demand is `False`. Query current pricing with
-`hyper jobs gpus` (spot and on-demand prices under `--json`) or the
-[instances SDK](/sdk/instances).
+Pass `--on-demand` to `hyper jobs create` for on-demand capacity. Query current
+pricing with `hyper jobs gpus --json` or the [instances SDK](/sdk/instances).
 
 ## API Endpoints
 

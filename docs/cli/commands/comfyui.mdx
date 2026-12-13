@@ -26,6 +26,6 @@ To run your own workflow graphs, use a ComfyUI SDK helper. It launches ComfyUI a
 
 L40S is the recommended GPU for ComfyUI image workflows. Run `hyper jobs gpus` for current availability and price before you launch. The job the SDK creates is an ordinary GPU job: watch it and stop it with [hyper jobs](/cli/commands/jobs).
 
-A job started from `hyper jobs create` has no public endpoint, so you cannot open the ComfyUI interface on it. Launch from an SDK when you need the interface or its API.
+For a manually configured job, `--port lb=8188 --auth` exposes the ComfyUI interface through an authenticated HTTPS endpoint. The SDK helpers additionally handle readiness, workflow inputs, and downloads.
 
 The workflow utilities convert arbitrary user graphs and upstream node types. That does not make those graphs part of the managed flow catalog.

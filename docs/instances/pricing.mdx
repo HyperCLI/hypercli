@@ -19,27 +19,8 @@ hyper jobs gpus
 hyper jobs gpus --json
 ```
 
-## GPU Memory And Typical Use
-
-Memory per GPU is taken from the `description` returned by
-`GET /instances/types`. The order is alphabetical, not a ranking: choose by
-the memory your workload needs, then confirm the GPU is available at a price
-you accept with `hyper jobs gpus`.
-
-| GPU | VRAM | Typical use |
-|-----|------|-------------|
-| A100 40GB | 40GB | Medium models |
-| A100 80GB | 80GB | Training, fine-tuning |
-| A6000 | 48GB | Development, testing |
-| B200 | 180GB | Large language models |
-| B300 | 288GB | Largest models, multi-node training |
-| H100 | 80GB | Production inference, training |
-| H200 | 141GB | High-memory workloads |
-| L4 | 24GB | Small models, inference |
-| L40S | 48GB | Inference, rendering |
-| RTX 6000 Ada | 48GB | Professional graphics, inference |
-| RTX PRO 6000 | 96GB | High-VRAM inference |
-| V100 | 16GB | Small and mid-size models, legacy pipelines |
+Choose hardware from [GPU types](/instances/types), then confirm its live
+capacity and price with `hyper jobs gpus`.
 
 ## Spot vs On-Demand
 
@@ -48,9 +29,8 @@ you accept with `hyper jobs gpus`.
 | Spot | May be preempted | Lower |
 | On-demand | Guaranteed | Higher |
 
-`hyper jobs create` submits spot jobs only; the CLI has no on-demand flag. To
-select on-demand, use the [jobs SDK](/sdk/jobs) `interruptible` option with
-`False`.
+`hyper jobs create` uses spot capacity by default. Add `--on-demand` before
+`--` for on-demand capacity.
 
 ```bash
 # Compare priceSpot and priceOnDemand; the table displays only one price
