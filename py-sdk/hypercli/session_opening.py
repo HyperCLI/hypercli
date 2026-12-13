@@ -34,7 +34,7 @@ def _valid_metadata(value):
         return None
     if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 128:
         return None
-    if not isinstance(value["requestId"], str) or not _UUID.match(value["requestId"]):
+    if not isinstance(value["requestId"], str) or not _UUID.fullmatch(value["requestId"]):
         return None
     if type(value["runner"]) is not bool:
         return None

@@ -68,6 +68,7 @@ def test_uses_the_committed_app_release_and_a_fresh_uuid_by_default():
     record(app="other"),
     record(version=""),
     record(requestId="not-a-uuid"),
+    record(requestId=REQUEST_ID + "\n"),
     record(agentId=""),
     record(runner="yes"),
     record(runner=1),
@@ -93,6 +94,7 @@ def test_create_refuses_malformed_inputs_instead_of_coercing():
         {"agent_id": "", "runner": True},
         {"agent_id": "a", "runner": None},
         {"agent_id": "a", "runner": True, "request_id": "not-a-uuid"},
+        {"agent_id": "a", "runner": True, "request_id": REQUEST_ID + "\n"},
         {"agent_id": "a", "runner": True, "version": "  "},
     ):
         with pytest.raises(SessionOpeningError, match="Invalid session opening metadata"):
