@@ -1,5 +1,5 @@
 /**
- * Files API - upload assets for use in renders
+ * Files API - upload and manage private account files (30-day retention)
  */
 import type { HTTPClient } from './http.js';
 import { readFileSync } from 'fs';
@@ -39,7 +39,7 @@ export class Files {
   constructor(private http: HTTPClient) {}
 
   /**
-   * Upload a file for use in renders
+   * Upload a local file to private account storage
    */
   async upload(filePath: string): Promise<File> {
     const content = readFileSync(filePath);

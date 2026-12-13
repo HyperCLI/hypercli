@@ -1,9 +1,9 @@
 ---
 title: Files
-description: Upload local assets and asynchronous URL or base64 imports with the TypeScript SDK.
+description: Upload arbitrary local files, bytes, and asynchronous URL or base64 imports to private 30-day account storage with the TypeScript SDK.
 ---
 
-Upload any file, not just render media. The returned `url` is an internal storage reference for workflows. `downloadUrl` is a separate download link when available. `expiresAt` is the file's retention deadline (30 days), not the expiry of the signed URL.
+Upload any file type to private, owner-scoped account storage with a 100 MB HTTP request-body budget (slightly under 100 MB for multipart uploads, under 75 MB raw for base64), usable on its own or as an input to flows and tools. The returned `url` is an internal storage reference for platform workflows. `downloadUrl` is a separate signed download link when available. `expiresAt` is the file's 30-day retention deadline, not the expiry of the signed URL.
 
 ## Upload From Disk
 

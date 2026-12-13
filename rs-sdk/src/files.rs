@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 use crate::{HyperCliClient, HyperCliError};
 
 /// Uploaded file metadata. The `url` is an internal `s3://` reference usable
-/// only inside the platform (e.g. as a render input); it is not a download
-/// link.
+/// inside the platform (for example as a workflow or flow input); it is not a
+/// download link.
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct File {
     #[serde(default)]
@@ -72,9 +72,9 @@ impl File {
 /// Default `wait_ready` timeout, matching the Python SDK.
 const WAIT_READY_DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Minimal extension-based content-type guess for the common asset types the
-/// files API ingests; anything unrecognized is `application/octet-stream`
-/// (the Python SDK uses `mimetypes.guess_type`).
+/// Minimal extension-based content-type guess for common file types; anything
+/// unrecognized is `application/octet-stream` (the Python SDK uses
+/// `mimetypes.guess_type`).
 fn guess_content_type(filename: &str) -> String {
     let lower = filename.to_ascii_lowercase();
     let known = [
@@ -111,7 +111,7 @@ pub struct FilesClient<'a> {
 }
 
 impl FilesClient<'_> {
-    /// Upload a file from disk for use in renders.
+    /// Upload a local file to private account storage (30-day retention).
     pub fn upload(&self, file_path: impl AsRef<Path>) -> Result<File, HyperCliError> {
         let file_path = file_path.as_ref();
         let content = std::fs::read(file_path)

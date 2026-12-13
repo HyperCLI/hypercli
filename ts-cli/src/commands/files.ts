@@ -1,12 +1,13 @@
 /**
- * `hyper files` — upload, inspect, and delete render assets.
+ * `hyper files` — upload, inspect, download, and delete account files.
  *
- *   hyper files upload <path>     upload a local file for use in renders
+ *   hyper files upload <path>     upload a local file to account storage
  *   hyper files get <id>          show file metadata
+ *   hyper files download-url <id> resolve a signed download link
  *   hyper files delete <id>       delete an uploaded file
  *
  * Upload waits for backend processing (files.waitReady) so the returned id
- * is usable in renders as soon as the command exits.
+ * is ready to use as soon as the command exits.
  */
 
 import { access } from 'node:fs/promises';
@@ -77,7 +78,7 @@ async function upload(ctx: CommandContext, args: string[]): Promise<void> {
     throw new CliError(`failed to upload ${path}: ${describeError(err)}`);
   }
 
-  // Return only once the file is usable in renders.
+  // Return only once backend processing finishes and the file is ready.
   const legacyReady = file.state == null && Boolean(file.url);
   if (!legacyReady && !client.files.isReady(file)) {
     ctx.output.info(`uploaded ${file.id}, waiting for processing to finish…`);

@@ -1,13 +1,13 @@
 ---
 name: hypercli-knowledge
 description: >
-  Upload and inspect platform files, manage durable HyperCLI shared knowledge
+  Upload, inspect, download, and delete arbitrary account files in private
+  30-day storage (hyper files), manage durable HyperCLI shared knowledge
   workspaces through hyper workspaces commands (upload, list, search, Markdown
-  projections, grants, sync), and
-  search session memory, inspect history, and request summary rebuilds. Use for hyper
-  files, hyper workspaces, and hyper memory commands. When a file exists only
-  as an input to media rendering, use the hypercli-flows skill instead; this
-  skill owns durable knowledge, not render inputs.
+  projections, grants, sync), and search session memory, inspect history, and
+  request summary rebuilds. Use for hyper files, hyper workspaces, and hyper
+  memory commands. For media flow discovery, submission, and render tracking,
+  use hypercli-flows.
 commands:
   - hyper files upload ./reference.png
   - hyper files get <file-id>
@@ -27,7 +27,8 @@ commands:
 # HyperCLI Knowledge
 
 Load the `hypercli` and `hypercli-auth` skills before remote operations. Load
-the `hypercli-flows` skill when a file is only an input to media rendering.
+the `hypercli-flows` skill to submit or track media renders using an uploaded
+file ID.
 Confirm exact flags with each command's `--help` when exactness matters; when
 help and this skill disagree, follow help and report the drift. Docs-site
 references are:
@@ -40,10 +41,10 @@ references are:
 
 | Area | Command | Effect |
 | --- | --- | --- |
-| Upload a file for renders | `hyper files upload <path> [--json]` | Remote, durable; returns once the file is usable |
-| Inspect a file | `hyper files get <id> [--json]` | Remote read; metadata and a URL |
-| Resolve a render-file download link | `hyper files download-url <id> [--json]` | Remote read; prints a time-limited URL |
-| Delete a render file | `hyper files delete <id> [--yes] [--json]` | Remote, durable mutation |
+| Upload a file | `hyper files upload <path> [--json]` | Remote, private 30-day storage (any file type, 100 MB request budget); returns once ready |
+| Inspect a file | `hyper files get <id> [--json]` | Remote read; metadata, state, and retention expiry |
+| Resolve a download link | `hyper files download-url <id> [--json]` | Remote read; prints a time-limited signed URL |
+| Delete a file | `hyper files delete <id> [--yes] [--json]` | Remote, permanent deletion |
 | List workspaces | `hyper workspaces list [--json]` | Remote read |
 | Inspect one workspace | `hyper workspaces get <workspace-ref> [--json]` | Remote read |
 | Create or reuse a workspace | `hyper workspaces ensure <name> [--slug S] [--json]` | Remote, idempotent |
@@ -87,7 +88,7 @@ command is hidden from `hyper workspaces --help`.
 
 | Need | Surface |
 | --- | --- |
-| Reusable upload ID for flows/renders | `hyper files` |
+| Arbitrary private account files (30-day retention, 100 MB request budget, signed downloads, or flow/tool inputs) | `hyper files` |
 | Durable originals, Markdown projections, search, grants, sync | `hyper workspaces` (or the Workspace SDKs) |
 | Indexed session memory, summaries, and recent conversation history | `hyper memory` |
 
@@ -99,24 +100,27 @@ session ID. Memory commands use the remote session-memory API.
 Complete commands: `upload`, `get`, `download-url`, and `delete`.
 
 ```bash
-hyper files upload ./reference.png
+hyper files upload ./report.pdf
 hyper files get <file-id>
 hyper files download-url <file-id>
 hyper files delete <file-id> --yes
 ```
 
-`upload` requires a readable local file and returns only once processing makes
-the upload usable in renders. All four accept the CLI-wide `--json` machine
-output flag; under `--json`, `delete` skips the confirmation prompt like
-`--yes`. Capture the returned ID carefully. `get` shows state/error/URL.
-`download-url` resolves a fresh download link for one file and prints only
-that link. A returned URL may be scoped or time-limited and anyone holding
-it can fetch the file, so pipe it into the downloading tool and never paste
-it into a reply or a log.
+`hyper files` stores arbitrary account-owned files in private storage with
+30-day retention and a 100 MB HTTP request-body budget. Uploaded files work on
+their own (for storage and signed downloads) as well as inputs to flows and
+tools. `upload` requires a readable non-empty local file and returns once the
+file is ready. All four accept the CLI-wide `--json` machine output flag;
+under `--json`, `delete` skips the confirmation prompt like `--yes`. Capture
+the returned ID carefully. `get` shows state, size, content type, expiry,
+error, and internal reference URL. `download-url` resolves a fresh download
+link for one file and prints only that link. A returned URL may be scoped or
+time-limited and anyone holding it can fetch the file, so pipe it into the
+downloading tool and never paste it into a reply or a log.
 
-`delete` asks for confirmation unless `--yes` (or `--json`); deletion can break
-pending or reproducible renders. Resolve the exact ID and check its use before
-approval.
+`delete` asks for confirmation unless `--yes` (or `--json`); deletion is
+permanent and breaks any pending flow or caller still referencing that file
+ID. Resolve the exact ID and check its use before approval.
 
 ## Shared knowledge workspaces
 

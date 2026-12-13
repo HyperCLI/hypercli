@@ -1,16 +1,16 @@
 ---
 title: hyper files
-description: Upload files for use as flow inputs, inspect them, get download links, and delete them.
+description: Upload arbitrary files to private account storage, inspect metadata, resolve signed download links, and delete files.
 ---
 
-`hyper files` stores files in product storage, mainly so managed flows can use them as inputs. An upload keeps its original file name and is kept for 30 days.
+`hyper files` stores arbitrary account-owned files in private product storage with 30-day retention and a 100 MB HTTP request-body budget. An upload preserves its original file name and can be used on its own (for storage and signed downloads) or passed by file ID to flows and tools.
 
 ## Commands
 
 | Command | What it does | Effect |
 | --- | --- | --- |
-| `hyper files upload ./source.png` | Uploads one local file and waits until it is usable | Stores a file |
-| `hyper files get <file-id>` | Shows a file's metadata and state | Read-only |
+| `hyper files upload ./report.pdf` | Uploads one local file and waits until it is ready | Stores a file |
+| `hyper files get <file-id>` | Shows a file's metadata, state, and retention expiry | Read-only |
 | `hyper files download-url <file-id>` | Prints a fresh signed download link | Read-only |
 | `hyper files delete <file-id> --yes` | Removes a file permanently | Deletes |
 
@@ -18,18 +18,24 @@ No command is hidden from `hyper files --help`, and there is no `download` comma
 
 A file ID is printed by `upload` or returned as a render's `result_file_id`. `get`, `download-url` and `delete` take the full ID.
 
-## Upload an input
+## Upload a file
 
 ```bash
-hyper files upload ./source.png
+hyper files upload ./report.pdf
 hyper files get <file-id>
 ```
 
-`upload` reads the whole file, which must exist and be readable, and guesses its content type from the file extension. It returns only once the file has finished processing and can be bound to a render, and it prints the file ID. Pass that ID to a flow as `--media NAME=FILE_ID` (see [hyper flow](/cli/commands/flow)).
+`upload` reads the whole file, which must exist, be readable, and fit within the 100 MB HTTP request-body budget (including multipart framing), and infers its content type from the file extension (falling back to `application/octet-stream`). It accepts arbitrary file types (documents, archives, text, binary payloads, images, audio, and video). It returns once backend processing finishes and prints the file ID. You can download the file via `hyper files download-url`, or pass the ID to a flow as `--media NAME=FILE_ID` (see [hyper flow](/cli/commands/flow)) or to other platform tools.
 
 If processing takes longer than a minute, `upload` stops with `did not become ready`. The file still exists: check its `state` with `get` and use it once the state is `done`. A `failed` state carries the reason in `error`.
 
-The `URL` column of `upload` and `get` is an internal storage reference for renders, not a download link.
+The `URL` column of `upload` and `get` is an internal storage reference (for example for platform workflows), not a download link.
+
+### Current limits
+
+- **Size limit:** HTTP upload requests are capped at 100,000,000 bytes (including multipart framing), so the maximum local file size is slightly under 100 MB. Oversized requests fail with HTTP `413`.
+- **Empty files:** Zero-byte uploads are currently rejected with HTTP `400` (`Empty file`).
+- **Environments without dedicated Files storage:** Environments where dedicated Files storage is disabled (such as `feat`) fall back to legacy render storage and accept media types only by design; non-media uploads return HTTP `400` there. Standard `dev` and `prod` environments use dedicated Files storage and accept arbitrary file types.
 
 ## Download a file
 
@@ -37,7 +43,7 @@ The `URL` column of `upload` and `get` is an internal storage reference for rend
 hyper files download-url <file-id>
 ```
 
-`download-url` prints one signed link and nothing else; with `--json` it prints `id` and `downloadUrl`. The link is time-limited and anyone who has it can download the file, so keep it out of logs and shared output. Download from it directly: it needs no API key, and the storage service supplies the original file name.
+`download-url` prints one signed link and nothing else; with `--json` it prints `id` and `downloadUrl`. The link is time-limited and anyone who has it can download the file, so keep it out of logs and shared output. Download from it directly: it needs no API key, and the storage service serves the file as a download attachment with the original file name.
 
 When `hyper flow wait <render-id>` returns a `result_file_id`, pass it to `download-url` to fetch the render result.
 
@@ -48,17 +54,17 @@ hyper files delete <file-id>
 hyper files delete <file-id> --yes
 ```
 
-On an interactive terminal, `delete` asks for confirmation. `--yes` (`-y`) skips the question, and so does `--json`. With neither, a non-interactive invocation such as a script refuses to delete. Deleting a file that a pending render still needs can break that render.
+On an interactive terminal, `delete` asks for confirmation. `--yes` (`-y`) skips the question, and so does `--json`. With neither, a non-interactive invocation such as a script refuses to delete. Deleting a file is permanent and breaks any pending flow or caller still referencing that file ID.
 
-`get --json` includes `expiresAt`, the retention deadline. Routine output from `upload` and `get` never includes a download link; only `download-url` prints one.
+`get --json` includes `expiresAt`, the 30-day retention deadline. Routine output from `upload` and `get` never includes a download link; only `download-url` prints one.
 
 ## When something goes wrong
 
 - **Stop on `401` or `403`.** The key was rejected or lacks access to files. Fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)); retrying does not help.
 - **`cannot read file`.** The path is missing or unreadable. Nothing was uploaded.
-- **`failed to upload`.** The platform refused the upload; the message carries the HTTP status.
+- **`failed to upload`.** The platform refused the upload; the message carries the HTTP status (for example `400` for an empty file or a non-media file on an environment without dedicated Files storage, or `413` when the request exceeds 100 MB).
 - **`upload <id> did not become ready`.** The file exists remotely. Check it with `get` before uploading it again.
 - **`failed to resolve download`.** The file is missing, expired, or not yours.
 - **`hyper files --help` disagrees with this page.** Follow the help and report the difference.
 
-For durable document storage with search, grants and Markdown projections, use [`hyper workspaces`](/cli/commands/workspaces) or the [Workspace SDK](/sdk/workspaces). `hyper files` is not a document library.
+For durable shared document libraries with search, grants, and Markdown projections, use [`hyper workspaces`](/cli/commands/workspaces) or the [Workspace SDK](/sdk/workspaces). `hyper files` is private 30-day object storage, not a searchable document library.

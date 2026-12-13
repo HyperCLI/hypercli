@@ -14,16 +14,16 @@ if TYPE_CHECKING:
 class File:
     """Uploaded file metadata.
 
-    The `url` field is an internal reference (s3://...) that can only be used
-    within the HyperCLI platform (e.g., as image_url in render calls).
-    It cannot be used for direct downloads or sharing.
+    The `url` field is an internal storage reference (s3://...) usable within
+    the HyperCLI platform (for example as a workflow or flow input). It is not
+    a direct download link; use `download_url` or `client.files.download_url(id)`.
     """
     id: str
     user_id: str
     filename: str | None
     content_type: str | None
     file_size: int | None
-    url: str | None  # Internal storage reference for workflows
+    url: str | None  # Internal storage reference for platform workflows
     state: str | None = None  # processing, done, failed (for async uploads)
     error: str | None = None  # Error message if state=failed
     created_at: str | None = None
@@ -63,24 +63,27 @@ class File:
 
 
 class Files:
-    """Files API wrapper for uploading assets"""
+    """Files API wrapper for uploading and managing private account files."""
 
     def __init__(self, http: "HTTPClient"):
         self._http = http
 
     def upload(self, file_path: str) -> File:
-        """Upload a file for use in renders.
+        """Upload a local file to private account storage (30-day retention).
+
+        Accepts arbitrary file types within the 100 MB HTTP request-body budget.
 
         Args:
-            file_path: Path to local file (image, audio, or video)
+            file_path: Path to local file
 
         Returns:
-            File object with id and internal url for use in render calls.
-            The url is an S3 reference that only works within HyperCLI.
+            File object with id, metadata, and internal url. Use
+            ``download_url(file.id)`` for signed downloads, or pass ``file.id``
+            to flows and tools.
 
         Example:
-            file = client.files.upload("./my_image.png")
-            render = client.renders.image_to_video("dancing", file.url)
+            file = client.files.upload("./report.pdf")
+            link = client.files.download_url(file.id)
         """
         # Read file
         with open(file_path, "rb") as f:
@@ -99,18 +102,19 @@ class Files:
         return File.from_dict(data)
 
     def upload_bytes(self, content: bytes, filename: str, content_type: str) -> File:
-        """Upload file bytes directly.
+        """Upload file bytes directly to private account storage.
 
         Args:
             content: File bytes
             filename: Filename to use
-            content_type: MIME type (e.g., "image/png", "audio/mp3")
+            content_type: MIME type (e.g., "application/pdf", "image/png",
+                "application/octet-stream")
 
         Returns:
-            File object with id and url for use in render calls
+            File object with id, metadata, and internal url
 
         Example:
-            file = client.files.upload_bytes(image_bytes, "image.png", "image/png")
+            file = client.files.upload_bytes(raw_bytes, "report.pdf", "application/pdf")
         """
         files = {"file": (filename, content, content_type)}
         data = self._http.post_multipart("/api/files/multi", files=files)
@@ -175,13 +179,13 @@ class Files:
         return File.from_dict(result)
 
     def get(self, file_id: str) -> File:
-        """Get file metadata and URL.
+        """Get file metadata and status.
 
         Args:
             file_id: The file ID
 
         Returns:
-            File object with url for use in render calls
+            File object with metadata, retention expiry, and internal url
         """
         data = self._http.get(f"/api/files/{file_id}")
         return File.from_dict(data)

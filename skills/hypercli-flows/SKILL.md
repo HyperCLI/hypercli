@@ -3,10 +3,10 @@ name: hypercli-flows
 description: >
   Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3
   families today). Use for hyper flow catalog and describe discovery,
-  hyper files upload for owned render-input media IDs, exact-input
+  uploading media with hyper files upload to pass as flow inputs, exact-input
   submit-once rendering, and tracking renders with status, wait, list, and
   gated cancel to completed, failed, or cancelled terminal states. Not for
-  durable file storage or shared knowledge workspaces;
+  general account file storage, file management, or shared knowledge workspaces;
   that is the hypercli-knowledge surface.
 commands:
   - hyper flow --help
@@ -27,9 +27,11 @@ Load the `hypercli` router and `hypercli-auth` first: the router owns
 routing, and `hypercli-auth` owns authentication and API-base checks. Read
 the flow reference on the docs site
 (https://docs.hypercli.com/cli/commands/flow) and use `hyper flow --help`.
-Use `hyper files upload` here only to obtain an owned render-input file ID;
-when a file outlives the render — durable storage, inspection, deletion, or
-shared knowledge — load the `hypercli-knowledge` skill.
+`hyper files` is general-purpose 30-day account file storage for any file type
+(owned by the `hypercli-knowledge` skill); flow submissions use file IDs from
+`hyper files upload` for media inputs. For inspecting, downloading, deleting,
+or managing uploaded files and shared knowledge workspaces, load
+`hypercli-knowledge`.
 
 ## Complete command map
 
@@ -39,7 +41,7 @@ shared knowledge — load the `hypercli-knowledge` skill.
 | Submit | `hyper flow submit` |
 | Track | `hyper flow status`, `hyper flow wait`, `hyper flow list` |
 | Control | `hyper flow cancel` |
-| Render inputs | `hyper files upload` (owned media IDs for submission) |
+| Flow media inputs | `hyper files upload` (account file IDs bound via `--media`) |
 | Compatibility | `hyper flow create` (typed flags, `--param`, `--dry-run`), including the hidden legacy types `audio-to-text` and `text-to-speech` |
 
 `hyper flow create` remains as a compatibility interface for the types its

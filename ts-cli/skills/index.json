@@ -83,7 +83,7 @@
     },
     {
       "name": "hypercli-flows",
-      "description": "Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3 families today). Use for hyper flow catalog and describe discovery, hyper files upload for owned render-input media IDs, exact-input submit-once rendering, and tracking renders with status, wait, list, and gated cancel to completed, failed, or cancelled terminal states. Not for durable file storage or shared knowledge workspaces; that is the hypercli-knowledge surface.",
+      "description": "Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3 families today). Use for hyper flow catalog and describe discovery, uploading media with hyper files upload to pass as flow inputs, exact-input submit-once rendering, and tracking renders with status, wait, list, and gated cancel to completed, failed, or cancelled terminal states. Not for general account file storage, file management, or shared knowledge workspaces; that is the hypercli-knowledge surface.",
       "commands": [
         "hyper flow --help",
         "hyper flow catalog --json",
@@ -126,7 +126,7 @@
     },
     {
       "name": "hypercli-knowledge",
-      "description": "Upload and inspect platform files, manage durable HyperCLI shared knowledge workspaces through hyper workspaces commands (upload, list, search, Markdown projections, grants, sync), and search session memory, inspect history, and request summary rebuilds. Use for hyper files, hyper workspaces, and hyper memory commands. When a file exists only as an input to media rendering, use the hypercli-flows skill instead; this skill owns durable knowledge, not render inputs.",
+      "description": "Upload, inspect, download, and delete arbitrary account files in private 30-day storage (hyper files), manage durable HyperCLI shared knowledge workspaces through hyper workspaces commands (upload, list, search, Markdown projections, grants, sync), and search session memory, inspect history, and request summary rebuilds. Use for hyper files, hyper workspaces, and hyper memory commands. For media flow discovery, submission, and render tracking, use hypercli-flows.",
       "commands": [
         "hyper files upload ./reference.png",
         "hyper files get <file-id>",
