@@ -188,6 +188,8 @@ pub struct RoomCreateOptions {
     pub token_limit: Option<u64>,
     /// None leaves the knob unconfigured; `Some(0)` disables automatic turns.
     pub agent_turn_limit: Option<u64>,
+    /// Optional verbatim per-session opening text; omitted/empty selects the configured default.
+    pub first_message: Option<String>,
 }
 
 /// Owner edits for one room. Omitted fields preserve stored values; explicit
@@ -226,6 +228,7 @@ pub struct RoomPromptCreateOptions {
     pub title: Option<String>,
     pub token_limit: Option<u64>,
     pub agent_turn_limit: Option<u64>,
+    pub first_message: Option<String>,
 }
 
 /// Opt-in projection preserving source compatibility for existing struct literals.
@@ -253,6 +256,9 @@ impl RoomCreateOptions {
         }
         if !child || !self.rules.is_empty() {
             body["rules"] = json!(self.rules);
+        }
+        if let Some(ref first_message) = self.first_message {
+            body["firstMessage"] = json!(first_message);
         }
         body
     }
@@ -323,9 +329,9 @@ fn validated_rule_list(rules: &Value) -> Option<Vec<String>> {
 
 fn valid_room_settings(row: &Map<String, Value>, patch: bool) -> bool {
     let text = |value: &Value| value.as_str().is_some_and(|s| !s.contains('\0'));
-    for key in ["title", "prompt", "purpose", "style", "rules"] {
+    for key in ["title", "prompt", "purpose", "style", "rules", "firstMessage"] {
         let Some(value) = row.get(key) else { continue };
-        if value.is_null() && (key == "title" || (patch && key != "prompt")) {
+        if value.is_null() && (key == "title" || key == "firstMessage" || (patch && key != "prompt")) {
             continue;
         }
         if key == "rules" {
@@ -811,10 +817,14 @@ impl RoomsClient<'_> {
     pub async fn create_room_with_prompt(
         &self, agents: &[String], prompt: &str, options: &RoomPromptCreateOptions,
     ) -> Result<RoomWithPrompt<RoomCreated>, HyperCliError> {
-        self.create_parent(agents, json!({
+        let mut body = json!({
             "agents": agents, "prompt": prompt, "title": options.title,
             "token_limit": options.token_limit, "agent_turn_limit": options.agent_turn_limit,
-        })).await
+        });
+        if let Some(ref first_message) = options.first_message {
+            body["firstMessage"] = json!(first_message);
+        }
+        self.create_parent(agents, body).await
     }
 
     async fn create_parent(

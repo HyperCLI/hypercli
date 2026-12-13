@@ -462,32 +462,6 @@ impl SessionsClient<'_> {
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
     }
 
-    /// The Backend selects the first human message. None means no such message.
-    pub async fn get_first_human_message(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<SessionMessage>, HyperCliError> {
-        let id = Self::context_session_id(session_id)?;
-        let data: Value =
-            Self::read(self.request(Method::GET, &[&id, "messages", "first-human"])?).await?;
-        if data.is_null() {
-            return Ok(None);
-        }
-        let invalid = || HyperCliError::InvalidResponse("Invalid first human message".into());
-        if !data.is_object() {
-            return Err(invalid());
-        }
-        let row: SessionMessage = serde_json::from_value(data).map_err(|_| invalid())?;
-        if canonical_uuid(&row.session_id).as_deref() != Some(id.as_str())
-            || row.role != "user"
-            || row.seq == 0
-            || !row.acp.is_object()
-        {
-            return Err(invalid());
-        }
-        Ok(Some(row))
-    }
-
     /// Retained history, newest first; no runtime attachment required.
     pub async fn get_messages(
         &self,

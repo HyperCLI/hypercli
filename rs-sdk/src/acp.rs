@@ -526,6 +526,30 @@ impl AcpClient {
         mcp_servers: &[Value],
         opening: Option<&SessionOpeningMetadata>,
     ) -> Result<String, AcpError> {
+        self.new_session_with_options(cwd, mcp_servers, opening, None)
+            .await
+    }
+
+    /// Create a session with an optional verbatim creation-bound `firstMessage`.
+    /// When `Some`, sends the product `sessionOpening` frame immediately before
+    /// `session/new` on the same socket without adding ACP params.
+    pub async fn new_session_with_first_message(
+        &self,
+        cwd: &str,
+        mcp_servers: &[Value],
+        first_message: Option<&str>,
+    ) -> Result<String, AcpError> {
+        self.new_session_with_options(cwd, mcp_servers, None, first_message)
+            .await
+    }
+
+    async fn new_session_with_options(
+        &self,
+        cwd: &str,
+        mcp_servers: &[Value],
+        opening: Option<&SessionOpeningMetadata>,
+        first_message: Option<&str>,
+    ) -> Result<String, AcpError> {
         self.require_connection()?;
         let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
         if let Some(opening) = opening {
@@ -534,7 +558,10 @@ impl AcpClient {
             };
             crate::session_opening::merge_session_opening_meta(map, opening);
         }
-        let result = self.request("session/new", params).await?;
+        let preamble = first_message.map(|text| json!({"type": "sessionOpening", "text": text}));
+        let result = self
+            .request_with_preamble("session/new", params, preamble)
+            .await?;
         let session_id = result
             .get("sessionId")
             .and_then(Value::as_str)
@@ -557,9 +584,23 @@ impl AcpClient {
         platform: &HyperCliClient,
         deployment_id: &str,
     ) -> Result<String, AcpSetupError> {
+        self.new_session_default_with_first_message(platform, deployment_id, None)
+            .await
+    }
+
+    /// Create using this deployment's authoritative launch cwd and an optional
+    /// verbatim creation-bound `firstMessage`.
+    pub async fn new_session_default_with_first_message(
+        &self,
+        platform: &HyperCliClient,
+        deployment_id: &str,
+        first_message: Option<&str>,
+    ) -> Result<String, AcpSetupError> {
         self.require_connection()?;
         let cwd = platform.deployment_runtime_cwd(deployment_id).await?;
-        Ok(self.new_session(&cwd).await?)
+        Ok(self
+            .new_session_with_first_message(&cwd, &[], first_message)
+            .await?)
     }
 
     /// Supported v1 resume; never substitutes a new session on failure.
@@ -811,15 +852,18 @@ impl AcpClient {
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value, AcpError> {
+        self.request_with_preamble(method, params, None).await
+    }
+
+    async fn request_with_preamble(
+        &self,
+        method: &str,
+        params: Value,
+        preamble: Option<Value>,
+    ) -> Result<Value, AcpError> {
         if self.closed() {
             return Err(AcpError::Closed);
         }
-        let outbound = self
-            .outbound
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or(AcpError::Closed)?;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         {
@@ -843,10 +887,21 @@ impl AcpClient {
             "method": method,
             "params": params,
         });
-        if outbound
-            .send(Message::Text(frame.to_string().into()))
-            .is_err()
-        {
+        let send_failed = {
+            let outbound_guard = self.outbound.lock().unwrap();
+            let Some(outbound) = outbound_guard.as_ref() else {
+                self.state.pending.lock().unwrap().remove(&id);
+                return Err(AcpError::Closed);
+            };
+            let preamble_err = preamble.is_some_and(|pre| {
+                outbound.send(Message::Text(pre.to_string().into())).is_err()
+            });
+            preamble_err
+                || outbound
+                    .send(Message::Text(frame.to_string().into()))
+                    .is_err()
+        };
+        if send_failed {
             let removed = self.state.pending.lock().unwrap().remove(&id);
             if removed.is_some() {
                 return Err(if method == PROMPT_METHOD {
@@ -2558,5 +2613,134 @@ mod tests {
         assert!(error.is_ambiguous());
         assert!(!error.is_retryable());
         server.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_session_with_first_message_sends_session_opening_immediately_before_new() {
+        let verbatim = "  \tVerbatim opening\r\n  ";
+        let (url, server) = start_server(move |mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            let mut frames = Vec::new();
+            let mut counter = 0u64;
+            while frames.len() < 5 {
+                let frame = read_frame(&mut socket).await;
+                if frame.get("method").and_then(Value::as_str) == Some("session/new") {
+                    counter += 1;
+                    send_frame(
+                        &mut socket,
+                        respond(
+                            frame["id"].as_u64().unwrap(),
+                            json!({"sessionId": format!("sess-{counter}")}),
+                        ),
+                    )
+                    .await;
+                }
+                frames.push(frame);
+            }
+            let mut paired = std::collections::HashMap::new();
+            let mut idx = 0;
+            while idx < frames.len() {
+                if frames[idx].get("type").and_then(Value::as_str) == Some("sessionOpening") {
+                    let next = &frames[idx + 1];
+                    assert_eq!(next["method"], "session/new");
+                    let cwd = next["params"]["cwd"].as_str().unwrap().to_owned();
+                    assert_eq!(next["params"], json!({"cwd": cwd, "mcpServers": []}));
+                    paired.insert(
+                        cwd,
+                        Some(frames[idx]["text"].as_str().unwrap().to_owned()),
+                    );
+                    idx += 2;
+                } else {
+                    assert_eq!(frames[idx]["method"], "session/new");
+                    let cwd = frames[idx]["params"]["cwd"].as_str().unwrap().to_owned();
+                    assert_eq!(frames[idx]["params"], json!({"cwd": cwd, "mcpServers": []}));
+                    paired.insert(cwd, None);
+                    idx += 1;
+                }
+            }
+            assert_eq!(paired.get("/a"), Some(&Some(verbatim.to_owned())));
+            assert_eq!(paired.get("/b"), Some(&None));
+            assert_eq!(paired.get("/c"), Some(&Some(String::new())));
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        let (r1, r2, r3) = tokio::join!(
+            client.new_session_with_first_message("/a", &[], Some(verbatim)),
+            client.new_session_with_first_message("/b", &[], None),
+            client.new_session_with_first_message("/c", &[], Some("")),
+        );
+        assert!(r1.is_ok() && r2.is_ok() && r3.is_ok());
+        client.close();
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn new_session_default_with_first_message_resolves_cwd_and_sends_opening() {
+        let mut http = mockito::Server::new();
+        let paths = http
+            .mock("GET", "/agents/deployments/agent-1/runtime-paths")
+            .with_status(200)
+            .with_body(r#"{"cwd":"/launch/default"}"#)
+            .expect(1)
+            .create();
+        let platform = HyperCliClient::with_http_clients(
+            crate::ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
+                api_key: secrecy::SecretString::from("test-key"),
+                trace_file: None,
+                timeout: None,
+            },
+            Url::parse(&http.url()).unwrap(),
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap(),
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+        )
+        .unwrap();
+        let verbatim = "  default cwd opening\r\n";
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (url, server) = start_server(move |mut socket| async move {
+                let init = read_frame(&mut socket).await;
+                send_frame(
+                    &mut socket,
+                    respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+                )
+                .await;
+                let opening = read_frame(&mut socket).await;
+                assert_eq!(
+                    opening,
+                    json!({"type": "sessionOpening", "text": verbatim})
+                );
+                let new = read_frame(&mut socket).await;
+                assert_eq!(new["method"], "session/new");
+                assert_eq!(
+                    new["params"],
+                    json!({"cwd": "/launch/default", "mcpServers": []})
+                );
+                send_frame(
+                    &mut socket,
+                    respond(new["id"].as_u64().unwrap(), json!({"sessionId": "s-def"})),
+                )
+                .await;
+            })
+            .await;
+            let client = AcpClient::connect(&url, "").await.unwrap();
+            client.initialize().await.unwrap();
+            let sid = client
+                .new_session_default_with_first_message(&platform, "agent-1", Some(verbatim))
+                .await
+                .unwrap();
+            assert_eq!(sid, "s-def");
+            client.close();
+            server.await.unwrap();
+        });
+        paths.assert();
     }
 }

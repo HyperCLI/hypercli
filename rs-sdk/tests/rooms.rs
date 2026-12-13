@@ -634,3 +634,88 @@ fn receipt_violations_fail_closed() {
     message_mismatch.assert();
     invalid_member.assert();
 }
+
+#[test]
+fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
+    let mut server = mockito::Server::new();
+    let verbatim = "  \tOpening text\r\n  ";
+    let parent_with_session = json!({
+        "id": "11111111-2222-3333-4444-555555555555",
+        "session_id": "99999999-9999-9999-9999-999999999999",
+        "title": null, "purpose": "", "style": "", "rules": [],
+        "status": "live", "created_at": "2026-01-01T00:00:00Z",
+        "token_limit": null, "agent_turn_limit": null,
+    });
+    let create = server
+        .mock("POST", "/agents/rooms")
+        .match_body(Matcher::Json(json!({
+            "agents": ["a"], "title": null, "purpose": "", "style": "", "rules": [],
+            "token_limit": null, "agent_turn_limit": null, "firstMessage": verbatim,
+        })))
+        .with_status(201)
+        .with_body(parent_with_session.to_string())
+        .create();
+    let create_prompt = server
+        .mock("POST", "/agents/rooms")
+        .match_body(Matcher::Json(json!({
+            "agents": ["a"], "prompt": "## Rules", "title": null,
+            "token_limit": null, "agent_turn_limit": null, "firstMessage": "   ",
+        })))
+        .with_status(201)
+        .with_body(parent_with_session.to_string())
+        .create();
+    let child = server
+        .mock("POST", "/agents/rooms/p/sessions")
+        .match_body(Matcher::Json(json!({
+            "agents": ["a"], "title": null,
+            "token_limit": null, "agent_turn_limit": null, "firstMessage": verbatim,
+        })))
+        .with_status(201)
+        .with_body(r#"{"id":"c","room_id":"p"}"#)
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let api = client.rooms();
+        api.create_room(
+            &["a".into()],
+            &RoomCreateOptions { first_message: Some(verbatim.into()), ..Default::default() },
+        )
+        .await
+        .unwrap();
+        api.create_room_with_prompt(
+            &["a".into()],
+            "## Rules",
+            &hypercli_sdk::RoomPromptCreateOptions {
+                first_message: Some("   ".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        api.create_room_session(
+            "p",
+            &["a".into()],
+            &RoomCreateOptions { first_message: Some(verbatim.into()), ..Default::default() },
+        )
+        .await
+        .unwrap();
+        assert!(api
+            .create_room(
+                &["a".into()],
+                &RoomCreateOptions { first_message: Some("bad\0".into()), ..Default::default() },
+            )
+            .await
+            .is_err());
+        assert!(api
+            .create_room_session(
+                "p",
+                &["a".into()],
+                &RoomCreateOptions { first_message: Some("bad\0".into()), ..Default::default() },
+            )
+            .await
+            .is_err());
+    });
+    create.assert();
+    create_prompt.assert();
+    child.assert();
+}

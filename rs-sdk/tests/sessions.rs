@@ -63,18 +63,6 @@ fn shared_session_context_dtos() {
         assert_eq!(persona.persona_id.as_deref(), Some("reviewer"));
         assert_eq!(persona.soul, data["persona"]["soul"]);
         request.assert();
-        for row in data["firstHuman"].as_array().unwrap() {
-            let request = get("messages/first-human", row, 200);
-            let message = sessions
-                .get_first_human_message(sid)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(message.acp, row["acp"]);
-            assert_eq!(message.message_id.unwrap(), row["message_id"]);
-            assert_eq!(message.participant_id.unwrap(), row["participant_id"]);
-            request.assert();
-        }
         assert!(sessions.get_room_participants("..").await.is_err());
         let request = get("room/participants", &data["roster"], 200);
         let result = sessions
@@ -103,7 +91,7 @@ fn shared_session_context_dtos() {
 }
 
 #[test]
-fn session_context_is_authenticated_exact_and_nullable_only_for_first_human() {
+fn session_context_is_authenticated_and_exact() {
     let mut server = mockito::Server::new();
     let sid = "0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92";
     let other = "11111111-1111-4111-8111-111111111111";
@@ -133,30 +121,15 @@ fn session_context_is_authenticated_exact_and_nullable_only_for_first_human() {
         assert_eq!(resolution.user, " user ");
         assert_eq!(resolution.soul, "");
         request.assert();
-        let acp = json!({"type":"room_message","senderKind":"user","body":" /status\r\n"});
-        let row = json!({"session_id":sid,"seq":4,"role":"user","acp":acp});
-        let request = get("messages/first-human", row, 200);
-        assert_eq!(sessions.get_first_human_message(sid).await.unwrap().unwrap().acp, acp);
-        request.assert();
-        let request = get("messages/first-human", json!(null), 200);
-        assert!(sessions.get_first_human_message(sid).await.unwrap().is_none());
-        request.assert();
         let request = get("room/prompt", json!({"prompt": null}), 200);
         assert!(sessions.get_room_prompt(sid).await.is_err());
         request.assert();
         let request = get("persona", json!({}), 200);
         assert!(sessions.get_session_persona(sid).await.is_err());
         request.assert();
-        for (body, status) in [
-            (json!({"session_id":other,"seq":4,"role":"user","acp":acp}), 200),
-            (json!({"session_id":sid,"seq":4,"role":"assistant","acp":acp}), 200),
-            (json!([sid, null, 4, "user", acp]), 200),
-            (json!(null), 403),
-        ] {
-            let request = get("messages/first-human", body, status);
-            assert!(sessions.get_first_human_message(sid).await.is_err());
-            request.assert();
-        }
+        let request = get("persona", json!(null), 403);
+        assert!(sessions.get_session_persona(sid).await.is_err());
+        request.assert();
     });
 }
 
