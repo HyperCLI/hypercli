@@ -27,14 +27,11 @@ def test_shared_session_context_dtos(monkeypatch):
     api = HyperCLI(api_key="test").deployments
     sid = CONTEXT["sessionId"]
     monkeypatch.setattr(api, "_get", MagicMock(side_effect=[
-        CONTEXT["roomPrompt"], CONTEXT["persona"], *CONTEXT["firstHuman"]]))
+        CONTEXT["roomPrompt"], CONTEXT["persona"]]))
     assert api.get_room_prompt(sid) == CONTEXT["roomPrompt"]["prompt"]
     persona = api.get_session_persona(sid)
     assert (persona.persona_id, persona.source, persona.soul) == ("reviewer", "persona", CONTEXT["persona"]["soul"])
-    for row in CONTEXT["firstHuman"]:
-        message = api.get_first_human_message(sid)
-        assert message.acp == row["acp"] and message.seq == row["seq"]
-        assert message.message_id == row["message_id"] and message.participant_id == row["participant_id"]
+    assert not hasattr(api, "get_first_human_message")
 
 
 def test_authenticated_room_participants(monkeypatch):
@@ -75,9 +72,7 @@ def test_authenticated_session_context(monkeypatch):
     agent = "11111111-1111-4111-8111-111111111111"
     text = "  調査\r\n  "
     persona = {"agent_id": agent, "user": {"id": "owner", "profile": " user "}, "soul": "", "persona": None}
-    row = dict(MESSAGE, session_id=sid, role="user", acp={"type": "user_message", "text": " /status\r\n"})
-    replies = [{"prompt": ""}, {"prompt": text}, persona, row, None, {"prompt": None},
-               dict(persona, soul=None), dict(row, session_id=agent), dict(row, role="assistant"), {}]
+    replies = [{"prompt": ""}, {"prompt": text}, persona, {"prompt": None}, dict(persona, soul=None)]
     paths = []
 
     def send(self, request, **kwargs):
@@ -97,17 +92,14 @@ def test_authenticated_session_context(monkeypatch):
     assert api.get_room_prompt(sid) == text
     resolved = api.get_session_persona(sid)
     assert (resolved.agent_id, resolved.user, resolved.soul, resolved.source) == (agent, " user ", "", "canonical")
-    assert api.get_first_human_message(sid).acp == row["acp"]
-    assert api.get_first_human_message(sid) is None
-    for getter in [api.get_room_prompt, api.get_session_persona, *([api.get_first_human_message] * 3)]:
+    for getter in [api.get_room_prompt, api.get_session_persona]:
         with pytest.raises(ValueError):
             getter(sid)
     with pytest.raises(APIError) as error:
-        api.get_first_human_message(sid)
+        api.get_session_persona(sid)
     assert error.value.status_code == 403
     assert paths == [f"{base}/sessions/{sid}/{path}" for path in
-                     ["room/prompt", "room/prompt", "persona", "messages/first-human", "messages/first-human",
-                      "room/prompt", "persona", *(["messages/first-human"] * 4)]]
+                     ["room/prompt", "room/prompt", "persona", "room/prompt", "persona", "persona"]]
 
 
 @pytest.mark.asyncio

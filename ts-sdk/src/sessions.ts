@@ -449,6 +449,8 @@ export interface RoomCreateOptions {
   tokenLimit?: number | null;
   /** null (or omitted) leaves this field unconfigured. 0 disables automatic room turns. */
   agentTurnLimit?: number | null;
+  /** Optional verbatim per-session opening text; omitted/empty selects the configured default. */
+  firstMessage?: string | null;
 }
 
 /**
@@ -1136,16 +1138,6 @@ export class SessionsAPI {
     return personaResolutionFromData(await this.http.get(`/sessions/${contextSessionId(sessionId)}/persona`));
   }
 
-  /** The Backend selects the first human message; null means none exists. */
-  async getFirstHumanMessage(sessionId: string): Promise<AcpSessionMessage | null> {
-    const id = contextSessionId(sessionId);
-    const data = await this.http.get<unknown>(`/sessions/${id}/messages/first-human`);
-    if (data === null) return null;
-    const row = checkedMessage(data, 'Invalid first human message');
-    if (canonicalUuid(row.sessionId) !== id || row.role !== 'user') throw new TypeError('Invalid first human message');
-    return row;
-  }
-
   /**
    * Canonical complete history page, delivered as one coherent result.
    * Rows stay descending by seq; feed the opaque nextCursor back to read older
@@ -1234,6 +1226,7 @@ export class SessionsAPI {
       agents: [...agents],
       token_limit: options.tokenLimit ?? null,
       agent_turn_limit: options.agentTurnLimit ?? null,
+      ...(options.firstMessage !== undefined ? { firstMessage: options.firstMessage } : {}),
     }, { retries: 1, redirect: 'error' }).catch(lostCreationReceipt);
     if (!result || typeof result.id !== 'string' || (result.session_id !== null && typeof result.session_id !== 'string') ||
         result.session_id === result.id || (agents.length > 0) !== (result.session_id !== null)) {
@@ -1281,6 +1274,7 @@ export class SessionsAPI {
       ...(options.style !== undefined ? { style: options.style } : {}),
       ...(options.rules !== undefined ? { rules: options.rules } : {}),
       token_limit: options.tokenLimit ?? null, agent_turn_limit: options.agentTurnLimit ?? null,
+      ...(options.firstMessage !== undefined ? { firstMessage: options.firstMessage } : {}),
     }, { retries: 1, redirect: 'error' }).catch(lostCreationReceipt));
   }
 

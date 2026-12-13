@@ -17,7 +17,7 @@ import type { HyperCLI, RoomMessage } from '@hypercli.com/sdk';
 export const name = 'rooms';
 export const summary = 'Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.';
 export const usage = [
-  'hyper rooms create [agent-id...] [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
+  'hyper rooms create [agent-id...] [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--first-message TEXT] [--json]',
   'hyper rooms get <room-id> [--json]',
   'hyper rooms prompt [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper rooms participants [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
@@ -27,7 +27,7 @@ export const usage = [
   'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id]',
   'hyper rooms revoke <rooms|sessions> <resource-id> <grant-id>',
   'hyper rooms children <room-id> [--json]',
-  'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--json]',
+  'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--first-message TEXT] [--json]',
   'hyper rooms session-budget <session-id> [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
   'hyper rooms update <room-id> [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--status live|archived] [--json]',
   'hyper rooms message [--id SESSION_ID] "<body>" [--reply-to MESSAGE_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
@@ -44,13 +44,14 @@ const ARG_SPEC = {
   rule: { type: 'string', multiple: true },
   'token-limit': { type: 'string' },
   'agent-turn-limit': { type: 'string' },
+  'first-message': { type: 'string' },
   status: { type: 'string' },
   'reply-to': { type: 'string' },
   'member-grant-id': { type: 'string', multiple: true },
 } as const;
 
 const ALLOWED_FLAGS: Record<string, readonly string[]> = {
-  create: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit'],
+  create: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit', 'first-message'],
   get: [],
   prompt: ['id', 'session-id'],
   participants: ['id', 'session-id'],
@@ -59,7 +60,7 @@ const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   grants: [], grant: [], revoke: [],
   children: [],
   'session-budget': ['token-limit', 'agent-turn-limit'],
-  'child-create': ['title'],
+  'child-create': ['title', 'first-message'],
   update: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit', 'status'],
   message: ['id', 'session-id', 'reply-to'],
 };
@@ -231,6 +232,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       throw new UsageError(`Invalid rooms ${command} arguments; see rooms --help`);
     }
     case 'create': {
+      const firstMessage = optionalText(parsed.values['first-message']);
       const room = await sessions.createRoom(await resolveAgentRefs(client, rest), {
         title: optionalText(parsed.values.title),
         ...(prompt !== undefined ? { prompt } : {
@@ -240,6 +242,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         }),
         ...(tokenLimit !== undefined ? { tokenLimit } : {}),
         ...(agentTurnLimit !== undefined ? { agentTurnLimit } : {}),
+        ...(firstMessage !== undefined ? { firstMessage } : {}),
       });
       ctx.output.result(room, rowsBlock([['room_id', room.id], ['session_id', room.session_id ?? '(none)'],
         ['title', room.title ?? '(untitled)'], ...conflictRows(room.prompt_conflict)]).join('\n'));
@@ -268,7 +271,11 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       return;
     }
     case 'child-create': {
-      const child = await sessions.createRoomSession(rest[0], await resolveAgentRefs(client, rest.slice(1)), { title: optionalText(parsed.values.title) });
+      const firstMessage = optionalText(parsed.values['first-message']);
+      const child = await sessions.createRoomSession(rest[0], await resolveAgentRefs(client, rest.slice(1)), {
+        title: optionalText(parsed.values.title),
+        ...(firstMessage !== undefined ? { firstMessage } : {}),
+      });
       ctx.output.result(child, rowsBlock([['room_id', child.room_id], ['session_id', child.id]]).join('\n'));
       return;
     }

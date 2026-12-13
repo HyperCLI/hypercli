@@ -1165,3 +1165,60 @@ async def test_permission_handler_hook_is_typed_and_default_stays_cancelled():
             options=[schema.PermissionOption(option_id="allow", name="Allow", kind="allow_once")])
         assert refusal.outcome.outcome == "cancelled"
         assert len(calls) == 1
+
+
+async def test_new_session_first_message_sends_product_frame_immediately_before_session_new():
+    received = []
+    counter = 0
+
+    async def handler(ws):
+        nonlocal counter
+        async for raw in ws:
+            frame = json.loads(raw)
+            received.append(frame)
+            if frame.get("method") == "initialize":
+                await ws.send(json.dumps({
+                    "jsonrpc": "2.0", "id": frame["id"],
+                    "result": {"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"},
+                               "agentCapabilities": {}},
+                }))
+            elif frame.get("method") == "session/new":
+                counter += 1
+                await ws.send(json.dumps({
+                    "jsonrpc": "2.0", "id": frame["id"],
+                    "result": {"sessionId": f"sess-{counter}"},
+                }))
+
+    async with serve(handler, "127.0.0.1", 0) as listener:
+        url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}/ws/acp"
+        async with await ACPClient.connect(url) as client:
+            with pytest.raises(TypeError, match="string"):
+                await client.new_session(cwd="/bad", first_message=123)  # type: ignore[arg-type]
+
+            verbatim = "  \tKeep verbatim\r\n  "
+            s1, s2, s3 = await asyncio.gather(
+                client.new_session(cwd="/a", first_message=verbatim),
+                client.new_session(cwd="/b"),
+                client.new_session(cwd="/c", first_message=""),
+            )
+            assert {s1, s2, s3} == {"sess-1", "sess-2", "sess-3"}
+
+    after_init = [f for f in received if f.get("method") != "initialize"]
+    assert len(after_init) == 5
+    # Each sessionOpening frame is immediately followed by its paired session/new, with no ACP param mutation.
+    paired = {}
+    i = 0
+    while i < len(after_init):
+        frame = after_init[i]
+        if frame.get("type") == "sessionOpening":
+            nxt = after_init[i + 1]
+            assert nxt.get("method") == "session/new"
+            assert nxt["params"] == {"cwd": nxt["params"]["cwd"], "mcpServers": []}
+            paired[nxt["params"]["cwd"]] = frame["text"]
+            i += 2
+        else:
+            assert frame.get("method") == "session/new"
+            assert frame["params"] == {"cwd": frame["params"]["cwd"], "mcpServers": []}
+            paired[frame["params"]["cwd"]] = None
+            i += 1
+    assert paired == {"/a": verbatim, "/b": None, "/c": ""}

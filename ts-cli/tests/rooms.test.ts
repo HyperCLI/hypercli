@@ -257,6 +257,20 @@ describe('hyper rooms', () => {
     expect(stdout).toContain(SESSION_ID);
   });
 
+  it('create and child-create pass verbatim --first-message and update rejects it', async () => {
+    const { ctx, api } = setup();
+    const verbatim = '  \tRoom opening\r\n  ';
+    await rooms.run(ctx, ['create', AGENT_A, '--first-message', verbatim]);
+    expect(api.createRoom).toHaveBeenCalledExactlyOnceWith([AGENT_A], {
+      title: undefined, purpose: undefined, style: undefined, firstMessage: verbatim,
+    });
+    await rooms.run(ctx, ['child-create', PARENT_ID, AGENT_A, '--first-message', '   ']);
+    expect(api.createRoomSession).toHaveBeenCalledExactlyOnceWith(PARENT_ID, [AGENT_A], {
+      title: undefined, firstMessage: '   ',
+    });
+    await expect(rooms.run(ctx, ['update', PARENT_ID, '--first-message', 'late'])).rejects.toThrow(UsageError);
+  });
+
   it('reads one room', async () => {
     const { ctx, api } = setup();
     await rooms.run(ctx, ['get', PARENT_ID]);

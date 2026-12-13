@@ -66,9 +66,8 @@ export const usage = [
   'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--dry-run] [-- CMD [ARGS...]]',
   'hyper agents start <id>',
   'hyper agents set runtime <id> <runtime>  (resets the launch image to the runtime default)',
-  'hyper agents chat <id> <prompt...> [-s|--session NAME] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
+  'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
   'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
-  'hyper agents messages --first-human [--id SESSION_ID | <session-id>] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper agents stop <id> [--yes]',
   'hyper agents delete <id> [--yes]',
   'hyper agents exec <id> [--] CMD [ARGS...]',
@@ -1702,6 +1701,7 @@ async function readChatMcpServers(file: string): Promise<McpServer[]> {
 async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, {
     session: { type: 'string', short: 's' },
+    'first-message': { type: 'string' },
     timeout: { type: 'string' },
     stream: { type: 'boolean', default: false },
     permissions: { type: 'string' },
@@ -1722,6 +1722,10 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
   if (!promptText.trim()) throw new UsageError('missing prompt: hyper agents chat <id> <prompt...>');
   const sessionName = str(parsed, 'session');
   if (sessionName !== undefined && !sessionName.trim()) throw new UsageError('--session must not be empty');
+  const firstMessage = str(parsed, 'first-message');
+  if (firstMessage !== undefined && sessionName !== undefined) {
+    throw new UsageError('--first-message cannot be combined with --session');
+  }
   const stream = parsed.values.stream === true;
   const timeoutMs = secondsFlag(parsed, 'timeout', 120);
   const cwd = str(parsed, 'cwd');
@@ -1882,7 +1886,8 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     try {
       closeActive = () => acp.close();
       if (terminalError) throw terminalError;
-      sessionId = sessionName ?? (await atStage('connect', () => acp.newSession())).sessionId;
+      sessionId = sessionName ?? (await atStage('connect', () =>
+        firstMessage !== undefined ? acp.newSession({ firstMessage }) : acp.newSession())).sessionId;
       sessionResumed = sessionName !== undefined;
       ctx.output.info(`session opened ${sessionId}`);
       if (permissions !== undefined) {
@@ -2204,20 +2209,11 @@ function displayedMessage(row: AcpSessionMessage) {
 }
 
 async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number | void> {
-  const parsed = parseCommandArgs(args, { ...sessionIdOptions, 'first-human': { type: 'boolean' },
+  const parsed = parseCommandArgs(args, { ...sessionIdOptions,
     cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
   if (parsed.help) return printHelp();
   if (parsed.positionals.length > 1) throw new UsageError('Expected at most one session ID');
   const sessionId = resolveSessionId(parsed.values, parsed.positionals[0]);
-  if (parsed.values['first-human']) {
-    if (parsed.values.follow || parsed.values.cursor !== undefined || parsed.values.limit !== undefined) {
-      throw new UsageError('--first-human cannot be combined with --cursor, --limit or --follow');
-    }
-    const row = await (await ctx.client()).sessions.getFirstHumanMessage(sessionId);
-    const result = row === null ? null : displayedMessage(row);
-    ctx.output.result(result, JSON.stringify(result, null, 2));
-    return;
-  }
   const limit = Number(str(parsed, 'limit') ?? 20);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new UsageError('--limit must be an integer from 1 through 200');
   const client = await ctx.client();

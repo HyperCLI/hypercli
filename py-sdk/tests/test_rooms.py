@@ -261,6 +261,24 @@ def test_create_room_passes_explicit_policy_knobs(monkeypatch):
     assert room["session_id"] == ROOM_ID
 
 
+def test_create_room_and_child_send_verbatim_first_message_and_reject_nul(monkeypatch):
+    requests = patch_transport(monkeypatch, {
+        ("POST", "/agents/rooms"): {"id": OWNER_ID, "session_id": ROOM_ID},
+        ("POST", f"/agents/rooms/{OWNER_ID}/sessions"): {"id": ROOM_ID, "room_id": OWNER_ID},
+    })
+    api = make_api()
+    verbatim = "  \tOpening text\r\n  "
+    api.create_room([AGENT_A], first_message=verbatim)
+    api.create_room_session(OWNER_ID, [AGENT_A], first_message="   ")
+    assert json.loads(requests[0].content)["firstMessage"] == verbatim
+    assert json.loads(requests[1].content)["firstMessage"] == "   "
+    with pytest.raises(ValueError, match="Room"):
+        api.create_room([AGENT_A], first_message="bad\x00")
+    with pytest.raises(ValueError, match="Room"):
+        api.create_room_session(OWNER_ID, [AGENT_A], first_message="bad\x00")
+    assert len(requests) == 2
+
+
 def test_get_room_exact_wire(monkeypatch):
     requests = patch_transport(monkeypatch, {("GET", f"/agents/rooms/{OWNER_ID}"): parent_row()})
     room = make_api().get_room(OWNER_ID)

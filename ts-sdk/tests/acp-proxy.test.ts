@@ -13,6 +13,8 @@ const AGENT_ID = 'c0ffee00-0000-4000-8000-00000000000a';
 const BACKEND_SESSION_ID = '7e57c0de-0000-4000-8000-00000000000b';
 
 interface WireFrame {
+  type?: string;
+  text?: string;
   jsonrpc?: string;
   id?: number | string;
   method?: string;
@@ -281,5 +283,53 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
     expect(url.pathname).toBe('/ws/acp');
     expect(url.searchParams.get('agent_id')).toBe(AGENT_ID);
     expect(url.searchParams.get('token')).toBe('override-credential');
+  });
+
+  it('newSession({ firstMessage }) sends product sessionOpening immediately before session/new without altering ACP params', async () => {
+    const proxy = await startProxy();
+    const client = track(await acpAgent(proxy).acpConnect());
+    const verbatim = '  \tOpen verbatim\r\n  ';
+
+    await client.newSession({ cwd: '/a', firstMessage: verbatim });
+    await client.newSession({ cwd: '/b' });
+    await client.newSession({ cwd: '/c', firstMessage: '' });
+
+    const afterInit = proxy.frames.filter((f) => f.method !== 'initialize');
+    expect(afterInit).toEqual([
+      { type: 'sessionOpening', text: verbatim },
+      expect.objectContaining({ jsonrpc: '2.0', method: 'session/new', params: { cwd: '/a', mcpServers: [] } }),
+      expect.objectContaining({ jsonrpc: '2.0', method: 'session/new', params: { cwd: '/b', mcpServers: [] } }),
+      { type: 'sessionOpening', text: '' },
+      expect.objectContaining({ jsonrpc: '2.0', method: 'session/new', params: { cwd: '/c', mcpServers: [] } }),
+    ]);
+  });
+
+  it('concurrent newSession calls on one connection keep each sessionOpening paired with its exact session/new', async () => {
+    const proxy = await startProxy();
+    const client = track(await acpAgent(proxy).acpConnect());
+
+    await Promise.all([
+      client.newSession({ cwd: '/one', firstMessage: '  first\n' }),
+      client.newSession({ cwd: '/two' }),
+      client.newSession({ cwd: '/three', firstMessage: '   ' }),
+    ]);
+
+    const afterInit = proxy.frames.filter((f) => f.method !== 'initialize');
+    expect(afterInit).toHaveLength(5);
+    expect(afterInit[0]).toEqual({ type: 'sessionOpening', text: '  first\n' });
+    expect(afterInit[1].method).toBe('session/new');
+    expect(afterInit[1].params).toEqual({ cwd: '/one', mcpServers: [] });
+    expect(afterInit[2].method).toBe('session/new');
+    expect(afterInit[2].params).toEqual({ cwd: '/two', mcpServers: [] });
+    expect(afterInit[3]).toEqual({ type: 'sessionOpening', text: '   ' });
+    expect(afterInit[4].method).toBe('session/new');
+    expect(afterInit[4].params).toEqual({ cwd: '/three', mcpServers: [] });
+  });
+
+  it("newSession({ firstMessage }) fails closed on transport 'direct' without sending any frame", async () => {
+    const proxy = await startProxy();
+    const client = track(await acpAgent(proxy).acpConnect({ transport: 'direct' }));
+    await expect(client.newSession({ cwd: '/a', firstMessage: 'hi' })).rejects.toThrow(/proxy transport/);
+    expect(proxy.frames.filter((f) => f.method !== 'initialize')).toEqual([]);
   });
 });

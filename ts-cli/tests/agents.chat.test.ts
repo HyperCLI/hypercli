@@ -574,6 +574,20 @@ describe('hyper agents chat — lifecycle', () => {
     expect(err).toBeInstanceOf(CliError);
     expect((err as Error).message).toContain("chat is not supported on runtime 'weird'");
   });
+
+  it('forwards verbatim --first-message to newSession and forbids combining with --session', async () => {
+    const { acpConnect, client } = fakeAcpClient(['reply']);
+    const agent = chatAgentFixture({ runtime: 'openclaw_acp', acpConnect });
+    const ctx = makeCtx(fakeClient(chatDeployments([agent])), 'table');
+    const verbatim = '  \tOpening text\n  ';
+
+    await agents.run(ctx, ['chat', ID_A, 'hi', '--first-message', verbatim]);
+    expect(client.newSession).toHaveBeenCalledExactlyOnceWith({ firstMessage: verbatim });
+
+    const err = await runErr(ctx, ['chat', ID_A, 'hi', '--session', 'existing', '--first-message', 'nope']);
+    expect(err).toBeInstanceOf(UsageError);
+    expect((err as Error).message).toContain('--first-message cannot be combined with --session');
+  });
 });
 
 // ---------- redaction on config (launch_config) get ----------

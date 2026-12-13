@@ -4435,17 +4435,6 @@ class Deployments:
             raise ValueError("Invalid session persona resolution")
         return _persona_resolution_from_data(data, requested_agent_id=None)
 
-    def get_first_human_message(self, session_id: str) -> SessionMessage | None:
-        """Return the Backend-selected first human message, or None when absent."""
-        sid = _context_session_id(session_id)
-        data = self._get(f"/sessions/{sid}/messages/first-human")
-        if data is None:
-            return None
-        message = SessionMessage.from_dict(data)
-        if _context_session_id(message.session_id) != sid or message.role != "user":
-            raise ValueError("Invalid first human message")
-        return message
-
     def get_session_messages(self, session_id: str, *, cursor: str | None = None, limit: int = 20) -> SessionMessagePage:
         """Canonical history, newest first. Feed next_cursor back unchanged for older rows.
 
@@ -4553,6 +4542,7 @@ class Deployments:
         rules: Sequence[str] | None = cast(Sequence[str], _UNSET),
         token_limit: int | None = None,
         agent_turn_limit: int | None = None,
+        first_message: str | None = None,
     ) -> RoomCreated:
         """Create an explicit multiparty room (docs/MULTIPARTY.md).
 
@@ -4563,9 +4553,10 @@ class Deployments:
         effective limits: session override, then parent, then platform default.
         Supply ``prompt`` for exact parent Markdown instead of purpose/style/rules.
         """
+        extra = {"firstMessage": first_message} if first_message is not None else {}
         body = _room_settings(title=title, agents=[str(agent) for agent in agents], prompt=prompt,
                               purpose=purpose, style=style, rules=[] if rules is None else rules,
-                              token_limit=token_limit, agent_turn_limit=agent_turn_limit)
+                              token_limit=token_limit, agent_turn_limit=agent_turn_limit, **extra)
         if prompt is _UNSET:
             body.setdefault("purpose", "")
             body.setdefault("style", "")
@@ -4593,9 +4584,11 @@ class Deployments:
     def create_room_session(self, room_id: str, agents: Sequence[str], *, title: str | None = None,
                             purpose: str = cast(str, _UNSET), style: str = cast(str, _UNSET),
                             rules: Sequence[str] = cast(Sequence[str], _UNSET),
-                            token_limit: int | None = None, agent_turn_limit: int | None = None) -> RoomChild:
+                            token_limit: int | None = None, agent_turn_limit: int | None = None,
+                            first_message: str | None = None) -> RoomChild:
+        extra = {"firstMessage": first_message} if first_message is not None else {}
         body = _room_settings(agents=list(agents), title=title, purpose=purpose, style=style,
-                              rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit)
+                              rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit, **extra)
         return self._post(f"/rooms/{quote(room_id, safe='')}/sessions", json=body)
 
     def get_room_session(self, session_id: str) -> RoomRecord:

@@ -118,6 +118,11 @@ class _Transport:
 
     async def send(self, message):
         async with self.writing:
+            if (isinstance(message, dict) and message.get("method") == "session/new"
+                    and isinstance(message.get("params"), dict)):
+                opening = self.owner._pending_openings.pop(id(message["params"]), None)
+                if opening is not None:
+                    await self.transport.send({"type": "sessionOpening", "text": opening})
             await self.transport.send(message)
 
     async def receive(self):
@@ -197,6 +202,7 @@ class ACPClient:
         self._elicitation_handler = on_elicitation_request
         self._session_setups: dict[str, dict[str, Any]] = {}
         self._session_config_options: dict[str, list[dict[str, Any]]] = {}
+        self._pending_openings: dict[int, str] = {}
         self._transport = _Transport(transport, self)
         self._connection = Connection(self._handle_message, self._transport)
 
@@ -399,14 +405,20 @@ class ACPClient:
         return await self._dispatch_request(method, params)
 
     async def new_session(self, *, cwd=_UNSET_CWD, mcp_servers=None,
-                           session_opening=None) -> str:
+                           session_opening=None, first_message: str | None = None) -> str:
         """Create using the runtime-owned launch default or a verbatim override.
 
         ``session_opening`` optionally carries the approved
         ``com.hypercli/session-opening`` correlation record; it is sent on this
         request only and never retained into the stored setup, so a resume of
         the same session never repeats it.
+
+        ``first_message`` optionally sends the product ``sessionOpening`` frame
+        immediately before ``session/new`` on the same socket without adding
+        ACP params.
         """
+        if first_message is not None and not isinstance(first_message, str):
+            raise TypeError("first_message must be a string")
         if cwd is _UNSET_CWD:
             if self._resolve_default_cwd is None:
                 raise ACPUnavailableError("session/new", "runtime path discovery is unavailable on this connection")
@@ -417,7 +429,12 @@ class ACPClient:
         params = dict(setup)
         if session_opening is not None:
             params.update(session_opening_meta(session_opening))
-        result = await self.request("session/new", params)
+        if first_message is not None:
+            self._pending_openings[id(params)] = first_message
+        try:
+            result = await self.request("session/new", params)
+        finally:
+            self._pending_openings.pop(id(params), None)
         session_id = schema.NewSessionResponse.model_validate(result).session_id
         self._session_setups[session_id] = setup
         if "configOptions" in result:

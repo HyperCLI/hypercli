@@ -83,8 +83,10 @@ describe('user-authored room drafts', () => {
     expect(() => formatRoomPrompt({ rules: [text] })).toThrow(/Room/);
     expect(() => unrollRoomPrompt(text)).toThrow(/Room/);
     await expect(api.createRoom([], { prompt: text })).rejects.toThrow(/Room/);
+    await expect(api.createRoom([AGENT_A], { firstMessage: text })).rejects.toThrow(/Room/);
     await expect(api.updateRoom('p', { style: text })).rejects.toThrow(/Room/);
     await expect(api.createRoomSession('p', [], { title: text })).rejects.toThrow(/Room/);
+    await expect(api.createRoomSession('p', [AGENT_A], { firstMessage: text })).rejects.toThrow(/Room/);
     expect(post).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
   });
@@ -250,6 +252,25 @@ describe('explicit room creation and readback', () => {
     const room = await new SessionsAPI(http).createRoom([AGENT_A], { tokenLimit: 100000, agentTurnLimit: 0 });
     expect(http.post).toHaveBeenCalledWith('/rooms', expect.objectContaining({ token_limit: 100000, agent_turn_limit: 0 }), {retries:1, redirect:'error'});
     expect(room.session_id).toBe(ROOM_ID);
+  });
+
+  it('sends verbatim firstMessage on room and child creation only when provided', async () => {
+    const created = { id: OWNER_ID, title: null, purpose: '', style: '', rules: [], status: 'live',
+      created_at: '2026-11-01T10:00:00Z', session_id: ROOM_ID, agent_turn_limit: null, token_limit: null };
+    const child = { id: ROOM_ID, room_id: OWNER_ID, title: null, token_limit: null, agent_turn_limit: null };
+    const post = vi.fn().mockResolvedValueOnce(created).mockResolvedValueOnce(child);
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    const verbatim = '  \tOpening text\r\n  ';
+
+    await api.createRoom([AGENT_A], { firstMessage: verbatim });
+    await api.createRoomSession(OWNER_ID, [AGENT_A], { firstMessage: '   ' });
+
+    expect(post).toHaveBeenNthCalledWith(1, '/rooms', expect.objectContaining({
+      agents: [AGENT_A], firstMessage: verbatim,
+    }), { retries: 1, redirect: 'error' });
+    expect(post).toHaveBeenNthCalledWith(2, `/rooms/${OWNER_ID}/sessions`, expect.objectContaining({
+      agents: [AGENT_A], firstMessage: '   ',
+    }), { retries: 1, redirect: 'error' });
   });
 
   it('accepts an empty parent with no initial session', async () => {

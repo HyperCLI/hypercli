@@ -192,6 +192,7 @@ export class CodingAgentAcpClient {
   private readonly pendingPrompts = new Set<{ sessionId: string; controller: AbortController }>();
   private readonly updateListeners = new Set<(notification: acp.SessionNotification) => void>();
   private readonly openings = new WeakMap<acp.SessionNotification, SessionOpeningChunk>();
+  private readonly pendingOpenings = new WeakMap<object, string>();
   private readonly attachmentListeners = new Set<(attachment: SessionAttachment) => void>();
   private readonly artifactListeners = new Set<(sessionId: string) => void>();
   private readonly snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
@@ -290,7 +291,11 @@ export class CodingAgentAcpClient {
       throw error;
     }
   }
-  async newSession(options: { cwd?: string; mcpServers?: acp.McpServer[]; sessionOpening?: SessionOpeningMetadata } = {}): Promise<acp.NewSessionResponse> {
+  async newSession(options: { cwd?: string; mcpServers?: acp.McpServer[]; sessionOpening?: SessionOpeningMetadata; firstMessage?: string } = {}): Promise<acp.NewSessionResponse> {
+    if (options.firstMessage !== undefined) {
+      if (typeof options.firstMessage !== 'string') throw new TypeError('firstMessage must be a string');
+      if (this.options.transport === 'direct') throw new Error('firstMessage requires the ACP proxy transport');
+    }
     const cwd = await this.observe('cwd', async () => {
       const supplied = options.cwd ?? this.options.cwd;
       if (supplied !== undefined) return supplied;
@@ -300,9 +305,11 @@ export class CodingAgentAcpClient {
     // No composed defaults: the Hyper-ACP host hydrates the session MCP set
     // from pod launch env, so an unspecified list means "no client additions".
     const mcpServers = structuredClone(options.mcpServers ?? this.options.mcpServers ?? []);
-    const result = await this.observe('new', () => this.request<acp.NewSessionResponse>('session/new', {
+    const params = {
       cwd, mcpServers, ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
-    }));
+    };
+    if (options.firstMessage !== undefined) this.pendingOpenings.set(params, options.firstMessage);
+    const result = await this.observe('new', () => this.request<acp.NewSessionResponse>('session/new', params));
     this.sessions.set(result.sessionId, { cwd, mcpServers });
     if (result.configOptions) this.sessionConfig.set(result.sessionId, result.configOptions);
     return result;
@@ -536,7 +543,24 @@ export class CodingAgentAcpClient {
       let nextOpening: SessionOpeningChunk | undefined;
       const receiveOpenings = this.options.transport === 'proxy' && this.options.openingChunks;
       const openings = this.openings;
-      const pending = app.connect({ ...stream,
+      const pendingOpenings = this.pendingOpenings;
+      const writer = stream.writable.getWriter();
+      const writable = new globalThis.WritableStream({
+        async write(frame) {
+          if (frame && typeof frame === 'object' && 'method' in frame && frame.method === 'session/new'
+              && 'params' in frame && frame.params && typeof frame.params === 'object') {
+            const text = pendingOpenings.get(frame.params);
+            if (text !== undefined) {
+              pendingOpenings.delete(frame.params);
+              await writer.write({ type: 'sessionOpening', text } as unknown as acp.AnyMessage);
+            }
+          }
+          await writer.write(frame);
+        },
+        close() { return writer.close(); },
+        abort(reason) { return writer.abort(reason); },
+      });
+      const pending = app.connect({ ...stream, writable,
         // Upstream's active-session router validates an exhaustive update union.
         // Forward notifications untouched; RPCs/callbacks remain SDK-owned.
         readable: stream.readable.pipeThrough(new globalThis.TransformStream({ transform(frame, controller) {

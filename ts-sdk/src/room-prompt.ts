@@ -17,15 +17,16 @@ export function checkRoomText(value: unknown, field: string): asserts value is s
   }
 }
 
-type Settings = { title?: unknown; prompt?: unknown; purpose?: unknown; style?: unknown; rules?: unknown };
+type Settings = { title?: unknown; prompt?: unknown; purpose?: unknown; style?: unknown; rules?: unknown; firstMessage?: unknown };
 
 export function checkRoomSettings(options: Settings, mode: 'create' | 'patch' | 'draft' | 'read'): void {
-  const { prompt, purpose, style, rules, title } = options;
+  const { prompt, purpose, style, rules, title, firstMessage } = options;
   if (prompt !== undefined) checkRoomText(prompt, 'prompt');
   if (mode !== 'read' && prompt !== undefined && (purpose !== undefined || style !== undefined || rules !== undefined)) {
     throw new TypeError('Room prompt cannot be combined with purpose, style or rules');
   }
   if (title != null) checkRoomText(title, 'title');
+  if (firstMessage != null) checkRoomText(firstMessage, 'firstMessage');
   for (const [field, value] of Object.entries({ purpose, style })) {
     if (value !== undefined && !(mode === 'patch' && value === null)) checkRoomText(value, field);
   }

@@ -24,6 +24,8 @@ def _check_room_settings(fields: dict, *, patch: bool = False, read: bool = Fals
             raise ValueError("Room prompt cannot be combined with purpose, style or rules")
     if fields.get("title") is not None:
         _text(fields["title"], "title")
+    if fields.get("firstMessage") is not None:
+        _text(fields["firstMessage"], "firstMessage")
     for key in ("purpose", "style", "rules"):
         if key not in fields or (patch and fields[key] is None):
             continue
