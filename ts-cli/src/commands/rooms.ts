@@ -8,6 +8,7 @@
  */
 
 import { parseCommandArgs } from '../core/argv.js';
+import { resolveSessionId, sessionIdOptions, sessionUuid } from '../core/session-id.js';
 import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
@@ -16,7 +17,7 @@ import type { HyperCLI, RoomMessage } from '@hypercli.com/sdk';
 export const name = 'rooms';
 export const summary = 'Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.';
 export const usage = [
-  'hyper rooms create [agent-id...] [--title TITLE] [--purpose TEXT] [--style TEXT] [--rule TEXT]... [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
+  'hyper rooms create [agent-id...] [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
   'hyper rooms get <room-id> [--json]',
   'hyper rooms invite <room-id> <email> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
@@ -26,12 +27,15 @@ export const usage = [
   'hyper rooms children <room-id> [--json]',
   'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--json]',
   'hyper rooms session-budget <session-id> [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
-  'hyper rooms update <room-id> [--title TITLE] [--purpose TEXT] [--style TEXT] [--rule TEXT]... [--token-limit N|none] [--agent-turn-limit N|none] [--status live|archived] [--json]',
+  'hyper rooms update <room-id> [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--status live|archived] [--json]',
   'hyper rooms message <session-id> <body...> [--reply-to MESSAGE-ID] [--json]',
+  'hyper rooms message [--id UUID] "BODY" [--reply-to MESSAGE-ID] [--json] (defaults to HYPER_SESSION_ID)',
 ];
 
 const ARG_SPEC = {
+  ...sessionIdOptions,
   title: { type: 'string' },
+  prompt: { type: 'string', multiple: true },
   purpose: { type: 'string' },
   style: { type: 'string' },
   rule: { type: 'string', multiple: true },
@@ -43,7 +47,7 @@ const ARG_SPEC = {
 } as const;
 
 const ALLOWED_FLAGS: Record<string, readonly string[]> = {
-  create: ['title', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit'],
+  create: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit'],
   get: [],
   invite: [],
   participant: ['member-grant-id'],
@@ -51,8 +55,8 @@ const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   children: [],
   'session-budget': ['token-limit', 'agent-turn-limit'],
   'child-create': ['title'],
-  update: ['title', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit', 'status'],
-  message: ['reply-to'],
+  update: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit', 'status'],
+  message: ['id', 'session-id', 'reply-to'],
 };
 
 /** Undefined preserves the knob; 'none' is the explicit product default; else a non-negative integer. */
@@ -121,6 +125,12 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const tokenLimit = parseLimit(parsed.values['token-limit'], '--token-limit');
   const agentTurnLimit = parseLimit(parsed.values['agent-turn-limit'], '--agent-turn-limit');
   const rules = Array.isArray(parsed.values.rule) ? parsed.values.rule as string[] : undefined;
+  const prompts = parsed.values.prompt as string[] | undefined;
+  if (prompts && prompts.length !== 1) throw new UsageError('Supply --prompt only once');
+  const prompt = prompts?.[0];
+  if (prompt !== undefined && (parsed.values.purpose !== undefined || parsed.values.style !== undefined || rules !== undefined)) {
+    throw new UsageError('--prompt cannot be combined with --purpose, --style or --rule');
+  }
   const status = optionalText(parsed.values.status);
   if (status !== undefined && status !== 'live' && status !== 'archived') {
     throw new UsageError('--status must be live or archived');
@@ -137,10 +147,19 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   if (['get', 'update', 'children'].includes(command) && rest.length !== 1) {
     throw new UsageError(`rooms ${command} requires one room ID`);
   }
-  const [sessionId, ...bodyWords] = command === 'message' ? rest : [undefined];
-  const messageBody = command === 'message' ? bodyWords.join(' ').trim() : undefined;
-  if (command === 'message' && (!sessionId || !messageBody)) {
-    throw new UsageError('rooms message requires a child session ID and a message body');
+  if (command === 'message') {
+    // Keep multi-argument legacy calls unambiguous: never send a mistyped
+    // positional ID as part of the body to a different, inherited session.
+    const hasFlag = parsed.values.id !== undefined || parsed.values['session-id'] !== undefined;
+    const positional = rest.length > 1 || (!hasFlag && sessionUuid.test(rest[0]));
+    const body = (positional ? rest.slice(1) : rest).join(' ');
+    if (!body.trim()) throw new UsageError('rooms message requires a message body');
+    const sessionId = resolveSessionId(parsed.values, positional ? rest[0] : undefined);
+    const replyTo = optionalText(parsed.values['reply-to']);
+    const client = await ctx.client();
+    const message = await client.sessions.createRoomMessage(sessionId, body, replyTo !== undefined ? { replyTo } : {});
+    ctx.output.result(message, renderMessage(message));
+    return;
   }
 
   const client = await ctx.client();
@@ -186,9 +205,11 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     case 'create': {
       const room = await sessions.createRoom(await resolveAgentRefs(client, rest), {
         title: optionalText(parsed.values.title),
-        purpose: optionalText(parsed.values.purpose),
-        style: optionalText(parsed.values.style),
-        ...(rules !== undefined ? { rules } : {}),
+        ...(prompt !== undefined ? { prompt } : {
+          purpose: optionalText(parsed.values.purpose),
+          style: optionalText(parsed.values.style),
+          ...(rules !== undefined ? { rules } : {}),
+        }),
         ...(tokenLimit !== undefined ? { tokenLimit } : {}),
         ...(agentTurnLimit !== undefined ? { agentTurnLimit } : {}),
       });
@@ -224,6 +245,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     case 'update': {
       const room = await sessions.updateRoom(rest[0], {
+        ...(prompt !== undefined ? { prompt } : {}),
         ...(parsed.values.title !== undefined ? { title: parsed.values.title as string } : {}),
         ...(parsed.values.purpose !== undefined ? { purpose: parsed.values.purpose as string } : {}),
         ...(parsed.values.style !== undefined ? { style: parsed.values.style as string } : {}),
@@ -233,14 +255,6 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         ...(status !== undefined ? { status: status as 'live' | 'archived' } : {}),
       });
       ctx.output.result(room, rowsBlock([['room_id', room.id], ['status', room.status]]).join('\n'));
-      return;
-    }
-    case 'message': {
-      const replyTo = optionalText(parsed.values['reply-to']);
-      const message = await sessions.createRoomMessage(
-        sessionId as string, messageBody as string, replyTo !== undefined ? { replyTo } : {},
-      );
-      ctx.output.result(message, renderMessage(message));
       return;
     }
   }

@@ -167,6 +167,13 @@ function fakeAcpClient(chunks: string[], sessionId = 'sess-acp-1') {
 // ---------- family dispatch: every runtime rides ACP ----------
 
 describe('hyper agents chat — family dispatch', () => {
+  it('preserves a quoted prompt including whitespace and final LF', async () => {
+    const { acpConnect, client } = fakeAcpClient(['ok']);
+    const agent = chatAgentFixture({ runtime: 'opencode', acpConnect });
+    const text = '  /goal Check 文  \n';
+    await agents.run(makeCtx(fakeClient(chatDeployments([agent])), 'table'), ['chat', ID_A, text]);
+    expect(client.prompt).toHaveBeenCalledExactlyOnceWith('sess-acp-1', text);
+  });
   it.each(['openclaw', 'hermes-agent', 'openclaw_acp', 'hermes_acp', 'opencode', 'buzz-agent'])(
     '%s: ACP connect/newSession/prompt, fresh session by default',
     async (runtime) => {

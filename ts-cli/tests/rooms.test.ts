@@ -14,7 +14,7 @@ beforeEach(() => {
   vi.spyOn(process.stdout, 'write').mockImplementation((value) => { stdout += String(value); return true; });
   vi.spyOn(process.stderr, 'write').mockImplementation((value) => { stderr += String(value); return true; });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 const SESSION_ID = '2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31';
 const AGENT_A = '3f6c9a20-1b4d-4e5f-8a7c-2d0e9f1b3a45';
@@ -255,6 +255,25 @@ describe('hyper rooms', () => {
     });
   });
 
+  it('accepts raw Markdown for create/update, including explicit clearing', async () => {
+    const { ctx, api } = setup();
+    const prompt = '# Raw\r\n  x\n';
+    await rooms.run(ctx, ['create', '--prompt', prompt]);
+    expect(api.createRoom).toHaveBeenCalledWith([], { prompt });
+    await rooms.run(ctx, ['update', PARENT_ID, '--prompt', '']);
+    expect(api.updateRoom).toHaveBeenCalledWith(PARENT_ID, { prompt: '' });
+  });
+
+  it('preserves a quoted body for positional, environment and explicit targets', async () => {
+    const { ctx, api } = setup();
+    const body = '  /goal Check 文  \n';
+    vi.stubEnv('HYPER_SESSION_ID', SESSION_ID);
+    await rooms.run(ctx, ['message', body]);
+    await rooms.run(ctx, ['message', '--id', AGENT_B, body]);
+    await rooms.run(ctx, ['message', AGENT_A, body]);
+    expect(api.createRoomMessage.mock.calls).toEqual([[SESSION_ID, body, {}], [AGENT_B, body, {}], [AGENT_A, body, {}]]);
+  });
+
   it('posts a message body and reply reference', async () => {
     const { ctx, api } = setup();
     await rooms.run(ctx, ['message', SESSION_ID, 'Can you look', 'at the build failure?', '--reply-to', 'msg-0']);
@@ -283,6 +302,9 @@ describe('hyper rooms', () => {
     ['get'], ['get', 'a', 'b'],
     ['update'], ['update', 'a', 'b'],
     ['message'], ['message', SESSION_ID], ['message', '   '],
+    ['message', 'bad', 'hello'], ['message', SESSION_ID, 'hello', '--id', AGENT_A],
+    ['create', '--prompt', 'one', '--prompt', 'two'],
+    ['create', '--purpose', 'x', '--prompt', 'y'], ['update', PARENT_ID, '--rule', 'x', '--prompt', ''],
     ['get', PARENT_ID, '--title', 'x'],
     ['create', AGENT_A, '--status', 'live'],
     ['message', SESSION_ID, 'hi', '--title', 'x'],

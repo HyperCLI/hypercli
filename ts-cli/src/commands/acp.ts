@@ -2,22 +2,22 @@ import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { parseCommandArgs } from '../core/argv.js';
+import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { CliError, UsageError } from '../core/errors.js';
 import type { CommandContext } from '../core/types.js';
 import { APP_VERSION } from '../version.js';
 
 export const name = 'acp';
 export const summary = 'Publish files through the local Hyper-ACP host';
-export const usage = ['hyper acp attach --file PATH [--session-id UUID]'];
+export const usage = ['hyper acp attach --file PATH [--id UUID | --session-id UUID] (defaults to HYPER_SESSION_ID)'];
 
 export async function run(ctx: CommandContext, args: string[]): Promise<number | void> {
-  const parsed = parseCommandArgs(args, { file: { type: 'string' }, 'session-id': { type: 'string' } });
+  const parsed = parseCommandArgs(args, { file: { type: 'string' }, ...sessionIdOptions });
   if (parsed.help) { ctx.output.result(usage, usage.join('\n')); return; }
   if (parsed.positionals.length !== 1 || parsed.positionals[0] !== 'attach') throw new UsageError(usage[0]!);
   const file = parsed.values.file;
-  const sessionId = parsed.values['session-id'] ?? process.env.HYPER_SESSION_ID;
   if (typeof file !== 'string' || !file) throw new UsageError('--file is required');
-  if (typeof sessionId !== 'string' || !sessionId) throw new UsageError('HYPER_SESSION_ID or --session-id is required');
+  const sessionId = resolveSessionId(parsed.values);
   const bearer = process.env.HYPER_AGENTS_API_KEY;
   if (!bearer) throw new CliError('HYPER_AGENTS_API_KEY is required for the local host');
   const port = process.env.HYPER_ACP_MCP_PORT ?? '18521';

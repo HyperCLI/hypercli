@@ -275,15 +275,37 @@ function asDeployments(client: HyperCLI): MockDeployments {
   return client.deployments as unknown as MockDeployments;
 }
 
+const sessionId = '58387b0b-d4aa-43b3-875c-888750d43c57';
+
+it('reads the bound session by default and honors an explicit ID', async () => {
+  const sessions = { getSession: vi.fn().mockResolvedValue({ participants: [] }), getMessages: vi.fn().mockResolvedValue({ items: [] }) };
+  const { ctx } = makeCtx({ sessions } as unknown as HyperCLI, 'json');
+  vi.stubEnv('HYPER_SESSION_ID', sessionId);
+  await agents.run(ctx, ['messages']);
+  await agents.run(ctx, ['messages', '--id', ID_A]);
+  expect(sessions.getSession.mock.calls).toEqual([[sessionId], [ID_A]]);
+  expect(sessions.getMessages.mock.calls.map(([id]) => id)).toEqual([sessionId, ID_A]);
+});
+
+it.each([[], ['bad'], ['--id', ''], [sessionId, '--id', ID_A], ['--id', sessionId, '--id', ID_A]])(
+  'rejects invalid or conflicting session IDs before creating a client: %j', async (...args) => {
+    vi.stubEnv('HYPER_SESSION_ID', 'invalid');
+    const { ctx, clientFactory } = makeCtx(fakeClient(), 'json');
+    await expect(agents.run(ctx, ['messages', ...args])).rejects.toBeInstanceOf(UsageError);
+    expect(clientFactory).not.toHaveBeenCalled();
+  },
+);
+
 it('applies confirmed operations without refetching, preserves the page and hides receipts', async () => {
-  const getMessages = vi.fn().mockResolvedValue({ items: [{ ...reactionFixture.row, sessionId: 'session-1', messageId: 'message-1' }], hasMore: true, nextCursor: 'still-older' });
+  const event = { ...reactionFixture.event, session_id: sessionId };
+  const getMessages = vi.fn().mockResolvedValue({ items: [{ ...reactionFixture.row, sessionId, messageId: 'message-1' }], hasMore: true, nextCursor: 'still-older' });
   const subscribe = vi.fn(async (handler, options) => {
     await options.onReady();
-    await handler({ ...reactionFixture.event, agent_id: 'foreign-agent' });
-    await handler({ ...reactionFixture.event, session_id: 'other-session' });
-    await handler(reactionFixture.event);
-    await handler(reactionFixture.event);
-    const room = {type:'roomReaction',session_id:'session-1',message_id:'message-1',meta:{...reactionFixture.event.meta,reactions:{},reactionUpdatedAt:'2026-10-17T13:00:00.000005Z'}};
+    await handler({ ...event, agent_id: 'foreign-agent' });
+    await handler({ ...event, session_id: 'other-session' });
+    await handler(event);
+    await handler(event);
+    const room = {type:'roomReaction',session_id:sessionId,message_id:'message-1',meta:{...event.meta,reactions:{},reactionUpdatedAt:'2026-10-17T13:00:00.000005Z'}};
     await handler({...room,session_id:'sibling'});
     await handler({...room,message_id:'foreign'});
     await handler(room);
@@ -291,7 +313,7 @@ it('applies confirmed operations without refetching, preserves the page and hide
   });
   const client = { sessions: { getSession: vi.fn().mockResolvedValue({ participants: [{ kind: 'agent', participantId: 'agent-1' }] }), getMessages }, deployments: { subscribe } } as unknown as HyperCLI;
   const { ctx } = makeCtx(client, 'json');
-  await agents.run(ctx, ['messages', 'session-1', '--follow', '--cursor', 'older-page', '--limit', '25']);
+  await agents.run(ctx, ['messages', sessionId, '--follow', '--cursor', 'older-page', '--limit', '25']);
   const snapshots = stdout().trim().split('\n').map(line => JSON.parse(line));
   expect(snapshots).toHaveLength(3);
   expect(snapshots[2].type).toBe("roomReaction");
@@ -302,7 +324,7 @@ it('applies confirmed operations without refetching, preserves the page and hide
   expect(snapshots[1].nextCursor).toBe('still-older');
   expect(stdout()).not.toContain('private-native-receipt');
   expect(getMessages).toHaveBeenCalledTimes(2); // initial + reconnect only
-  expect(getMessages.mock.calls.every(call => call[0] === 'session-1' && call[1].cursor === 'older-page' && call[1].limit === 25)).toBe(true);
+  expect(getMessages.mock.calls.every(call => call[0] === sessionId && call[1].cursor === 'older-page' && call[1].limit === 25)).toBe(true);
 });
 
 async function runErr(ctx: CommandContext, args: string[]): Promise<unknown> {

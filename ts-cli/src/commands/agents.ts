@@ -48,6 +48,7 @@ import {
   type RoutineUpdateOptions,
 } from '@hypercli.com/sdk';
 import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
+import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
 import { CliError, UsageError } from '../core/errors.js';
@@ -65,7 +66,7 @@ export const usage = [
   'hyper agents start <id>',
   'hyper agents set runtime <id> <runtime>  (resets the launch image to the runtime default)',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
-  'hyper agents messages <session-id> [--cursor CURSOR] [--limit N] [--follow] (read-only; follow emits current snapshots)',
+  'hyper agents messages [<session-id> | --id UUID] [--cursor CURSOR] [--limit N] [--follow] (defaults to HYPER_SESSION_ID; read-only; follow emits current snapshots)',
   'hyper agents stop <id> [--yes]',
   'hyper agents delete <id> [--yes]',
   'hyper agents exec <id> [--] CMD [ARGS...]',
@@ -1717,8 +1718,8 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const [ref, ...promptParts] = parsed.positionals;
   if (!ref) throw new UsageError('missing agent id');
-  const promptText = promptParts.join(' ').trim();
-  if (!promptText) throw new UsageError('missing prompt: hyper agents chat <id> <prompt...>');
+  const promptText = promptParts.join(' ');
+  if (!promptText.trim()) throw new UsageError('missing prompt: hyper agents chat <id> <prompt...>');
   const sessionName = str(parsed, 'session');
   if (sessionName !== undefined && !sessionName.trim()) throw new UsageError('--session must not be empty');
   const stream = parsed.values.stream === true;
@@ -2194,9 +2195,10 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
 // ---------------------------------------------------------------------------
 
 async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number | void> {
-  const parsed = parseCommandArgs(args, { cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
+  const parsed = parseCommandArgs(args, { ...sessionIdOptions, cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
   if (parsed.help) return printHelp();
-  const sessionId = onePositional(parsed, 'session id');
+  if (parsed.positionals.length > 1) throw new UsageError('Expected at most one session ID');
+  const sessionId = resolveSessionId(parsed.values, parsed.positionals[0]);
   const limit = Number(str(parsed, 'limit') ?? 20);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new UsageError('--limit must be an integer from 1 through 200');
   const client = await ctx.client();

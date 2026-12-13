@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SessionsAPI } from '../src/sessions.js';
+import { formatRoomPrompt, SessionsAPI, unrollRoomPrompt } from '../src/sessions.js';
 import { HTTPClient } from '../src/http.js';
 
 const ROOM_ID = '2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31';
@@ -65,8 +65,57 @@ function messageRow(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
+describe('user-authored room drafts', () => {
+  it('orders only populated sections and retains user text inside them', () => {
+    const text = '## Purpose\n調査\n\n  notes\n\n## Style\nBrief\n\n## Rules\n- One\n- Two';
+    const draft = { purpose: '調査\n\n  notes', style: 'Brief', rules: ['One', 'Two'] };
+    expect(formatRoomPrompt({ ...draft, purpose: '調査\r\n\r\n  notes', rules: 'One\r\n \r\nTwo' })).toBe(text);
+    expect(unrollRoomPrompt(text)).toEqual(draft);
+    expect(formatRoomPrompt({ purpose: ' ', rules: ['\t'], style: 'Brief' })).toBe('## Style\nBrief');
+    expect(formatRoomPrompt({ purpose: '\n', style: '', rules: [] })).toBe('');
+    expect(formatRoomPrompt(unrollRoomPrompt(''))).toBe('');
+  });
+
+  it.each([
+    '  # Raw\r\n## Purpose\r\nx\r\n', '## Rules\n1. One', '## Rules\n- One\ncontinuation',
+    '## Purpose\nx\n\n## Purpose\ny', '## Style\nx\n\n## Purpose\ny', '## Purpose\nx\n## Style\ny',
+    '## Purpose\nx\n\n## Other\ny', '## Purpose\n```\n\n## Style\ny\n```', '## Purpose\nx\n',
+  ])('keeps noncanonical or ambiguous Markdown raw: %j', prompt => {
+    expect(unrollRoomPrompt(prompt)).toEqual({ prompt });
+    expect(formatRoomPrompt({ prompt })).toBe(prompt);
+  });
+});
+
 describe('explicit room creation and readback', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('sends one prompt without legacy defaults, reads it from a child, and clears explicitly', async () => {
+    const prompt = '  ## Literal\r\n\n- text  \n';
+    const parent = { id: OWNER_ID, session_id: ROOM_ID, token_limit: null, agent_turn_limit: null, prompt };
+    const http = {
+      get: vi.fn().mockResolvedValue(roomRow({ prompt, purpose: undefined, style: undefined, rules: undefined })),
+      post: vi.fn().mockResolvedValue(parent), patch: vi.fn().mockResolvedValue({ ...parent, prompt: '' }),
+    };
+    const api = new SessionsAPI(http);
+    expect((await api.createRoom([AGENT_A], { prompt, title: 'Title' })).prompt).toBe(prompt);
+    expect(http.post).toHaveBeenCalledExactlyOnceWith('/rooms', {
+      title: 'Title', prompt, agents: [AGENT_A], token_limit: null, agent_turn_limit: null,
+    }, { retries: 1, redirect: 'error' });
+    expect((await api.getRoomSession(ROOM_ID)).prompt).toBe(prompt);
+    await api.updateRoom(OWNER_ID, { prompt: '', tokenLimit: 0 });
+    expect(http.patch).toHaveBeenCalledExactlyOnceWith(`/rooms/${OWNER_ID}`, { prompt: '', token_limit: 0 });
+  });
+
+  it('refuses competing brief inputs instead of losing edits', async () => {
+    const http = { get: vi.fn(), post: vi.fn(), patch: vi.fn() };
+    const api = new SessionsAPI(http);
+    await expect(api.createRoom([], { prompt: '', purpose: 'x' })).rejects.toThrow(/prompt/);
+    await expect(api.updateRoomParent(OWNER_ID, { prompt: 'x', rules: null })).rejects.toThrow(/prompt/);
+    const childOptions = { title: 'Child', prompt: 'x' };
+    await expect(api.createRoomSession(OWNER_ID, [AGENT_A], childOptions)).rejects.toThrow(/parent Room/);
+    expect(http.post).not.toHaveBeenCalled();
+    expect(http.patch).not.toHaveBeenCalled();
+  });
 
   it('posts the documented create body and reads the default policy back', async () => {
     const receipt = {token_limit:null,agent_turn_limit:null,id: OWNER_ID, session_id: ROOM_ID, title: "Build triage", purpose:"Investigate CI failures.", rules:[], style:"", status:"live", created_at:"2026-11-12T10:00:00Z"};

@@ -388,6 +388,8 @@ export interface RoomUser {
   role: 'owner' | 'user';
 }
 
+export { formatRoomPrompt, unrollRoomPrompt, type RoomPromptDraft } from './room-prompt.js';
+
 /** Explicit multiparty room (docs/MULTIPARTY.md) as the product API reads it. */
 export interface RoomRecord {
   /** Child session UUID. The shared parent is roomId. */
@@ -396,6 +398,8 @@ export interface RoomRecord {
   sessionId: string;
   kind: 'room';
   title: string | null;
+  /** Current parent Markdown when supplied by the server, including an explicit empty string. */
+  prompt?: string;
   purpose: string;
   style: string;
   rules: string[];
@@ -420,6 +424,8 @@ export interface RoomRecord {
 export interface RoomCreateOptions {
   /** null (or omitted) leaves the room untitled. */
   title?: string | null;
+  /** Exact Markdown instead of legacy purpose/style/rules. */
+  prompt?: string;
   purpose?: string;
   style?: string;
   rules?: string[];
@@ -436,6 +442,8 @@ export interface RoomCreateOptions {
  */
 export interface RoomUpdateOptions {
   title?: string | null;
+  /** Exact Markdown instead of legacy purpose/style/rules. Omit to preserve; '' clears. */
+  prompt?: string;
   purpose?: string | null;
   style?: string | null;
   rules?: string[] | null;
@@ -635,11 +643,20 @@ function checkedBudgets(row:SessionBudgets):SessionBudgets {
   return row;
 }
 
+function checkRoomPrompt(options: RoomUpdateOptions): void {
+  if (options.prompt === undefined) return;
+  if (typeof options.prompt !== 'string') throw new TypeError('Room prompt must be Markdown text');
+  if (options.purpose !== undefined || options.style !== undefined || options.rules !== undefined) {
+    throw new TypeError('Room prompt cannot be combined with purpose, style or rules');
+  }
+}
+
 /** Normalize one backend `RoomRecord`; refuses non-room payloads. */
 function roomFromWire(row: Record<string, unknown>): RoomRecord {
   if (row.kind !== 'room' || typeof row.room_id !== 'string' || row.session_id !== row.id ||
       typeof row.session_id !== 'string' || row.room_id === row.session_id) throw new TypeError('Invalid room record response');
-  const rules = row.rules;
+  if (row.prompt !== undefined && typeof row.prompt !== 'string') throw new TypeError('Invalid room prompt');
+  const rules = row.rules === undefined && row.prompt !== undefined ? [] : row.rules;
   const agents = row.agents;
   const users = row.users;
   const agentTurnLimit = pick<unknown>(row, 'agent_turn_limit', 'agentTurnLimit');
@@ -660,6 +677,7 @@ function roomFromWire(row: Record<string, unknown>): RoomRecord {
     sessionId: row.session_id,
     kind: 'room',
     title: row.title === undefined || row.title === null ? null : String(row.title),
+    ...(row.prompt !== undefined ? { prompt: row.prompt } : {}),
     purpose: typeof row.purpose === 'string' ? row.purpose : '',
     style: typeof row.style === 'string' ? row.style : '',
     rules: rules.map(String),
@@ -765,6 +783,7 @@ export interface GrantPeriod {
 export interface SessionBudgets { agent_turn_limit: number | null; token_limit: number | null; effective_agent_turn_limit: number; effective_token_limit: number | null }
 export interface RoomParent {
   agent_turn_limit: number | null; token_limit: number | null;
+  prompt?: string;
   id: string; title: string | null; purpose: string; style: string; rules: string[];
   status: 'live' | 'archived' | 'deleted'; created_at: string;
 }
@@ -1131,11 +1150,14 @@ export class SessionsAPI {
    */
   async createRoom(agents: readonly string[] = [], options: RoomCreateOptions = {}): Promise<RoomCreated> {
     if (!this.http.post) throw new Error('Room creation requires a writable HTTP client');
+    checkRoomPrompt(options);
     const result = await this.http.post<RoomCreated>('/rooms', {
       title: options.title ?? null,
-      purpose: options.purpose ?? '',
-      style: options.style ?? '',
-      rules: options.rules ?? [],
+      ...(options.prompt !== undefined ? { prompt: options.prompt } : {
+        purpose: options.purpose ?? '',
+        style: options.style ?? '',
+        rules: options.rules ?? [],
+      }),
       agents: [...agents],
       token_limit: options.tokenLimit ?? null,
       agent_turn_limit: options.agentTurnLimit ?? null,
@@ -1161,6 +1183,7 @@ export class SessionsAPI {
   async updateRoomParent(roomId: string, patch: Omit<RoomUpdateOptions, 'tokenLimit' | 'agentTurnLimit'> &
     Partial<Pick<RoomParent, 'agent_turn_limit' | 'token_limit'>>): Promise<RoomParent> {
     if (!this.http.patch) throw new Error('Room updates require a writable HTTP client');
+    checkRoomPrompt(patch);
     return checkedLimits(await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch));
   }
 
@@ -1172,8 +1195,9 @@ export class SessionsAPI {
     return this.http.get<RoomPage<RoomChild>>(`/rooms/${encodeURIComponent(roomId)}/sessions`, cursor ? { cursor } : {});
   }
 
-  async createRoomSession(roomId: string, agents: readonly string[], options: RoomCreateOptions = {}): Promise<RoomChild> {
+  async createRoomSession(roomId: string, agents: readonly string[], options: Omit<RoomCreateOptions, 'prompt'> = {}): Promise<RoomChild> {
     if (!this.http.post) throw new Error('Session creation requires a writable HTTP client');
+    if ('prompt' in options && options.prompt !== undefined) throw new TypeError('Edit the shared prompt on the parent Room');
     return checkedLimits(await this.http.post<RoomChild>(`/rooms/${encodeURIComponent(roomId)}/sessions`, {
       agents: [...agents], title: options.title ?? null, purpose: options.purpose ?? '', style: options.style ?? '',
       rules: options.rules ?? [], token_limit: options.tokenLimit ?? null, agent_turn_limit: options.agentTurnLimit ?? null,
