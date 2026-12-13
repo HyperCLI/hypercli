@@ -8,17 +8,19 @@ Upload any file type to private, owner-scoped account storage with a 100 MB HTTP
 ## Upload From Disk
 
 ```ts
-const file = await client.files.upload("./image.png");
+const file = await client.files.upload("./report.pdf");
 
 console.log(file.id);
 console.log(file.url);
 ```
 
-Uploads preserve the local basename. Unrecognized extensions use `application/octet-stream`. The SDK infers common MIME types for:
+Uploads preserve the local basename. Extensions are matched case-insensitively, and unrecognized or missing extensions use `application/octet-stream`. The SDK infers common MIME types for:
 
-- PNG, JPEG, GIF, WebP
-- MP3, WAV
-- MP4, WebM
+- Documents and text: TXT, MD, JSON, CSV, HTML, XML, PDF
+- Archives: ZIP, GZ, TAR
+- Images: PNG, JPEG, GIF, WebP, SVG
+- Audio: MP3, WAV
+- Video: MP4, WebM
 
 ## Upload Raw Bytes
 

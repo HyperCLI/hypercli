@@ -3,7 +3,8 @@ import { Files } from '../src/files.js';
 import { Renders } from '../src/renders.js';
 import { HTTPClient } from '../src/http.js';
 import { HyperCLI } from '../src/client.js';
-import { writeFileSync, unlinkSync } from 'fs';
+import { writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 
 describe('product file contract', () => {
@@ -77,6 +78,51 @@ describe('product file contract', () => {
     await files.uploadB64('AAAA', 'blob.bin');
     expect(post).toHaveBeenCalledWith('/api/files/b64', { data: 'AAAA', filename: 'blob.bin' });
     post.mockRestore();
+  });
+
+  it.each([
+    ['notes.txt', Buffer.from('hello world\n'), 'text/plain'],
+    ['readme.md', Buffer.from('# Title\n'), 'text/markdown'],
+    ['data.json', Buffer.from('{"ok":true}'), 'application/json'],
+    ['table.csv', Buffer.from('a,b\n1,2\n'), 'text/csv'],
+    ['page.html', Buffer.from('<p>hi</p>'), 'text/html'],
+    ['feed.xml', Buffer.from('<root/>'), 'application/xml'],
+    ['report.pdf', Buffer.from('%PDF-1.7\n'), 'application/pdf'],
+    ['archive.zip', Buffer.from([0x50, 0x4b, 0x03, 0x04]), 'application/zip'],
+    ['bundle.tar.gz', Buffer.from([0x1f, 0x8b, 0x08]), 'application/gzip'],
+    ['bundle.tar', Buffer.from('tar-bytes'), 'application/x-tar'],
+    ['diagram.svg', Buffer.from('<svg/>'), 'image/svg+xml'],
+    ['payload.bin', Buffer.from([0x00, 0xff, 0x01]), 'application/octet-stream'],
+    ['Makefile', Buffer.from('all:\n\t@echo ok\n'), 'application/octet-stream'],
+    ['PHOTO.PNG', Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'image/png'],
+  ])('upload(%s) infers %s case-insensitively and preserves arbitrary bytes', async (filename, bytes, expectedMime) => {
+    const dir = mkdtempSync(join(tmpdir(), 'hypercli-sdk-files-'));
+    const path = join(dir, filename);
+    writeFileSync(path, bytes);
+    const wire = {
+      id: 'f-1',
+      user_id: 'u-1',
+      filename,
+      content_type: expectedMime,
+      file_size: bytes.length,
+      url: `s3://files/u-1/f-1/${filename}`,
+      state: 'done',
+      error: null,
+      created_at: '2026-12-01T00:00:00Z',
+      download_url: null,
+      expires_at: '2026-12-31T00:00:00Z',
+    };
+    const post = vi.spyOn(http, 'postMultipart').mockResolvedValueOnce(wire);
+    try {
+      const file = await files.upload(path);
+      expect(post).toHaveBeenCalledWith('/api/files/multi', {
+        file: { filename, content: bytes, contentType: expectedMime },
+      });
+      expect(file).toMatchObject({ filename, contentType: expectedMime, fileSize: bytes.length, state: 'done' });
+    } finally {
+      post.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

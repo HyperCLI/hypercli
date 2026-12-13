@@ -193,6 +193,39 @@ describe('hyper files', () => {
     expect(JSON.parse(stdout()).state).toBeNull();
   });
 
+  it.each([
+    ['notes.txt', Buffer.from('arbitrary text\n'), 'text/plain'],
+    ['archive.zip', Buffer.from([0x50, 0x4b, 0x03, 0x04]), 'application/zip'],
+    ['report.pdf', Buffer.from('%PDF-1.7\n'), 'application/pdf'],
+    ['payload.bin', Buffer.from([0x00, 0xff, 0x7f]), 'application/octet-stream'],
+    ['Makefile', Buffer.from('all:\n\t@true\n'), 'application/octet-stream'],
+    ['PHOTO.PNG', Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'image/png'],
+  ])('upload --json: accepts arbitrary file %s (%s)', async (filename, bytes, contentType) => {
+    const source = join(workDir, filename);
+    await writeFile(source, bytes);
+    const upload = vi.fn(async () => fileFixture({
+      filename,
+      contentType,
+      fileSize: bytes.length,
+      url: `s3://hypercli-files/user_123/file_123/${filename}`,
+    }));
+    const client = fakeClient({ upload });
+    const ctx = makeCtx(client, 'json');
+
+    await files.run(ctx, ['upload', source, '--json']);
+
+    expect(upload).toHaveBeenCalledWith(source);
+    const payload = JSON.parse(stdout());
+    expect(payload).toMatchObject({
+      id: 'file_123',
+      filename,
+      contentType,
+      fileSize: bytes.length,
+      state: 'done',
+    });
+    expect(stdout() + stderr()).not.toContain('signature=private');
+  });
+
   it('get: renders id/name/url/created/size', async () => {
     const get = vi.fn(async () => fileFixture());
     const client = fakeClient({ get });

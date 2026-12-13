@@ -35,6 +35,37 @@ function fileFromDict(data: any): File {
   };
 }
 
+const EXTENSION_CONTENT_TYPES: ReadonlyArray<readonly [string, string]> = [
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'],
+  ['.webp', 'image/webp'],
+  ['.svg', 'image/svg+xml'],
+  ['.mp3', 'audio/mpeg'],
+  ['.wav', 'audio/wav'],
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.txt', 'text/plain'],
+  ['.md', 'text/markdown'],
+  ['.json', 'application/json'],
+  ['.csv', 'text/csv'],
+  ['.html', 'text/html'],
+  ['.xml', 'application/xml'],
+  ['.pdf', 'application/pdf'],
+  ['.zip', 'application/zip'],
+  ['.gz', 'application/gzip'],
+  ['.tar', 'application/x-tar'],
+];
+
+function guessContentType(filename: string): string {
+  const lower = filename.toLowerCase();
+  for (const [ext, contentType] of EXTENSION_CONTENT_TYPES) {
+    if (lower.endsWith(ext)) return contentType;
+  }
+  return 'application/octet-stream';
+}
+
 export class Files {
   constructor(private http: HTTPClient) {}
 
@@ -44,17 +75,7 @@ export class Files {
   async upload(filePath: string): Promise<File> {
     const content = readFileSync(filePath);
     const filename = basename(filePath);
-
-    // Guess content type
-    let contentType = 'application/octet-stream';
-    if (filename.endsWith('.png')) contentType = 'image/png';
-    else if (filename.endsWith('.jpg') || filename.endsWith('.jpeg')) contentType = 'image/jpeg';
-    else if (filename.endsWith('.gif')) contentType = 'image/gif';
-    else if (filename.endsWith('.webp')) contentType = 'image/webp';
-    else if (filename.endsWith('.mp3')) contentType = 'audio/mpeg';
-    else if (filename.endsWith('.wav')) contentType = 'audio/wav';
-    else if (filename.endsWith('.mp4')) contentType = 'video/mp4';
-    else if (filename.endsWith('.webm')) contentType = 'video/webm';
+    const contentType = guessContentType(filename);
 
     return this.uploadBytes(content, filename, contentType);
   }
