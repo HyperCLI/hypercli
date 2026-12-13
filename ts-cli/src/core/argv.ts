@@ -20,6 +20,8 @@ import type { OutputFormat } from './output.js';
 
 type Options = NonNullable<ParseArgsConfig['options']>;
 
+export const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const UNIVERSAL_OPTIONS: Options = {
   json: { type: 'boolean', default: false },
   output: { type: 'string', short: 'o' },

@@ -1,5 +1,5 @@
 import { APIError } from '@hypercli.com/sdk';
-import { parseCommandArgs } from '../core/argv.js';
+import { FULL_UUID, parseCommandArgs } from '../core/argv.js';
 import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
@@ -22,8 +22,6 @@ function positiveInteger(value: unknown, flag: string): number | undefined {
   }
   return number;
 }
-
-const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const ARG_SPEC = {
   'session-id': { type: 'string', short: 's' },

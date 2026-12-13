@@ -47,7 +47,7 @@ import {
   type RoutineCreateOptions,
   type RoutineUpdateOptions,
 } from '@hypercli.com/sdk';
-import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
+import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
@@ -274,8 +274,6 @@ async function adopt(ctx: CommandContext): Promise<{ client: HyperCLI; d: Deploy
   const client = await ctx.client();
   return { client, d: client.deployments };
 }
-
-const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Resolve a user-typed <id> reference to a full agent id.

@@ -7,8 +7,8 @@
  * this command does none of it client-side.
  */
 
-import { parseCommandArgs } from '../core/argv.js';
-import { resolveSessionId, sessionIdOptions, sessionUuid } from '../core/session-id.js';
+import { FULL_UUID, parseCommandArgs } from '../core/argv.js';
+import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
@@ -30,6 +30,7 @@ export const usage = [
   'hyper rooms update <room-id> [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--status live|archived] [--json]',
   'hyper rooms message [--id SESSION_ID] "<body>" [--reply-to MESSAGE_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper rooms message <session-id> <body...> [--reply-to MESSAGE_ID] [--json]',
+  '  Quote the body as one argument with --id or HYPER_SESSION_ID. For a UUID-only body, pass --id explicitly.',
 ];
 
 const ARG_SPEC = {
@@ -151,7 +152,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     // Keep multi-argument legacy calls unambiguous: never send a mistyped
     // positional ID as part of the body to a different, inherited session.
     const hasFlag = parsed.values.id !== undefined || parsed.values['session-id'] !== undefined;
-    const positional = rest.length > 1 || (!hasFlag && sessionUuid.test(rest[0]));
+    const positional = rest.length > 1 || (!hasFlag && FULL_UUID.test(rest[0]));
     const body = (positional ? rest.slice(1) : rest).join(' ');
     if (!body.trim()) throw new UsageError('rooms message requires a message body');
     const sessionId = resolveSessionId(parsed.values, positional ? rest[0] : undefined);

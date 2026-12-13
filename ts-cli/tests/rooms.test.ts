@@ -274,6 +274,17 @@ describe('hyper rooms', () => {
     expect(api.createRoomMessage.mock.calls).toEqual([[SESSION_ID, body, {}], [AGENT_B, body, {}], [AGENT_A, body, {}]]);
   });
 
+  it('requires an explicit target for a UUID-only body even with a bound session', async () => {
+    const { ctx, api, client } = setup();
+    vi.stubEnv('HYPER_SESSION_ID', SESSION_ID);
+    const body = AGENT_A.toUpperCase();
+    await expect(rooms.run(ctx, ['message', body])).rejects.toThrow(/message body/);
+    expect(client).not.toHaveBeenCalled();
+    await rooms.run(ctx, ['message', '--id', AGENT_B, body]);
+    await rooms.run(ctx, ['message', SESSION_ID, body]);
+    expect(api.createRoomMessage.mock.calls).toEqual([[AGENT_B, body, {}], [SESSION_ID, body, {}]]);
+  });
+
   it('posts a message body and reply reference', async () => {
     const { ctx, api } = setup();
     await rooms.run(ctx, ['message', SESSION_ID, 'Can you look', 'at the build failure?', '--reply-to', 'msg-0']);

@@ -46,7 +46,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { APIError, type Agent, type Deployments } from '@hypercli.com/sdk';
-import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
+import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { canonicalRuntimeName } from './agents.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
@@ -171,8 +171,6 @@ async function api<T>(what: string, call: () => Promise<T>): Promise<T> {
 function shortId(id: string): string {
   return id.length > 12 ? id.slice(0, 12) : id;
 }
-
-const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Resolve a user-typed <id> reference to a full agent id (exact, then
