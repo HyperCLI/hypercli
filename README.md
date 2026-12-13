@@ -6,8 +6,8 @@ and shared workspaces.
 
 ## Session context
 
-Use [persona resolution](docs/cli/commands/persona.mdx) for current USER and
-effective SOUL. Send user messages unchanged.
+Use [persona commands](docs/cli/commands/persona.mdx) for session persona
+guidance, USER, and optional SOUL overrides. Send user messages unchanged.
 
 ## SDKs
 

@@ -1,19 +1,20 @@
 ---
 title: hyper soul
-description: Read or update canonical default Agent SOUL.
+description: Read or update an agent's user-authored SOUL override.
 ---
 
-`hyper soul` reads or replaces the canonical SOUL of one agent, its default
-behavior document in Markdown. A selected persona overrides it as the
-effective SOUL, which
-[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) shows.
+`hyper soul` reads or replaces an agent's user-authored SOUL override in
+Markdown (`Agent.meta.soul`). A selected persona supplies additional guidance
+([`hyper persona`](/cli/commands/persona)), and
+[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) returns
+the combined view.
 `hyper soul` is a shorthand for `hyper agent <id> soul`.
 
 ## Commands
 
 | Command | What it does | Effect |
 | --- | --- | --- |
-| `hyper soul [--agent <id>] [-f <file>\|-] [--json]` | Print the canonical SOUL, or replace it from a file or stdin | Read-only without `-f`. With `-f`: **remote, durable write** |
+| `hyper soul [--agent <id>] [-f <file>\|-] [--json]` | Print the stored SOUL override, or replace it from a file or stdin | Read-only without `-f`. With `-f`: **remote, durable write** |
 
 ## Read
 

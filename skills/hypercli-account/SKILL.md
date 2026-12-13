@@ -2,17 +2,18 @@
 name: hypercli-account
 description: >
   Inspect the active HyperCLI identity, capabilities, and entitlements with
-  hyper me, discover live personas with hyper persona list and get, resolve
-  effective persona and owner context through the hypercli-agents MCP server,
-  manage account profile and Agent metadata with hyper user and hyper soul,
-  and write the local product API key with hyper configure. Use for who-am-I,
-  capability, entitlement, and profile questions; hypercli-auth owns
-  credential precedence and auth failure diagnosis, grant-code redemption
-  belongs to hypercli-agents, and billing, API-key, and wallet reads are not
-  CLI commands in this release.
+  hyper me, read session persona guidance with hyper persona, discover live
+  personas with hyper persona list and get, manage account profile and Agent
+  SOUL overrides with hyper user and hyper soul, and write the local product
+  API key with hyper configure. Use for who-am-I, capability, entitlement,
+  persona, and profile questions; hypercli-auth owns credential precedence
+  and auth failure diagnosis, grant-code redemption belongs to
+  hypercli-agents, and billing, API-key, and wallet reads are not CLI
+  commands in this release.
 commands:
   - hyper me
   - hyper me --json
+  - hyper persona
   - hyper persona list
   - hyper persona get <id>
   - hyper persona resolve
@@ -36,12 +37,13 @@ installed `--help` when exactness matters.
 | Area | Command |
 | --- | --- |
 | Identity, capabilities, entitlements | `hyper me` |
+| Session persona guidance | `hyper persona [--id SESSION_ID] [--json]` |
 | Live persona catalog and content | `hyper persona list`, `hyper persona ls`, `hyper persona get <id>` |
-| Effective persona and owner USER (CLI fallback) | `hyper persona resolve [--agent <id>]` |
+| Combined USER and effective SOUL view | `hyper persona resolve [--agent <id>]` |
 | Read, set, or clear Agent persona selection | `hyper agent <id> persona [<persona-id>] [--clear]` |
 | Account profile | `hyper user [--json] [-f <file>|-]` |
-| Agent soul | `hyper soul [--agent <id>] [-f <file>|-]` |
-| Canonical Agent SOUL by ID | `hyper agent <id> soul` |
+| Agent SOUL override | `hyper soul [--agent <id>] [-f <file>|-]` |
+| Agent SOUL override by ID | `hyper agent <id> soul` |
 | Write the local product API key | `hyper configure` |
 
 Passwords an account keeps stored for tools are not the API keys that sign

@@ -16,9 +16,13 @@ this repository or its build contexts.
 - Forward user and Buzz turns as ordinary ACP content, preserving their order.
   Keep routing and attribution out of message text. Images seed no instruction files.
 - Use product MCP `hyper_skills` or `hyper skills` to read current platform skills.
-- Read current USER and effective SOUL through the `hypercli-agents` MCP server
-  (`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) where available, or
-  use the authenticated CLI `hyper persona resolve`.
+- Read current bootstrap context through product MCP (`hyper_persona`,
+  `hyper_user`, `hyper_soul`) or CLI (`hyper persona`, `hyper user`,
+  `hyper soul`), where SOUL is the user's optional override and a selected
+  persona adds guidance. The local `hypercli-agents` MCP server
+  (`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) and
+  `hyper persona resolve` return the combined view and honor enabled debug
+  overrides.
 - The private mono's `acp/hyper-acp` owns hosted ACP startup. Plain ACP launches run
   `hyper-acp` with `HYPER_ACP_AGENT_COMMAND` and `HYPER_ACP_AGENT_ARGS`.
   Buzz/Nostr launches run `hyper-acp` with Buzz credentials, which links the copied

@@ -169,6 +169,8 @@
         { "argv": ["--help"] },
         { "argv": ["create", "--help"] },
         { "argv": ["get", "--help"] },
+        { "argv": ["prompt", "--help"] },
+        { "argv": ["participants", "--help"] },
         { "argv": ["grants", "--help"] },
         { "argv": ["grant", "--help"] },
         { "argv": ["revoke", "--help"] },

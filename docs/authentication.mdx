@@ -287,7 +287,7 @@ An ordinary managed runtime has `agents:none`. Its runtime binding, checked
 against the live Agent on every request, provides implicit self access:
 supported operations on its own deployment only, never sibling management. It
 does not receive literal `agents:self`. Existing Atlas generations keep their
-issued grants. Older Orchestra-issued Atlas deployments without a local
+issued grants. Legacy Atlas deployments without an Agents-managed local
 generation require explicit Reset before START. Inspect the actual credential
 rather than inferring grants from the key name.
 An ordinary deployment may use a separately supplied customer product key

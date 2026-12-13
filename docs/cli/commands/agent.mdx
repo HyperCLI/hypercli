@@ -1,12 +1,12 @@
 ---
 title: hyper agent
-description: Read or update canonical Agent SOUL, persona selection, and role metadata.
+description: Read or update an agent's SOUL override, persona selection, and role metadata.
 ---
 
 `hyper agent` reads and updates the durable semantic metadata the Backend
-stores for one agent: its default SOUL, the persona it uses, and its role
-identifier. These commands do not read or write runtime context files and do
-not change a launch environment.
+stores for one agent: its optional user-authored SOUL override, the persona it
+uses, and its role identifier. These commands do not read or write runtime
+context files and do not change a launch environment.
 
 `hyper agent --help` prints all three commands.
 
@@ -14,7 +14,7 @@ not change a launch environment.
 
 | Command | What it does | Effect |
 | --- | --- | --- |
-| `hyper agent <id> soul [-f <file>\|-]` | Read the default SOUL, or replace it with a file's content. | Read, or a durable Backend edit |
+| `hyper agent <id> soul [-f <file>\|-]` | Read the stored SOUL override, or replace it with a file's content. | Read, or a durable Backend edit |
 | `hyper agent <id> persona [<id> \| --clear]` | Read the selected persona, select one, or clear the selection. | Read, or a durable Backend edit |
 | `hyper agent <id> role [value]` | Read the role identifier, set it, or clear it with an empty string. | Read, or a durable Backend edit |
 
@@ -29,14 +29,14 @@ hyper agent <id> soul -f SOUL.md
 cat SOUL.md | hyper agent <id> soul -f -
 ```
 
-Reads emit only Markdown on stdout. `-f` replaces canonical `Agent.meta.soul`
+Reads emit only Markdown on stdout. `-f` replaces `Agent.meta.soul`
 with the file's UTF-8 contents, including empty content, and `-f -` reads
 stdin. JSON output is `{"agent_id":"...","soul":"..."}`.
 
-This is default SOUL, not necessarily effective SOUL: a selected persona wins.
-Use [`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for
-the current effective body and [`hyper soul`](/cli/commands/soul) for the
-shorthand.
+This is the user's stored SOUL override, not the selected persona guidance.
+Use [`hyper persona`](/cli/commands/persona) for session persona guidance,
+[`hyper persona resolve`](/cli/commands/persona#resolve-current-context) for
+the combined view, and [`hyper soul`](/cli/commands/soul) for the shorthand.
 
 ## Persona selection
 
@@ -48,9 +48,9 @@ hyper agent <id> persona --json
 ```
 
 The value is an exact catalog persona ID, stored in `Agent.meta.persona`.
-`--clear` removes the selection and restores default SOUL as effective SOUL.
+`--clear` removes the selection so only the stored SOUL override applies.
 It cannot be combined with a value. Selection does not author persona source,
-modify default SOUL, or change USER. Discover and inspect IDs with
+modify the stored SOUL override, or change USER. Discover and inspect IDs with
 [`hyper persona list` and `hyper persona get`](/cli/commands/persona#dynamic-discovery).
 JSON output includes `agent_id` and `persona`, with `"persona":null` when
 unset.

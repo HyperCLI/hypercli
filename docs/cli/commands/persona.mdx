@@ -1,11 +1,11 @@
 ---
 title: hyper persona
-description: Discover behavioral personas and resolve current canonical USER plus effective SOUL.
+description: Read session persona guidance, discover personas, and resolve USER plus SOUL.
 ---
 
-`hyper persona` is a read-only surface for personas, the behavior documents the
-platform publishes: see which exist, read one, and find the USER and effective
-SOUL an agent resolves to right now.
+`hyper persona` is a read-only surface for personas, the behavioral guidance
+documents the platform publishes: read the current session's persona guidance,
+list available personas, read one, or resolve USER and effective SOUL.
 Every list, get, and resolve request goes through the authenticated backend at
 call time. The CLI does not ship or read a generated persona catalog, select a
 persona, mutate agent metadata, or write `USER.md` or `SOUL.md`. Selecting a
@@ -13,13 +13,14 @@ persona is [`hyper agent <id> persona`](/cli/commands/agent#persona-selection).
 
 ## Commands
 
-Three subcommands exist and none is hidden from `--help`. All are read-only.
+All forms are read-only and none is hidden from `--help`.
 
 | Command | What it does |
 | --- | --- |
+| `hyper persona [--id SESSION_ID] [--json]` | Read the current session's persona guidance (defaults to `HYPER_SESSION_ID`; alias `--session-id`) |
 | `hyper persona list\|ls [--source live] [--json]` | List the persona catalog |
 | `hyper persona get <id> [--source live] [--json]` | Print one persona's assembled Markdown |
-| `hyper persona resolve [--agent <id>] [--json]` | Print the current USER and effective SOUL of one agent |
+| `hyper persona resolve [--agent <id>] [--json]` | Print the combined USER and effective SOUL view for one agent |
 
 `--source` accepts only `live`, the default. Any other value exits 2.
 
@@ -49,7 +50,7 @@ Resolution is always live and has no `--source` option. The output has two
 labeled blocks: `--- USER ---` with the account profile from
 [`hyper user`](/cli/commands/user), and `--- SOUL: ... ---` with either
 `persona <id> @ <digest>` (the selected persona's current Markdown) or
-`canonical default` (the agent's SOUL from
+`canonical default` (the agent's stored SOUL override from
 [`hyper soul`](/cli/commands/soul)).
 
 Omit `--agent` only with a key bound to exactly one agent; any other key must

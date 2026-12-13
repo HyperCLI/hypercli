@@ -80,8 +80,8 @@ request time; there is no offline catalog, cached prompt, or disk cache.
 - `resolve(agent_id=None)` calls `GET /personas/resolve` and returns the current
   USER and effective SOUL. Backend owns authorization, bound-Agent inference
   and canonical precedence; failures never fall back to a default persona
-- the `canonical_soul(meta)` module helper reads the stored canonical SOUL —
-  `meta["soul"]`, or `meta["ui"]["soul"]` — never the effective selected persona
+- the `canonical_soul(meta)` module helper reads the stored SOUL override —
+  `meta["soul"]`, or `meta["ui"]["soul"]` — never the selected persona guidance
 
 See [personas in the TypeScript SDK](/ts-sdk/personas) for its stronger
 typed guarantees; the Python client returns the raw catalog dictionaries.

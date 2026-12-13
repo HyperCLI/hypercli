@@ -55,7 +55,23 @@ references are:
 | Read a manifest | `hyper workspaces manifest <ref> [--json]` | Remote read |
 | Download or resolve a link | `hyper workspaces download <ref> <path> [--raw] [--dest P] [--json]`, `hyper workspaces download-url <ref> <path> [--json]` | Remote read; signed URL is a capability |
 | Sync projections to disk | `hyper workspaces sync [<ref>] --output-dir DIR [--all] [--ready-only] [--json]` | Local write |
-| Manage grants and invites | `hyper workspaces grant|grants|revoke <ref> …`, `hyper workspaces accept-invite <grant-id>` | Remote mutations |
+| Search workspaces | `hyper workspaces search <query...> [--json]` | Remote read; keyword-ranked workspace listing |
+| Create a workspace | `hyper workspaces create <name> [--slug SLUG] [--description TEXT] [--json]` | Remote, durable |
+| Update a workspace | `hyper workspaces update <ref> [--name TEXT] [--slug SLUG] [--description TEXT] [--json]` | Remote, durable |
+| Delete a workspace | `hyper workspaces delete <ref> [--yes] [--json]` | Remote, durable |
+| Grant access | `hyper workspaces grant <ref> <user\|agent> <subject> [--role ROLE] [--email] [--json]` | Remote, durable |
+| Inspect grants | `hyper workspaces grants <ref> [--json]` | Remote read |
+| Update a grant | `hyper workspaces update-grant <ref> <grant-id> [--role ROLE] [--expires-at ISO\|none] [--json]` | Remote, durable |
+| Revoke access | `hyper workspaces revoke <ref> <grant-id> [--yes] [--json]` | Remote, durable |
+| Accept an invite | `hyper workspaces accept-invite <grant-id> [--json]` | Remote, durable |
+| Read the access snapshot | `hyper workspaces access <ref> [--json]` | Remote read |
+| List workspace agents | `hyper workspaces agents <ref> [--json]` | Remote read |
+| Display or rename in place | `hyper workspaces display <ref> [--name TEXT] [--slug TEXT] [--json]` | Remote read or durable rename |
+| Inspect one file | `hyper workspaces files get <ref> <path> [--json]` | Remote read |
+| Update file metadata | `hyper workspaces files update <ref> <path> [--display-name TEXT] [--keywords KW...] [--summary TEXT] [--json]` | Remote, durable |
+| Regenerate projections | `hyper workspaces files regenerate <ref> <path> [--wait] [--json]` | Remote, durable |
+| Read file metadata | `hyper workspaces files meta <ref> <path> [--json]` | Remote read |
+| Delete a workspace file | `hyper workspaces files delete <ref> <path> [--yes] [--json]` | Remote, durable |
 | Search session memory | `hyper memory search <query...> [--session-id ID] [--agent-id ID] [--cursor CURSOR] [--limit N] [--json]` | Remote read |
 | Read a session summary | `hyper memory summary <ID> [--json]` | Remote read |
 | Read indexed chunks | `hyper memory chunks <ID> [--cursor CURSOR] [--limit N] [--json]` | Remote read |

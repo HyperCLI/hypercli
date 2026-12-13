@@ -20,7 +20,7 @@ on the docs site (https://docs.hypercli.com).
 
 For credential resolution or coding-harness login, load the `hypercli-auth`
 skill. For identity and entitlements load `hypercli-account`. For media
-generation load `hypercli-flows`. For files, workspaces, or memory import
+generation load `hypercli-flows`. For files, workspaces, or session memory
 load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For managed
 runtimes load `hypercli-agents`. For every evidence, visualization, rich-media,
 or interactive DM artifact, load `generate-artifact` and use its complete SDK
@@ -57,10 +57,11 @@ the catalog. `install` writes into an agent and overwrites a same-named
 The other groups, in the order `hyper --help` prints them: `hyper acp`,
 `hyper soul`, `hyper user`, `hyper persona`, `hyper memory`,
 `hyper agents`, `hyper host`, `hyper agent`, `hyper routines`,
-`hyper rooms`, `hyper jobs`, `hyper flow`, `hyper files`,
+`hyper webhooks`, `hyper rooms`, `hyper jobs`, `hyper flow`, `hyper files`,
 `hyper integrations`, `hyper credentials`, `hyper voice`, and
 `hyper websearch`. A group with a skill in this catalog is owned by the
-skill named in the paragraph above; for any other group,
+skill named in the paragraph above; run `hyper skills list` (or `hyper_skills()`)
+to discover additional skills visible to the active key. For any other group,
 `hyper <group> --help` is the reference, with a docs-site page below where
 one exists. `hyper --help` is the authority for the full list the installed
 CLI actually has.
@@ -104,6 +105,7 @@ configuration; its secret-output and approval rules apply there. Read
 - `acp`: https://docs.hypercli.com/cli/commands/acp
 - `host`: https://docs.hypercli.com/cli/commands/host
 - `routines`: https://docs.hypercli.com/cli/commands/routines
+- `webhooks`: https://docs.hypercli.com/cli/commands/webhooks
 - `rooms`: https://docs.hypercli.com/cli/commands/rooms
 - `jobs`: https://docs.hypercli.com/cli/commands/jobs
 - `flow`: https://docs.hypercli.com/cli/commands/flow

@@ -150,8 +150,7 @@ an explicit value is set before prompting and persists until changed.
 
 The result carries the `session_id`. `messages` reads that session, read-only.
 Use `--id SESSION_ID` (alias `--session-id`) or a positional session UUID.
-If omitted, it reads `HYPER_SESSION_ID`. This is paginated history, not a
-dedicated first-human-message lookup.
+If omitted, it reads `HYPER_SESSION_ID`. This is paginated history.
 `--limit N` takes 1 to 200 messages, 20 by default. `--cursor` pages with the
 `nextCursor` of `--json` output. `--follow` (or `-f`) reprints the snapshot when
 it changes, until Ctrl+C. The table lists sequence, message id, role and

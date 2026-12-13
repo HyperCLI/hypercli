@@ -19,6 +19,8 @@ use [`hyper agents chat`](/cli/commands/agents#send-one-prompt-and-read-the-sess
 | --- | --- | --- |
 | `hyper rooms create [agent-id...] [flags]` | Create a room, with its first agents if you name any. | Durable |
 | `hyper rooms get <room-id>` | Read the room. | Read |
+| `hyper rooms prompt [--id SESSION_ID] [--json]` | Read the current parent prompt for a child session (defaults to `HYPER_SESSION_ID`; alias `--session-id`). | Read |
+| `hyper rooms participants [--id SESSION_ID] [--json]` | List current participants (including silent members) and Room URL (defaults to `HYPER_SESSION_ID`; alias `--session-id`). | Read |
 | `hyper rooms invite <room-id> <email>` | Enroll an existing account in the parent room. | Access change, best-effort email |
 | `hyper rooms participant <session-id> <email> [--member-grant-id ID]` | Give a current member access to one child session. | Access change |
 | `hyper rooms children <room-id>` | List the room's child sessions. | Read |
@@ -125,8 +127,12 @@ Posting spends turns and every member reads the text.
 
 ## Room write compatibility
 
-Read the current parent with `hyper rooms get <room-id> --json`. A child
-session ID is not a parent ID. There is no `rooms prompt` command.
+Read the current parent prompt for a child session with `hyper rooms prompt [--id SESSION_ID]`
+(omitting `--id` reads `HYPER_SESSION_ID`) or inspect the parent with
+`hyper rooms get <room-id> --json`. List current members and the Room URL with
+`hyper rooms participants [--id SESSION_ID]`; ordinary Room messages arrive
+prefixed with `handle@room-url: ` by the host (send only the original body).
+A child session ID is not a parent ID.
 During migration, use partial `--purpose`, `--style` and `--rule` edits on
 compatible briefs. Stop on conflicts or a read-only brief; do not overwrite
 or silently convert it.

@@ -31,7 +31,7 @@ const explicit = await client.personas.resolve({ agentId: '<agent-uuid>' });
 
 Both forms call `GET /personas/resolve`, with `agent_id` only for the explicit
 form. The single Backend resolver owns exact bound-Agent inference, owner
-authorization, metadata refreshes, canonical USER, and canonical SOUL
+authorization, metadata refreshes, account USER, and stored SOUL override
 precedence. This is the same logical path as `Deployments.accessIdentity()`,
 `Deployments.get()`, and `UserAPI.getProfile()`; the SDK does not independently
 reassemble or cache that context.
@@ -42,7 +42,7 @@ The returned `PersonaResolution` contains `agentId`, `userId`, `user`, `soul`,
 - valid `Agent.meta.persona`: `soul` is the current assembled `INDEX.md`,
   `personaId`/`revision`/`digest` identify its receipt, and `source` is
   `"persona"`;
-- absent/null selection: `soul` uses Backend canonical SOUL precedence, the
+- absent/null selection: `soul` uses the agent's stored SOUL override, the
   selection fields are null, and `source` is `"canonical"`;
 - invalid selection or any failed USER/Agent/catalog read: the promise rejects;
   no default-SOUL or static-content fallback is returned.

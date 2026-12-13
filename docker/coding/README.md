@@ -335,10 +335,14 @@ ephemeral `/tmp/hypercli-skills/<skill>/` copy. The `hyper_skills` and
 which hyper-acp attaches to hosted OpenCode sessions only. The images
 preserve native user skills and do not seed bundled bodies.
 
-Read context through the local `hypercli-agents` MCP server where available
-(`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) or the authenticated
-CLI `hyper persona resolve`. The resolver returns current owner USER and effective
-SOUL (selected catalog persona or canonical Agent SOUL). Resolver output is used
+Read bootstrap context through product MCP (`hyper_persona`, `hyper_user`,
+`hyper_soul`) or the authenticated CLI (`hyper persona`, `hyper user`,
+`hyper soul`), where SOUL is the user's optional override and a selected
+persona adds guidance. The local `hypercli-agents` MCP server
+(`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) and
+`hyper persona resolve` return the combined view (owner USER and selected
+catalog persona, or the stored SOUL override when no persona is selected) and
+honor enabled debug overrides. Resolver output is used
 in memory, never persisted into native identity files. Runtime self keys cannot
 mutate SOUL or persona selection. Empty context and resolver failures are
 distinct. A user-owned native instruction file is still loaded by its runtime

@@ -20,10 +20,11 @@
     },
     {
       "name": "hypercli-account",
-      "description": "Inspect the active HyperCLI identity, capabilities, and entitlements with hyper me, discover live personas with hyper persona list and get, resolve effective persona and owner context through the hypercli-agents MCP server, manage account profile and Agent metadata with hyper user and hyper soul, and write the local product API key with hyper configure. Use for who-am-I, capability, entitlement, and profile questions; hypercli-auth owns credential precedence and auth failure diagnosis, grant-code redemption belongs to hypercli-agents, and billing, API-key, and wallet reads are not CLI commands in this release.",
+      "description": "Inspect the active HyperCLI identity, capabilities, and entitlements with hyper me, read session persona guidance with hyper persona, discover live personas with hyper persona list and get, manage account profile and Agent SOUL overrides with hyper user and hyper soul, and write the local product API key with hyper configure. Use for who-am-I, capability, entitlement, persona, and profile questions; hypercli-auth owns credential precedence and auth failure diagnosis, grant-code redemption belongs to hypercli-agents, and billing, API-key, and wallet reads are not CLI commands in this release.",
       "commands": [
         "hyper me",
         "hyper me --json",
+        "hyper persona",
         "hyper persona list",
         "hyper persona get <id>",
         "hyper persona resolve",
@@ -34,7 +35,7 @@
     },
     {
       "name": "hypercli-agents",
-      "description": "Create, run, inspect, and control managed HyperCLI agents. Use for `hyper agents` lifecycle and wait, one-shot prompts and session history with `hyper agents chat` and `hyper agents messages`, logs, exec, shell, file copies, harness sign-in with `hyper agents login`, runtime changes with `hyper agents set runtime`, routines, grant activation with `hyper agents activate`, dynamic routes, archive and restore, the hidden read-only `hyper agents config` dump, and the OpenClaw-only `hyper agents models` catalog. Also use for publishing inspectable evidence in a local agent DM, and for attaching a produced file to the current DM with attach_file or `hyper acp attach`. Credential precedence and API-base selection are owned by `hypercli-auth`.",
+      "description": "Create, run, inspect, and control managed HyperCLI agents. Use for `hyper agents` lifecycle and wait, one-shot prompts and session history with `hyper agents chat` and `hyper agents messages`, logs, exec, shell, file copies, harness sign-in with `hyper agents login`, runtime changes with `hyper agents set runtime`, routines, grant activation with `hyper agents activate`, dynamic routes, archive and restore, the hidden read-only `hyper agents config` dump, and the OpenClaw-only `hyper agents models` catalog. Also use for hosted product-MCP `decide`, local hypercli-agents MCP chat discovery, publishing inspectable evidence in a local agent DM, and attaching a produced file to the current DM with attach_file or `hyper acp attach`. Credential precedence and API-base selection are owned by `hypercli-auth`.",
       "commands": [
         "hyper agents --help",
         "hyper acp attach --file <path> --session-id <session-uuid>",
