@@ -434,8 +434,6 @@ export {
   type AgentInferenceTargetInput,
   type AgentInferenceTargetListResponse,
   type AgentInferenceTargetMutationResponse,
-  type AgentPromptResolution,
-  type AgentPromptSource,
   type BrowserDesktopUrlOptions,
   type SlackOAuthStartOptions,
   type SlackOAuthStartResult,

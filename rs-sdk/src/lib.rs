@@ -193,7 +193,7 @@ pub use types::{
     is_agent_transitional_state, parse_agent_log_frame, AgentAccessIdentity, AgentCapacity,
     AgentCorsConfig, AgentDirectoryListing, AgentFileEntry, AgentInferenceTarget,
     AgentInferenceTargetInput, AgentInferenceTargetList, AgentInferenceTargetMutation,
-    AgentLaunchValueMutation, AgentLogFrame, AgentPromptResolution, AgentPromptSource, AgentSize,
+    AgentLaunchValueMutation, AgentLogFrame, AgentSize,
     AgentSlot, AgentSlotInventory, AgentsMe, ApiKey, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
     CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,

@@ -16,8 +16,8 @@ The main agent-related namespaces in the TS SDK are:
 `client.sessions` covers session history, explicit rooms, exact artifact revision
 reads, and human artifact resolutions.
 
-Legacy `resolvePrompt` has no supported Backend resolver. Deployment prompt
-fields do not configure a session opening. Send only the caller's content.
+Send the caller's content unchanged. Read current USER and effective SOUL through
+[persona resolution](/cli/commands/persona).
 
 ## Artifact Reads And Replies
 

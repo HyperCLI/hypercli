@@ -36,8 +36,6 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "AgentCorsConfig",
         "AgentLaunchValueMutation",
         "AgentMeta",
-        "AgentPromptResolution",
-        "AgentPromptSource",
         "AgentRouteConfig",
         "AgentRoutes",
         "AgentSize",

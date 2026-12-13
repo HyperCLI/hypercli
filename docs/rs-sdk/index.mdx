@@ -69,8 +69,8 @@ for how this differs from running a command inside a deployment.
   from runtime paths. `resume_session_stored(session_id)` uses retained
   or discovered setup for that existing session.
 
-Legacy `resolve_prompt` has no supported Backend resolver. Deployment prompt
-fields do not configure a session opening. Send only the caller's content.
+Send the caller's content unchanged. Read current USER and effective SOUL through
+[persona resolution](/cli/commands/persona).
 
 `get_room_with_prompt` and `get_room_session_with_prompt` expose Markdown and
 optional `prompt_conflict`. `format_room_prompt` and `unroll_room_prompt`
