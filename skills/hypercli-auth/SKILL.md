@@ -144,9 +144,10 @@ Customers may override either base through launch `env` or `secrets`. A customer
 on ordinary deployments any broader grants belong to that supplied key. The
 launch owner's auth key is never automatically forwarded. An ordinary issued
 runtime key can use supported operations on its own deployment, never manage
-siblings. Reserved Atlas instead also receives one normal Orchestra-issued
-product key for the owner's account, stored as its `HYPER_API_KEY` launch
-secret. Check the key's actual tags; they alone say what it may do.
+siblings. Agents issues reserved Atlas one non-expiring, owner-wide
+`HYPER_API_KEY` at creation and rotates it on Reset. Use that product key
+for account operations, including GPU jobs and skills. Check `hyper me`
+for current grants. Do not copy the owner's key to a worker.
 
 Explicit `HYPER_ACP_WS_URL` wins; otherwise derive it from the Agents base,
 falling back to the product base only if no Agents base is supplied. Images

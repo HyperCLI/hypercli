@@ -70,26 +70,23 @@ one with `hyper persona get <id>`. Both fetch live content; no generated persona
 These commands accept `--json` and `--source live`; there is no offline persona
 fallback. Catalog failures are errors, not an empty catalog.
 
-For session context, call `hyper_persona_resolve` on the local `hypercli-agents`
-MCP server. One call returns the owner's USER and effective SOUL (the selected
-persona, otherwise the Agent's canonical SOUL). For just one, call `hyper_user`
-or `hyper_soul`. Look for `hypercli-agents_<tool>` or the `hypercli-agents`
-namespace. The server applies enabled disk overrides; do not read or write the
-context files yourself.
-
-Only if those tools are unavailable, use `hyper persona resolve`. Runtime-bound
-keys resolve their own Agent; owner keys supply `--agent <id>`. Empty USER or
-SOUL is valid. Report a resolver failure rather than treating it as empty or
-substituting retained files.
+For session guidance use `hyper persona` or product MCP
+`hyper_persona(session_id: "<uuid>")`. The CLI reads `HYPER_SESSION_ID`
+unless you supply `--id SESSION_ID`. Read the owner's profile with `hyper user`
+or `hyper_user()` and the optional user override with `hyper soul` or
+`hyper_soul()`. Empty USER or SOUL is valid; a failed read is not empty.
+`hyper persona resolve` and local `hypercli-agents` `hyper_persona_resolve`
+return a combined view: USER and the selected persona, or the stored SOUL
+when no persona is selected. Local tools may apply enabled debug overrides.
 
 `hyper user` and `hyper soul` print Backend-owned Markdown; use `-f <file>` or
 `-f -` to replace it.
-`hyper soul` reads canonical SOUL only, not the selected effective persona.
+`hyper soul` reads the user's override, not the selected persona.
 Runtime self keys cannot mutate SOUL or persona selection; those changes require
 an authorized owner key.
 After confirming the exact Agent and obtaining approval, select a catalog ID
 with `hyper agent <id> persona <persona-id>`, or clear the selector with
-`hyper agent <id> persona --clear` to use canonical SOUL. Blank IDs are invalid.
+`hyper agent <id> persona --clear` to use the stored override alone. Blank IDs are invalid.
 Omitting the value reads the selector. Selection changes Backend metadata, not
 persona service source.
 API-key SOUL/selector writes require owner access and `agents:*`; even a wildcard
