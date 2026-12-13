@@ -31,6 +31,8 @@ mod openclaw;
 mod personas;
 mod reactions;
 mod renders;
+mod room_prompt;
+pub use room_prompt::{format_room_prompt, unroll_room_prompt, RoomPromptDraft};
 mod rooms;
 mod routines;
 mod runners;

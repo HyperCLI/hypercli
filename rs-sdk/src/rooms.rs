@@ -234,19 +234,27 @@ pub struct RoomWithPrompt<T> {
     pub room: T,
     /// None means omitted by the server; Some("") is explicit empty Markdown.
     pub prompt: Option<String>,
+    /// Omitted by older servers. A conflict preserves both versions for reconciliation.
+    pub prompt_conflict: Option<bool>,
 }
 
 impl RoomCreateOptions {
-    fn creation_body(&self, agents: &[String]) -> Value {
-        json!({
+    fn creation_body(&self, agents: &[String], child: bool) -> Value {
+        let mut body = json!({
             "title": self.title,
-            "purpose": self.purpose.clone().unwrap_or_default(),
-            "style": self.style.clone().unwrap_or_default(),
-            "rules": self.rules,
             "agents": agents,
             "token_limit": self.token_limit,
             "agent_turn_limit": self.agent_turn_limit,
-        })
+        });
+        for (key, value) in [("purpose", &self.purpose), ("style", &self.style)] {
+            if !child || value.is_some() {
+                body[key] = json!(value.as_deref().unwrap_or_default());
+            }
+        }
+        if !child || !self.rules.is_empty() {
+            body["rules"] = json!(self.rules);
+        }
+        body
     }
 }
 
@@ -313,17 +321,39 @@ fn validated_rule_list(rules: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
-fn room_prompt(row: &Map<String, Value>) -> Result<Option<&str>, HyperCliError> {
-    match row.get("prompt") {
-        None => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
-        _ => Err(HyperCliError::InvalidResponse("Invalid room prompt".into())),
+fn valid_room_settings(row: &Map<String, Value>, patch: bool) -> bool {
+    let text = |value: &Value| value.as_str().is_some_and(|s| !s.contains('\0'));
+    for key in ["title", "prompt", "purpose", "style", "rules"] {
+        let Some(value) = row.get(key) else { continue };
+        if value.is_null() && (key == "title" || (patch && key != "prompt")) {
+            continue;
+        }
+        if key == "rules" {
+            if !value.as_array().is_some_and(|items| items.iter().all(text)) {
+                return false;
+            }
+        } else if !text(value) {
+            return false;
+        }
     }
+    true
+}
+
+fn check_room_write(row: &Map<String, Value>, patch: bool) -> Result<(), HyperCliError> {
+    if row.contains_key("prompt") && ["purpose", "style", "rules"].iter().any(|k| row.contains_key(*k)) {
+        return Err(HyperCliError::Transport("Expected a string prompt without legacy fields".into()));
+    }
+    if !valid_room_settings(row, patch) {
+        return Err(HyperCliError::Transport("Invalid Room prompt or settings".into()));
+    }
+    Ok(())
 }
 
 fn room_rules(row: &Map<String, Value>) -> Result<Vec<String>, HyperCliError> {
-    let prompt = room_prompt(row)?;
-    if prompt.is_some() && !row.contains_key("rules") {
+    if !valid_room_settings(row, false) || row.get("prompt_conflict").is_some_and(|v| !v.is_boolean()) {
+        return Err(HyperCliError::InvalidResponse("Invalid Room prompt or settings".into()));
+    }
+    if row.contains_key("prompt") && !row.contains_key("rules") {
         return Ok(Vec::new());
     }
     row.get("rules").and_then(validated_rule_list)
@@ -331,7 +361,11 @@ fn room_rules(row: &Map<String, Value>) -> Result<Vec<String>, HyperCliError> {
 }
 
 fn with_prompt<T>(row: &Map<String, Value>, room: T) -> Result<RoomWithPrompt<T>, HyperCliError> {
-    Ok(RoomWithPrompt { room, prompt: room_prompt(row)?.map(str::to_owned) })
+    Ok(RoomWithPrompt {
+        room,
+        prompt: row.get("prompt").and_then(Value::as_str).map(str::to_owned),
+        prompt_conflict: row.get("prompt_conflict").and_then(Value::as_bool),
+    })
 }
 
 pub fn room_parent_from_wire(record: &Map<String, Value>) -> Result<RoomParent, HyperCliError> {
@@ -770,7 +804,7 @@ impl RoomsClient<'_> {
         agents: &[String],
         options: &RoomCreateOptions,
     ) -> Result<RoomCreated, HyperCliError> {
-        self.create_parent(agents, options.creation_body(agents)).await.map(|r| r.room)
+        self.create_parent(agents, options.creation_body(agents, false)).await.map(|r| r.room)
     }
 
     /// Create a parent with exact Markdown, including an explicit empty string.
@@ -786,6 +820,7 @@ impl RoomsClient<'_> {
     async fn create_parent(
         &self, agents: &[String], body: Value,
     ) -> Result<RoomWithPrompt<RoomCreated>, HyperCliError> {
+        check_room_write(body.as_object().expect("parent creation object"), false)?;
         let record = Self::read_object(self.request(Method::POST, &["rooms"])?.json(&body)).await?;
         with_prompt(&record, Self::creation_receipt(agents, &record)?)
     }
@@ -937,9 +972,11 @@ impl RoomsClient<'_> {
         agents: &[String],
         options: &RoomCreateOptions,
     ) -> Result<RoomChild, HyperCliError> {
+        let body = options.creation_body(agents, true);
+        check_room_write(body.as_object().expect("child creation object"), false)?;
         let record = Self::read_object(
             self.request(Method::POST, &["rooms", room_id, "sessions"])?
-                .json(&options.creation_body(agents)),
+                .json(&body),
         )
         .await?;
         let id = record
@@ -1088,11 +1125,7 @@ impl RoomsClient<'_> {
     async fn patch_parent(
         &self, room_id: &str, body: &Map<String, Value>,
     ) -> Result<RoomWithPrompt<RoomParent>, HyperCliError> {
-        if let Some(prompt) = body.get("prompt") {
-            if !prompt.is_string() || ["purpose", "style", "rules"].iter().any(|k| body.contains_key(*k)) {
-                return Err(HyperCliError::Transport("Expected a string prompt without legacy fields".into()));
-            }
-        }
+        check_room_write(body, true)?;
         let record = Self::read_object(
             self.request(Method::PATCH, &["rooms", room_id])?
                 .json(body),
@@ -1232,6 +1265,13 @@ impl RoomsClient<'_> {
         user_id: &str,
         member_grant_id: Option<&str>,
     ) -> Result<RoomRecord, HyperCliError> {
+        self.add_participant_with_prompt(session_id, user_id, member_grant_id).await.map(|r| r.room)
+    }
+
+    /// Same grant, retaining current parent Markdown and conflict status.
+    pub async fn add_participant_with_prompt(
+        &self, session_id: &str, user_id: &str, member_grant_id: Option<&str>,
+    ) -> Result<RoomWithPrompt<RoomRecord>, HyperCliError> {
         let mut body = Map::new();
         body.insert("user_id".into(), json!(user_id));
         if let Some(member_grant_id) = member_grant_id {
@@ -1245,7 +1285,7 @@ impl RoomsClient<'_> {
             .json(&Value::Object(body)),
         )
         .await?;
-        room_record_from_wire(&record)
+        with_prompt(&record, room_record_from_wire(&record)?)
     }
 
     /// Grant access to this child by parent-member account email; the
@@ -1255,6 +1295,13 @@ impl RoomsClient<'_> {
         session_id: &str,
         email: &str,
     ) -> Result<RoomRecord, HyperCliError> {
+        self.add_participant_by_email_with_prompt(session_id, email).await.map(|r| r.room)
+    }
+
+    /// Same email grant, retaining current parent Markdown and conflict status.
+    pub async fn add_participant_by_email_with_prompt(
+        &self, session_id: &str, email: &str,
+    ) -> Result<RoomWithPrompt<RoomRecord>, HyperCliError> {
         let record = Self::read_object(
             self.request(
                 Method::POST,
@@ -1263,7 +1310,7 @@ impl RoomsClient<'_> {
             .json(&json!({ "email": email.trim() })),
         )
         .await?;
-        room_record_from_wire(&record)
+        with_prompt(&record, room_record_from_wire(&record)?)
     }
 
     /// Upload one room attachment: raw `application/octet-stream` bytes in,

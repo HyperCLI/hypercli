@@ -27,10 +27,72 @@ const PARENT: &str = r#"{
 }"#;
 
 #[test]
+fn shared_room_draft_vectors() {
+    use hypercli_sdk::{format_room_prompt, unroll_room_prompt, RoomPromptDraft};
+    let vectors: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../tests/fixtures/room-prompt.json")).unwrap();
+    for vector in vectors {
+        let text = vector["prompt"].as_str().unwrap();
+        if let Some(fields) = vector.get("draft") {
+            let draft = RoomPromptDraft::Guided {
+                purpose: fields["purpose"].as_str().unwrap().into(),
+                style: fields["style"].as_str().unwrap().into(),
+                rules: serde_json::from_value(fields["rules"].clone()).unwrap(),
+            };
+            assert_eq!(format_room_prompt(&draft).unwrap(), text);
+        }
+        let reopened = unroll_room_prompt(text).unwrap();
+        assert_eq!(matches!(reopened, RoomPromptDraft::Raw(_)), vector["raw"] == true);
+        assert_eq!(format_room_prompt(&reopened).unwrap(), text);
+    }
+    assert!(unroll_room_prompt("\0").is_err());
+}
+
+#[test]
+fn additional_child_and_participant_settings() {
+    let mut server = mockito::Server::new();
+    let child = server.mock("POST", "/agents/rooms/p/sessions")
+        .match_body(Matcher::Json(json!({"agents":["a"],"title":null,"token_limit":0,"agent_turn_limit":null})))
+        .with_body(r#"{"id":"c","room_id":"p"}"#).create();
+    let legacy = server.mock("POST", "/agents/rooms/p/sessions")
+        .match_body(Matcher::Json(json!({"agents":["a"],"title":null,"purpose":"","rules":["one"],
+                                         "token_limit":0,"agent_turn_limit":null})))
+        .with_body(r#"{"id":"c","room_id":"p"}"#).create();
+    let participant = server.mock("POST", "/agents/sessions/c/room/participants")
+        .expect(2)
+        .with_body(json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
+                         "agents":[],"users":[],"agent_turn_limit":25,"setup_revision":1,
+                         "prompt":"","prompt_conflict":true,"purpose":"old"}).to_string()).create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let api = client.rooms();
+        let invalid = RoomCreateOptions { rules: vec!["\0".into()], ..Default::default() };
+        assert!(api.create_room_session("p", &["a".into()], &invalid).await.unwrap_err().to_string().contains("Room"));
+        assert!(api.create_room_with_prompt(&[], "\0", &Default::default()).await.unwrap_err().to_string().contains("prompt"));
+        let mut options = RoomCreateOptions { token_limit: Some(0), ..Default::default() };
+        api.create_room_session("p", &["a".into()], &options).await.unwrap();
+        options.purpose = Some(String::new());
+        options.rules.push("one".into());
+        api.create_room_session("p", &["a".into()], &options).await.unwrap();
+        for result in [
+            api.add_participant_with_prompt("c", "u", None).await.unwrap(),
+            api.add_participant_by_email_with_prompt("c", "u@example.com").await.unwrap(),
+        ] {
+            assert_eq!(result.prompt.as_deref(), Some(""));
+            assert_eq!(result.prompt_conflict, Some(true));
+            assert_eq!(result.room.purpose, "old");
+        }
+    });
+    for request in [child, legacy, participant] {
+        request.assert();
+    }
+}
+
+#[test]
 fn raw_room_markdown_is_parent_only_and_verbatim() {
     let mut server = mockito::Server::new();
     let text = "  # 調査\r\n\n- text  \n";
-    let parent = json!({"id":"p","status":"live","prompt":text,
+    let parent = json!({"id":"p","status":"live","prompt":text,"prompt_conflict":false,
                         "token_limit":null,"agent_turn_limit":null});
     let create = server.mock("POST", "/agents/rooms")
         .match_body(Matcher::Json(json!({"agents":[],"title":"Title","prompt":text,
@@ -57,6 +119,7 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
             title: Some("Title".into()), ..Default::default()
         }).await.unwrap();
         assert_eq!(created.prompt.as_deref(), Some(text));
+        assert_eq!(created.prompt_conflict, Some(false));
         assert!(created.room.parent.rules.is_empty());
         assert_eq!(api.get_room_with_prompt("p").await.unwrap().prompt.as_deref(), Some(text));
         assert_eq!(api.get_room_session_with_prompt("c").await.unwrap().prompt.as_deref(), Some(text));
@@ -64,6 +127,7 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
         assert_eq!(page.next_cursor.as_deref(), Some("more"));
         assert_eq!(page.items[0].prompt.as_deref(), Some(text));
         assert_eq!(page.items[1].prompt, None);
+        assert_eq!(page.items[1].prompt_conflict, None);
         let updated = api.update_room_with_prompt("p", "", &RoomUpdateOptions {
             token_limit: Some(0), ..Default::default()
         }).await.unwrap();
@@ -73,17 +137,26 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
         api.update_room("p", &edit).await.unwrap();
         let err = api.update_room_with_prompt("p", "", &edit).await.unwrap_err();
         assert!(err.to_string().contains("prompt"));
-        for bad in [json!({"prompt":null}), json!({"prompt":42}), json!({"prompt":"","rules":[]})] {
+        for bad in [json!({"prompt":null}), json!({"prompt":42}), json!({"prompt":"","rules":[]}), json!({"prompt":"\0"})] {
             let err = api.update_room_parent("p", bad.as_object().unwrap()).await.unwrap_err();
             assert!(err.to_string().contains("prompt"));
+        }
+        for bad in [json!({"rules":["\0"]}), json!({"style":1}), json!({"rules":"split"})] {
+            let err = api.update_room_parent("p", bad.as_object().unwrap()).await.unwrap_err();
+            assert!(err.to_string().contains("Room"));
         }
     });
     for request in [create, patch, partial, detail, list, child] {
         request.assert();
     }
-    for bad in [json!(null), json!(42)] {
+    for bad in [json!(null), json!(42), json!("\0")] {
         let mut row: serde_json::Value = serde_json::from_str(PARENT).unwrap();
         row["prompt"] = bad;
+        assert!(hypercli_sdk::room_parent_from_wire(row.as_object().unwrap()).is_err());
+    }
+    for bad in [json!(null), json!(1)] {
+        let mut row: serde_json::Value = serde_json::from_str(PARENT).unwrap();
+        row["prompt_conflict"] = bad;
         assert!(hypercli_sdk::room_parent_from_wire(row.as_object().unwrap()).is_err());
     }
 }
