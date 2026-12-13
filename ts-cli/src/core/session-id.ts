@@ -18,6 +18,7 @@ export function resolveSessionId(values: Record<string, unknown>, positional?: s
   if (!ids.length && process.env.HYPER_SESSION_ID) ids.push(process.env.HYPER_SESSION_ID);
   if (!ids.length) throw new UsageError('A session UUID is required: pass --id or set HYPER_SESSION_ID');
   if (ids.some(id => !sessionUuid.test(id))) throw new UsageError('Invalid session UUID');
-  if (ids.some(id => id.toLowerCase() !== ids[0].toLowerCase())) throw new UsageError('Conflicting session IDs');
-  return ids[0];
+  const canonical = ids[0].toLowerCase();
+  if (ids.some(id => id.toLowerCase() !== canonical)) throw new UsageError('Conflicting session IDs');
+  return canonical;
 }

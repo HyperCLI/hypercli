@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { formatRoomPrompt, SessionsAPI, unrollRoomPrompt } from '../src/sessions.js';
+import { formatRoomPrompt, SessionsAPI, unrollRoomPrompt, type RoomUpdateOptions } from '../src/sessions.js';
 import { HTTPClient } from '../src/http.js';
 
 const ROOM_ID = '2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31';
@@ -66,6 +66,28 @@ function messageRow(overrides: Record<string, unknown> = {}): Record<string, unk
 }
 
 describe('user-authored room drafts', () => {
+  it('distinguishes omitted raw input from an explicit empty prompt', () => {
+    const text: string = formatRoomPrompt({ prompt: undefined, purpose: 'actual text' });
+    expect(text).toBe('## Purpose\nactual text');
+    expect(formatRoomPrompt({ prompt: '', style: undefined })).toBe('');
+    // @ts-expect-error The two input modes must also be exclusive for typed callers.
+    expect(() => formatRoomPrompt({ prompt: '', purpose: 'actual text' })).toThrow(/prompt/);
+    // @ts-expect-error Only strings are valid raw Markdown.
+    expect(() => formatRoomPrompt({ prompt: null })).toThrow(/prompt/);
+  });
+
+  it.each([{ prompt: 'raw', style: '' }, { prompt: '', rules: [] }, { prompt: 42 }])(
+    'rejects malformed or mixed raw input from JS: %j', input => {
+      expect(() => formatRoomPrompt(JSON.parse(JSON.stringify(input)))).toThrow(/prompt/);
+    },
+  );
+
+  it('preserves the bytes when a literal heading also matches a canonical separator', () => {
+    const text = formatRoomPrompt({ purpose: 'One\n\n## Style\nTwo' });
+    expect(text).toBe(formatRoomPrompt({ purpose: 'One', style: 'Two' }));
+    expect(formatRoomPrompt(unrollRoomPrompt(text))).toBe(text);
+  });
+
   it('orders only populated sections and retains user text inside them', () => {
     const text = '## Purpose\n調査\n\n  notes\n\n## Style\nBrief\n\n## Rules\n- One\n- Two';
     const draft = { purpose: '調査\n\n  notes', style: 'Brief', rules: ['One', 'Two'] };
@@ -88,6 +110,36 @@ describe('user-authored room drafts', () => {
 
 describe('explicit room creation and readback', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  describe.each(['create', 'get', 'update', 'list'])('%s Room parent', operation => {
+    async function read(fields: Record<string, unknown>) {
+      const row = { id: OWNER_ID, session_id: null, token_limit: null, agent_turn_limit: null, ...fields };
+      const api = new SessionsAPI({
+        get: vi.fn().mockResolvedValue(operation === 'list' ? { items: [row], next_cursor: 'more' } : row),
+        post: vi.fn().mockResolvedValue(row), patch: vi.fn().mockResolvedValue(row),
+      });
+      if (operation === 'create') return api.createRoom();
+      if (operation === 'get') return api.getRoom(OWNER_ID);
+      if (operation === 'update') return api.updateRoom(OWNER_ID, { title: 'Edited' });
+      const page = await api.listRooms();
+      expect(page.next_cursor).toBe('more');
+      return page.items[0];
+    }
+
+    it('keeps exact Markdown and supplies missing legacy fields', async () => {
+      const prompt = '## Purpose\nx\r\n  ';
+      const room = await read({ prompt });
+      expect(room.rules.join('\n')).toBe('');
+      expect(room).toMatchObject({ prompt, purpose: '', style: '' });
+      const legacy = { purpose: 'One', style: 'Two', rules: ['Three'] };
+      expect(await read({ ...legacy, prompt: '' })).toMatchObject({ ...legacy, prompt: '' });
+      expect(await read(legacy)).not.toHaveProperty('prompt');
+    });
+
+    it.each([null, 42])('rejects invalid prompt %j', async prompt => {
+      await expect(read({ prompt })).rejects.toThrow(/prompt/);
+    });
+  });
 
   it('sends one prompt without legacy defaults, reads it from a child, and clears explicitly', async () => {
     const prompt = '  ## Literal\r\n\n- text  \n';
@@ -207,13 +259,15 @@ describe('room read and owner updates', () => {
 
   });
 
-  it.each([
+  it.each<[RoomUpdateOptions, Record<string, unknown>]>([
+    [{ prompt: '' }, { prompt: '' }],
+    [{ prompt: '  # Title\r\n' }, { prompt: '  # Title\r\n' }],
     [{ purpose: null }, { purpose: null }],
     [{ rules: [] }, { rules: [] }],
     [{ tokenLimit: null }, { token_limit: null }],
     [{ agentTurnLimit: 5 }, { agent_turn_limit: 5 }],
     [{}, {}],
-  ] as const)('update %j clears or sets exactly the supplied knob', async (patch, wire) => {
+  ])('update %j clears or sets exactly the supplied knob', async (patch, wire) => {
     const http = { get: vi.fn(), patch: vi.fn().mockResolvedValue(roomRow()) };
     await new SessionsAPI(http).updateRoom(ROOM_ID, patch);
     expect(http.patch).toHaveBeenCalledWith(`/rooms/${ROOM_ID}`, wire);

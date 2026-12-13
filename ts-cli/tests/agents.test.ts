@@ -296,7 +296,12 @@ it.each([[], ['bad'], ['--id', ''], [sessionId, '--id', ID_A], ['--id', sessionI
   },
 );
 
-it('applies confirmed operations without refetching, preserves the page and hides receipts', async () => {
+it.each([
+  { source: 'positional', args: [sessionId] },
+  { source: 'uppercase flag', args: ['--id', sessionId.toUpperCase()] },
+  { source: 'uppercase env', args: [] },
+])('follows lowercase events for $source without refetching, preserving page and hiding receipts', async ({ args }) => {
+  vi.stubEnv('HYPER_SESSION_ID', args.length ? ID_A : sessionId.toUpperCase());
   const event = { ...reactionFixture.event, session_id: sessionId };
   const getMessages = vi.fn().mockResolvedValue({ items: [{ ...reactionFixture.row, sessionId, messageId: 'message-1' }], hasMore: true, nextCursor: 'still-older' });
   const subscribe = vi.fn(async (handler, options) => {
@@ -313,7 +318,7 @@ it('applies confirmed operations without refetching, preserves the page and hide
   });
   const client = { sessions: { getSession: vi.fn().mockResolvedValue({ participants: [{ kind: 'agent', participantId: 'agent-1' }] }), getMessages }, deployments: { subscribe } } as unknown as HyperCLI;
   const { ctx } = makeCtx(client, 'json');
-  await agents.run(ctx, ['messages', sessionId, '--follow', '--cursor', 'older-page', '--limit', '25']);
+  await agents.run(ctx, ['messages', ...args, '--follow', '--cursor', 'older-page', '--limit', '25']);
   const snapshots = stdout().trim().split('\n').map(line => JSON.parse(line));
   expect(snapshots).toHaveLength(3);
   expect(snapshots[2].type).toBe("roomReaction");

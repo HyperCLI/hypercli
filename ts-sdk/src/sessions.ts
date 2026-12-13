@@ -9,6 +9,7 @@
 import type { HTTPClient } from './http.js';
 import { defaultAgentsWsUrl } from './agent-urls.js';
 import { subscribeSession } from './session-subscription.js';
+import { checkRoomPrompt } from './room-prompt.js';
 import type { SessionSnapshot } from './acp.js';
 import type { TalkCause } from './voice-transcription-session.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
@@ -643,20 +644,29 @@ function checkedBudgets(row:SessionBudgets):SessionBudgets {
   return row;
 }
 
-function checkRoomPrompt(options: RoomUpdateOptions): void {
-  if (options.prompt === undefined) return;
-  if (typeof options.prompt !== 'string') throw new TypeError('Room prompt must be Markdown text');
-  if (options.purpose !== undefined || options.style !== undefined || options.rules !== undefined) {
-    throw new TypeError('Room prompt cannot be combined with purpose, style or rules');
+/** Read both generations without deriving legacy fields from raw Markdown. */
+function roomBriefFromWire(row: { prompt?: unknown; purpose?: unknown; style?: unknown; rules?: unknown }) {
+  if (row.prompt !== undefined && typeof row.prompt !== 'string') throw new TypeError('Invalid room prompt');
+  const rules = row.rules === undefined ? [] : row.rules;
+  if (!Array.isArray(rules) || !rules.every(rule => typeof rule === 'string')) {
+    throw new TypeError('Invalid room record response');
   }
+  return {
+    ...(row.prompt !== undefined ? { prompt: row.prompt } : {}),
+    purpose: typeof row.purpose === 'string' ? row.purpose : '',
+    style: typeof row.style === 'string' ? row.style : '',
+    rules: rules.slice(),
+  };
+}
+
+function roomParentFromWire<T extends RoomParent>(row: T): T {
+  return { ...row, ...roomBriefFromWire(row) };
 }
 
 /** Normalize one backend `RoomRecord`; refuses non-room payloads. */
 function roomFromWire(row: Record<string, unknown>): RoomRecord {
   if (row.kind !== 'room' || typeof row.room_id !== 'string' || row.session_id !== row.id ||
       typeof row.session_id !== 'string' || row.room_id === row.session_id) throw new TypeError('Invalid room record response');
-  if (row.prompt !== undefined && typeof row.prompt !== 'string') throw new TypeError('Invalid room prompt');
-  const rules = row.rules === undefined && row.prompt !== undefined ? [] : row.rules;
   const agents = row.agents;
   const users = row.users;
   const agentTurnLimit = pick<unknown>(row, 'agent_turn_limit', 'agentTurnLimit');
@@ -666,7 +676,7 @@ function roomFromWire(row: Record<string, unknown>): RoomRecord {
     typeof value === 'number' && Number.isInteger(value) ? value : null;
   // agentTurnLimit and setupRevision are required on the wire; defaulting them
   // here would fabricate policy facts (0 disables turns).
-  if (!Array.isArray(rules) || !rules.every((rule) => typeof rule === 'string') ||
+  if ((row.rules === undefined && row.prompt === undefined) ||
       !Array.isArray(agents) || typeof status !== 'string' ||
       (integer(agentTurnLimit) === null || (agentTurnLimit as number) < 0 || !Number.isSafeInteger(agentTurnLimit)) || integer(setupRevision) === null) {
     throw new TypeError('Invalid room record response');
@@ -677,10 +687,7 @@ function roomFromWire(row: Record<string, unknown>): RoomRecord {
     sessionId: row.session_id,
     kind: 'room',
     title: row.title === undefined || row.title === null ? null : String(row.title),
-    ...(row.prompt !== undefined ? { prompt: row.prompt } : {}),
-    purpose: typeof row.purpose === 'string' ? row.purpose : '',
-    style: typeof row.style === 'string' ? row.style : '',
-    rules: rules.map(String),
+    ...roomBriefFromWire(row),
     ownerId: String(pick<unknown>(row, 'owner_id', 'ownerId') ?? ''),
     agents: agents.filter((agent) => agent && typeof agent === 'object').map(roomAgentFromWire),
     // Backends before humans-in-rooms omit the roster; an empty list keeps
@@ -1166,11 +1173,12 @@ export class SessionsAPI {
         result.session_id === result.id || (agents.length > 0) !== (result.session_id !== null)) {
       throw new TypeError('Invalid room creation receipt');
     }
-    return checkedLimits(result);
+    return roomParentFromWire(checkedLimits(result));
   }
 
   async getRoom(roomId: string): Promise<RoomParent> {
-    return checkedLimits(await this.http.get<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`));
+    const row = await this.http.get<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`);
+    return roomParentFromWire(checkedLimits(row));
   }
 
   async getSessionBudgets(sessionId: string): Promise<SessionBudgets> {
@@ -1184,11 +1192,13 @@ export class SessionsAPI {
     Partial<Pick<RoomParent, 'agent_turn_limit' | 'token_limit'>>): Promise<RoomParent> {
     if (!this.http.patch) throw new Error('Room updates require a writable HTTP client');
     checkRoomPrompt(patch);
-    return checkedLimits(await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch));
+    const row = await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch);
+    return roomParentFromWire(checkedLimits(row));
   }
 
   async listRooms(cursor?: string): Promise<RoomPage<RoomParent>> {
-    return this.http.get<RoomPage<RoomParent>>('/rooms', cursor ? { cursor } : {});
+    const page = await this.http.get<RoomPage<RoomParent>>('/rooms', cursor ? { cursor } : {});
+    return { ...page, items: page.items.map(roomParentFromWire) };
   }
 
   async listRoomSessions(roomId: string, cursor?: string): Promise<RoomPage<RoomChild>> {
