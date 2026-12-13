@@ -26,8 +26,10 @@ generated automatically.
 
 ## When the owner says “use this host”
 
-If the owner already published the exact operation, use **Copy agent instruction**
-on its publication; consume that offer rather than requesting approval again.
+If the owner already published the exact operation, use **Copy command** on its
+publication for the exact `hyper host connect <handle> <port>` or
+`hyper host exec <exposure>` line; consume that offer rather than requesting
+approval again.
 For a new request, use the device the owner explicitly selected for this DM or
 the handle they just supplied. Otherwise:
 
