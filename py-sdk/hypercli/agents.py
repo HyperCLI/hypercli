@@ -47,13 +47,15 @@ from .config import (
     _default_agents_ws_url,
 )
 from .http import HTTPClient, APIError
-from .room_prompt import _check_room_settings
+from .personas import PersonaResolution, _persona_resolution_from_data
+from .room_prompt import _check_room_settings, _text as _room_text
 from .sessions import (
     _room_brief_from_wire,
     RoomAttachment,
     RoomMessage,
     RoomReaction,
     RoomRecord,
+    SessionMessage,
     SessionMessagesWindow,
     SessionPage,
     SessionRecord,
@@ -241,6 +243,13 @@ MAX_DOCKER_VOLUMES = 64
 AGENT_EXEC_RESULT_MAX_MESSAGE_BYTES = (6 * AGENT_EXEC_OUTPUT_MAX_BYTES) + 4096
 _UNSET = object()
 _T = TypeVar("_T")
+_SESSION_UUID = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})", re.IGNORECASE)
+
+
+def _context_session_id(value: str) -> str:
+    if not isinstance(value, str) or not _SESSION_UUID.fullmatch(value):
+        raise ValueError("Invalid session UUID")
+    return str(UUID(value))
 
 
 def _room_settings(*, patch: bool = False, **fields: Any) -> dict[str, Any]:
@@ -4504,6 +4513,29 @@ class Deployments:
             raise ValueError("Session setup response does not match the requested session/agent")
         return result
 
+    def get_room_prompt(self, session_id: str) -> str:
+        """Current parent Markdown for the exact child session, including empty text."""
+        data = self._get(f"/sessions/{_context_session_id(session_id)}/room/prompt")
+        return _room_text(data.get("prompt") if isinstance(data, dict) else None, "prompt")
+
+    def get_session_persona(self, session_id: str) -> PersonaResolution:
+        """Resolve the authenticated session participant's current USER and effective SOUL."""
+        data = self._get(f"/sessions/{_context_session_id(session_id)}/persona")
+        if not isinstance(data, dict) or "persona" not in data:
+            raise ValueError("Invalid session persona resolution")
+        return _persona_resolution_from_data(data, requested_agent_id=None)
+
+    def get_first_human_message(self, session_id: str) -> SessionMessage | None:
+        """Return the Backend-selected first human message, or None when absent."""
+        sid = _context_session_id(session_id)
+        data = self._get(f"/sessions/{sid}/messages/first-human")
+        if data is None:
+            return None
+        message = SessionMessage.from_dict(data)
+        if _context_session_id(message.session_id) != sid or message.role != "user":
+            raise ValueError("Invalid first human message")
+        return message
+
     def get_session_messages(self, session_id: str, *, cursor: str | None = None, limit: int = 20) -> SessionMessagePage:
         """Canonical history, newest first. Feed next_cursor back unchanged for older rows.
 
@@ -4533,7 +4565,7 @@ class Deployments:
         from .session_subscription import subscribe_session
         # Match the canonical UUID identity used in backend observer events.
         # Opaque references retain their existing server-validation behavior.
-        if re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", session_id, re.IGNORECASE):
+        if _SESSION_UUID.fullmatch(session_id):
             session_id = str(UUID(session_id))
         await subscribe_session(self._agents_ws_url, self._api_key, session_id, handler,
                                 stop_event=stop_event, on_ready=on_ready,

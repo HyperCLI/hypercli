@@ -19,6 +19,7 @@ export const summary = 'Manage multiparty agent rooms, invite members, grant chi
 export const usage = [
   'hyper rooms create [agent-id...] [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
   'hyper rooms get <room-id> [--json]',
+  'hyper rooms prompt [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper rooms invite <room-id> <email> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
   'hyper rooms grants <rooms|sessions> <resource-id>',
@@ -50,6 +51,7 @@ const ARG_SPEC = {
 const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   create: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit'],
   get: [],
+  prompt: ['id', 'session-id'],
   invite: [],
   participant: ['member-grant-id'],
   grants: [], grant: [], revoke: [],
@@ -125,6 +127,15 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     if (parsed.values[flag] !== undefined && !ALLOWED_FLAGS[command].includes(flag)) {
       throw new UsageError(`--${flag} is not supported by rooms ${command}`);
     }
+  }
+
+  if (command === 'prompt') {
+    if (rest.length) throw new UsageError('rooms prompt takes a child session ID via --id SESSION_ID');
+    const id = resolveSessionId(parsed.values);
+    const prompt = await (await ctx.client()).sessions.getRoomPrompt(id);
+    if (ctx.format === 'json') ctx.output.result({ prompt });
+    else process.stdout.write(prompt);
+    return;
   }
 
   const tokenLimit = parseLimit(parsed.values['token-limit'], '--token-limit');

@@ -10,11 +10,13 @@ import {
 import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
+import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import type { CommandContext, CommandGroup } from '../core/types.js';
 
 export const name = 'persona';
 export const summary = 'Discover personas and resolve current USER + effective SOUL.';
 export const usage = [
+  'hyper persona [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper persona list|ls [--source live] [--json]',
   'hyper persona get <id> [--source live] [--json]',
   'hyper persona resolve [--agent <id>] [--json]',
@@ -162,9 +164,12 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   if (subcommand === 'get') return cmdGet(ctx, rest);
   if (subcommand === 'resolve') return cmdResolve(ctx, rest);
 
-  const parsed = parseCommandArgs(args);
-  if (parsed.help || parsed.positionals.length === 0) return printHelp();
-  throw new UsageError(`unknown persona command '${parsed.positionals[0]}' (expected list, get, or resolve)`);
+  const parsed = parseCommandArgs(args, sessionIdOptions);
+  if (parsed.help) return printHelp();
+  if (parsed.positionals.length) throw new UsageError(`unknown persona command '${parsed.positionals[0]}' (expected list, get, or resolve)`);
+  const id = resolveSessionId(parsed.values);
+  const resolution = await (await ctx.client()).sessions.getSessionPersona(id);
+  ctx.output.result(resolutionJson(resolution), resolutionText(resolution));
 }
 
 export const persona: CommandGroup = { name, summary, usage, run };

@@ -9,6 +9,52 @@ import { createServer } from 'node:http';
 import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
 import { talkReceiptFromMessage } from '../src/sessions.js';
 
+describe('authenticated session context', () => {
+  const id = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';
+  const base = 'https://example.test/agents';
+  const api = new SessionsAPI(new HTTPClient(base, 'session-token'));
+  const agent = '11111111-1111-4111-8111-111111111111';
+  const persona = { agent_id: agent, user: { id: 'owner', profile: ' user ' }, soul: '', persona: null };
+  const message = { session_id: id, seq: 4, role: 'user', participant_kind: 'user',
+    acp: { type: 'room_message', senderKind: 'user', body: ' /status\r\n' } };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('uses the exact session, preserves empty and raw Markdown, and reads only the first-human DTO', async () => {
+    const text = '  調査\r\n  ';
+    const replies = [{ prompt: '' }, { prompt: text }, persona, message, null];
+    const fetch = vi.fn(async () => new Response(JSON.stringify(replies.shift())));
+    vi.stubGlobal('fetch', fetch);
+    expect(await api.getRoomPrompt(id)).toBe('');
+    expect(await api.getRoomPrompt(id)).toBe(text);
+    expect(await api.getSessionPersona(id)).toMatchObject({ agentId: agent, user: ' user ', soul: '', source: 'canonical' });
+    expect(await api.getFirstHumanMessage(id)).toMatchObject({ sessionId: id, seq: 4, acp: message.acp });
+    expect(await api.getFirstHumanMessage(id)).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(5);
+    ['room/prompt', 'room/prompt', 'persona', 'messages/first-human', 'messages/first-human'].forEach((path, i) => {
+      expect(fetch).toHaveBeenNthCalledWith(i + 1, `${base}/sessions/${id}/${path}`, expect.objectContaining({
+        method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
+      }));
+    });
+  });
+
+  it('refuses malformed, foreign, or denied context without fallback', async () => {
+    const get = vi.fn();
+    const client = new SessionsAPI({ get });
+    await expect(client.getRoomPrompt('..')).rejects.toThrow();
+    expect(get).not.toHaveBeenCalled();
+    get.mockResolvedValueOnce({ prompt: null }).mockResolvedValueOnce({ ...persona, soul: null });
+    await expect(client.getRoomPrompt(id)).rejects.toThrow();
+    await expect(client.getSessionPersona(id)).rejects.toThrow();
+    for (const row of [{}, { ...message, session_id: agent }, { ...message, role: 'assistant' }, { ...message, acp: [] }]) {
+      get.mockResolvedValueOnce(row);
+      await expect(client.getFirstHumanMessage(id)).rejects.toThrow();
+    }
+    get.mockRejectedValueOnce(new APIError(403, 'denied'));
+    await expect(client.getFirstHumanMessage(id)).rejects.toMatchObject({ statusCode: 403 });
+    expect(get).toHaveBeenCalledTimes(7);
+  });
+});
+
 describe('canonical messages-page validation over HTTP', () => {
   afterEach(() => vi.unstubAllGlobals());
   const row = { session_id: 's', seq: 1, role: 'assistant', acp: { content: { type: 'text', text: 'retained' } } };

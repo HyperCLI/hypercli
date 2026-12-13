@@ -26,6 +26,7 @@ import {
   applySessionReactionOperation,
   newerSessionMessageMeta,
   sessionReactionDisplay,
+  type AcpSessionMessage,
   type AcpSessionMessagePage,
   getAgentsApiBaseUrl,
   type Agent,
@@ -67,6 +68,7 @@ export const usage = [
   'hyper agents set runtime <id> <runtime>  (resets the launch image to the runtime default)',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
   'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
+  'hyper agents messages --first-human [--id SESSION_ID | <session-id>] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper agents stop <id> [--yes]',
   'hyper agents delete <id> [--yes]',
   'hyper agents exec <id> [--] CMD [ARGS...]',
@@ -2192,11 +2194,30 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
 // help + dispatch
 // ---------------------------------------------------------------------------
 
+// Receipts are native removal evidence, not display data.
+function displayedMessage(row: AcpSessionMessage) {
+  if (!row.meta) return row;
+  const reactions = Object.fromEntries(Object.entries(row.meta.reactions).map(([key, group]) => [key, { ...group,
+    actors: Object.fromEntries(Object.entries(group.actors).map(([id, actor]) => [id, { isBot: actor.isBot }])),
+  }]));
+  return { ...row, meta: { ...row.meta, reactions } };
+}
+
 async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number | void> {
-  const parsed = parseCommandArgs(args, { ...sessionIdOptions, cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
+  const parsed = parseCommandArgs(args, { ...sessionIdOptions, 'first-human': { type: 'boolean' },
+    cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
   if (parsed.help) return printHelp();
   if (parsed.positionals.length > 1) throw new UsageError('Expected at most one session ID');
   const sessionId = resolveSessionId(parsed.values, parsed.positionals[0]);
+  if (parsed.values['first-human']) {
+    if (parsed.values.follow || parsed.values.cursor !== undefined || parsed.values.limit !== undefined) {
+      throw new UsageError('--first-human cannot be combined with --cursor, --limit or --follow');
+    }
+    const row = await (await ctx.client()).sessions.getFirstHumanMessage(sessionId);
+    const result = row === null ? null : displayedMessage(row);
+    ctx.output.result(result, JSON.stringify(result, null, 2));
+    return;
+  }
   const limit = Number(str(parsed, 'limit') ?? 20);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new UsageError('--limit must be an integer from 1 through 200');
   const client = await ctx.client();
@@ -2206,13 +2227,7 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   let page: AcpSessionMessagePage | undefined;
   const render = (type?: 'addReaction' | 'removeReaction' | 'roomReaction') => {
     if (!page) return;
-    // Receipts are native removal evidence, not display data. Retain counts,
-    // completeness and scoped actors in both JSON and human snapshots.
-    const result = { ...page, items: page.items.map(row => ({ ...row,
-      ...(row.meta ? { meta: { ...row.meta, reactions: Object.fromEntries(Object.entries(row.meta.reactions).map(([key, group]) => [key, { ...group,
-        actors: Object.fromEntries(Object.entries(group.actors).map(([id, actor]) => [id, { isBot: actor.isBot }])),
-      }])) } } : {}),
-    })) };
+    const result = { ...page, items: page.items.map(displayedMessage) };
     const snapshot = JSON.stringify(result);
     if (parsed.values.follow && snapshot === previousSnapshot) return;
     previousSnapshot = snapshot;

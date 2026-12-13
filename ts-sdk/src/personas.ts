@@ -205,7 +205,7 @@ export function personaArtifactFromData(value: unknown): PersonaArtifact {
   return { ...entry, markdown };
 }
 
-function personaResolutionFromData(value: unknown, requestedAgentId?: string): PersonaResolution {
+export function personaResolutionFromData(value: unknown, requestedAgentId?: string): PersonaResolution {
   const data = record(value);
   if (!data) throw new PersonaError('persona_invalid', 'Backend persona resolution must be an object');
   const agentId = requiredString(data.agent_id ?? data.agentId, 'resolution.agent_id');

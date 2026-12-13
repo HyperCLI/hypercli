@@ -277,6 +277,20 @@ function asDeployments(client: HyperCLI): MockDeployments {
 
 const sessionId = '58387b0b-d4aa-43b3-875c-888750d43c57';
 
+it('reads first-human directly without detail, history, subscription or pagination', async () => {
+  const row = { sessionId, seq: 2, role: 'user', acp: { type: 'user_message', text: ' /status\r\n' } };
+  const getFirstHumanMessage = vi.fn().mockResolvedValueOnce(row).mockResolvedValueOnce(null);
+  const { ctx } = makeCtx({ sessions: { getFirstHumanMessage } } as unknown as HyperCLI, 'json');
+  vi.stubEnv('HYPER_SESSION_ID', sessionId);
+  await agents.run(ctx, ['messages', '--first-human']);
+  await agents.run(ctx, ['messages', '--first-human', '--id', ID_A]);
+  expect(stdout()).toBe(`${JSON.stringify(row)}\nnull\n`);
+  for (const options of [['--follow'], ['--cursor', 'old'], ['--limit', '1']]) {
+    await expect(agents.run(ctx, ['messages', '--first-human', ...options])).rejects.toThrow(UsageError);
+  }
+  expect(getFirstHumanMessage.mock.calls).toEqual([[sessionId], [ID_A]]);
+});
+
 it('reads the bound session by default and honors an explicit ID', async () => {
   const sessions = { getSession: vi.fn().mockResolvedValue({ participants: [] }), getMessages: vi.fn().mockResolvedValue({ items: [] }) };
   const { ctx } = makeCtx({ sessions } as unknown as HyperCLI, 'json');

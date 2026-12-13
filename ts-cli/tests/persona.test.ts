@@ -87,6 +87,23 @@ async function invoke(args: string[], clientOrError?: unknown) {
   }
 }
 
+describe('hyper persona by session', () => {
+  it('uses only the selected session and keeps the existing resolution output', async () => {
+    const getSessionPersona = vi.fn().mockResolvedValue(resolution());
+    const client = { sessions: { getSessionPersona } };
+    vi.stubEnv('HYPER_SESSION_ID', ID);
+    try {
+      expect((await invoke([], client)).stdout).toContain('--- USER ---');
+      const other = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+      expect(JSON.parse((await invoke(['--id', other.toUpperCase(), '--json'], client)).stdout).persona).toBe('atlas');
+      await expect(invoke(['--id', ID, '--session-id', other], client)).rejects.toThrow(UsageError);
+      vi.stubEnv('HYPER_SESSION_ID', '');
+      await expect(invoke([], client)).rejects.toThrow(UsageError);
+      expect(getSessionPersona.mock.calls).toEqual([[ID], [other]]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+});
+
 describe('hyper persona list|ls', () => {
   it('always lists the dynamic Backend catalog', async () => {
     const { client, personas } = clientFixture();

@@ -19,6 +19,46 @@ MESSAGE = {"session_id": "s", "seq": 1, "role": "assistant", "message_id": "m",
            "acp": {"content": {"type": "text", "text": "hello"}}, "participant_id": "a"}
 
 
+def test_authenticated_session_context(monkeypatch):
+    sid = "0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92"
+    agent = "11111111-1111-4111-8111-111111111111"
+    text = "  調査\r\n  "
+    persona = {"agent_id": agent, "user": {"id": "owner", "profile": " user "}, "soul": "", "persona": None}
+    row = dict(MESSAGE, session_id=sid, role="user", acp={"type": "user_message", "text": " /status\r\n"})
+    replies = [{"prompt": ""}, {"prompt": text}, persona, row, None, {"prompt": None},
+               dict(persona, soul=None), dict(row, session_id=agent), dict(row, role="assistant"), {}]
+    paths = []
+
+    def send(self, request, **kwargs):
+        assert request.method == "GET" and request.headers["Authorization"] == "Bearer session-token"
+        paths.append(str(request.url))
+        if not replies:
+            return httpx.Response(403, json={"detail": "denied"})
+        return httpx.Response(200, content=json.dumps(replies.pop(0)))
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    base = "https://example.test/agents"
+    api = HyperCLI(api_key="session-token", agents_api_base_url=base).deployments
+    with pytest.raises(ValueError):
+        api.get_room_prompt("..")
+    assert not paths
+    assert api.get_room_prompt(sid) == ""
+    assert api.get_room_prompt(sid) == text
+    resolved = api.get_session_persona(sid)
+    assert (resolved.agent_id, resolved.user, resolved.soul, resolved.source) == (agent, " user ", "", "canonical")
+    assert api.get_first_human_message(sid).acp == row["acp"]
+    assert api.get_first_human_message(sid) is None
+    for getter in [api.get_room_prompt, api.get_session_persona, *([api.get_first_human_message] * 3)]:
+        with pytest.raises(ValueError):
+            getter(sid)
+    with pytest.raises(APIError) as error:
+        api.get_first_human_message(sid)
+    assert error.value.status_code == 403
+    assert paths == [f"{base}/sessions/{sid}/{path}" for path in
+                     ["room/prompt", "room/prompt", "persona", "messages/first-human", "messages/first-human",
+                      "room/prompt", "persona", *(["messages/first-human"] * 4)]]
+
+
 @pytest.mark.asyncio
 async def test_room_activity_opt_in_typing_and_independent_expiry():
     stop = asyncio.Event()

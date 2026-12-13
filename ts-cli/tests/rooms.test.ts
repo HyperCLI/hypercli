@@ -82,6 +82,20 @@ function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'js
 }
 
 describe('hyper rooms', () => {
+  it.each(['', '  ', '  調査\r\n\n', 'no newline'])('prints exact child prompt %j without a terminator', async text => {
+    const getRoomPrompt = vi.fn().mockResolvedValue(text);
+    const ctx = setup().ctx;
+    ctx.client = async () => ({ sessions: { getRoomPrompt } }) as unknown as HyperCLI;
+    vi.stubEnv('HYPER_SESSION_ID', SESSION_ID);
+    await rooms.run(ctx, ['prompt']);
+    expect(stdout).toBe(text);
+    stdout = '';
+    await rooms.run({ ...ctx, format: 'json', output: createOutput('json') }, ['prompt', '--id', AGENT_B]);
+    expect(JSON.parse(stdout)).toEqual({ prompt: text });
+    await expect(rooms.run(ctx, ['prompt', PARENT_ID])).rejects.toThrow(UsageError);
+    await expect(rooms.run(ctx, ['prompt', '--id', AGENT_A, '--session-id', AGENT_B])).rejects.toThrow(UsageError);
+    expect(getRoomPrompt.mock.calls).toEqual([[SESSION_ID], [AGENT_B]]);
+  });
   it('shows a parent prompt conflict without printing either version', async () => {
     const { api, ctx } = setup();
     api.getRoom.mockResolvedValue({ ...parent, prompt: 'private raw', prompt_conflict: true });
