@@ -6,7 +6,7 @@ agent is intentionally a Buzz/Nostr agent.
 
 This is the canonical human architecture document for these images. `AGENTS.md`
 contains maintainer guardrails. Use `hyper skills` for current skill guidance.
-The images seed no instruction file. Do not prepend guidance to user turns.
+The images seed no instruction file. Forward user turns unchanged.
 
 Image integration tests take parent-owned inputs explicitly. From the private
 mono root, set `HYPERCLI_TEST_LAUNCH_CONTRACT` to the absolute path of
@@ -40,7 +40,7 @@ Buzz Desktop owns:
 
 - persona and agent identity;
 - relay URL, private key, authorization tag, and owner identity;
-- effective prompt, model, provider, timeouts, and access policy;
+- model, provider, timeouts, and access policy;
 - channel membership and the selected backend provider;
 - the portable resolved `launch` block.
 
@@ -58,8 +58,8 @@ HyperClaw and Lagoon own:
 - image scheduling, storage projection, and pod lifecycle;
 - deployment state and authenticated lifecycle operations.
 
-The image owns only process setup, installed runtime binaries, filesystem prompt
-initialization, compatibility links, and the runtime-specific ACP child command.
+The image owns only process setup, installed runtime binaries, compatibility
+links, and the runtime-specific ACP child command.
 
 ## Local And Hosted Installation
 
@@ -520,8 +520,7 @@ runtime command, text mentions, signing identity, or workspace bootstrap fields.
 The SDK and provider expose no Buzz system-prompt option; native runtime
 configuration owns instructions. Hosted Buzz sessions are created with
 `cwd` + `mcpServers: []` and completed assistant text is auto-published by the
-connector. An image must not append its own response policy or duplicate the
-prompt in a runtime-specific instruction file.
+connector. Images must not append response policies to messages.
 
 ### ACP WebSocket
 

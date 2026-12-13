@@ -13,17 +13,12 @@ this repository or its build contexts.
 
 - `README.md` is the human architecture and lifecycle reference for these
   images.
-- Plain ACP launches carry no compiled ACP base prompt. Runtime instructions
-  belong in native launch configuration and in the Backend base documents
-  Hyper-ACP prepends as prompt text, not private ACP fields or a host rejection
-  framework.
-  Buzz submits ordinary ACP turns; no compiled Buzz prompt asset is supplied.
+- Forward user and Buzz turns as ordinary ACP content, preserving their order.
+  Keep routing and attribution out of message text. Images seed no instruction files.
 - Use product MCP `hyper_skills` or `hyper skills` to read current platform skills.
-- `hypercli-base/AGENT.md` (served at `/agents/base/AGENT`) is the canonical
-  runtime-neutral hosted-agent instruction document; no image seeds an
-  instruction file. It must direct runtimes to the `hypercli-agents` MCP server first
-  (`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) and to Backend-backed
-  `hyper persona resolve` only when those tools are unavailable.
+- Read current USER and effective SOUL through the `hypercli-agents` MCP server
+  (`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) where available, or
+  use the authenticated CLI `hyper persona resolve`.
 - The private mono's `acp/hyper-acp` owns hosted ACP startup. Plain ACP launches run
   `hyper-acp` with `HYPER_ACP_AGENT_COMMAND` and `HYPER_ACP_AGENT_ARGS`.
   Buzz/Nostr launches run `hyper-acp` with Buzz credentials, which links the copied
@@ -45,7 +40,7 @@ and the executable tests together when the contract changes.
   running its tests.
 - Never invent a Desktop provider operation. Protocol v1 supports only `info`
   and `deploy`.
-- Preserve the resolved `launch` block. Do not reconstruct prompt, access,
+- Preserve the resolved `launch` block. Do not reconstruct access,
   runtime, or policy from unrelated display fields.
 - Keep runtime commands and prompt transports explicit in the runtime matrix.
 - Keep provider-owned identity, relay, authorization, reply, mention, and

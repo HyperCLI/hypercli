@@ -7,8 +7,7 @@ and shared workspaces.
 ## Session context
 
 Use [persona resolution](docs/cli/commands/persona.mdx) for current USER and
-effective SOUL. The [legacy prompt projection](docs/versioning.md) is not a
-runtime default. The SDKs do not provide a supported session opening override.
+effective SOUL. Send user messages unchanged.
 
 ## SDKs
 
