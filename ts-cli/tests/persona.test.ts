@@ -178,9 +178,8 @@ describe('hyper persona get', () => {
 });
 
 describe('hyper persona resolve', () => {
-  it('resolves implicit self through the configured client, ignoring an exported retired participant credential', async () => {
-    const participant = `hyper_atlas_${'1'.repeat(32)}_${'a'.repeat(64)}`;
-    vi.stubEnv('HYPER_ATLAS_PARTICIPANT_KEY', participant);
+  it('resolves implicit self through the configured product client without a separate request', async () => {
+    vi.stubEnv('HYPER_API_KEY', 'hyper_api_atlas_fixture');
     vi.stubEnv('HYPER_AGENTS_API_BASE', 'https://agents.example.test/agents');
     const fetch = vi.spyOn(globalThis, 'fetch');
     try {

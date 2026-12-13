@@ -427,9 +427,8 @@ Prefer these methods over whole-`env` replacement for one-key experiments. Do no
 print stored launch configuration, environment, or secret values as a setup step.
 Reserved Atlas accepts exact `HYPER_ACP_CONTEXT_DEBUG=1` in `env` or `secrets`;
 all other verified-launch constraints remain unchanged. Its image, command and
-`env` stay pinned. START re-applies the generation-derived `HYPER_API_KEY`
-and `HYPER_ATLAS_PARTICIPANT_KEY`, so replacing or removing a stored copy does
-not change the credential; see
+`env` stay pinned. START re-applies the generation-derived `HYPER_API_KEY`,
+so replacing or removing its stored copy does not change the credential; see
 [managed agent credentials](/authentication#managed-agent-credentials).
 
 There is no public gateway route: the pod gateway binds loopback with auth

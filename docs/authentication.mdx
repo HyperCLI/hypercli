@@ -276,19 +276,20 @@ product key with tags exactly `["*:*", "agent:<atlas id>"]` within its owner's
 account. The `agent:<atlas id>` tag identifies Atlas on self lookups; it does
 not narrow the `*:*` grant. The product key is stored in the Atlas launch
 secrets as `HYPER_API_KEY`, never in the public environment, and carries the
-Atlas-specific `hyper_api_atlas_` prefix. A second launch secret,
-`HYPER_ATLAS_PARTICIPANT_KEY`, identifies Atlas only on persona, session and
-artifact routes; it cannot act as the account. CREATE and Reset mint one fresh
-generation for both credentials, and the previous pair stops verifying. STOP
-and START never rotate them: START re-applies the current generation over any
-stored copy. DELETE retires the generation.
+Atlas-specific `hyper_api_atlas_` prefix. Use this same key for account,
+persona, session, Room and artifact operations. It has no time limit.
+CREATE issues it once; repeating CREATE returns the existing deployment.
+Reset rotates the key and DELETE invalidates it. STOP and START never rotate
+it: START restores the current product key over any stored copy and discards
+retired launch credentials.
 
 An ordinary managed runtime has `agents:none`. Its runtime binding, checked
 against the live Agent on every request, provides implicit self access:
 supported operations on its own deployment only, never sibling management. It
-does not receive literal `agents:self`. An Atlas deployment that still stores a
-credential from an earlier design is healed on its next START. Inspect the
-actual credential rather than inferring grants from the key name.
+does not receive literal `agents:self`. Existing Atlas generations keep their
+issued grants. Older Orchestra-issued Atlas deployments without a local
+generation require explicit Reset before START. Inspect the actual credential
+rather than inferring grants from the key name.
 An ordinary deployment may use a separately supplied customer product key
 with its own grants.
 
