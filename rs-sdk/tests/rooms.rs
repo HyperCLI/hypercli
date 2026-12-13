@@ -27,6 +27,68 @@ const PARENT: &str = r#"{
 }"#;
 
 #[test]
+fn raw_room_markdown_is_parent_only_and_verbatim() {
+    let mut server = mockito::Server::new();
+    let text = "  # 調査\r\n\n- text  \n";
+    let parent = json!({"id":"p","status":"live","prompt":text,
+                        "token_limit":null,"agent_turn_limit":null});
+    let create = server.mock("POST", "/agents/rooms")
+        .match_body(Matcher::Json(json!({"agents":[],"title":"Title","prompt":text,
+                                       "token_limit":null,"agent_turn_limit":null})))
+        .with_body(parent.to_string()).create();
+    let patch = server.mock("PATCH", "/agents/rooms/p")
+        .match_body(Matcher::Json(json!({"prompt":"","token_limit":0})))
+        .with_body(json!({"id":"p","status":"live","prompt":"","rules":["legacy"]}).to_string()).create();
+    let partial = server.mock("PATCH", "/agents/rooms/p")
+        .match_body(Matcher::Json(json!({"purpose":"one"})))
+        .with_body(PARENT).create();
+    let detail = server.mock("GET", "/agents/rooms/p").with_body(parent.to_string()).create();
+    let child = server.mock("GET", "/agents/sessions/c/room")
+        .with_body(json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
+                         "agents":[],"users":[],"agent_turn_limit":25,"setup_revision":1,"prompt":text})
+                   .to_string()).create();
+    let list = server.mock("GET", "/agents/rooms")
+        .with_body(json!({"items":[parent,serde_json::from_str::<serde_json::Value>(PARENT).unwrap()],
+                          "next_cursor":"more"}).to_string()).create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let api = client.rooms();
+        let created = api.create_room_with_prompt(&[], text, &hypercli_sdk::RoomPromptCreateOptions {
+            title: Some("Title".into()), ..Default::default()
+        }).await.unwrap();
+        assert_eq!(created.prompt.as_deref(), Some(text));
+        assert!(created.room.parent.rules.is_empty());
+        assert_eq!(api.get_room_with_prompt("p").await.unwrap().prompt.as_deref(), Some(text));
+        assert_eq!(api.get_room_session_with_prompt("c").await.unwrap().prompt.as_deref(), Some(text));
+        let page = api.list_rooms_with_prompt(None).await.unwrap();
+        assert_eq!(page.next_cursor.as_deref(), Some("more"));
+        assert_eq!(page.items[0].prompt.as_deref(), Some(text));
+        assert_eq!(page.items[1].prompt, None);
+        let updated = api.update_room_with_prompt("p", "", &RoomUpdateOptions {
+            token_limit: Some(0), ..Default::default()
+        }).await.unwrap();
+        assert_eq!(updated.prompt.as_deref(), Some(""));
+        assert_eq!(updated.room.rules, ["legacy"]);
+        let edit = RoomUpdateOptions { purpose: Some(Some("one".into())), ..Default::default() };
+        api.update_room("p", &edit).await.unwrap();
+        let err = api.update_room_with_prompt("p", "", &edit).await.unwrap_err();
+        assert!(err.to_string().contains("prompt"));
+        for bad in [json!({"prompt":null}), json!({"prompt":42}), json!({"prompt":"","rules":[]})] {
+            let err = api.update_room_parent("p", bad.as_object().unwrap()).await.unwrap_err();
+            assert!(err.to_string().contains("prompt"));
+        }
+    });
+    for request in [create, patch, partial, detail, list, child] {
+        request.assert();
+    }
+    for bad in [json!(null), json!(42)] {
+        let mut row: serde_json::Value = serde_json::from_str(PARENT).unwrap();
+        row["prompt"] = bad;
+        assert!(hypercli_sdk::room_parent_from_wire(row.as_object().unwrap()).is_err());
+    }
+}
+
+#[test]
 fn room_catalog_creates_reads_and_pages_with_validation() {
     let mut server = mockito::Server::new();
     let create = server

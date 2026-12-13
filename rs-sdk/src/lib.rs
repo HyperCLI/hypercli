@@ -140,6 +140,7 @@ pub use reactions::{
     SessionReactionTarget,
 };
 pub use rooms::{
+    RoomPromptCreateOptions, RoomWithPrompt,
     canonical_uuid, room_attachment_from_wire, room_message_from_wire, room_parent_from_wire,
     room_record_from_wire, GrantPeriod, GrantResource, RoomAgent, RoomAttachment,
     RoomAttachmentDelivery, RoomChild, RoomCreated, RoomCreateOptions, RoomEnrollmentReceipt,
