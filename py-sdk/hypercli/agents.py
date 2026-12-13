@@ -56,7 +56,6 @@ from .sessions import (
     RoomParticipants,
     RoomReaction,
     RoomRecord,
-    SessionMessage,
     SessionMessagesWindow,
     SessionPage,
     SessionRecord,

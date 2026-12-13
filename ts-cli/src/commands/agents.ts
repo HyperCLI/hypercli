@@ -26,7 +26,6 @@ import {
   applySessionReactionOperation,
   newerSessionMessageMeta,
   sessionReactionDisplay,
-  type AcpSessionMessage,
   type AcpSessionMessagePage,
   getAgentsApiBaseUrl,
   type Agent,
@@ -2199,15 +2198,6 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
 // help + dispatch
 // ---------------------------------------------------------------------------
 
-// Receipts are native removal evidence, not display data.
-function displayedMessage(row: AcpSessionMessage) {
-  if (!row.meta) return row;
-  const reactions = Object.fromEntries(Object.entries(row.meta.reactions).map(([key, group]) => [key, { ...group,
-    actors: Object.fromEntries(Object.entries(group.actors).map(([id, actor]) => [id, { isBot: actor.isBot }])),
-  }]));
-  return { ...row, meta: { ...row.meta, reactions } };
-}
-
 async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number | void> {
   const parsed = parseCommandArgs(args, { ...sessionIdOptions,
     cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
@@ -2223,7 +2213,12 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   let page: AcpSessionMessagePage | undefined;
   const render = (type?: 'addReaction' | 'removeReaction' | 'roomReaction') => {
     if (!page) return;
-    const result = { ...page, items: page.items.map(displayedMessage) };
+    // Receipts are native removal evidence, not display data.
+    const result = { ...page, items: page.items.map(row => row.meta ? { ...row, meta: { ...row.meta,
+      reactions: Object.fromEntries(Object.entries(row.meta.reactions).map(([key, group]) => [key, { ...group,
+        actors: Object.fromEntries(Object.entries(group.actors).map(([id, actor]) => [id, { isBot: actor.isBot }])),
+      }])),
+    } } : row) };
     const snapshot = JSON.stringify(result);
     if (parsed.values.follow && snapshot === previousSnapshot) return;
     previousSnapshot = snapshot;
