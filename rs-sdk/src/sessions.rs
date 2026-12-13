@@ -3,7 +3,9 @@
 
 use crate::reactions::SessionMessageMeta;
 use crate::session_observer::{SessionObserverEvent, SessionObserverOptions};
-use crate::{HyperCliClient, HyperCliError};
+use crate::{
+    canonical_uuid, persona_resolution_from_value, HyperCliClient, HyperCliError, PersonaResolution,
+};
 use reqwest::Method;
 use secrecy::ExposeSecret;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
@@ -377,6 +379,64 @@ impl SessionsClient<'_> {
         options: &SessionListOptions,
     ) -> Result<SessionPage<SessionRecord>, HyperCliError> {
         Self::read(self.request(Method::GET, &[])?.query(options)).await
+    }
+
+    fn context_session_id(session_id: &str) -> Result<String, HyperCliError> {
+        canonical_uuid(session_id)
+            .ok_or_else(|| HyperCliError::InvalidResponse("Invalid session UUID".into()))
+    }
+
+    /// Current parent Markdown for this child session, including explicit empty text.
+    pub async fn get_room_prompt(&self, session_id: &str) -> Result<String, HyperCliError> {
+        let id = Self::context_session_id(session_id)?;
+        let data: Value = Self::read(self.request(Method::GET, &[&id, "room", "prompt"])?).await?;
+        data.get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.contains('\0'))
+            .map(str::to_owned)
+            .ok_or_else(|| HyperCliError::InvalidResponse("Invalid Room prompt".into()))
+    }
+
+    /// Resolve the authenticated session participant's current USER and effective SOUL.
+    pub async fn get_session_persona(
+        &self,
+        session_id: &str,
+    ) -> Result<PersonaResolution, HyperCliError> {
+        let id = Self::context_session_id(session_id)?;
+        let data: Value = Self::read(self.request(Method::GET, &[&id, "persona"])?).await?;
+        if data.get("persona").is_none() {
+            return Err(HyperCliError::InvalidResponse(
+                "Invalid session persona resolution".into(),
+            ));
+        }
+        persona_resolution_from_value(&data, None)
+            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
+    }
+
+    /// The Backend selects the first human message. None means no such message.
+    pub async fn get_first_human_message(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<SessionMessage>, HyperCliError> {
+        let id = Self::context_session_id(session_id)?;
+        let data: Value =
+            Self::read(self.request(Method::GET, &[&id, "messages", "first-human"])?).await?;
+        if data.is_null() {
+            return Ok(None);
+        }
+        let invalid = || HyperCliError::InvalidResponse("Invalid first human message".into());
+        if !data.is_object() {
+            return Err(invalid());
+        }
+        let row: SessionMessage = serde_json::from_value(data).map_err(|_| invalid())?;
+        if canonical_uuid(&row.session_id).as_deref() != Some(id.as_str())
+            || row.role != "user"
+            || row.seq == 0
+            || !row.acp.is_object()
+        {
+            return Err(invalid());
+        }
+        Ok(Some(row))
     }
 
     /// Retained history, newest first; no runtime attachment required.

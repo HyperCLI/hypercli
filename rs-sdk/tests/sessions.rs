@@ -35,6 +35,64 @@ fn client(server: &mockito::ServerGuard) -> HyperCliClient {
 }
 
 #[test]
+fn session_context_is_authenticated_exact_and_nullable_only_for_first_human() {
+    let mut server = mockito::Server::new();
+    let sid = "0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92";
+    let other = "11111111-1111-4111-8111-111111111111";
+    let api = client(&server);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sessions = api.sessions();
+    let mut get = |path: &str, body: serde_json::Value, status| {
+        server
+            .mock("GET", format!("/agents/sessions/{sid}/{path}").as_str())
+            .match_header("authorization", "Bearer test-key")
+            .match_header("x-caller-transport", "injected")
+            .with_status(status)
+            .with_body(body.to_string())
+            .create()
+    };
+    runtime.block_on(async {
+        assert!(sessions.get_room_prompt("..").await.is_err());
+        for text in ["", "  調査\r\n  "] {
+            let request = get("room/prompt", json!({"prompt": text}), 200);
+            assert_eq!(sessions.get_room_prompt(sid).await.unwrap(), text);
+            request.assert();
+        }
+        let persona = json!({"agent_id": other, "user": {"id":"owner","profile":" user "}, "soul":"", "persona":null});
+        let request = get("persona", persona, 200);
+        let resolution = sessions.get_session_persona(sid).await.unwrap();
+        assert_eq!(resolution.agent_id, other);
+        assert_eq!(resolution.user, " user ");
+        assert_eq!(resolution.soul, "");
+        request.assert();
+        let acp = json!({"type":"room_message","senderKind":"user","body":" /status\r\n"});
+        let row = json!({"session_id":sid,"seq":4,"role":"user","acp":acp});
+        let request = get("messages/first-human", row, 200);
+        assert_eq!(sessions.get_first_human_message(sid).await.unwrap().unwrap().acp, acp);
+        request.assert();
+        let request = get("messages/first-human", json!(null), 200);
+        assert!(sessions.get_first_human_message(sid).await.unwrap().is_none());
+        request.assert();
+        let request = get("room/prompt", json!({"prompt": null}), 200);
+        assert!(sessions.get_room_prompt(sid).await.is_err());
+        request.assert();
+        let request = get("persona", json!({}), 200);
+        assert!(sessions.get_session_persona(sid).await.is_err());
+        request.assert();
+        for (body, status) in [
+            (json!({"session_id":other,"seq":4,"role":"user","acp":acp}), 200),
+            (json!({"session_id":sid,"seq":4,"role":"assistant","acp":acp}), 200),
+            (json!([sid, null, 4, "user", acp]), 200),
+            (json!(null), 403),
+        ] {
+            let request = get("messages/first-human", body, status);
+            assert!(sessions.get_first_human_message(sid).await.is_err());
+            request.assert();
+        }
+    });
+}
+
+#[test]
 fn session_meta_update_omission_and_read_contract() {
     use hypercli_sdk::SessionUpdate;
     assert_eq!(
