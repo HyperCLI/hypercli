@@ -53,6 +53,7 @@ from .sessions import (
     _room_brief_from_wire,
     RoomAttachment,
     RoomMessage,
+    RoomParticipants,
     RoomReaction,
     RoomRecord,
     SessionMessage,
@@ -4517,6 +4518,10 @@ class Deployments:
         """Current parent Markdown for the exact child session, including empty text."""
         data = self._get(f"/sessions/{_context_session_id(session_id)}/room/prompt")
         return _room_text(data.get("prompt") if isinstance(data, dict) else None, "prompt")
+
+    def get_room_participants(self, session_id: str) -> RoomParticipants:
+        """Current child roster, with the Backend's handles and Room address."""
+        return RoomParticipants.from_dict(self._get(f"/sessions/{_context_session_id(session_id)}/room/participants"))
 
     def get_session_persona(self, session_id: str) -> PersonaResolution:
         """Resolve the authenticated session participant's current USER and effective SOUL."""

@@ -578,6 +578,38 @@ class SessionPage:
 
 
 @dataclass
+class RoomParticipant:
+    kind: Literal["user", "agent"]
+    id: str
+    role: Literal["owner", "user", "agent"]
+    handle: str
+    name: str
+
+
+@dataclass
+class RoomParticipants:
+    room_url: str
+    participants: list[RoomParticipant]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoomParticipants":
+        if (not isinstance(data, dict) or not isinstance(data.get("roomUrl"), str)
+                or not data["roomUrl"].strip() or not isinstance(data.get("participants"), list)):
+            raise ValueError("Invalid Room participants")
+        participants = []
+        for row in data["participants"]:
+            if (not isinstance(row, dict)
+                    or (row.get("kind"), row.get("role")) not in (("user", "owner"), ("user", "user"), ("agent", "agent"))
+                    or not isinstance(row.get("id"), str) or not row["id"].strip()
+                    or not isinstance(row.get("handle"), str) or not row["handle"].strip()
+                    or not isinstance(row.get("name"), str)):
+                raise ValueError("Invalid Room participant")
+            participants.append(RoomParticipant(kind=row["kind"], id=row["id"], role=row["role"],
+                                                handle=row["handle"], name=row["name"]))
+        return cls(room_url=data["roomUrl"], participants=participants)
+
+
+@dataclass
 class RoomAgent:
     """One verified agent roster entry on a room read."""
 

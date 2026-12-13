@@ -6,6 +6,7 @@ import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
 import { GROUPS, findGroup } from '../src/registry.js';
 import { renderRootHelp } from '../src/core/help.js';
+import { roster } from '../../tests/fixtures/session-context.json';
 
 let stdout: string;
 let stderr: string;
@@ -82,6 +83,29 @@ function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'js
 }
 
 describe('hyper rooms', () => {
+  it('lists handle@roomUrl addresses or exact JSON without issuing a participant grant', async () => {
+    const getRoomParticipants = vi.fn().mockResolvedValue(roster);
+    const ctx = setup().ctx;
+    ctx.client = async () => ({ sessions: { getRoomParticipants } }) as unknown as HyperCLI;
+    vi.stubEnv('HYPER_SESSION_ID', SESSION_ID);
+    await rooms.run(ctx, ['participants']);
+    for (const row of roster.participants) {
+      expect(stdout).toContain(`${row.handle}@${roster.roomUrl}`);
+      expect(stdout).toContain(row.name);
+      expect(stdout).toContain(row.role);
+    }
+    stdout = '';
+    await rooms.run({ ...ctx, format: 'json', output: createOutput('json') }, ['participants', '--id', AGENT_B]);
+    expect(JSON.parse(stdout)).toEqual(roster);
+    await rooms.run(ctx, ['participants', '--session-id', AGENT_A]);
+    for (const args of [[PARENT_ID], ['--id', 'bad'], ['--id', AGENT_A, '--session-id', AGENT_B],
+      ['--member-grant-id', PARENT_MEMBER_PERIOD]]) {
+      await expect(rooms.run(ctx, ['participants', ...args])).rejects.toThrow(UsageError);
+    }
+    vi.stubEnv('HYPER_SESSION_ID', '');
+    await expect(rooms.run(ctx, ['participants'])).rejects.toThrow(UsageError);
+    expect(getRoomParticipants.mock.calls).toEqual([[SESSION_ID], [AGENT_B], [AGENT_A]]);
+  });
   it.each(['', '  ', '  調査\r\n\n', 'no newline'])('prints exact child prompt %j without a terminator', async text => {
     const getRoomPrompt = vi.fn().mockResolvedValue(text);
     const ctx = setup().ctx;

@@ -7,9 +7,49 @@ import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
+import context from '../../tests/fixtures/session-context.json';
 import { talkReceiptFromMessage } from '../src/sessions.js';
 
 describe('authenticated session context', () => {
+  it('decodes shared parent, selected persona and public DM/Room message DTOs', async () => {
+    const get = vi.fn().mockResolvedValueOnce(context.roomPrompt).mockResolvedValueOnce(context.persona);
+    const client = new SessionsAPI({ get });
+    expect(await client.getRoomPrompt(context.sessionId)).toBe(context.roomPrompt.prompt);
+    expect(await client.getSessionPersona(context.sessionId)).toMatchObject({
+      personaId: 'reviewer', source: 'persona', soul: context.persona.soul, user: context.persona.user.profile,
+    });
+    for (const row of context.firstHuman) {
+      get.mockResolvedValueOnce(row);
+      expect(await client.getFirstHumanMessage(context.sessionId)).toMatchObject({
+        messageId: row.message_id, participantId: row.participant_id, seq: row.seq, acp: row.acp,
+      });
+    }
+  });
+
+  it('reads only the authenticated participant projection by exact session ID', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(context.roster)));
+    vi.stubGlobal('fetch', fetch);
+    expect(await api.getRoomParticipants(id.toUpperCase())).toEqual(context.roster);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(`${base}/sessions/${id}/room/participants`, expect.objectContaining({
+      method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
+    }));
+  });
+
+  it('rejects invalid IDs, malformed participants and denied reads without falling back', async () => {
+    const get = vi.fn();
+    const client = new SessionsAPI({ get });
+    await expect(client.getRoomParticipants('..')).rejects.toThrow();
+    expect(get).not.toHaveBeenCalled();
+    const owner = context.roster.participants[0];
+    for (const data of [null, {}, { roomUrl: '', participants: [] }, { roomUrl: 'room', participants: null },
+      ...[{ role: 'agent' }, { kind: 'other' }, { handle: '' }, { name: null }, { id: 2 }].map(fields =>
+        ({ roomUrl: 'room', participants: [owner, { ...owner, ...fields }] }))]) {
+      get.mockResolvedValueOnce(data);
+      await expect(client.getRoomParticipants(id)).rejects.toThrow(TypeError);
+    }
+    get.mockRejectedValueOnce(new APIError(403, 'denied'));
+    await expect(client.getRoomParticipants(id)).rejects.toMatchObject({ statusCode: 403 });
+  });
   const id = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';
   const base = 'https://example.test/agents';
   const api = new SessionsAPI(new HTTPClient(base, 'session-token'));

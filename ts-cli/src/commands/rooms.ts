@@ -20,6 +20,7 @@ export const usage = [
   'hyper rooms create [agent-id...] [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
   'hyper rooms get <room-id> [--json]',
   'hyper rooms prompt [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
+  'hyper rooms participants [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper rooms invite <room-id> <email> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
   'hyper rooms grants <rooms|sessions> <resource-id>',
@@ -52,6 +53,7 @@ const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   create: ['title', 'prompt', 'purpose', 'style', 'rule', 'token-limit', 'agent-turn-limit'],
   get: [],
   prompt: ['id', 'session-id'],
+  participants: ['id', 'session-id'],
   invite: [],
   participant: ['member-grant-id'],
   grants: [], grant: [], revoke: [],
@@ -129,10 +131,19 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
   }
 
-  if (command === 'prompt') {
-    if (rest.length) throw new UsageError('rooms prompt takes a child session ID via --id SESSION_ID');
+  if (command === 'prompt' || command === 'participants') {
+    if (rest.length) throw new UsageError(`rooms ${command} takes a child session ID via --id SESSION_ID`);
     const id = resolveSessionId(parsed.values);
-    const prompt = await (await ctx.client()).sessions.getRoomPrompt(id);
+    const { sessions } = await ctx.client();
+    if (command === 'participants') {
+      const roster = await sessions.getRoomParticipants(id);
+      ctx.output.result(roster, {
+        columns: ['ADDRESS', 'NAME', 'ROLE', 'KIND', 'ID'],
+        rows: roster.participants.map(row => [`${row.handle}@${roster.roomUrl}`, row.name, row.role, row.kind, row.id]),
+      });
+      return;
+    }
+    const prompt = await sessions.getRoomPrompt(id);
     if (ctx.format === 'json') ctx.output.result({ prompt });
     else process.stdout.write(prompt);
     return;

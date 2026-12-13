@@ -45,6 +45,8 @@ from .voice_transcription import (
 from .room_prompt import format_room_prompt, unroll_room_prompt
 from .sessions import (
     RoomAgent,
+    RoomParticipant,
+    RoomParticipants,
     RoomAttachment,
     RoomAttachmentDelivery,
     RoomMessage,
@@ -243,6 +245,8 @@ __all__ = [
     "HyperCLI",
     "SystemStatus",
     "RoomAgent",
+    "RoomParticipant",
+    "RoomParticipants",
     "RoomAttachment",
     "RoomAttachmentDelivery",
     "RoomMessage",

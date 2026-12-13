@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 import json
 import asyncio
 from http import HTTPStatus
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from websockets.asyncio.server import serve
@@ -17,6 +18,56 @@ from hypercli.http import APIError, HTTPClient
 
 MESSAGE = {"session_id": "s", "seq": 1, "role": "assistant", "message_id": "m",
            "acp": {"content": {"type": "text", "text": "hello"}}, "participant_id": "a"}
+
+
+CONTEXT = json.loads((Path(__file__).parents[2] / "tests/fixtures/session-context.json").read_text())
+
+
+def test_shared_session_context_dtos(monkeypatch):
+    api = HyperCLI(api_key="test").deployments
+    sid = CONTEXT["sessionId"]
+    monkeypatch.setattr(api, "_get", MagicMock(side_effect=[
+        CONTEXT["roomPrompt"], CONTEXT["persona"], *CONTEXT["firstHuman"]]))
+    assert api.get_room_prompt(sid) == CONTEXT["roomPrompt"]["prompt"]
+    persona = api.get_session_persona(sid)
+    assert (persona.persona_id, persona.source, persona.soul) == ("reviewer", "persona", CONTEXT["persona"]["soul"])
+    for row in CONTEXT["firstHuman"]:
+        message = api.get_first_human_message(sid)
+        assert message.acp == row["acp"] and message.seq == row["seq"]
+        assert message.message_id == row["message_id"] and message.participant_id == row["participant_id"]
+
+
+def test_authenticated_room_participants(monkeypatch):
+    sid, roster = CONTEXT["sessionId"], CONTEXT["roster"]
+    base = "https://example.test/agents"
+    api = HyperCLI(api_key="test", agents_api_base_url=base).deployments
+    requests = []
+
+    def send(self, request, **kwargs):
+        requests.append(request)
+        return httpx.Response(200, json=roster) if len(requests) == 1 else httpx.Response(403, json={"detail": "denied"})
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    with pytest.raises(ValueError):
+        api.get_room_participants("..")
+    assert not requests
+    result = api.get_room_participants(sid.upper())
+    assert result.room_url == roster["roomUrl"]
+    assert [vars(row) for row in result.participants] == roster["participants"]
+    with pytest.raises(APIError) as e:
+        api.get_room_participants(sid)
+    assert e.value.status_code == 403
+    assert len(requests) == 2
+    for request in requests:
+        assert request.method == "GET" and request.headers["Authorization"] == "Bearer test"
+        assert str(request.url) == f"{base}/sessions/{sid}/room/participants"
+    owner = roster["participants"][0]
+    for invalid in [None, {}, {"roomUrl": "", "participants": []}, {"roomUrl": "room", "participants": None},
+                    *[dict(roster, participants=[owner, dict(owner, **override)]) for override in
+                      ({"kind": "other"}, {"role": "agent"}, {"handle": ""}, {"name": None}, {"id": 2})]]:
+        monkeypatch.setattr(api, "_get", MagicMock(return_value=invalid))
+        with pytest.raises(ValueError):
+            api.get_room_participants(sid)
 
 
 def test_authenticated_session_context(monkeypatch):

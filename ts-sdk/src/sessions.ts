@@ -392,6 +392,19 @@ export interface RoomUser {
 
 export { formatRoomPrompt, unrollRoomPrompt, type RoomPromptDraft } from './room-prompt.js';
 
+export interface RoomParticipant {
+  kind: 'user' | 'agent';
+  id: string;
+  role: 'owner' | 'user' | 'agent';
+  handle: string;
+  name: string;
+}
+
+export interface RoomParticipants {
+  roomUrl: string;
+  participants: RoomParticipant[];
+}
+
 /** Explicit multiparty room (docs/MULTIPARTY.md) as the product API reads it. */
 export interface RoomRecord {
   /** Child session UUID. The shared parent is roomId. */
@@ -1100,6 +1113,22 @@ export class SessionsAPI {
     const data = await this.http.get<{ prompt: unknown }>(`/sessions/${contextSessionId(sessionId)}/room/prompt`);
     checkRoomText(data?.prompt, 'prompt');
     return data.prompt;
+  }
+
+  /** Current child roster, with the Backend's handles and Room address. */
+  async getRoomParticipants(sessionId: string): Promise<RoomParticipants> {
+    const data = await this.http.get<RoomParticipants>(`/sessions/${contextSessionId(sessionId)}/room/participants`);
+    if (typeof data?.roomUrl !== 'string' || !data.roomUrl.trim() || !Array.isArray(data.participants)) {
+      throw new TypeError('Invalid Room participants');
+    }
+    const participants = data.participants.map(row => {
+      if (!(row?.kind === 'user' && (row.role === 'owner' || row.role === 'user') ||
+            row?.kind === 'agent' && row.role === 'agent') ||
+          typeof row.id !== 'string' || !row.id.trim() || typeof row.handle !== 'string' || !row.handle.trim() ||
+          typeof row.name !== 'string') throw new TypeError('Invalid Room participant');
+      return { kind: row.kind, id: row.id, role: row.role, handle: row.handle, name: row.name };
+    });
+    return { roomUrl: data.roomUrl, participants };
   }
 
   /** Resolve the authenticated session participant's current USER and effective SOUL. */

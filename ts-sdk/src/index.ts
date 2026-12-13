@@ -595,6 +595,8 @@ export {
   type AcpTranscriptSearchHit,
   type AcpTranscriptSearchOptions,
   type RoomAgent,
+  type RoomParticipant,
+  type RoomParticipants,
   type RoomAttachment,
   formatRoomPrompt,
   unrollRoomPrompt,
