@@ -235,7 +235,7 @@ from .session_opening import (
     session_opening_meta,
     session_opening_of,
 )
-__version__ = "0.16.0"
+__version__ = "0.17.0"
 __all__ = [
     "CHAT_INTEGRATIONS",
     "build_chat_integration_config",
