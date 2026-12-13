@@ -182,6 +182,7 @@ pub use skills_catalog::{
     CatalogSkillList, SkillCatalogClient,
 };
 pub use sessions::{
+    RoomParticipant, RoomParticipants,
     RoomReactionReceipt, SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions,
     SessionMessage, SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow,
     SessionPage, SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit,

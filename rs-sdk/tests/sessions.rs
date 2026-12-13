@@ -35,6 +35,74 @@ fn client(server: &mockito::ServerGuard) -> HyperCliClient {
 }
 
 #[test]
+fn shared_session_context_dtos() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/session-context.json")).unwrap();
+    let sid = data["sessionId"].as_str().unwrap();
+    let mut server = mockito::Server::new();
+    let api = client(&server);
+    let sessions = api.sessions();
+    let mut get = |path: &str, body: &serde_json::Value, status| {
+        server
+            .mock("GET", format!("/agents/sessions/{sid}/{path}").as_str())
+            .match_header("authorization", "Bearer test-key")
+            .match_header("x-caller-transport", "injected")
+            .with_status(status)
+            .with_body(body.to_string())
+            .create()
+    };
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let request = get("room/prompt", &data["roomPrompt"], 200);
+        assert_eq!(
+            sessions.get_room_prompt(sid).await.unwrap(),
+            data["roomPrompt"]["prompt"]
+        );
+        request.assert();
+        let request = get("persona", &data["persona"], 200);
+        let persona = sessions.get_session_persona(sid).await.unwrap();
+        assert_eq!(persona.persona_id.as_deref(), Some("reviewer"));
+        assert_eq!(persona.soul, data["persona"]["soul"]);
+        request.assert();
+        for row in data["firstHuman"].as_array().unwrap() {
+            let request = get("messages/first-human", row, 200);
+            let message = sessions
+                .get_first_human_message(sid)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(message.acp, row["acp"]);
+            assert_eq!(message.message_id.unwrap(), row["message_id"]);
+            assert_eq!(message.participant_id.unwrap(), row["participant_id"]);
+            request.assert();
+        }
+        assert!(sessions.get_room_participants("..").await.is_err());
+        let request = get("room/participants", &data["roster"], 200);
+        let result = sessions
+            .get_room_participants(&sid.to_uppercase())
+            .await
+            .unwrap();
+        assert_eq!(serde_json::to_value(result).unwrap(), data["roster"]);
+        request.assert();
+        for (key, value) in [
+            ("kind", json!("other")),
+            ("role", json!("agent")),
+            ("id", json!(1)),
+            ("handle", json!("")),
+            ("name", json!(null)),
+        ] {
+            let mut bad = data["roster"].clone();
+            bad["participants"][1][key] = value;
+            let request = get("room/participants", &bad, 200);
+            assert!(sessions.get_room_participants(sid).await.is_err());
+            request.assert();
+        }
+        let request = get("room/participants", &data["roster"], 403);
+        assert!(sessions.get_room_participants(sid).await.is_err());
+        request.assert();
+    });
+}
+
+#[test]
 fn session_context_is_authenticated_exact_and_nullable_only_for_first_human() {
     let mut server = mockito::Server::new();
     let sid = "0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92";

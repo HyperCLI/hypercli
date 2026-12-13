@@ -184,6 +184,22 @@ pub struct SessionMessage {
     pub completed_at: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RoomParticipant {
+    pub kind: String,
+    pub id: String,
+    pub role: String,
+    pub handle: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomParticipants {
+    pub room_url: String,
+    pub participants: Vec<RoomParticipant>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SessionPage<T> {
     pub items: Vec<T>,
@@ -395,6 +411,39 @@ impl SessionsClient<'_> {
             .filter(|text| !text.contains('\0'))
             .map(str::to_owned)
             .ok_or_else(|| HyperCliError::InvalidResponse("Invalid Room prompt".into()))
+    }
+
+    /// Current child roster, with the Backend's handles and Room address.
+    pub async fn get_room_participants(
+        &self,
+        session_id: &str,
+    ) -> Result<RoomParticipants, HyperCliError> {
+        let id = Self::context_session_id(session_id)?;
+        let data: Value =
+            Self::read(self.request(Method::GET, &[&id, "room", "participants"])?).await?;
+        let invalid = || HyperCliError::InvalidResponse("Invalid Room participants".into());
+        // Serde also accepts positional arrays for structs; this endpoint uses objects.
+        if !data
+            .get("participants")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| rows.iter().all(Value::is_object))
+        {
+            return Err(invalid());
+        }
+        let roster: RoomParticipants = serde_json::from_value(data).map_err(|_| invalid())?;
+        if roster.room_url.trim().is_empty()
+            || roster.participants.iter().any(|row| {
+                row.id.trim().is_empty()
+                    || row.handle.trim().is_empty()
+                    || !matches!(
+                        (row.kind.as_str(), row.role.as_str()),
+                        ("user", "owner" | "user") | ("agent", "agent")
+                    )
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(roster)
     }
 
     /// Resolve the authenticated session participant's current USER and effective SOUL.
