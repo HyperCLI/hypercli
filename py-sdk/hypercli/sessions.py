@@ -10,6 +10,8 @@ from typing import Any, Literal, TypedDict
 
 from acp import schema
 
+from .room_prompt import _check_room_settings
+
 
 TalkCause = Literal['host_dual_timeout', 'app_quiet_end', 'app_explicit_end', 'model_admit']
 
@@ -605,11 +607,11 @@ def _room_brief_from_wire(data: dict[str, Any]) -> dict[str, Any]:
     """Keep Markdown independent of the legacy compatibility projection."""
     if not isinstance(data, dict):
         raise ValueError("Invalid room record response")
-    if "prompt" in data and not isinstance(data["prompt"], str):
-        raise ValueError("Invalid room prompt")
-    rules = data.get("rules", [])
-    if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+    if "prompt_conflict" in data and not isinstance(data["prompt_conflict"], bool):
+        raise ValueError("Invalid room prompt conflict")
+    if "rules" in data and not isinstance(data["rules"], list):
         raise ValueError("Invalid room record response")
+    _check_room_settings(data, read=True)
     return {"purpose": "", "style": "", "rules": [], **data}
 
 
@@ -642,11 +644,13 @@ class RoomRecord:
     created_at: str | None = None
     updated_at: str | None = None
     prompt: str | None = None
+    prompt_conflict: bool | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "RoomRecord":
-        if isinstance(data, dict) and "prompt" in data:
-            data = _room_brief_from_wire(data)
+        if isinstance(data, dict) and "prompt" not in data and not {"purpose", "style", "rules"} <= data.keys():
+            raise ValueError("Invalid room record response")
+        data = _room_brief_from_wire(data)
         rules = data.get("rules") if isinstance(data, dict) else None
         agents = data.get("agents") if isinstance(data, dict) else None
         token_limit = data.get("token_limit") if isinstance(data, dict) else None
@@ -685,6 +689,7 @@ class RoomRecord:
             id=data["id"], room_id=data["room_id"], session_id=data["session_id"],
             kind="room",
             prompt=data.get("prompt"),
+            prompt_conflict=data.get("prompt_conflict"),
             title=title,
             purpose=purpose,
             style=style,

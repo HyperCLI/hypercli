@@ -47,6 +47,7 @@ from .config import (
     _default_agents_ws_url,
 )
 from .http import HTTPClient, APIError
+from .room_prompt import _check_room_settings
 from .sessions import (
     _room_brief_from_wire,
     RoomAttachment,
@@ -75,6 +76,7 @@ class SessionBudgets(TypedDict):
 
 class RoomParent(TypedDict):
     prompt: NotRequired[str]
+    prompt_conflict: NotRequired[bool]
     token_limit: int | None
     agent_turn_limit: int | None
     id: str
@@ -241,13 +243,12 @@ _UNSET = object()
 _T = TypeVar("_T")
 
 
-def _check_room_prompt(prompt: object, purpose: object, style: object, rules: object) -> None:
-    if prompt is _UNSET:
-        return
-    if not isinstance(prompt, str):
-        raise ValueError("Room prompt must be Markdown text")
-    if any(field is not _UNSET for field in (purpose, style, rules)):
-        raise ValueError("Room prompt cannot be combined with purpose, style or rules")
+def _room_settings(*, patch: bool = False, **fields: Any) -> dict[str, Any]:
+    body = {key: value for key, value in fields.items() if value is not _UNSET}
+    _check_room_settings(body, patch=patch)
+    if body.get("rules") is not None:
+        body["rules"] = list(body["rules"])
+    return body
 
 
 # Public lifecycle values remain strings so newer server states continue to
@@ -4620,19 +4621,13 @@ class Deployments:
         effective limits: session override, then parent, then platform default.
         Supply ``prompt`` for exact parent Markdown instead of purpose/style/rules.
         """
-        _check_room_prompt(prompt, purpose, style, rules)
-        body = {
-            "title": title,
-            "agents": [str(agent) for agent in agents],
-            "token_limit": token_limit,
-            "agent_turn_limit": agent_turn_limit,
-        }
+        body = _room_settings(title=title, agents=[str(agent) for agent in agents], prompt=prompt,
+                              purpose=purpose, style=style, rules=[] if rules is None else rules,
+                              token_limit=token_limit, agent_turn_limit=agent_turn_limit)
         if prompt is _UNSET:
-            body.update(purpose="" if purpose is _UNSET else purpose,
-                        style="" if style is _UNSET else style,
-                        rules=[] if rules is _UNSET or rules is None else list(rules))
-        else:
-            body["prompt"] = prompt
+            body.setdefault("purpose", "")
+            body.setdefault("style", "")
+            body.setdefault("rules", [])
         return cast(RoomCreated, _room_brief_from_wire(self._post("/rooms", json=body)))
 
     def get_room(self, room_id: str) -> RoomParent:
@@ -4654,11 +4649,12 @@ class Deployments:
         return self._get(f"/rooms/{quote(room_id, safe='')}/sessions", params={"cursor": cursor} if cursor else {})
 
     def create_room_session(self, room_id: str, agents: Sequence[str], *, title: str | None = None,
-                            purpose: str = "", style: str = "", rules: Sequence[str] = (),
+                            purpose: str = cast(str, _UNSET), style: str = cast(str, _UNSET),
+                            rules: Sequence[str] = cast(Sequence[str], _UNSET),
                             token_limit: int | None = None, agent_turn_limit: int | None = None) -> RoomChild:
-        return self._post(f"/rooms/{quote(room_id, safe='')}/sessions", json={"agents": list(agents),
-            "title": title, "purpose": purpose, "style": style, "rules": list(rules),
-            "token_limit": token_limit, "agent_turn_limit": agent_turn_limit})
+        body = _room_settings(agents=list(agents), title=title, purpose=purpose, style=style,
+                              rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit)
+        return self._post(f"/rooms/{quote(room_id, safe='')}/sessions", json=body)
 
     def get_room_session(self, session_id: str) -> RoomRecord:
         return RoomRecord.from_dict(self._get(f"/sessions/{quote(session_id, safe='')}/room"))
@@ -4677,14 +4673,8 @@ class Deployments:
         ``live`` or ``archived``. Policy changes take effect at the next
         authenticated-human-message epoch.
         """
-        _check_room_prompt(prompt, purpose, style, rules)
-        supplied = {
-            "prompt": prompt,
-            "title": title, "purpose": purpose, "style": style, "rules": rules,
-            "token_limit": token_limit, "agent_turn_limit": agent_turn_limit, "status": status,
-        }
-        body = {key: (list(value) if key == "rules" and value is not None else value)
-                for key, value in supplied.items() if value is not _UNSET}
+        body = _room_settings(patch=True, prompt=prompt, title=title, purpose=purpose, style=style,
+                              rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit, status=status)
         row = self._patch(f"/rooms/{quote(room_id, safe='')}", json=body)
         return cast(RoomParent, _room_brief_from_wire(row))
 

@@ -42,6 +42,7 @@ from .voice_transcription import (
     TalkAssessment, TalkControlAction, TalkControlPosition, TalkEvent, TalkOutcome, TalkSealRequested,
     TalkEditResult, TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
 )
+from .room_prompt import format_room_prompt, unroll_room_prompt
 from .sessions import (
     RoomAgent,
     RoomAttachment,
@@ -247,6 +248,8 @@ __all__ = [
     "RoomMessage",
     "RoomReaction",
     "RoomRecord",
+    "format_room_prompt",
+    "unroll_room_prompt",
     "SessionPage",
     "SessionRecord",
     "SessionSetup",

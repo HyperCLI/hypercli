@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import httpx
@@ -83,6 +84,52 @@ def patch_transport(monkeypatch, responses):
 
 def make_api():
     return HyperCLI(api_key="caller-key", api_url="https://example.com").deployments
+
+
+def test_shared_room_drafts():
+    from hypercli import format_room_prompt, unroll_room_prompt
+    for case in json.loads((Path(__file__).parents[2] / "tests/fixtures/room-prompt.json").read_text()):
+        if "draft" in case:
+            assert format_room_prompt(**case["draft"]) == case["prompt"]
+        reopened = unroll_room_prompt(case["prompt"])
+        assert ("prompt" in reopened) == case.get("raw", False)
+        assert format_room_prompt(**reopened) == case["prompt"]
+    assert format_room_prompt(rules="a\r\nb") == "## Rules\n- a\n- b"
+    for fields in ({"prompt": "", "purpose": ""}, {"prompt": None}, {"rules": [1]}, {"purpose": "\0"}):
+        with pytest.raises(ValueError):
+            format_room_prompt(**fields)
+
+
+def test_room_conflicts_and_additional_child_fields(monkeypatch):
+    child = room_row(prompt="", prompt_conflict=True, purpose="older")
+    requests = patch_transport(monkeypatch, {
+        ("GET", f"/agents/rooms/{OWNER_ID}"): parent_row(prompt="", prompt_conflict=False),
+        ("POST", f"/agents/rooms/{OWNER_ID}/sessions"): {"id": ROOM_ID},
+        ("GET", f"/agents/sessions/{ROOM_ID}/room"): child,
+        ("POST", f"/agents/sessions/{ROOM_ID}/room/participants"): child,
+    })
+    api = make_api()
+    assert api.get_room(OWNER_ID)["prompt_conflict"] is False
+    for row in (api.get_room_session(ROOM_ID), api.add_participant(ROOM_ID, OWNER_ID),
+                api.add_participant_by_email(ROOM_ID, "a@example.com")):
+        assert (row.prompt_conflict, row.prompt, row.purpose) == (True, "", "older")
+    for extra in ({}, {"purpose": "", "rules": ["one"]}):
+        api.create_room_session(OWNER_ID, [AGENT_A], token_limit=0, **extra)
+        assert json.loads(requests[-1].content) == {
+            "agents": [AGENT_A], "title": None, "token_limit": 0, "agent_turn_limit": None, **extra}
+    for fields in ({"prompt_conflict": 1}, {"prompt_conflict": None}, {"prompt": "\0"}, {"rules": ["\ud800"]}):
+        with pytest.raises(ValueError):
+            RoomRecord.from_dict(room_row(**fields))
+
+
+@pytest.mark.parametrize("fields", [{"rules": "AB"}, {"rules": ["\0"]}, {"title": "\ud800"}, {"style": 1}])
+def test_invalid_room_settings_before_dispatch(monkeypatch, fields):
+    requests = patch_transport(monkeypatch, {})
+    api = make_api()
+    for method, args in [(api.create_room, ()), (api.update_room, (OWNER_ID,)), (api.create_room_session, (OWNER_ID, []))]:
+        with pytest.raises(ValueError):
+            method(*args, **fields)
+    assert not requests
 
 
 @pytest.mark.parametrize("prompt", ["", "  # 調査\r\n\n- text  \n"])
