@@ -82,6 +82,14 @@ function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'js
 }
 
 describe('hyper rooms', () => {
+  it('shows a parent prompt conflict without printing either version', async () => {
+    const { api, ctx } = setup();
+    api.getRoom.mockResolvedValue({ ...parent, prompt: 'private raw', prompt_conflict: true });
+    await rooms.run(ctx, ['get', PARENT_ID]);
+    expect(stdout).toContain('prompt_conflict');
+    expect(stdout).not.toContain('private raw');
+    expect(stdout).not.toContain(parent.purpose);
+  });
   it('registers in root help', () => {
     expect(findGroup('rooms')).toBe(rooms);
     expect(renderRootHelp(GROUPS)).toContain('rooms');
@@ -115,6 +123,12 @@ describe('hyper rooms', () => {
     await rooms.run(membershipContext(post, 'table'), ['invite', PARENT_ID, 'person@example.org']);
     expect(stdout).toMatch(/email_sent\s+true/);
     expect(stdout).not.toMatch(/deliver|person@example/i);
+  });
+
+  it('includes conflict status but no guidance in participant receipts', async () => {
+    const post = vi.fn().mockResolvedValue({ ...child, prompt: 'private raw', prompt_conflict: true });
+    await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'a@example.com']);
+    expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID, prompt_conflict: true });
   });
 
   it.each([true, false])('grants only the child and omits the roster (pinned=%s)', async (pinned) => {

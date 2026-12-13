@@ -1,0 +1,21 @@
+[
+  {"draft":{"purpose":"","style":"","rules":[]},"prompt":""},
+  {"draft":{"purpose":" \ufeff","style":"\u2028","rules":["\t"," \r\n"]},"prompt":""},
+  {"draft":{"purpose":"調査\r\n\r\n  notes","style":"Brief","rules":["One\r \r\nTwo"]},"prompt":"## Purpose\n調査\n\n  notes\n\n## Style\nBrief\n\n## Rules\n- One\n- Two"},
+  {"draft":{"purpose":"\u0085","style":"\u001c","rules":["\ufeff","  🪶 é  "]},"prompt":"## Purpose\n\u0085\n\n## Style\n\u001c\n\n## Rules\n-   🪶 é  "},
+  {"draft":{"purpose":"","style":" a\r b ","rules":[]},"prompt":"## Style\n a\n b "},
+  {"draft":{"purpose":"","style":"","rules":["- literal"," two  "]},"prompt":"## Rules\n- - literal\n-  two  "},
+  {"draft":{"purpose":"One\n\n## Style\nTwo","style":"","rules":[]},"prompt":"## Purpose\nOne\n\n## Style\nTwo"},
+  {"prompt":"  # Raw\r\n🪶 \n","raw":true},
+  {"prompt":"   ","raw":true},
+  {"prompt":"## Purpose\nx\n","raw":true},
+  {"prompt":"## Style\nx\n\n## Purpose\ny","raw":true},
+  {"prompt":"## Purpose\nx\n\n## Purpose\ny","raw":true},
+  {"prompt":"## Purpose\nx\n## Style\ny","raw":true},
+  {"prompt":"## Purpose\nx\n\n## Unknown\ny","raw":true},
+  {"prompt":"## Purpose\n```\n\n## Style\ny\n```","raw":true},
+  {"prompt":"## Purpose\n\ufeff~~~","raw":true},
+  {"prompt":"## Rules\n1. One","raw":true},
+  {"prompt":"## Rules\n- One\ncontinuation","raw":true},
+  {"prompt":"## Rules\n-  ","raw":true}
+]

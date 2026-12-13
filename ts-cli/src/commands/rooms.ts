@@ -92,6 +92,10 @@ function rowsBlock(rows: ReadonlyArray<readonly [string, string]>): string[] {
   return rows.map(([key, value]) => `  ${key.padEnd(width)}  ${value}`.trimEnd());
 }
 
+function conflictRows(conflict?: boolean): [string, string][] {
+  return conflict ? [['prompt_conflict', 'true']] : [];
+}
+
 function renderMessage(message: RoomMessage): string {
   const fanout = Object.entries(message.fanout)
     .map(([agentId, delivered]) => `${agentId}: ${delivered ? 'delivered' : 'not delivered'}`)
@@ -173,8 +177,9 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     case 'participant': {
       const room = await sessions.addParticipantByEmail(rest[0], rest[1].trim(), memberGrantIds?.[0]);
-      const receipt = { room_id: room.roomId, session_id: room.sessionId };
-      ctx.output.result(receipt, rowsBlock(Object.entries(receipt)).join('\n'));
+      const ids = { room_id: room.roomId, session_id: room.sessionId };
+      const receipt = room.promptConflict === undefined ? ids : { ...ids, prompt_conflict: room.promptConflict };
+      ctx.output.result(receipt, rowsBlock([...Object.entries(ids), ...conflictRows(room.promptConflict)]).join('\n'));
       return;
     }
     case 'grants':
@@ -215,12 +220,13 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         ...(agentTurnLimit !== undefined ? { agentTurnLimit } : {}),
       });
       ctx.output.result(room, rowsBlock([['room_id', room.id], ['session_id', room.session_id ?? '(none)'],
-        ['title', room.title ?? '(untitled)']]).join('\n'));
+        ['title', room.title ?? '(untitled)'], ...conflictRows(room.prompt_conflict)]).join('\n'));
       return;
     }
     case 'get': {
       const room = await sessions.getRoom(rest[0]);
-      ctx.output.result(room, rowsBlock([['room_id', room.id], ['title', room.title ?? '(untitled)'], ['status', room.status]]).join('\n'));
+      ctx.output.result(room, rowsBlock([['room_id', room.id], ['title', room.title ?? '(untitled)'], ['status', room.status],
+        ...conflictRows(room.prompt_conflict)]).join('\n'));
       return;
     }
     case 'session-budget': {
@@ -255,7 +261,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         ...(agentTurnLimit !== undefined ? { agentTurnLimit } : {}),
         ...(status !== undefined ? { status: status as 'live' | 'archived' } : {}),
       });
-      ctx.output.result(room, rowsBlock([['room_id', room.id], ['status', room.status]]).join('\n'));
+      ctx.output.result(room, rowsBlock([['room_id', room.id], ['status', room.status], ...conflictRows(room.prompt_conflict)]).join('\n'));
       return;
     }
   }

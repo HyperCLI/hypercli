@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { formatRoomPrompt, SessionsAPI, unrollRoomPrompt, type RoomUpdateOptions } from '../src/sessions.js';
 import { HTTPClient } from '../src/http.js';
 
@@ -66,6 +67,27 @@ function messageRow(overrides: Record<string, unknown> = {}): Record<string, unk
 }
 
 describe('user-authored room drafts', () => {
+  it('matches shared 084 formatting and lossless reopen vectors', () => {
+    const fixtures = JSON.parse(readFileSync(new URL('../../tests/fixtures/room-prompt.json', import.meta.url), 'utf8'));
+    for (const { draft, prompt, raw } of fixtures) {
+      if (draft) expect(formatRoomPrompt(draft)).toBe(prompt);
+      const reopened = unrollRoomPrompt(prompt);
+      expect('prompt' in reopened).toBe(!!raw);
+      expect(formatRoomPrompt(reopened)).toBe(prompt);
+    }
+  });
+
+  it.each(['\0', '\ud800', '\udfff'])('rejects invalid text before formatting or dispatch: %j', async text => {
+    const post = vi.fn(), patch = vi.fn();
+    const api = new SessionsAPI({ get: vi.fn(), post, patch });
+    expect(() => formatRoomPrompt({ rules: [text] })).toThrow(/Room/);
+    expect(() => unrollRoomPrompt(text)).toThrow(/Room/);
+    await expect(api.createRoom([], { prompt: text })).rejects.toThrow(/Room/);
+    await expect(api.updateRoom('p', { style: text })).rejects.toThrow(/Room/);
+    await expect(api.createRoomSession('p', [], { title: text })).rejects.toThrow(/Room/);
+    expect(post).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+  });
   it('distinguishes omitted raw input from an explicit empty prompt', () => {
     const text: string = formatRoomPrompt({ prompt: undefined, purpose: 'actual text' });
     expect(text).toBe('## Purpose\nactual text');
@@ -109,6 +131,23 @@ describe('user-authored room drafts', () => {
 });
 
 describe('explicit room creation and readback', () => {
+  it('preserves conflicts in current-child and participant receipts without merging', async () => {
+    const row = roomRow({ prompt: '', prompt_conflict: true, purpose: 'old' });
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(row), post: vi.fn().mockResolvedValue(row) });
+    for (const result of [await api.getRoomSession(ROOM_ID), await api.addParticipant(ROOM_ID, USER_B),
+      await api.addParticipantByEmail(ROOM_ID, 'a@example.com')]) {
+      expect(result).toMatchObject({ prompt: '', promptConflict: true, purpose: 'old' });
+    }
+  });
+
+  it('sends only supplied child guidance, preserving explicit legacy inputs and zero', async () => {
+    const post = vi.fn().mockResolvedValue({ token_limit: 0, agent_turn_limit: null });
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    for (const extra of [{}, { purpose: '', rules: ['one'] }]) {
+      await api.createRoomSession('p', [AGENT_A], { tokenLimit: 0, ...extra });
+      expect(post.mock.lastCall?.[1]).toEqual({ agents: [AGENT_A], title: null, token_limit: 0, agent_turn_limit: null, ...extra });
+    }
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   describe.each(['create', 'get', 'update', 'list'])('%s Room parent', operation => {
@@ -127,6 +166,9 @@ describe('explicit room creation and readback', () => {
     }
 
     it('keeps exact Markdown and supplies missing legacy fields', async () => {
+      expect((await read({ prompt: '', prompt_conflict: false })).prompt_conflict).toBe(false);
+      await expect(read({ prompt_conflict: 1 })).rejects.toThrow(/conflict/);
+      await expect(read({ prompt: '\0' })).rejects.toThrow(/prompt/);
       const prompt = '## Purpose\nx\r\n  ';
       const room = await read({ prompt });
       expect(room.rules.join('\n')).toBe('');
