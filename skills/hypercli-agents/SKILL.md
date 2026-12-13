@@ -143,6 +143,35 @@ numbers in `[0,1]` (not booleans or numeric strings). Reject stale or malformed
 results instead of guessing. A decision never submits a turn by itself; the
 owning product workflow retains execution and approval.
 
+The same server offers four sibling tools. `question` is yours in each. An
+owned image from `hyper files upload` (PNG, JPEG or WebP, up to 8 MiB) is
+optional evidence for the first three and required by the last.
+
+| Tool | Also supply | Returns |
+| --- | --- | --- |
+| `decide_yes_no` | `state` | the probability of yes |
+| `decide_score` | `state`, `levels` from lowest to highest | `score` and `probabilities` |
+| `decide_spans` | `state`, `labels` | labeled `start`/`end` offsets into that text |
+| `decide_box` | `image_file_id` | `box`, `point`, `confidence` |
+
+`decide_box` locates one named region in an image. Name the target as it
+appears and use the returned `point`; do not recompute a center. A 1280×720
+capture with a red circle top-left and a blue square bottom-right:
+
+```json
+{"question": "the red circle", "image_file_id": "<file-id>"}
+{"box": {"left": 0.11, "top": 0.11, "right": 0.31, "bottom": 0.47},
+ "point": {"x": 0.21, "y": 0.29}, "confidence": 0.95}
+{"question": "the blue square", "image_file_id": "<file-id>"}
+{"box": {"left": 0.64, "top": 0.56, "right": 0.84, "bottom": 0.91},
+ "point": {"x": 0.74, "y": 0.73}, "confidence": 0.95}
+```
+
+Every value is a share of that image's width or height, so `x` 0.21 is about
+pixel 269 at 1280 wide. Boxes are approximate: for a small target, capture
+closer and ask again instead of clicking a guess. Reject an empty box (`left`
+not below `right`, or `top` not below `bottom`).
+
 Where the catalog offers `decision-maker`, load it for the R08 voice-turn
 question and map `questions.next.instructions` to `question`, serialize its
 state as one JSON string, and map `questions.next.criteria` to `choices`. The
