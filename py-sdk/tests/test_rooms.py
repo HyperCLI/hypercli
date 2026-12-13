@@ -85,6 +85,64 @@ def make_api():
     return HyperCLI(api_key="caller-key", api_url="https://example.com").deployments
 
 
+@pytest.mark.parametrize("prompt", ["", "  # 調査\r\n\n- text  \n"])
+def test_parent_markdown_is_verbatim_and_never_a_child_override(monkeypatch, prompt):
+    parent = {"id": OWNER_ID, "prompt": prompt}
+    child = room_row(prompt=prompt)
+    for key in ("purpose", "style", "rules"):
+        del child[key]
+    path = f"/agents/rooms/{OWNER_ID}"
+    requests = patch_transport(monkeypatch, {
+        ("POST", "/agents/rooms"): dict(parent, session_id=ROOM_ID),
+        ("PATCH", path): parent,
+        ("GET", path): parent,
+        ("GET", "/agents/rooms"): {"items": [parent, parent_row()], "next_cursor": "more"},
+        ("GET", f"/agents/sessions/{ROOM_ID}/room"): child,
+    })
+    api = make_api()
+    created = api.create_room([AGENT_A], prompt=prompt, title="Title")
+    updated = api.update_room(OWNER_ID, prompt=prompt, token_limit=0)
+    page = api.list_rooms()
+    assert created["session_id"] == ROOM_ID
+    assert page["next_cursor"] == "more" and page["items"][1] == parent_row()
+    for row in (created, updated, page["items"][0], api.get_room(OWNER_ID)):
+        assert row["prompt"] == prompt
+        assert (row["purpose"], row["style"], row["rules"]) == ("", "", [])
+    assert json.loads(requests[0].content) == {
+        "agents": [AGENT_A], "title": "Title", "prompt": prompt,
+        "agent_turn_limit": None, "token_limit": None,
+    }
+    assert json.loads(requests[1].content) == {"prompt": prompt, "token_limit": 0}
+    record = api.get_room_session(ROOM_ID)
+    assert (record.prompt, record.purpose, record.style, record.rules) == (prompt, "", "", [])
+    with pytest.raises(TypeError):
+        api.create_room_session(OWNER_ID, [], prompt=prompt)
+    assert len(requests) == 5
+
+
+@pytest.mark.parametrize("fields", [
+    {"prompt": None}, {"prompt": 42}, {"prompt": "", "purpose": ""},
+    {"prompt": "x", "style": None}, {"prompt": "", "rules": []},
+])
+def test_invalid_or_mixed_prompt_never_dispatched(monkeypatch, fields):
+    requests = patch_transport(monkeypatch, {})
+    api = make_api()
+    with pytest.raises(ValueError, match="prompt"):
+        api.create_room(**fields)
+    with pytest.raises(ValueError, match="prompt"):
+        api.update_room(OWNER_ID, **fields)
+    assert not requests
+
+
+@pytest.mark.parametrize("prompt", [None, 42])
+def test_invalid_prompt_on_read(monkeypatch, prompt):
+    patch_transport(monkeypatch, {("GET", f"/agents/rooms/{OWNER_ID}"): dict(parent_row(), prompt=prompt)})
+    with pytest.raises(ValueError, match="prompt"):
+        make_api().get_room(OWNER_ID)
+    with pytest.raises(ValueError, match="prompt"):
+        RoomRecord.from_dict(room_row(prompt=prompt))
+
+
 def test_room_message_lost_response_is_not_resent(monkeypatch):
     posts = []
 
@@ -180,6 +238,8 @@ def test_update_room_omits_unsupplied_fields(monkeypatch):
 
 
 @pytest.mark.parametrize("patch,expected", [
+    ({"purpose": "Only this"}, {"purpose": "Only this"}),
+    ({"style": "  文\n"}, {"style": "  文\n"}),
     ({"purpose": None}, {"purpose": None}),
     ({"rules": None}, {"rules": None}),
     ({"rules": []}, {"rules": []}),

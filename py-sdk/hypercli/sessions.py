@@ -601,6 +601,18 @@ class RoomUser:
     role: str
 
 
+def _room_brief_from_wire(data: dict[str, Any]) -> dict[str, Any]:
+    """Keep Markdown independent of the legacy compatibility projection."""
+    if not isinstance(data, dict):
+        raise ValueError("Invalid room record response")
+    if "prompt" in data and not isinstance(data["prompt"], str):
+        raise ValueError("Invalid room prompt")
+    rules = data.get("rules", [])
+    if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+        raise ValueError("Invalid room record response")
+    return {"purpose": "", "style": "", "rules": [], **data}
+
+
 @dataclass
 class RoomRecord:
     """Explicit multiparty room (docs/MULTIPARTY.md) as the product API reads it.
@@ -629,9 +641,12 @@ class RoomRecord:
     setup_revision: int = 0
     created_at: str | None = None
     updated_at: str | None = None
+    prompt: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "RoomRecord":
+        if isinstance(data, dict) and "prompt" in data:
+            data = _room_brief_from_wire(data)
         rules = data.get("rules") if isinstance(data, dict) else None
         agents = data.get("agents") if isinstance(data, dict) else None
         token_limit = data.get("token_limit") if isinstance(data, dict) else None
@@ -669,6 +684,7 @@ class RoomRecord:
         return cls(
             id=data["id"], room_id=data["room_id"], session_id=data["session_id"],
             kind="room",
+            prompt=data.get("prompt"),
             title=title,
             purpose=purpose,
             style=style,
