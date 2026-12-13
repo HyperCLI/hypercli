@@ -66,7 +66,7 @@ export const usage = [
   'hyper agents start <id>',
   'hyper agents set runtime <id> <runtime>  (resets the launch image to the runtime default)',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
-  'hyper agents messages [<session-id> | --id UUID] [--cursor CURSOR] [--limit N] [--follow] (defaults to HYPER_SESSION_ID; read-only; follow emits current snapshots)',
+  'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
   'hyper agents stop <id> [--yes]',
   'hyper agents delete <id> [--yes]',
   'hyper agents exec <id> [--] CMD [ARGS...]',

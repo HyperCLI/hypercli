@@ -9,7 +9,7 @@ import { APP_VERSION } from '../version.js';
 
 export const name = 'acp';
 export const summary = 'Publish files through the local Hyper-ACP host';
-export const usage = ['hyper acp attach --file PATH [--id UUID | --session-id UUID] (defaults to HYPER_SESSION_ID)'];
+export const usage = ['hyper acp attach --file PATH [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)'];
 
 export async function run(ctx: CommandContext, args: string[]): Promise<number | void> {
   const parsed = parseCommandArgs(args, { file: { type: 'string' }, ...sessionIdOptions });

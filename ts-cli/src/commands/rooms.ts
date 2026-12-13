@@ -28,8 +28,8 @@ export const usage = [
   'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--json]',
   'hyper rooms session-budget <session-id> [--token-limit N|none] [--agent-turn-limit N|none] [--json]',
   'hyper rooms update <room-id> [--title TITLE] [--prompt MARKDOWN | --purpose TEXT --style TEXT --rule TEXT...] [--token-limit N|none] [--agent-turn-limit N|none] [--status live|archived] [--json]',
-  'hyper rooms message <session-id> <body...> [--reply-to MESSAGE-ID] [--json]',
-  'hyper rooms message [--id UUID] "BODY" [--reply-to MESSAGE-ID] [--json] (defaults to HYPER_SESSION_ID)',
+  'hyper rooms message [--id SESSION_ID] "<body>" [--reply-to MESSAGE_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
+  'hyper rooms message <session-id> <body...> [--reply-to MESSAGE_ID] [--json]',
 ];
 
 const ARG_SPEC = {
