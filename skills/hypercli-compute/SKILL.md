@@ -26,6 +26,19 @@ Load `hypercli` and `hypercli-auth` first. Use `hyper jobs`, not the retired
 `hyper jobs --help`; live help wins over stale documentation. GPU availability
 and pricing are live data: never quote remembered values.
 
+## Complete command map
+
+| Area | Commands |
+| --- | --- |
+| Catalog | `hyper jobs gpus` |
+| Submit | `hyper jobs create` (supports `--dry-run`) |
+| Inspect | `hyper jobs list`, `hyper jobs ls`, `hyper jobs get`, `hyper jobs logs`, `hyper jobs token` |
+| Control | `hyper jobs cancel`, `hyper jobs extend` |
+| Debug | `hyper jobs exec` |
+
+`hyper jobs ls` and `hyper jobs list` are one command. Compute is `hyper jobs`
+only: the `hyper instances` group and the `hyper launch` shortcut are retired.
+
 ## Preflight and submit
 
 ```bash
