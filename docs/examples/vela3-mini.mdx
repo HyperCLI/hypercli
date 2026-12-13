@@ -38,6 +38,7 @@ hyper jobs create \
   --runtime 1800 \
   --name vela3-mini \
   --image git.nedos.co/hypercli/hypercli-vllm-vela:prod \
+  --port lb=8000 \
   --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   --env "PYTORCH_ALLOC_CONF=expandable_segments:True" \
   -- python3 /opt/vela/serve.py \
@@ -100,8 +101,8 @@ is not needed. The public load balancer passes the native `VLLM_API_KEY`
 through to the application.
 
 ```bash
-export JOB_ID
-export JOB_HOST=$(python -c 'import os; from hypercli import HyperCLI; print(HyperCLI().jobs.get(os.environ["JOB_ID"]).hostname)')
+export JOB_ID=<job-id>
+export JOB_HOST="$(hyper jobs get "$JOB_ID" --json | jq -r '.hostname // empty')"
 ```
 
 Use the native `VLLM_API_KEY` from the launch environment and send the evidence

@@ -21,10 +21,13 @@ Node.js 22 or later is required. The former `hyper instances` and `hyper launch`
 - For large-model serving, B200 is the recommended GPU, with 8-GPU B300 and H200 nodes as alternatives. See [GLM-5.3 on 8× B200](/examples/glm-5.3).
 - For ComfyUI image workflows, L40S is the recommended GPU. See [ComfyUI (Image Generation)](/examples/comfyui).
 
-## When the CLI is not enough
+## Launch options
 
-A job created from the CLI is always interruptible (spot) and has no published port. For on-demand capacity, a public endpoint, or private-registry credentials, use an SDK:
+CLI jobs use spot capacity by default. Add `--on-demand` for on-demand capacity,
+or `--port lb=8000 --auth` for an authenticated HTTPS endpoint. Retrieve its
+service token with `hyper jobs token <job-id>`.
 
-- [Python jobs SDK](/sdk/jobs) and [TypeScript jobs SDK](/ts-sdk/jobs) for the launch options.
-- [Instances SDK](/sdk/instances) for GPU types, regions and pricing as data.
-- [GPU Instances](/instances/index) for an overview of instance types and the pricing model.
+For private-registry credentials or programmatic launches, use the
+[Python jobs SDK](/sdk/jobs) or [TypeScript jobs SDK](/ts-sdk/jobs).
+The [Instances SDK](/sdk/instances) exposes GPU types, regions, and pricing as
+data. See [GPU Instances](/instances/index) for the pricing model.

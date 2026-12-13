@@ -5,9 +5,9 @@ description: Run text embedding models on GPU via vLLM for semantic search, RAG,
 
 # Embedding Models on GPU
 
-Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run these recipes.
-See [jobs SDK](/sdk/jobs) for launch options and [hyper jobs](/cli/commands/jobs)
-for command-line monitoring. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+Configure `hyper` for the CLI launch. The Python alternatives require
+`hypercli-sdk`, and the Python usage example requires `openai`. After launch,
+[set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
 
 vLLM supports running embedding models with an OpenAI-compatible `/v1/embeddings` endpoint. This is perfect for semantic search, RAG pipelines, and clustering workloads that need GPU-accelerated throughput.
 
@@ -28,6 +28,7 @@ hyper jobs create \
   --runtime 3600 \
   --name qwen3-embedding-4b \
   --image vllm/vllm-openai:v0.20.0-cu130 \
+  --port lb=8000 --auth \
   --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
   -- vllm serve Qwen/Qwen3-Embedding-4B \
     --host 0.0.0.0 \
@@ -37,8 +38,7 @@ hyper jobs create \
     --runner pooling
 ```
 
-Or create the same endpoint with an authenticated load balancer through the
-Python SDK:
+The equivalent Python launch is:
 
 ```python
 from hypercli import HyperCLI

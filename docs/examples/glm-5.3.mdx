@@ -76,13 +76,9 @@ That is a memory-capacity estimate, not a promise of ten simultaneous 1M-token r
 
 ## 4. Query the endpoint
 
-Wait until `get` reports a hostname, then set:
+Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
 
 ```bash
-export JOB_HOST="$(hyper jobs get "$JOB_ID" --json | jq -r '.hostname // empty')"
-export JOB_TOKEN="$(hyper jobs token "$JOB_ID")"
-test -n "$JOB_HOST"
-
 curl "https://$JOB_HOST/v1/models" \
   -H "Authorization: Bearer $JOB_TOKEN"
 
