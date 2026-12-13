@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import type { CommandContext } from '../src/core/types.js';
 
 const mock = vi.hoisted(() => ({ callTool: vi.fn(), connect: vi.fn(), close: vi.fn(async () => {}), transport: vi.fn() }));
@@ -15,6 +19,45 @@ import { run } from '../src/commands/acp.js';
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 const sessionId = '58387b0b-d4aa-43b3-875c-888750d43c57';
+it.each([
+  ['  product  ', 'runtime', 'product'],
+  ['product', undefined, 'product'],
+  [' \t ', ' runtime ', 'runtime'],
+  [undefined, 'runtime', 'runtime'],
+  ['same', 'same', 'same'],
+])('uses the launch bearer for local MCP (%s, %s)', async (product, runtime, expected) => {
+  vi.stubEnv('HYPER_API_KEY', product);
+  vi.stubEnv('HYPER_AGENTS_API_KEY', runtime);
+  vi.stubEnv('HYPER_ACP_MCP_PORT', '18522');
+  vi.stubEnv('HYPER_ACP_MCP_SERVER', '');
+  mock.callTool.mockResolvedValue({ content: [] });
+  await run({ output: { result: vi.fn() } } as unknown as CommandContext, ['attach', '--file', 'f', '--id', sessionId]);
+  expect(mock.transport).toHaveBeenCalledWith(new URL('http://127.0.0.1:18522/mcp'), {
+    requestInit: { headers: { Authorization: `Bearer ${expected}` } },
+  });
+});
+
+it('rejects blank credentials before creating a transport', async () => {
+  vi.stubEnv('HYPER_API_KEY', '  ');
+  vi.stubEnv('HYPER_AGENTS_API_KEY', '\t');
+  await expect(run({} as CommandContext, ['attach', '--file', 'f', '--id', sessionId])).rejects.toThrow(/required for the local host/);
+  expect(mock.transport).not.toHaveBeenCalled();
+});
+
+it('does not hydrate a saved product key for the compiled local command', () => {
+  const home = mkdtempSync(resolve(tmpdir(), 'acp-cli-'));
+  try {
+    writeFileSync(resolve(home, 'config'), 'HYPER_API_KEY=saved-key\n');
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../dist/index.js', import.meta.url)), '--json', 'acp', 'attach', '--file', 'f', '--id', sessionId,
+    ], { encoding: 'utf8', env: { HOME: home, HYPER_HOME: home, HYPER_ACP_MCP_PORT: '0' } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('required for the local host');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 it.each(['--id', '--session-id'])('uses explicit %s over the environment', async flag => {
   vi.stubEnv('HYPER_SESSION_ID', 'invalid');
   vi.stubEnv('HYPER_AGENTS_API_KEY', 'offline-test-key');

@@ -18,8 +18,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
   const file = parsed.values.file;
   if (typeof file !== 'string' || !file) throw new UsageError('--file is required');
   const sessionId = resolveSessionId(parsed.values);
-  const bearer = process.env.HYPER_AGENTS_API_KEY;
-  if (!bearer) throw new CliError('HYPER_AGENTS_API_KEY is required for the local host');
+  const bearer = process.env.HYPER_API_KEY?.trim() || process.env.HYPER_AGENTS_API_KEY?.trim();
+  if (!bearer) throw new CliError('HYPER_API_KEY or HYPER_AGENTS_API_KEY is required for the local host');
   const port = process.env.HYPER_ACP_MCP_PORT ?? '18521';
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new UsageError('Invalid HYPER_ACP_MCP_PORT');
   const endpoint = `http://127.0.0.1:${Number(port)}/mcp`;

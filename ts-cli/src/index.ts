@@ -41,10 +41,10 @@ async function main(): Promise<number> {
     return 2;
   }
 
-  applyCliConfigFile();
-
   const argv = process.argv.slice(2);
   const top = parseUniversal(argv);
+  // The loopback listener knows only the runtime's launch credentials.
+  if (top.positionals[0] !== 'acp') applyCliConfigFile();
 
   if (argv[0] === '--version' || argv[0] === '-v') {
     process.stdout.write(`hyper ${APP_VERSION}\n`);
