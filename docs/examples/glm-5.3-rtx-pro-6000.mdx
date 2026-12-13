@@ -13,9 +13,10 @@ recipes:
   same model or runtime path as full GLM-5.3.
 
 Run `hyper jobs gpus` for current availability and pricing. These examples
-create billable jobs when you run them; no job is started by this page. Set
-`JOB_HOST` and `JOB_TOKEN` after launch using the
-[connection steps](/examples/index#connect-to-a-launched-job).
+create billable jobs when you run them; no job is started by this page. After
+launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+Use `hyper jobs get <id>` and `hyper jobs logs <id>` to inspect a job, and
+`hyper jobs cancel <id> --yes` to stop it.
 
 ## Full GLM-5.3 on 8× RTX PRO 6000
 
@@ -23,13 +24,13 @@ The smoke-tested stock recipe uses `Inferact/GLM-5.3-NVFP4` with FP8 KV and
 TP8 plus expert parallelism. It needs no custom runtime fork, writer shim, or
 DCP configuration.
 
-Use `vllm/vllm-openai:v0.32.0` for this exact command. Newer images can change
-tokenizer and frontend requirements; do not substitute them blindly.
+Use `vllm/vllm-openai:v0.32.0` for this exact command; newer images are not
+validated here.
 
 ### Launch with the CLI
 
-Both launch forms create an authenticated HTTPS endpoint. The CLI uses spot
-capacity by default; add `--on-demand` before `--` for on-demand capacity.
+The CLI creates an authenticated HTTPS endpoint and uses spot capacity by
+default; add `--on-demand` before `--` for on-demand capacity.
 
 ```bash
 hyper jobs create \
@@ -52,39 +53,6 @@ hyper jobs create \
     --host 0.0.0.0 --port 8000
 ```
 
-Use `hyper jobs get <id>` and `hyper jobs logs <id>` to inspect the job.
-
-### Launch with the Python SDK
-
-The equivalent Python launch is:
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:v0.32.0",
-    gpu_type="rtxpro6000",
-    gpu_count=8,
-    runtime=7200,
-    interruptible=True,
-    auth=True,
-    ports={"lb": 8000},
-    command=(
-        "vllm serve Inferact/GLM-5.3-NVFP4 "
-        "--tensor-parallel-size 8 "
-        "--enable-expert-parallel "
-        "--reasoning-parser glm47 "
-        "--tool-call-parser glm47 "
-        "--enable-auto-tool-choice "
-        "--kv-cache-dtype fp8_e4m3 "
-        "--served-model-name glm-5.3-nvfp4 "
-        "--max-model-len 262144 "
-        "--no-enable-flashinfer-autotune "
-        "--host 0.0.0.0 --port 8000"
-    ),
-)
-print(job.job_id)
-```
 ### Verify a real completion
 
 A running job can still be loading weights. Inspect logs before sending
@@ -104,21 +72,14 @@ curl "https://${JOB_HOST}/v1/chat/completions" \
   }'
 ```
 
-The expected arithmetic answer is `391`. The source experiment also verified
-Anthropic `/v1/messages` with the same prompt.
-
 ### Evidence and limits
 
-The Virginia experiment passed concurrent public OpenAI and Anthropic requests
-for `17 × 23 = 391`, each in about 1.4 seconds. That is an inference smoke test,
-not a throughput, capacity, or long-context qualification.
-
-- The working context limit is 262,144 tokens. A native 1M attempt failed
-  KV-capacity validation.
-- Vision, concurrency, tool calling, streaming, and maximum-context retrieval
-  were not qualified by that experiment.
-- See the [Inferact GLM-5.3 NVFP4 checkpoint](https://huggingface.co/Inferact/GLM-5.3-NVFP4)
-  for the weights used by this stock recipe.
+The Virginia smoke test returned `391` for `17 × 23` through OpenAI and
+Anthropic APIs, with concurrent requests taking about 1.4 seconds each. This
+does not qualify throughput, capacity, vision, tool calling, streaming,
+concurrency, or long-context retrieval. The configured 262,144-token limit
+worked; a native 1M attempt failed KV-capacity validation. The recipe uses the
+[Inferact GLM-5.3 NVFP4 checkpoint](https://huggingface.co/Inferact/GLM-5.3-NVFP4).
 
 ## GLM-5.3-Flash on 4× RTX PRO 6000
 
@@ -145,32 +106,6 @@ hyper jobs create \
     --host 0.0.0.0 --port 8000
 ```
 
-The equivalent Python launch is:
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:v0.32.0",
-    gpu_type="rtxpro6000",
-    gpu_count=4,
-    runtime=7200,
-    interruptible=True,
-    auth=True,
-    ports={"lb": 8000},
-    command=(
-        "vllm serve RedHatAI/GLM-5.3-Flash-NVFP4 "
-        "--served-model-name glm53-flash "
-        "--tensor-parallel-size 4 "
-        "--no-enable-flashinfer-autotune "
-        "--tool-call-parser glm47 "
-        "--reasoning-parser glm45 "
-        "--enable-auto-tool-choice "
-        "--host 0.0.0.0 --port 8000"
-    ),
-)
-print(job.job_id)
-```
 Startup resolved the native 1,048,576-token context in the source test. Text
 and image-understanding requests passed through both OpenAI and Anthropic
 APIs. Video, full-context requests, and concurrency were not tested.

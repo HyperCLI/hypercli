@@ -3,178 +3,106 @@ title: MiniMax M2.5 on RTX Pro 6000
 description: Deploy MiniMax M2.5 (229B MoE, 10B active) on 4x RTX Pro 6000 GPUs.
 ---
 
-# Deploying MiniMax M2.5
+# MiniMax M2.5 on 4× RTX Pro 6000
 
-Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run these recipes.
-See [jobs SDK](/sdk/jobs) for launch options. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job) before using the examples.
+Serve [MiniMax M2.5](https://huggingface.co/MiniMaxAI/MiniMax-M2.5) with vLLM on four RTX Pro 6000 GPUs and an authenticated OpenAI-compatible endpoint. Configure `hyper` with `hyper configure`; the examples also use `curl` and `jq`.
 
-[MiniMax M2.5](https://huggingface.co/MiniMaxAI/MiniMax-M2.5) is a 229 billion parameter Mixture-of-Experts model (10B active) that ranks #1 among open-source models on coding, math, science, and agentic tasks. It ships as native FP8, supports 196K context, and includes built-in reasoning with tool calling. This guide deploys it on 4x RTX Pro 6000 GPUs using vLLM.
+## 1. Check the prerequisites
 
-## Requirements
-
-- **4x RTX Pro 6000** (96GB each, 384GB total) or any **96GB+ x4** configuration
-- FP8 weights are ~220GB — leaves ~164GB for KV cache (~400K tokens)
-- Requires `vllm/vllm-openai:v0.15.1-cu130` for Blackwell GPU support (RTX Pro 6000)
+Use 4× RTX Pro 6000 GPUs.
 
 <Note>
-RTX Pro 6000 is a Blackwell architecture GPU (sm_120). You must use the `-cu130` vLLM image tag **and** set `LD_LIBRARY_PATH` to fix CUDA driver compatibility. The standard vLLM image will crash with Error 803.
+RTX Pro 6000 is a Blackwell GPU (sm_120). Use the `-cu130` image tag and the `LD_LIBRARY_PATH` below; the standard vLLM image can fail with CUDA Error 803.
 </Note>
 
-## Quick Launch
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:v0.15.1-cu130",
-    gpu_type="rtxpro6000", gpu_count=4, region="oh", runtime=7200,
-    interruptible=True, auth=True, ports={"lb": 8000},
-    env={"SAFETENSORS_FAST_GPU": "1",
-         "LD_LIBRARY_PATH": "/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu"},
-    command=("vllm serve MiniMaxAI/MiniMax-M2.5 --host 0.0.0.0 --port 8000 -tp 4 "
-             "--served-model-name minimax-m2.5 --trust-remote-code "
-             "--tool-call-parser minimax_m2 --reasoning-parser minimax_m2_append_think "
-             "--enable-auto-tool-choice"),
-)
-print(job.job_id)
+```bash
+hyper me
+hyper jobs gpus --gpu rtxpro6000
 ```
 
-### On H200 (8-GPU with Expert Parallelism)
+Use a live `rtxpro6000 x4` listing to confirm capacity in `oh`.
 
-For maximum KV cache capacity (~3M tokens aggregate), deploy on 8x H200 with expert parallelism:
+## 2. Launch and inspect
 
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:v0.15.1",
-    gpu_type="h200", gpu_count=8, region="se", runtime=7200,
-    interruptible=True, auth=True, ports={"lb": 8000},
-    env={"SAFETENSORS_FAST_GPU": "1",
-         "LD_LIBRARY_PATH": "/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu"},
-    command=("vllm serve MiniMaxAI/MiniMax-M2.5 --host 0.0.0.0 --port 8000 -tp 8 "
-             "--served-model-name minimax-m2.5 --trust-remote-code --enable_expert_parallel "
-             "--tool-call-parser minimax_m2 --reasoning-parser minimax_m2_append_think "
-             "--enable-auto-tool-choice"),
-)
-print(job.job_id)
+```bash
+hyper jobs create \
+  --image vllm/vllm-openai:v0.15.1-cu130 \
+  --gpu rtxpro6000 --count 4 --region oh --runtime 7200 \
+  --port lb=8000 --auth \
+  --env SAFETENSORS_FAST_GPU=1 \
+  --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
+  -- \
+  vllm serve MiniMaxAI/MiniMax-M2.5 \
+    --host 0.0.0.0 --port 8000 \
+    -tp 4 \
+    --served-model-name minimax-m2.5 \
+    --trust-remote-code \
+    --tool-call-parser minimax_m2 \
+    --reasoning-parser minimax_m2_append_think \
+    --enable-auto-tool-choice
 ```
 
-## Parameter Reference
+Spot capacity is the default; add `--on-demand` before `--` for on-demand capacity. Set `JOB_ID` to the printed job ID, then inspect the job and wait for vLLM to become ready:
 
-### vLLM Arguments
+```bash
+export JOB_ID="<job-id>"
+hyper jobs get "$JOB_ID"
+hyper jobs logs "$JOB_ID" --follow
+```
 
-| Parameter | Value | Description |
-|---|---|---|
-| `-tp 4` | 4 | Tensor parallelism across all 4 GPUs |
-| `--served-model-name` | `minimax-m2.5` | Model name exposed via `/v1/models` |
-| `--trust-remote-code` | — | Required for MiniMax's custom model code |
-| `--tool-call-parser minimax_m2` | — | Native tool/function calling |
-| `--reasoning-parser minimax_m2_append_think` | — | Appends reasoning in `<think>` tags within content |
-| `--enable-auto-tool-choice` | — | Automatically detect when to use tools |
-| `--enable_expert_parallel` | — | Expert parallelism for 8-GPU deployment |
+Press Ctrl+C to stop following logs; this does not cancel the job.
 
-### Environment Variables
+## 3. Query the endpoint
 
-| Variable | Value | Description |
-|---|---|---|
-| `LD_LIBRARY_PATH` | `/usr/local/nvidia/lib64:...` | **Required.** Fixes CUDA driver compatibility (Error 803). |
-| `SAFETENSORS_FAST_GPU` | `1` | Faster weight loading via GPU-accelerated safetensors. |
+Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
 
-## Querying the Model
+### Chat completion
 
-### Chat Completions
-
-MiniMax M2.5 includes built-in reasoning — thinking appears inline in the response wrapped in `<think>` tags:
-
-```python
-import os
-from openai import OpenAI
-
-client = OpenAI(
-    api_key=os.environ["JOB_TOKEN"],  # from /api/jobs/{id}/token
-    base_url=f"https://{os.environ['JOB_HOST']}/v1",
-    timeout=120
-)
-
-response = client.chat.completions.create(
-    model="minimax-m2.5",
-    messages=[
-        {"role": "system", "content": [{"type": "text", "text": "You are a helpful assistant."}]},
-        {"role": "user", "content": [{"type": "text", "text": "What is the sum of the first 100 prime numbers?"}]}
+```bash
+curl -X POST "https://$JOB_HOST/v1/chat/completions" \
+  -H "Authorization: Bearer $JOB_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "minimax-m2.5",
+    "messages": [
+      {"role": "system", "content": [{"type": "text", "text": "You are a helpful assistant."}]},
+      {"role": "user", "content": [{"type": "text", "text": "What is the sum of the first 100 prime numbers?"}]}
     ],
-    max_tokens=4096
-)
-
-content = response.choices[0].message.content
-# Content includes <think>...</think> reasoning followed by the answer
-print(content)
+    "max_tokens": 4096
+  }'
 ```
 
-### Tool Calling
 
-MiniMax M2.5 supports OpenAI-style function calling:
+### Tool calling
 
-```python
-tools = [{
-    "type": "function",
-    "function": {
+```bash
+curl -X POST "https://$JOB_HOST/v1/chat/completions" \
+  -H "Authorization: Bearer $JOB_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "minimax-m2.5",
+    "messages": [{"role": "user", "content": "Find the current price of Bitcoin"}],
+    "tools": [{
+      "type": "function",
+      "function": {
         "name": "search_web",
         "description": "Search the web for information",
         "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Search query"}
-            },
-            "required": ["query"]
+          "type": "object",
+          "properties": {"query": {"type": "string", "description": "Search query"}},
+          "required": ["query"]
         }
-    }
-}]
-
-response = client.chat.completions.create(
-    model="minimax-m2.5",
-    messages=[{"role": "user", "content": "Find the current price of Bitcoin"}],
-    tools=tools,
-    max_tokens=500
-)
+      }
+    }],
+    "max_tokens": 500
+  }'
 ```
 
-## Reasoning Behavior
+If vLLM reports a CUDA illegal memory access, append `--compilation-config '{"cudagraph_mode": "PIECEWISE"}'` to the remote command. For garbled output, use a vLLM build after commit `cf3eacfe` or a current nightly.
 
-MiniMax M2.5 uses the `minimax_m2_append_think` reasoning parser, which appends thinking inline in the content field wrapped in `<think>` tags:
+## 4. Cancel
 
+```bash
+hyper jobs cancel "$JOB_ID" --yes
+hyper jobs get "$JOB_ID"
 ```
-<think>The user wants a haiku about GPU clouds. A haiku has a 5-7-5 syllable pattern...</think>
-
-GPU clouds float high
-Computing power on demand
-Data rides the wind
-```
-
-This is different from models like Kimi K2.5 which use a separate `reasoning` field. To extract just the answer, strip content before the closing `</think>` tag.
-
-## GPU Memory Breakdown
-
-| Component | Size |
-|---|---|
-| FP8 model weights | ~220GB |
-| **Total VRAM (4x RTX Pro 6000)** | **384GB** |
-| **Free for KV cache** | **~164GB (~400K tokens)** |
-| **Total VRAM (8x H200)** | **1,128GB** |
-| **Free for KV cache (8x H200)** | **~908GB (~3M tokens)** |
-
-## Troubleshooting
-
-### CUDA illegal memory access
-Add `--compilation-config '{"cudagraph_mode": "PIECEWISE"}'` to the vLLM command if you encounter this error.
-
-### Garbled output
-Upgrade to the latest vLLM nightly or use a version after commit `cf3eacfe`.
-
-## Spot Pricing
-
-| GPU Config | Region | Spot $/hr |
-|---|---|---|
-| 🇺🇸 RTX Pro 6000 x4 Ohio | us-east-2 | ~$5.00 |
-| 🇺🇸 RTX Pro 6000 x4 Virginia | us-east-1 | ~$5.50 |
-| 🇸🇪 H200 x8 Stockholm | eu-north-1 | ~$13.00 |

@@ -5,10 +5,9 @@ description: Real-world deployment examples for GPU workloads on HyperCLI.
 
 # Examples
 
-The deployment recipes use [hyper jobs](/cli/commands/jobs) or show the
-[Python jobs SDK](/sdk/jobs) where a programmatic launch is useful. Configure
-the CLI with `hyper configure`; SDK examples also need `hypercli-sdk` and
-`HYPER_API_KEY`.
+Model launches use [hyper jobs](/cli/commands/jobs). Configure the CLI with
+`hyper configure`. Current SDK-specific exceptions are Vela's private
+[`registry_auth`](/sdk/jobs) and ComfyUI's [workflow helpers](/sdk/comfyui).
 
 ## Connect to a launched job
 
@@ -29,11 +28,11 @@ for application readiness before sending your first request.
 ## Large Language Models
 
 <Card title="MiniMax M2.5 on RTX Pro 6000" icon="microchip" href="/examples/minimax-m2-5">
-  Deploy MiniMax's 229B MoE model (10B active) on 4x RTX Pro 6000 — $5/hr with built-in reasoning and tool calling.
+  Deploy MiniMax's 229B MoE model (10B active) on 4x RTX Pro 6000 with built-in reasoning and tool calling.
 </Card>
 
 <Card title="Kimi K3.1 Pro on 8× B300" icon="microchip" href="/examples/kimi-k3.1-pro">
-  Launch the current 256K B300 configuration with NVFP4 KV and tool calling.
+  Launch the 256K B300 configuration with NVFP4 KV and tool calling.
 </Card>
 
 <Card title="Kimi K2.6 on B300 or H200" icon="microchip" href="/examples/kimi-k2.6">
@@ -41,17 +40,17 @@ for application readiness before sending your first request.
 </Card>
 
 <Card title="GLM-5.3 on 8× B200" icon="microchip" href="/examples/glm-5.3">
-  Serve the full GLM-5.3 with a 1M-token context on 8× B200, with 8× B300 and 8× H200 alternatives.
+  Serve the full GLM-5.3 with a 1M-token context on 8× B200.
 </Card>
 
 <Card title="GLM-5.3 on RTX PRO 6000" icon="microchip" href="/examples/glm-5.3-rtx-pro-6000">
-  Run full GLM-5.3 on 8 GPUs or Flash on 4 GPUs with stock vLLM, no writer shim, and no DCP requirement.
+  Run full GLM-5.3 on 8 GPUs or Flash on 4 GPUs with stock vLLM.
 </Card>
 
 ## Decision Models
 
 <Card title="Vela 3 Mini on L40S or RTX 4000 Ada" icon="microchip" href="/examples/vela3-mini">
-  Run structured decisions with labels and probabilities using the real decision-model launch configuration.
+  Run structured decisions with labels and probabilities using the decision-model launch configuration.
 </Card>
 
 ## Speech & Audio
@@ -61,11 +60,11 @@ for application readiness before sending your first request.
 </Card>
 
 <Card title="Whisper (Speech-to-Text)" icon="waveform-lines" href="/examples/whisper">
-  Run OpenAI Whisper Large v3 on GPU via vLLM for fast, accurate transcription.
+  Run OpenAI Whisper Large v3 on GPU via vLLM for transcription.
 </Card>
 
 <Card title="Qwen3 TTS (Voice Cloning)" icon="volume-high" href="/examples/qwen3-tts">
-  Text-to-speech with voice cloning — give it a reference clip and it reproduces any voice.
+  Text-to-speech with voice cloning from a reference clip.
 </Card>
 
 ## Embeddings & Search

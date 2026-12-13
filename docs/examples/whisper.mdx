@@ -1,87 +1,58 @@
 ---
 title: Whisper (Speech-to-Text)
-description: Run OpenAI Whisper Large v3 on GPU via vLLM for fast, accurate transcription.
+description: Serve OpenAI Whisper Large v3 with vLLM on one GPU and expose an authenticated transcription endpoint.
 ---
 
 # Whisper Large v3 — Speech-to-Text on GPU
 
-Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run this recipe.
-See [jobs SDK](/sdk/jobs) for launch options and [hyper jobs](/cli/commands/jobs)
-for command-line monitoring. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+Serve [Whisper Large v3](https://huggingface.co/openai/whisper-large-v3) with vLLM behind an authenticated OpenAI-compatible transcription endpoint. Configure `hyper` with `hyper configure`; the examples also use `curl` and `jq`.
 
-[Whisper Large v3](https://huggingface.co/openai/whisper-large-v3) is OpenAI's state-of-the-art speech recognition model. Running it on vLLM gives you an OpenAI-compatible transcription API with GPU acceleration.
+## 1. Check the prerequisites
 
-<Note>
-For most use cases, consider [Speaches](/examples/speaches) instead — it bundles Whisper STT **and** TTS in a single container with the same OpenAI-compatible API.
-</Note>
-
-## Requirements
-
-- **1x L40S** (or any GPU with ≥24GB VRAM)
-- Model downloads automatically from HuggingFace (~3GB)
-
-## Quick Launch
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:v0.15.1",
-    gpu_type="l40s", gpu_count=1, region="se", runtime=3600,
-    interruptible=True, auth=True, ports={"lb": 8000},
-    command=("vllm serve openai/whisper-large-v3 "
-             "--host 0.0.0.0 --port 8000 --served-model-name whisper-large-v3 "
-             "--max-model-len 448"),
-)
-print(job.job_id)
-```
-
-## Usage
-
-```python
-import os
-from openai import OpenAI
-
-client = OpenAI(
-    api_key=os.environ["JOB_TOKEN"],
-    base_url=f"https://{os.environ['JOB_HOST']}/v1"
-)
-
-with open("audio.mp3", "rb") as f:
-    transcript = client.audio.transcriptions.create(
-        model="whisper-large-v3",
-        file=f,
-        response_format="text"
-    )
-print(transcript)
-```
+Use one L40S or another GPU with at least 24GB VRAM. The approximately 3GB model downloads automatically from Hugging Face.
 
 ```bash
-curl -X POST https://$JOB_HOST/v1/audio/transcriptions \
+hyper me
+hyper jobs gpus --gpu l40s
+```
+
+## 2. Launch and inspect
+
+```bash
+hyper jobs create \
+  --image vllm/vllm-openai:v0.15.1 \
+  --gpu l40s --count 1 --region se --runtime 3600 \
+  --port lb=8000 --auth \
+  -- \
+  vllm serve openai/whisper-large-v3 \
+    --host 0.0.0.0 --port 8000 \
+    --served-model-name whisper-large-v3 \
+    --max-model-len 448
+```
+
+Spot capacity is the default; add `--on-demand` before `--` for on-demand capacity. Set `JOB_ID` to the printed job ID, then inspect the job and wait for vLLM to finish downloading the model and become ready:
+
+```bash
+export JOB_ID="<job-id>"
+hyper jobs get "$JOB_ID"
+hyper jobs logs "$JOB_ID" --follow
+```
+
+## 3. Transcribe audio
+
+Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+
+```bash
+curl -X POST "https://$JOB_HOST/v1/audio/transcriptions" \
   -H "Authorization: Bearer $JOB_TOKEN" \
   -F "file=@audio.mp3" \
   -F "model=whisper-large-v3" \
   -F "response_format=text"
 ```
 
-## vLLM Parameters
+## 4. Cancel
 
-| Parameter | Value | Description |
-|---|---|---|
-| `--max-model-len 448` | 448 | Max output tokens (Whisper's limit) |
-| `--served-model-name` | `whisper-large-v3` | Name exposed via `/v1/models` |
-
-## Performance
-
-On a single L40S:
-- **Real-time factor:** ~0.05x (a 10-minute file transcribes in ~30 seconds)
-- **Boot time:** ~2 minutes (image pull + model download)
-- **Supports:** 99 languages, timestamps, word-level alignment
-
-## Spot Pricing
-
-| GPU | Spot $/hr |
-|---|---|
-| 🇸🇪 L40S Stockholm | ~$0.70 |
-| 🇺🇸 L40S Ohio | ~$0.80 |
-| 🇺🇸 L40S Oregon | ~$0.90 |
+```bash
+hyper jobs cancel "$JOB_ID" --yes
+hyper jobs get "$JOB_ID"
+```

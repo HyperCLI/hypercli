@@ -5,106 +5,64 @@ description: Deploy an OpenAI-compatible speech-to-text and text-to-speech serve
 
 # Speaches — STT + TTS on GPU
 
-Install `hypercli-sdk` and `openai` and configure `HYPER_API_KEY` to run this recipe.
-See [jobs SDK](/sdk/jobs) for launch options. After launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job) before using the examples.
+Run [Speaches](https://github.com/speaches-ai/speaches) for OpenAI-compatible speech-to-text and text-to-speech through one authenticated endpoint. Configure `hyper` with `hyper configure`; the examples also use `curl` and `jq`.
 
-[Speaches](https://github.com/speaches-ai/speaches) is an open-source, OpenAI-compatible speech server that bundles Whisper (STT) and Kokoro/Piper (TTS) into a single container. One GPU, two APIs, zero hassle.
+## 1. Check the prerequisites
 
-## Requirements
-
-- **1x L40S** (or any GPU with ≥24GB VRAM)
-- Speaches downloads models on first request — no pre-loading needed
-
-## Quick Launch
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="ghcr.io/speaches-ai/speaches:latest-cuda",
-    gpu_type="l40s", gpu_count=1, region="se", runtime=3600,
-    interruptible=True, auth=True, ports={"lb": 8000},
-)
-print(job.job_id)
-```
-
-## Usage
-
-### Speech-to-Text (Whisper)
-
-Transcribe audio using the OpenAI-compatible `/v1/audio/transcriptions` endpoint:
-
-```python
-import os
-from openai import OpenAI
-
-client = OpenAI(
-    api_key=os.environ["JOB_TOKEN"],
-    base_url=f"https://{os.environ['JOB_HOST']}/v1"
-)
-
-with open("meeting.mp3", "rb") as f:
-    transcript = client.audio.transcriptions.create(
-        model="Systran/faster-whisper-large-v3",
-        file=f,
-        response_format="text"
-    )
-print(transcript)
-```
+Use one L40S or another GPU with at least 24GB VRAM. Speaches downloads models on first request, so the first request can take longer.
 
 ```bash
-# cURL
-curl -X POST https://$JOB_HOST/v1/audio/transcriptions \
+hyper me
+hyper jobs gpus --gpu l40s
+```
+
+## 2. Launch and inspect
+
+```bash
+hyper jobs create \
+  --image ghcr.io/speaches-ai/speaches:latest-cuda \
+  --gpu l40s --count 1 --region se --runtime 3600 \
+  --port lb=8000 --auth \
+  --
+```
+
+The trailing bare `--` is intentional: the image entrypoint starts Speaches without a command override. Spot capacity is the default; add `--on-demand` before `--` for on-demand capacity.
+
+Set `JOB_ID` to the printed job ID, then inspect the job and wait for Speaches to become ready:
+
+```bash
+export JOB_ID="<job-id>"
+hyper jobs get "$JOB_ID"
+hyper jobs logs "$JOB_ID" --follow
+```
+
+## 3. Call the API
+
+Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+
+### Speech-to-text
+
+```bash
+curl -X POST "https://$JOB_HOST/v1/audio/transcriptions" \
   -H "Authorization: Bearer $JOB_TOKEN" \
   -F "file=@meeting.mp3" \
   -F "model=Systran/faster-whisper-large-v3" \
   -F "response_format=text"
 ```
 
-### Text-to-Speech
-
-Generate speech using the `/v1/audio/speech` endpoint:
-
-```python
-response = client.audio.speech.create(
-    model="kokoro",
-    voice="af_heart",
-    input="HyperCLI makes GPU deployment stupidly simple.",
-    response_format="opus"
-)
-response.stream_to_file("output.opus")
-```
+### Text-to-speech
 
 ```bash
-curl -X POST https://$JOB_HOST/v1/audio/speech \
+curl -X POST "https://$JOB_HOST/v1/audio/speech" \
   -H "Authorization: Bearer $JOB_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"model": "kokoro", "voice": "af_heart", "input": "Hello from the GPU cloud.", "response_format": "opus"}' \
+  -d '{"model":"kokoro","voice":"af_heart","input":"Hello from the GPU cloud.","response_format":"opus"}' \
   --output output.opus
 ```
 
-## Available Models
+## 4. Cancel
 
-Speaches auto-downloads models from HuggingFace on first use. Popular choices:
-
-| Task | Model | Size | Notes |
-|---|---|---|---|
-| STT | `Systran/faster-whisper-large-v3` | ~3GB | Best accuracy, multilingual |
-| STT | `Systran/faster-whisper-medium` | ~1.5GB | Faster, still solid |
-| STT | `Systran/faster-whisper-base` | ~150MB | Fastest, English-focused |
-| TTS | `kokoro` | ~300MB | High-quality, multiple voices |
-
-## Why Speaches over Whisper Directly?
-
-- **Two-in-one:** STT and TTS from the same endpoint — no need for separate containers.
-- **OpenAI-compatible:** Drop-in replacement for `openai.audio.transcriptions` and `openai.audio.speech`. Your existing code just works.
-- **Auto model management:** Models download on first request and stay cached for the job's lifetime.
-- **GPU-accelerated Whisper:** Real-time factor well under 0.1x on L40S (a 10-minute file transcribes in under a minute).
-
-## Spot Pricing
-
-| GPU | Spot $/hr |
-|---|---|
-| 🇸🇪 L40S Stockholm | ~$0.70 |
-| 🇺🇸 L40S Ohio | ~$0.80 |
-| 🇺🇸 L40S Oregon | ~$0.90 |
+```bash
+hyper jobs cancel "$JOB_ID" --yes
+hyper jobs get "$JOB_ID"
+```

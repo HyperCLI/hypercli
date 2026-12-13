@@ -3,8 +3,9 @@ name: hypercli-compute
 description: >
   Browse live GPU inventory and create, inspect, connect to, and control GPU
   jobs with hyper jobs. Use for GPU capacity, job submission, authenticated
-  endpoints, logs, exec, extension, and cancellation. Not for media renders
-  or managed agent runtimes.
+  endpoints, logs, exec, extension, and cancellation. Named hypercli-compute,
+  not hypercli-jobs, because it formerly covered the retired hyper instances
+  family. Not for media renders or managed agent runtimes.
 commands:
   - hyper jobs --help
   - hyper jobs gpus

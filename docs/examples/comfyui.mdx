@@ -59,41 +59,25 @@ for image in job.get_output_images(history):
     )
     print(saved)
 
-job.shutdown()  # remove to keep the job running for more generations
 ```
 
 `lb=8188` publishes ComfyUI's port 8188 at `https://{job hostname}`, and
 `auth=True` makes the load balancer require the job's service token. The SDK
 fetches that token itself and sends it with every request to the instance.
 
-<Note>
-Every launch creates a new job that bills until its `runtime` runs out, 3600
-seconds by default. Call `job.shutdown()` or `hyper jobs cancel "$JOB_ID"` when
-you are finished; the cancel command asks for confirmation, and from a script it
-refuses unless you pass `--yes`. Set `JOB_ID` to the ID the script prints.
-`wait_ready()` waits up to 300 seconds by default, so pass a larger `timeout` if
-the job is slow to start.
-</Note>
+Every launch bills until its runtime expires (3600 seconds by default) or you
+cancel it. Set `JOB_ID` to the printed ID and stop it with:
+
+```bash
+hyper jobs cancel "$JOB_ID" --yes
+```
+
+`wait_ready()` defaults to 300 seconds; pass a larger `timeout` for a slow start.
 
 ## Template Parameters
 
-`run_template()` accepts any parameter of
-[`apply_params()`](/sdk/comfyui#apply-common-parameters). Each one is written to
-the first node of a matching type in the template, so a parameter is ignored
-when the template has no such node.
-
-| Parameter | Written to | Description |
-|---|---|---|
-| `prompt` | Positive text encoder | Positive prompt |
-| `negative` | Negative text encoder | Negative prompt |
-| `width`, `height` | Latent image or video node | Output size in pixels |
-| `length` | Latent video node | Video length in frames |
-| `batch_size` | Video latent node | Batch size for video generation |
-| `seed` | Sampler or noise node | Random seed |
-| `steps` | Sampler node | Sampling steps |
-| `cfg` | Sampler or guidance node | CFG scale |
-| `filename_prefix` | Save node | Output filename prefix |
-| `nodes` | Node IDs you name | Direct input values, such as `{"12": {"text": "a red bicycle"}}` |
+See [`apply_params()`](/sdk/comfyui#apply-common-parameters) for the workflow
+helper's accepted inputs and node-matching behavior.
 
 ## Run Your Own Workflow
 
@@ -131,7 +115,8 @@ history = job.run_template(
 )
 ```
 
-`job.extend(7200)` raises the maximum runtime to a new total of two hours.
+Raise the maximum runtime to a new total of two hours with
+`hyper jobs extend "$JOB_ID" --seconds 7200`.
 
 <Note>
 If you only need the platform's published Qwen Image or LTX templates and have
@@ -142,10 +127,3 @@ the `render` entitlement, you don't need a job of your own.
 hyper flow submit qwen21 image_qwen_image_2_1_t2i --input 'prompt=a beautiful sunset over mountains'
 ```
 </Note>
-
-## Choosing A GPU
-
-L40S is the recommended GPU for ComfyUI image workflows. The platform's own
-Qwen image flows are placed on L40S; its LTX video flows are placed on
-RTX PRO 6000. Run `hyper jobs gpus` to see current availability and price before
-you launch.

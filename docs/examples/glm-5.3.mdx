@@ -5,18 +5,11 @@ description: Serve full GLM-5.3 with a 1M-token context using the HyperCLI CLI.
 
 # Serve GLM-5.3 on 8× B200
 
-This recipe runs the official Z.ai FP8 checkpoint on one 8× B200 node with stock vLLM, a 1,048,576-token context, and an authenticated OpenAI-compatible endpoint. It uses only `hyper`, `curl`, and `jq`; no Python launch script is needed.
+This recipe runs the official Z.ai FP8 checkpoint on one 8× B200 node with stock vLLM, a 1,048,576-token context, and an authenticated OpenAI-compatible endpoint.
 
-## 1. Check identity and capacity
+Check for a live `b200 x8` listing with `hyper jobs gpus --gpu b200`. The recipe uses `vllm/vllm-openai:v0.34.0` and a pinned model revision.
 
-```bash
-hyper me
-hyper jobs gpus --gpu b200
-```
-
-Use a live `b200 x8` listing; availability and prices change. The recipe uses `vllm/vllm-openai:v0.34.0` and a pinned model revision.
-
-## 2. Dry-run and launch
+## Dry-run and launch
 
 ```bash
 hyper jobs create \
@@ -46,67 +39,52 @@ hyper jobs create \
     --host 0.0.0.0 --port 8000
 ```
 
-Inspect the dry-run, then run the same command without `--dry-run`. Set `JOB_ID` to the printed job ID:
+Inspect the dry-run, then run the same command without `--dry-run` and set `JOB_ID` to the printed job ID.
 
-```bash
-export JOB_ID=<job-id>
-```
-
-- Spot capacity is the default. Add `--on-demand` before `--` for on-demand capacity.
-- Add `--region <region>` to pin a region; otherwise the platform chooses.
-- `--runtime 7200` sets a two-hour maximum. Billing is per second.
+- Spot capacity is the default; add `--on-demand` before `--` for on-demand capacity. Add `--region <region>` to pin a region.
 - If Hugging Face requires authentication, add `--env HF_TOKEN="$HF_TOKEN"`. Dry runs print environment values, so do not share that output.
 
-`--port lb=8000 --auth` creates an authenticated public HTTPS endpoint, not a private network. Requests require the job's service token. The CLI preserves the JSON argument's quotes through the job host's command parser.
+The endpoint requires the job's service token. The CLI preserves the JSON argument's quotes through the job host's command parser.
 
-## 3. Wait for readiness
+## Wait for readiness
 
 ```bash
 hyper jobs logs "$JOB_ID" --follow
 hyper jobs get "$JOB_ID"
 ```
 
-A running job may still be downloading weights. Wait for vLLM to listen on port 8000. The reference cold start took about 44 minutes, including downloads. The B200 run reported:
+A running job may still be downloading weights; wait for vLLM to listen on
+port 8000. An H200 reference cold start took about 44 minutes including the
+download. A simple completion was verified; chat, tool calling, reasoning, and
+full-context concurrency were not benchmarked.
 
-```text
-GPU KV cache size: 11,243,008 tokens, Maximum concurrency for 1,048,576 tokens per request: 10.72x
-```
-
-That is a memory-capacity estimate, not a promise of ten simultaneous 1M-token requests.
-
-## 4. Query the endpoint
+## Query the endpoint
 
 Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
 
 ```bash
-curl "https://$JOB_HOST/v1/models" \
-  -H "Authorization: Bearer $JOB_TOKEN"
-
 curl "https://$JOB_HOST/v1/completions" \
   -H "Authorization: Bearer $JOB_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"model":"glm-53","prompt":"The capital of France is","max_tokens":8}'
 ```
 
-For OpenAI-compatible clients, use base URL `https://$JOB_HOST/v1`, API key `$JOB_TOKEN`, and model `glm-53`. The measured check was a simple completion; chat, tool calling, reasoning, and full-context concurrency were not benchmarked.
-
-## 5. Extend or stop
+## Cancel the job
 
 ```bash
-hyper jobs extend "$JOB_ID" --seconds 10800
 hyper jobs cancel "$JOB_ID" --yes
 ```
 
-`extend` sets a new total runtime. Cancel only the intended job and confirm its final state with `hyper jobs get "$JOB_ID"`.
+Confirm the final state with `hyper jobs get "$JOB_ID"`.
 
 ## Other eight-GPU nodes
 
-Keep the rest of the launch command unchanged except as listed:
+Keep the rest of the launch command unchanged except for these substitutions:
 
-| GPU | Changes | Measured GPU KV tokens | Capacity estimate at 1M |
-| --- | --- | ---: | ---: |
-| B200 | None | 11,243,008 | 10.72× |
-| B300 | `--gpu b300`; model `nvidia/GLM-5.3-NVFP4`; revision `e3b8f9f2fad29727dfa95e766c5cac18ea1414bf`; `--gpu-memory-utilization 0.97` | 33,641,472 | 32.08× |
-| H200 | `--gpu h200` | 5,242,880 | 5.00× |
+- **B300:** use `--gpu b300`, replace `zai-org/GLM-5.3` with
+  `nvidia/GLM-5.3-NVFP4`, use
+  `--revision e3b8f9f2fad29727dfa95e766c5cac18ea1414bf`, and replace
+  `--gpu-memory-utilization 0.95` with `--gpu-memory-utilization 0.97`.
+- **H200:** replace only `--gpu b200` with `--gpu h200`; retain the B200 model, revision, and memory settings.
 
-All measured runs used TP8, DCP8, FP8 KV cache, and the same stock image. Reference benchmarks capped active sequences at 8 on B200/H200 and 10 on B300; this recipe leaves scheduling to vLLM. RAM offload is excluded from the GPU KV figures. Check `hyper jobs gpus --gpu <type>` before choosing a variant.
+Check `hyper jobs gpus --gpu <type>` before choosing a variant.

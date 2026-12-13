@@ -5,29 +5,22 @@ description: Run upstream vLLM recipes for Kimi K2.6 on 4× B300 NVFP4 or 8× H2
 
 The [official vLLM recipe](https://recipes.vllm.ai/moonshotai/Kimi-K2.6)
 provides the 8× H200 INT4 and 4× B300 NVFP4 with Eagle3 configurations
-below. They are upstream-provided and untested on HyperCLI; no launch,
-readiness, output-quality, or performance validation is claimed.
-
-Only `--host 0.0.0.0 --port 8000` is appended to each upstream serve command
-so vLLM listens on container port 8000. The B300 environment variable is
-passed with `--env` or `env` instead of an `export`. All other serve
-arguments and the B300 environment value are copied from upstream.
-
-Configure `hyper` before using the CLI examples. The Python alternatives
-require `hypercli-sdk` and `HYPER_API_KEY`. See
-[hyper jobs](/cli/commands/jobs) and the [jobs SDK](/sdk/jobs) for details.
+below. Only `--host 0.0.0.0 --port 8000` is appended to each upstream serve
+command. The B300 environment variable is passed with `--env` instead of an
+`export`; all other serve arguments and environment values come from upstream.
 The upstream recipe requires vLLM 0.25.0 or newer.
 
 <Warning>
-Both configurations use `vllm/vllm-openai:latest`, as upstream does. This
-tag is mutable, and no local immutable image pin is supplied for these
-recipes. A later launch can therefore resolve to different image contents.
+These configurations are untested on HyperCLI; no launch, readiness,
+output-quality, or performance validation is claimed. Both use the mutable
+`vllm/vllm-openai:latest` tag, as upstream does, so a later launch can resolve
+to different image contents.
 </Warning>
 
-Both launch forms include an authenticated HTTPS endpoint. Jobs use spot
-capacity by default; add `--on-demand` before `--` in the CLI form for
-on-demand capacity. CLI JSON arguments use ordinary shell quoting; the CLI
-preserves their boundaries through the job host's parser.
+Both CLI recipes include an authenticated HTTPS endpoint and use spot capacity
+by default; add `--on-demand` before `--` for on-demand capacity. JSON
+arguments use ordinary shell single quotes, which the CLI preserves through
+the job host's parser.
 
 ## 8× H200 INT4
 
@@ -56,41 +49,10 @@ hyper jobs create \
     --port 8000
 ```
 
-### Python alternative
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:latest",
-    gpu_type="h200",
-    gpu_count=8,
-    runtime=14400,
-    interruptible=True,
-    auth=True,
-    ports={"lb": 8000},
-    command=(
-        "vllm serve moonshotai/Kimi-K2.6 "
-        "--trust-remote-code "
-        "--tensor-parallel-size 8 "
-        "--tool-call-parser kimi_k2 "
-        "--enable-auto-tool-choice "
-        "--reasoning-parser kimi_k2 "
-        "--speculative-config "
-        "'{\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\","
-        "\"method\":\"eagle3\",\"num_speculative_tokens\":3}' "
-        "--mm-encoder-tp-mode data "
-        "--host 0.0.0.0 --port 8000"
-    ),
-)
-print(job.job_id)
-```
-
 ## 4× B300 NVFP4
 
-This uses the upstream guide's **NVIDIA B300: NVFP4 with Eagle3** command,
-not the query builder's 8× B300 default. It serves
-`nvidia/Kimi-K2.6-NVFP4` with tensor parallelism 4.
+This uses the upstream guide's **NVIDIA B300: NVFP4 with Eagle3** command to
+serve `nvidia/Kimi-K2.6-NVFP4` with tensor parallelism 4.
 
 ### CLI
 
@@ -119,47 +81,9 @@ hyper jobs create \
     --port 8000
 ```
 
-### Python alternative
-
-```python
-from hypercli import HyperCLI
-
-job = HyperCLI().jobs.create(
-    image="vllm/vllm-openai:latest",
-    gpu_type="b300",
-    gpu_count=4,
-    runtime=14400,
-    interruptible=True,
-    auth=True,
-    ports={"lb": 8000},
-    env={"VLLM_FLASHINFER_ALLREDUCE_BACKEND": "trtllm"},
-    command=(
-        "vllm serve nvidia/Kimi-K2.6-NVFP4 "
-        "--tensor-parallel-size 4 "
-        "--trust-remote-code "
-        "--kv-cache-dtype fp8 "
-        "--block-size 64 "
-        "--attention-backend TOKENSPEED_MLA "
-        "--attention-config "
-        "'{\"use_prefill_query_quantization\":true}' "
-        "--compilation-config "
-        "'{\"cudagraph_mode\":\"FULL_AND_PIECEWISE\","
-        "\"custom_ops\":[\"all\"]}' "
-        "--max-cudagraph-capture-size 2048 "
-        "--speculative-config "
-        "'{\"method\":\"eagle3\","
-        "\"model\":\"lightseekorg/kimi-k2.6-eagle3-mla\","
-        "\"num_speculative_tokens\":4}' "
-        "--host 0.0.0.0 --port 8000"
-    ),
-)
-print(job.job_id)
-```
-
 The four-hour runtime is a launch allowance, not a measured startup time.
-Neither CLI example sets `--region`, and neither Python example sets
-`region`. Run `hyper jobs gpus` for current availability and pricing, then
-add the appropriate region option if you want to pin a listed region.
+Neither recipe pins a region. Run `hyper jobs gpus` for current availability
+and pricing, then add `--region <region>` to pin a listed region.
 
 ## Inspect the job
 
@@ -171,12 +95,12 @@ hyper jobs get "$JOB_ID"
 hyper jobs logs "$JOB_ID" --follow
 ```
 
-Log following continues until you press Ctrl+C. Use `hyper jobs get` again
-to confirm the final job state.
+When finished, run `hyper jobs cancel "$JOB_ID" --yes` and confirm the final
+state with `hyper jobs get "$JOB_ID"`.
 
-## Smoke-test either endpoint
+## Smoke-test the selected endpoint
 
-After either launch form is ready,
+After the selected job is ready,
 [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
 Then list its models without printing the service token:
 

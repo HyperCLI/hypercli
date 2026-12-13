@@ -8,11 +8,8 @@ description: Run the Vela 3 Mini structured decision model with the actual Hyper
 evidence instead of generating a chat answer. Choosing an action does not
 execute it.
 
-The current operator configuration uses:
-
-- `rtx4000sffada` on `rtx4k1.hypercli.com` for the hosted lane.
-- One L40S for each primary lane in `kr`, `oh`, and `va`.
-- One L40S fallback lane in `fi` when hosted capacity is unavailable.
+Use one L40S, or replace `--gpu l40s` with `--gpu rtx4000sffada` when that
+type appears in `hyper jobs gpus`.
 
 The image is `git.nedos.co/hypercli/hypercli-vllm-vela:prod`, and its entrypoint
 is `python3 /opt/vela/serve.py`. It is not a `vllm serve` launch.
@@ -46,12 +43,10 @@ hyper jobs create \
     --max-model-len 65536
 ```
 
-For the current hosted GPU family, replace `--gpu l40s` with
-`--gpu rtx4000sffada` when `hyper jobs gpus` lists that type. Keep the count at
-one. Use `hyper jobs get <id>` and `hyper jobs logs <id>` to inspect the job
-and wait for application readiness.
+Inspect with `hyper jobs get <job-id>` and `hyper jobs logs <job-id> --follow`.
+Stop with `hyper jobs cancel <job-id> --yes`.
 
-## Launch with the Python SDK
+## Launch with the Python SDK when registry credentials are required
 
 This variant supplies private-registry credentials and a public load
 balancer whose upstream application still requires native `VLLM_API_KEY`.
@@ -89,9 +84,6 @@ job = HyperCLI().jobs.create(
 print(job.job_id)
 ```
 
-To reproduce the hosted GPU family, use `gpu_type="rtx4000sffada"` instead.
-For a public L40S alternative, choose an available region from
-`hyper jobs gpus`; the existing primary lanes are `kr`, `oh`, and `va`.
 
 ## Ask for a structured decision
 
@@ -137,15 +129,4 @@ The model service requires Bearer authentication on `/health`, `/v1/models`,
 and `/v1/systemone`. A running job is not ready until a real decision request
 succeeds.
 
-## Implementation notes
-
-- The service loads `vllm-sr/vela3-mini` at the revision pinned inside the
-  `hypercli-vllm-vela` image used in the launch blocks above; its entrypoint is
-  `python3 /opt/vela/serve.py`.
-- `--max-model-len 65536` sets the request context, not a generated answer
-  length.
-- `PYTORCH_ALLOC_CONF=expandable_segments:True` matches the operator
-  environment.
-- The launch blocks above mirror the deployed lanes; confirm the live GPU
-  families and regions with `hyper jobs gpus`. The decision request shape is
-  documented under [Models](/inference/models#decision-model).
+The decision request shape is also linked from [Models](/inference/models#decision-model).
