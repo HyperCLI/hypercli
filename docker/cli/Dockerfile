@@ -60,8 +60,14 @@ RUN --network=none node --input-type=module -e '\
     assert.ok(expected.length > 0); \
     cli("skills", "export", "/verify-skills"); \
     for (const name of expected) { \
-      const body = JSON.parse(readFileSync(`${root}/lib/cli-skills/${name}.json`, "utf8")).markdown; \
-      assert.equal(readFileSync(`/verify-skills/${name}/SKILL.md`, "utf8"), body); \
+      const record = JSON.parse(readFileSync(`${root}/lib/cli-skills/${name}.json`, "utf8")); \
+      const body = record.markdown; \
+      const exported = readFileSync(`/verify-skills/${name}/SKILL.md`, "utf8"); \
+      const stripFrontmatter = (text) => text.replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\n+/, "").replace(/\s+$/, ""); \
+      assert.equal(stripFrontmatter(exported), stripFrontmatter(body), `${name}: exported body must match the bundled markdown`); \
+      assert.match(exported, /^---\nname: [a-z0-9][a-z0-9-]*\n/, `${name}: exported SKILL.md must open with YAML frontmatter`); \
+      assert.ok(exported.includes("\nname: " + name + "\n"), `${name}: exported frontmatter must name the skill`); \
+      assert.doesNotMatch(stripFrontmatter(exported), /^---\n/, `${name}: exported SKILL.md must not carry doubled frontmatter`); \
       assert.doesNotMatch(body.replace(/\\\r?\n/g, " "), /\bhyper[^`\n]*[ \t]--(?:dev|prod)\b/, `${name}: public commands must use HYPER_API_BASE or HyperCLI config`); \
     }'
 
