@@ -253,9 +253,13 @@ caller entries shadow host additions. Images do not seed these entries.
 Model inference retains its independent canonical credential
 resolution. Existing user-managed OpenCode configuration is preserved.
 
-OpenClaw exposes vector-backed memory search as `memorySearch`, using the
-HyperCLI embeddings route `qwen3-embedding-4b` at
-`${HYPER_INFERENCE_BASE}/v1`. Hermes uses its native external memory provider
+OpenClaw `memory.search` defaults to native file search, including Markdown in
+`~/shared`, using `qwen3-embedding-4b` at `${HYPER_INFERENCE_BASE}/v1`. On fresh
+and retained homes the image defaults `rememberAcrossConversations` to `false`
+and preserves explicit global and per-agent settings. Backend indexes conversation
+history separately.
+
+Hermes uses its native external memory provider
 slot and boots with `memory.provider: mem0`. mem0 is no longer part of the
 Hermes core tree at v1.0.x: upstream ships it as the vendor-maintained
 `mem0` plugin-catalog entry, and the image bakes exactly that catalog pin —

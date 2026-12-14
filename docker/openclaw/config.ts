@@ -68,33 +68,16 @@ const defaults = (agents.defaults ||= {}) as ConfigObject
 // validate against the pinned gateway schema on every boot — the reconciler
 // therefore enforces the canonical shape itself. (upstream:
 // openclaw-git src/commands/doctor/shared/legacy-config-migrations.runtime.*.ts)
-// Flat legacy memorySearch fields remap to their canonical nested homes
-// (doctor migration "memorySearch.flat-fields->nested-fields"; an explicitly
-// set canonical key always wins over its legacy flat carry-over).
-const LEGACY_MEMORY_SEARCH_FIELD_MAPPINGS = [
-  { legacyKey: "chunkSize", parentKey: "chunking", canonicalKey: "tokens" },
-  { legacyKey: "chunkOverlap", parentKey: "chunking", canonicalKey: "overlap" },
-  { legacyKey: "maxResults", parentKey: "query", canonicalKey: "maxResults" },
-] as const
-
-function migrateLegacyMemorySearchFlatKeys(search: ConfigObject): void {
-  for (const { legacyKey, parentKey, canonicalKey } of LEGACY_MEMORY_SEARCH_FIELD_MAPPINGS) {
-    if (!Object.hasOwn(search, legacyKey)) continue
-    const legacyValue = search[legacyKey]
-    if (search[parentKey] === undefined) {
-      search[parentKey] = { [canonicalKey]: legacyValue }
-    } else {
-      const parent = asRecord(search[parentKey])
-      if (parent && parent[canonicalKey] === undefined) parent[canonicalKey] = legacyValue
-    }
-    delete search[legacyKey]
+function reconcileMemorySearch(search: ConfigObject): void {
+  if (search.maxResults !== undefined) {
+    const query = asRecord(search.query ??= {})
+    if (query) query.maxResults ??= search.maxResults
+    delete search.maxResults
   }
-}
-
-// The pinned gateway's strict memory.search schema has no `sync` or `models`
-// keys (sync cadence is built in; only `model` is configurable), so any
-// carried over from legacy renders must be stripped to keep the output valid.
-function stripUnsupportedMemorySearchKeys(search: ConfigObject): void {
+  // The gateway owns chunking and sync cadence and accepts only a single model.
+  delete search.chunkSize
+  delete search.chunkOverlap
+  delete search.chunking
   delete search.sync
   delete search.models
 }
@@ -112,8 +95,9 @@ const memorySearch = ((): ConfigObject => {
       if (!(key in search)) search[key] = value
     }
   }
-  migrateLegacyMemorySearchFlatKeys(search)
-  stripUnsupportedMemorySearchKeys(search)
+  reconcileMemorySearch(search)
+  // Backend indexes conversations. Agents inherit file-only recall unless opted in.
+  search.rememberAcrossConversations ??= false
   return search
 })()
 
@@ -180,9 +164,7 @@ if (Array.isArray(agents.list)) {
         }
       }
       const search = asRecord(asRecord(agent.memory)?.search)
-      if (!search) continue
-      migrateLegacyMemorySearchFlatKeys(search)
-      stripUnsupportedMemorySearchKeys(search)
+      if (search) reconcileMemorySearch(search)
     }
   }
 }
