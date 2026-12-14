@@ -98,8 +98,8 @@ interface TrackedRequest {
 interface Offer {
   resource: Awaited<ReturnType<typeof prepare>>;
   expires: number;
-  /** Absolute wall-clock claim deadline (ms) for claims with an approval grant. */
-  claimedAt?: number;
+  /** Integer wall-clock deadline for events and helper records; expires is monotonic. */
+  claimDeadlineMs?: number;
   spent: boolean;
   active: Map<Channel, Promise<void>>;
   cleanupError?: CleanupError;
@@ -279,7 +279,7 @@ export class HostPublisher {
    * withdrawal acknowledgement, not when this method returns. */
   async stop(handle: string): Promise<void> {
     const offer = this.offers.get(handle);
-    if (offer && offer.approval && offer.claimedAt === undefined) {
+    if (offer && offer.approval && offer.claimDeadlineMs === undefined) {
       this.offers.delete(handle);
       await stop(offer);
       // Withdrawal is certified by the relay's acknowledgement ping.
@@ -389,11 +389,12 @@ export class HostPublisher {
       this.emit({ type: 'closed', handle: frame.handle, state });
       return;
     }
-    if (frame.type === 'open' && performance.now() < offer.expires && !offer.spent && offer.active.size < 16) {
+    if (frame.type === 'open' && offer.claimDeadlineMs !== undefined
+      && performance.now() < offer.expires && !offer.spent && offer.active.size < 16) {
       const leg = new Channel(this.options, 'streams', { role: 'host', host_proof: this.proof, ticket: text(frame.ticket) });
       offer.spent = !!offer.resource.run;
       const serve = offer.worker
-        ? offer.worker.route(leg, offer.claimedAt ?? (Date.now() + offer.expires - performance.now()))
+        ? offer.worker.route(leg, offer.claimDeadlineMs)
         : this.serve(offer, leg);
       const task = serve.catch(err => {
         if (err instanceof CleanupError) offer.cleanupError = err;
@@ -495,21 +496,19 @@ export class HostPublisher {
     if (frame.exposure !== handle || !Number.isSafeInteger(frame.expires_at_ms)) throw new Error('Invalid host claim');
     const expiresAtMs = Number(frame.expires_at_ms);
     if (!offer.approval) {
-      if (offer.expires) throw new Error('Invalid host claim');
-      offer.expires = performance.now() + Math.min(300000, expiresAtMs - Date.now());
-      this.emit({
-        type: 'claimed',
-        handle,
-        exposure: handle,
-        expiresAtMs: Date.now() + Math.min(300000, expiresAtMs - Date.now()),
-      });
+      if (offer.claimDeadlineMs !== undefined) throw new Error('Invalid host claim');
+      const now = Date.now();
+      const end = Math.min(expiresAtMs, now + 300000);
+      offer.claimDeadlineMs = end;
+      offer.expires = performance.now() + (end - now);
+      this.emit({ type: 'claimed', handle, exposure: handle, expiresAtMs: end });
       return;
     }
     const grant = offer.approval.grant;
     const signer = this.registration.signer ?? (() => { throw new HostUnavailableError(); })();
     const attempt = typeof frame.attempt === 'string' && uuidLike(frame.attempt) ? frame.attempt : undefined;
     if (attempt === undefined) return;
-    if (offer.claimedAt !== undefined || offer.fence.signal.aborted) {
+    if (offer.claimDeadlineMs !== undefined || offer.fence.signal.aborted) {
       void this.control.channel.send({ type: 'claim_result', handle, attempt, accepted: false }).catch(() => this.control.channel.close());
       return;
     }
@@ -520,7 +519,7 @@ export class HostPublisher {
     }
     const end = Math.min(expiresAtMs, verified);
     void this.control.channel.send({ type: 'claim_result', handle, attempt, accepted: true }).catch(() => this.control.channel.close());
-    offer.claimedAt = end;
+    offer.claimDeadlineMs = end;
     offer.expires = performance.now() + (end - Date.now());
     this.emit({ type: 'claimed', handle, exposure: handle, expiresAtMs: end });
   }

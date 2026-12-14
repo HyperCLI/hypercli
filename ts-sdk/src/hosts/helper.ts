@@ -105,20 +105,22 @@ export class HelperWorker {
    * loopback rendezvous, mirroring the Rust `ProxyInput::route`.
    */
   async route(leg: Channel, expiryMs: number): Promise<void> {
-    const listener = createServer();
-    listener.listen(0, '127.0.0.1');
-    await once(listener, 'listening');
-    const port = (listener.address() as { port: number }).port;
+    if (!Number.isSafeInteger(expiryMs) || expiryMs < 0) throw new RangeError('Invalid helper deadline');
     const token = randomUUID();
     const parentProof = randomUUID();
     const record = Buffer.alloc(RENDEZVOUS_RECORD_BYTES);
-    record.writeUInt16BE(port, 0);
     record.set(Buffer.from(token.replace(/-/g, ''), 'hex'), 2);
     record.set(Buffer.from(parentProof.replace(/-/g, ''), 'hex'), 18);
     record.writeBigUInt64BE(BigInt(expiryMs), 34);
+    const proof = Buffer.alloc(16);
+    const listener = createServer();
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
     const served = new Promise<Socket>((resolve, reject) => {
       let accepted: Socket | undefined;
+      let settled = false;
       const cleanup = () => {
+        settled = true;
         clearTimeout(timer);
         listener.off('connection', authenticate);
         listener.off('error', fail);
@@ -128,11 +130,11 @@ export class HelperWorker {
         accepted?.off('close', fail);
       };
       const fail = () => {
+        if (settled) return;
         cleanup();
         accepted?.destroy();
         reject(new Error('Local stream unavailable'));
       };
-      const proof = Buffer.alloc(16);
       let received = 0;
       function onProof(this: Socket, chunk: Buffer) {
         const copied = chunk.copy(proof, received);
@@ -157,11 +159,17 @@ export class HelperWorker {
       const timer = setTimeout(fail, HANDSHAKE_MS);
       listener.once('error', fail);
       listener.once('connection', authenticate);
+      try {
+        const port = (listener.address() as { port: number }).port;
+        record.writeUInt16BE(port, 0);
+        this.enqueueWrite(record).catch(fail);
+      } catch {
+        fail();
+      }
     });
-    this.enqueueWrite(record).catch(() => { /* exit watcher retires the group */ });
     const stream = await served;
-    stream.setNoDelay(true);
     try {
+      stream.setNoDelay(true);
       stream.write(record.subarray(18, 34));
       await pump(leg, stream);
     } finally {
