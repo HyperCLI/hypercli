@@ -12,6 +12,7 @@
  * No bearer, relay URL, host proof or relay ticket ever crosses this boundary.
  */
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import { once } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
 import { createServer, type Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
@@ -105,7 +106,8 @@ export class HelperWorker {
    */
   async route(leg: Channel, expiryMs: number): Promise<void> {
     const listener = createServer();
-    await new Promise<void>(resolve => { listener.once('listening', resolve); listener.listen(0, '127.0.0.1'); });
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
     const port = (listener.address() as { port: number }).port;
     const token = randomUUID();
     const parentProof = randomUUID();
@@ -115,31 +117,52 @@ export class HelperWorker {
     record.set(Buffer.from(parentProof.replace(/-/g, ''), 'hex'), 18);
     record.writeBigUInt64BE(BigInt(expiryMs), 34);
     const served = new Promise<Socket>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Local stream unavailable')), HANDSHAKE_MS);
-      listener.once('connection', socket => {
-        const proof = Buffer.alloc(16);
-        let received = 0;
-        socket.on('data', (chunk: Buffer) => {
-          received += chunk.copy(proof, received);
-          if (received >= 16) {
-            clearTimeout(timer);
-            if (proof.equals(Buffer.from(token.replace(/-/g, ''), 'hex')) && Date.now() < expiryMs) {
-              socket.write(Buffer.from(parentProof.replace(/-/g, ''), 'hex'));
-              resolve(socket);
-            } else {
-              socket.destroy();
-              listener.close();
-              reject(new Error('Local stream unavailable'));
-            }
-          }
-        });
-      });
+      let accepted: Socket | undefined;
+      const cleanup = () => {
+        clearTimeout(timer);
+        listener.off('connection', authenticate);
+        listener.off('error', fail);
+        if (listener.listening) listener.close();
+        accepted?.off('data', onProof);
+        accepted?.off('error', fail);
+        accepted?.off('close', fail);
+      };
+      const fail = () => {
+        cleanup();
+        accepted?.destroy();
+        reject(new Error('Local stream unavailable'));
+      };
+      const proof = Buffer.alloc(16);
+      let received = 0;
+      function onProof(this: Socket, chunk: Buffer) {
+        const copied = chunk.copy(proof, received);
+        received += copied;
+        if (received < proof.length) return;
+        if (!proof.equals(record.subarray(2, 18)) || Date.now() >= expiryMs) return fail();
+
+        // Hand the socket to the frame reader exactly once, including any
+        // framed bytes that shared the last chunk of the proof.
+        this.pause();
+        cleanup();
+        if (copied < chunk.length) this.unshift(chunk.subarray(copied));
+        resolve(this);
+      }
+      function authenticate(socket: Socket) {
+        accepted = socket;
+        listener.close();
+        socket.once('error', fail);
+        socket.once('close', fail);
+        socket.on('data', onProof);
+      }
+      const timer = setTimeout(fail, HANDSHAKE_MS);
+      listener.once('error', fail);
+      listener.once('connection', authenticate);
     });
     this.enqueueWrite(record).catch(() => { /* exit watcher retires the group */ });
     const stream = await served;
-    listener.close();
     stream.setNoDelay(true);
     try {
+      stream.write(record.subarray(18, 34));
       await pump(leg, stream);
     } finally {
       stream.destroy();
@@ -212,11 +235,17 @@ function encodeFrame(payload: Buffer): Buffer {
 async function pump(leg: Channel, stream: Socket): Promise<void> {
   let pending: Buffer = EMPTY;
   const toRelayClosed = (async () => {
-    for (;;) {
-      const [message, rest] = await readMessage(stream, pending);
-      if (message === null) return;
-      pending = rest;
-      await leg.send(message);
+    // Keep a single reader across sends so backpressure cannot lose a chunk.
+    for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      for (;;) {
+        const parsed = parseFrame(pending);
+        if (!parsed) break;
+        const [message, rest] = parsed;
+        if (message === null) return;
+        pending = rest;
+        await leg.send(message);
+      }
     }
   })();
 
@@ -230,31 +259,6 @@ async function pump(leg: Channel, stream: Socket): Promise<void> {
   await Promise.race([toRelayClosed, toHelper]);
   stream.destroy();
   leg.close();
-}
-
-/**
- * Decode one complete WebSocket message from a masked client stream. The
- * parser keeps leftover bytes for the next message: one TCP segment may
- * carry several frames, including FIN markers and exit records together.
- */
-async function readMessage(stream: Socket, initial: Buffer): Promise<[Buffer | null, Buffer]> {
-  const immediate = parseFrame(initial);
-  if (immediate) return immediate;
-  return new Promise((resolve, reject) => {
-    let buffer = initial;
-    const fail = (error: Error) => { cleanup(); reject(error); };
-    const cleanup = () => { stream.removeListener('data', onData); stream.removeListener('error', fail); stream.removeListener('close', onClose); };
-    const settle = (result: [Buffer | null, Buffer]) => { cleanup(); resolve(result); };
-    const onClose = () => settle([null, buffer]);
-    const onData = (chunk: Buffer) => {
-      buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-      const parsed = parseFrame(buffer);
-      if (parsed) settle(parsed);
-    };
-    stream.on('data', onData);
-    stream.on('error', fail);
-    stream.once('close', onClose);
-  });
 }
 
 /** Return [payload, leftover] once a full frame is buffered, else null. */
