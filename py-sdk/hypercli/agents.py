@@ -171,9 +171,7 @@ OPENCLAW_MEMORY_SEARCH_ENV_DEFAULTS = {
     "OPENCLAW_MEMORY_SEARCH_SYNC_INTERVAL_MINUTES": "0",
 }
 OPENCLAW_WORKSPACES_ENV_DEFAULTS = {
-    "HYPER_WORKSPACES_BOOT_SYNC": "1",
     "HYPER_WORKSPACES_DIR": "/home/node/shared",
-    "HYPER_WORKSPACES_SYNC_READY_ONLY": "1",
 }
 OPENCLAW_CRON_ENV_DEFAULTS = {
     "OPENCLAW_CRON_ENABLED": "1",
@@ -382,12 +380,14 @@ DEFAULT_CODING_AGENT_SYNC_INCLUDES: dict[CodingAgentRuntime, tuple[str, ...] | N
         ".local/share/opencode",
         ".local/state/opencode",
         ".cache/opencode",
+        ".hypercli/skills",
+        ".hypercli/personas",
     ),
-    "codex": (".codex",),
-    "claude-code": (".claude", ".claude.json"),
-    "goose": (".goose",),
-    "kimi-code": (".kimi-code",),
-    "pi": (".pi",),
+    "codex": (".codex", ".hypercli/skills", ".hypercli/personas"),
+    "claude-code": (".claude", ".claude.json", ".hypercli/skills", ".hypercli/personas"),
+    "goose": (".goose", ".hypercli/skills", ".hypercli/personas"),
+    "kimi-code": (".kimi-code", ".hypercli/skills", ".hypercli/personas"),
+    "pi": (".pi", ".hypercli/skills", ".hypercli/personas"),
 }
 DEFAULT_BUZZ_CODING_AGENT_IMAGES: dict[CodingAgentRuntime, str] = {
     "buzz-agent": DEFAULT_BUZZ_AGENT_IMAGE,
@@ -659,27 +659,24 @@ def build_hermes_cron_env(enabled: bool | None = None) -> dict[str, str]:
 def build_openclaw_workspaces_sync_env(
     workspaces_sync: dict | bool | None = None,
 ) -> dict[str, str]:
-    """Build OpenClaw Workspaces boot-sync environment variables.
+    """Build Workspaces directory environment variables.
 
-    Shared knowledge sync defaults on for OpenClaw launch helpers. Callers can
-    pass False or {"enabled": False} to disable it, tune ready-only behavior or
-    the single-Workspace target here, and override the output directory with
-    ``HYPER_WORKSPACES_DIR`` in the launch environment.
+    Boot-sync environment flags were removed in favor of the typed
+    ``workspaces_sync`` launch setting. Callers can pass False or
+    ``{"enabled": False}`` to omit defaults, pass ``workspace`` for a single
+    Workspace target, and override the directory with ``HYPER_WORKSPACES_DIR``
+    in the launch environment.
     """
     if workspaces_sync is False:
-        return {"HYPER_WORKSPACES_BOOT_SYNC": "0"}
+        return {}
     options = (
         {} if workspaces_sync is None or workspaces_sync is True else dict(workspaces_sync or {})
     )
     if options.get("enabled") is False:
-        return {"HYPER_WORKSPACES_BOOT_SYNC": "0"}
+        return {}
     if options.get("output_dir") is not None or options.get("dir") is not None:
         raise ValueError("Set HYPER_WORKSPACES_DIR in env to override the Workspaces directory")
     env = dict(OPENCLAW_WORKSPACES_ENV_DEFAULTS)
-    if options.get("enabled") is not None:
-        env["HYPER_WORKSPACES_BOOT_SYNC"] = _env_bool(options["enabled"])
-    if options.get("ready_only") is not None:
-        env["HYPER_WORKSPACES_SYNC_READY_ONLY"] = _env_bool(options["ready_only"])
     workspace = options.get("workspace") or options.get("workspace_ref")
     if workspace:
         env["HYPER_WORKSPACES_SYNC_WORKSPACE"] = str(workspace)

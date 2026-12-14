@@ -404,9 +404,9 @@ class TestCreateAgentCodingRuntimes:
         assert body["runtime_scopes"] == list(DEFAULT_AGENT_RUNTIME_SCOPES)
         assert body["routes"] == {}
         env = body["env"]
-        assert env["HYPER_WORKSPACES_BOOT_SYNC"] == "1"
+        assert "HYPER_WORKSPACES_BOOT_SYNC" not in env
         assert env["HYPER_WORKSPACES_DIR"] == "/home/node/shared"
-        assert env["HYPER_WORKSPACES_SYNC_READY_ONLY"] == "1"
+        assert "HYPER_WORKSPACES_SYNC_READY_ONLY" not in env
         assert "HYPER_ACP_PERMISSIONS" not in env
         assert "HYPER_ACP_PERMISSION_MODE" not in env
 
@@ -443,6 +443,8 @@ class TestCreateAgentCodingRuntimes:
             ".local/share/opencode",
             ".local/state/opencode",
             ".cache/opencode",
+            ".hypercli/skills",
+            ".hypercli/personas",
         ]
 
     def test_pi_runtime_home_is_runtime_owned_and_caller_env_wins(self, monkeypatch):
@@ -598,7 +600,9 @@ class TestCreateAgentOpenClawRuntimes:
         assert "runtime_scopes" not in body
         assert body["sync_exclude"] == list(DEFAULT_OPENCLAW_SYNC_EXCLUDE)
         env = body["env"]
-        assert env["HYPER_WORKSPACES_BOOT_SYNC"] == "1"
+        assert "HYPER_WORKSPACES_BOOT_SYNC" not in env
+        assert "HYPER_WORKSPACES_SYNC_READY_ONLY" not in env
+        assert env["HYPER_WORKSPACES_DIR"] == "/home/node/shared"
         assert env["OPENCLAW_CRON_ENABLED"] == "1"
         # Model env defaults are image-owned; the SDK never injects
         # HYPER_MODELS / HYPER_EMBEDDING_MODELS at create time.

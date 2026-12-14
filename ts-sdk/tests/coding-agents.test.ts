@@ -118,12 +118,14 @@ describe('coding agents', () => {
       '.local/share/opencode',
       '.local/state/opencode',
       '.cache/opencode',
+      '.hypercli/skills',
+      '.hypercli/personas',
     ], undefined],
-    ['codex', DEFAULT_CODEX_IMAGE, ['.codex'], undefined],
-    ['claude-code', DEFAULT_CLAUDE_CODE_IMAGE, ['.claude', '.claude.json'], undefined],
-    ['goose', DEFAULT_GOOSE_IMAGE, ['.goose'], undefined],
-    ['kimi-code', DEFAULT_KIMI_CODE_IMAGE, ['.kimi-code'], undefined],
-    ['pi', DEFAULT_PI_IMAGE, ['.pi'], undefined],
+    ['codex', DEFAULT_CODEX_IMAGE, ['.codex', '.hypercli/skills', '.hypercli/personas'], undefined],
+    ['claude-code', DEFAULT_CLAUDE_CODE_IMAGE, ['.claude', '.claude.json', '.hypercli/skills', '.hypercli/personas'], undefined],
+    ['goose', DEFAULT_GOOSE_IMAGE, ['.goose', '.hypercli/skills', '.hypercli/personas'], undefined],
+    ['kimi-code', DEFAULT_KIMI_CODE_IMAGE, ['.kimi-code', '.hypercli/skills', '.hypercli/personas'], undefined],
+    ['pi', DEFAULT_PI_IMAGE, ['.pi', '.hypercli/skills', '.hypercli/personas'], undefined],
   ] as const)('creates %s with the managed runtime contract', async (runtime, image, syncInclude, syncExclude) => {
     const post = vi.fn().mockResolvedValue(response(runtime));
     const deployments = new Deployments(
@@ -146,9 +148,7 @@ describe('coding agents', () => {
     }), { retries: 1 });
     const expectedEnv: Record<string, string> = {
       ...(runtime === 'pi' ? DEFAULT_PI_ENV : {}),
-      HYPER_WORKSPACES_BOOT_SYNC: '1',
       HYPER_WORKSPACES_DIR: '/home/node/shared',
-      HYPER_WORKSPACES_SYNC_READY_ONLY: '1',
     };
     expect(post.mock.calls[0][1].env).toEqual(expectedEnv);
     expect(post.mock.calls[0][1].routes).toEqual({});
@@ -716,9 +716,9 @@ describe('coding agents', () => {
       image: 'ghcr.io/hypercli/hypercli-pi:prod',
       command: ['/usr/local/bin/hyper-acp'],
       sync_root: '/home/node',
-      sync_include: ['.pi'],
+      sync_include: ['.pi', '.hypercli/skills', '.hypercli/personas'],
     });
-    expect(DEFAULT_CODING_AGENT_SYNC_INCLUDES.pi).toEqual(['.pi']);
+    expect(DEFAULT_CODING_AGENT_SYNC_INCLUDES.pi).toEqual(['.pi', '.hypercli/skills', '.hypercli/personas']);
     expect(post.mock.calls[0][1].env).not.toHaveProperty('HYPER_RUNTIME_HOME');
     await deployments.createAgent('pi', {
       image: 'registry.example.test/pi:custom',

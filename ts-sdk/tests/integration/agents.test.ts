@@ -56,7 +56,7 @@ describe("TS SDK integration: agents", () => {
         sync_uid: 1000,
         sync_gid: 1000,
         env: {
-          HYPER_WORKSPACES_BOOT_SYNC: "1",
+          HYPER_WORKSPACES_DIR: "/home/node/shared",
         },
       });
       expect(preview.launchConfig).not.toHaveProperty("sync_enabled");

@@ -216,14 +216,14 @@ describe('HyperClaw agents SDK', () => {
         '.openclaw/npm/**/node_modules/**',
       ]),
       env: expect.objectContaining({
-        HYPER_WORKSPACES_BOOT_SYNC: '1',
         HYPER_WORKSPACES_DIR: '/home/node/shared',
-        HYPER_WORKSPACES_SYNC_READY_ONLY: '1',
         OPENCLAW_CRON_ENABLED: '1',
         OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN: '*',
       }),
       routes: {},
     }), { retries: 1 });
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_BOOT_SYNC');
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_READY_ONLY');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_API_BASE');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('OPENCLAW_TRUSTED_PROXIES');
     // Model env defaults are image-owned; the SDK never injects
@@ -255,13 +255,13 @@ describe('HyperClaw agents SDK', () => {
         '.openclaw/npm/**/node_modules/**',
       ]),
       env: expect.objectContaining({
-        HYPER_WORKSPACES_BOOT_SYNC: '1',
         HYPER_WORKSPACES_DIR: '/home/node/shared',
-        HYPER_WORKSPACES_SYNC_READY_ONLY: '1',
         OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN: '*',
       }),
       routes: {},
     }), { retries: 1 });
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_BOOT_SYNC');
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_READY_ONLY');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('OPENCLAW_TRUSTED_PROXIES');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_MODELS');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_EMBEDDING_MODELS');
@@ -301,9 +301,7 @@ describe('HyperClaw agents SDK', () => {
       ]),
       runtime_scopes: DEFAULT_AGENT_RUNTIME_SCOPES,
       env: expect.objectContaining({
-        HYPER_WORKSPACES_BOOT_SYNC: '1',
         HYPER_WORKSPACES_DIR: '/home/node/shared',
-        HYPER_WORKSPACES_SYNC_READY_ONLY: '1',
         OPENCLAW_CRON_ENABLED: '1',
         HYPER_DESKTOP_ENABLED: '1',
       }),
@@ -434,12 +432,12 @@ describe('HyperClaw agents SDK', () => {
 
     expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
       env: expect.objectContaining({
-        HYPER_WORKSPACES_BOOT_SYNC: '1',
         HYPER_WORKSPACES_DIR: '/home/node/shared',
-        HYPER_WORKSPACES_SYNC_READY_ONLY: '0',
         HYPER_WORKSPACES_SYNC_WORKSPACE: 'team-knowledge',
       }),
     }), { retries: 1 });
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_BOOT_SYNC');
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_READY_ONLY');
   });
 
   it('openclaw_acp launch lets explicit HYPER_API_BASE override the derived product API base', async () => {
@@ -494,7 +492,7 @@ describe('HyperClaw agents SDK', () => {
     }), { retries: 1 });
   });
 
-  it('openclaw_acp launch can disable workspace boot sync', async () => {
+  it('openclaw_acp launch can disable workspace sync env defaults', async () => {
     const post = vi.fn().mockResolvedValue({
       runtime: 'openclaw_acp',
       id: 'agent-openclaw',
@@ -509,11 +507,9 @@ describe('HyperClaw agents SDK', () => {
 
     await deployments.createAgent('openclaw_acp', { name: 'test-agent', workspacesSync: false, dryRun: true });
 
-    expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
-      env: expect.objectContaining({
-        HYPER_WORKSPACES_BOOT_SYNC: '0',
-      }),
-    }), { retries: 1 });
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_DIR');
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_BOOT_SYNC');
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_READY_ONLY');
   });
 
   it('openclaw_acp launch replaces a caller-provided origin list with the wildcard', async () => {

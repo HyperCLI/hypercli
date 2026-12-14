@@ -157,13 +157,15 @@ export const DEFAULT_CODING_AGENT_SYNC_INCLUDES: Readonly<Record<CodingAgentRunt
     '.local/share/opencode',
     '.local/state/opencode',
     '.cache/opencode',
+    '.hypercli/skills',
+    '.hypercli/personas',
   ],
-  codex: ['.codex'],
-  'claude-code': ['.claude', '.claude.json'],
-  goose: ['.goose'],
-  'kimi-code': ['.kimi-code'],
+  codex: ['.codex', '.hypercli/skills', '.hypercli/personas'],
+  'claude-code': ['.claude', '.claude.json', '.hypercli/skills', '.hypercli/personas'],
+  goose: ['.goose', '.hypercli/skills', '.hypercli/personas'],
+  'kimi-code': ['.kimi-code', '.hypercli/skills', '.hypercli/personas'],
   // Native agent state and pi-acp metadata (~/.pi/pi-acp).
-  pi: ['.pi'],
+  pi: ['.pi', '.hypercli/skills', '.hypercli/personas'],
 };
 export const DEFAULT_BUZZ_CODING_AGENT_IMAGES: Readonly<Record<CodingAgentRuntime, string>> = {
   'buzz-agent': DEFAULT_BUZZ_AGENT_IMAGE,
@@ -270,9 +272,7 @@ export const OPENCLAW_MEMORY_SEARCH_ENV_DEFAULTS = {
   OPENCLAW_MEMORY_SEARCH_SYNC_INTERVAL_MINUTES: '0',
 } as const;
 export const WORKSPACES_SYNC_ENV_DEFAULTS = {
-  HYPER_WORKSPACES_BOOT_SYNC: '1',
   HYPER_WORKSPACES_DIR: '/home/node/shared',
-  HYPER_WORKSPACES_SYNC_READY_ONLY: '1',
 } as const;
 export const OPENCLAW_CRON_ENV_DEFAULTS = {
   OPENCLAW_CRON_ENABLED: '1',
@@ -2776,16 +2776,10 @@ export function buildHermesCronEnv(enabled: boolean | null = null): Record<strin
 export function buildWorkspacesSyncEnv(
   workspacesSync: WorkspacesSyncOptions | boolean | null = null,
 ): Record<string, string> {
-  if (workspacesSync === false) return { HYPER_WORKSPACES_BOOT_SYNC: '0' };
+  if (workspacesSync === false) return {};
   const options = typeof workspacesSync === 'object' && workspacesSync !== null ? workspacesSync : {};
-  if (options.enabled === false) return { HYPER_WORKSPACES_BOOT_SYNC: '0' };
+  if (options.enabled === false) return {};
   const env: Record<string, string> = { ...WORKSPACES_SYNC_ENV_DEFAULTS };
-  if (options.enabled !== undefined && options.enabled !== null) {
-    env.HYPER_WORKSPACES_BOOT_SYNC = envBool(options.enabled);
-  }
-  if (options.readyOnly !== undefined && options.readyOnly !== null) {
-    env.HYPER_WORKSPACES_SYNC_READY_ONLY = envBool(options.readyOnly);
-  }
   if (options.workspace) {
     env.HYPER_WORKSPACES_SYNC_WORKSPACE = options.workspace;
   }

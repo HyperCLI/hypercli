@@ -28,9 +28,7 @@ pub const OPENCLAW_MEMORY_SEARCH_SYNC_WATCH_DEBOUNCE_MS_ENV: &str =
     "OPENCLAW_MEMORY_SEARCH_SYNC_WATCH_DEBOUNCE_MS";
 pub const OPENCLAW_MEMORY_SEARCH_SYNC_INTERVAL_MINUTES_ENV: &str =
     "OPENCLAW_MEMORY_SEARCH_SYNC_INTERVAL_MINUTES";
-pub const HYPER_WORKSPACES_BOOT_SYNC_ENV: &str = "HYPER_WORKSPACES_BOOT_SYNC";
 pub const HYPER_WORKSPACES_DIR_ENV: &str = "HYPER_WORKSPACES_DIR";
-pub const HYPER_WORKSPACES_SYNC_READY_ONLY_ENV: &str = "HYPER_WORKSPACES_SYNC_READY_ONLY";
 
 /// Build the env that replaces OpenClaw `gateway.controlUi.allowedOrigins`.
 pub fn openclaw_control_ui_allowed_origins_env<I, S>(origins: I) -> BTreeMap<String, String>
@@ -202,9 +200,7 @@ impl OpenClawLaunchConfig {
 
 fn apply_openclaw_sync_env_defaults(env: &mut BTreeMap<String, String>) {
     for (key, value) in [
-        (HYPER_WORKSPACES_BOOT_SYNC_ENV, "1"),
         (HYPER_WORKSPACES_DIR_ENV, "/home/node/shared"),
-        (HYPER_WORKSPACES_SYNC_READY_ONLY_ENV, "1"),
         (OPENCLAW_MEMORY_SEARCH_ENABLED_ENV, "1"),
         (OPENCLAW_MEMORY_SEARCH_SYNC_ON_SESSION_START_ENV, "0"),
         (OPENCLAW_MEMORY_SEARCH_SYNC_ON_SEARCH_ENV, "0"),
@@ -252,13 +248,7 @@ mod tests {
         // args); the SDK never injects HYPER_MODELS / HYPER_EMBEDDING_MODELS.
         assert!(!request.env.contains_key("HYPER_MODELS"));
         assert!(!request.env.contains_key("HYPER_EMBEDDING_MODELS"));
-        assert_eq!(
-            request
-                .env
-                .get(HYPER_WORKSPACES_BOOT_SYNC_ENV)
-                .map(String::as_str),
-            Some("1")
-        );
+        assert!(!request.env.contains_key("HYPER_WORKSPACES_BOOT_SYNC"));
         assert_eq!(
             request
                 .env
@@ -266,13 +256,7 @@ mod tests {
                 .map(String::as_str),
             Some("/home/node/shared")
         );
-        assert_eq!(
-            request
-                .env
-                .get(HYPER_WORKSPACES_SYNC_READY_ONLY_ENV)
-                .map(String::as_str),
-            Some("1")
-        );
+        assert!(!request.env.contains_key("HYPER_WORKSPACES_SYNC_READY_ONLY"));
         assert_eq!(
             request
                 .env
