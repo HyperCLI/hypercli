@@ -22,10 +22,11 @@ export const usage = [
   'hyper jobs get <id> [--json]',
   'hyper jobs token <id> [--json]',
   'hyper jobs logs <id> [-f|--follow] [--tail N]',
+  'hyper jobs exec <id> [--timeout SEC] -- CMD...',
   'hyper jobs cancel <id> [--yes] [--json]',
 ];
 
-const HIDDEN_COMMANDS = ['extend', 'exec'];
+const HIDDEN_COMMANDS = ['extend'];
 const COMMANDS = ['gpus', 'create', 'list', 'get', 'token', 'logs', 'cancel', ...HIDDEN_COMMANDS];
 
 const CREATE_OPTIONS_HELP = `Create options:

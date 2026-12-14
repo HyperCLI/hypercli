@@ -203,7 +203,7 @@
         { "argv": ["cancel", "--help"] },
         { "argv": ["ls", "--help"], "alias": true },
         { "argv": ["extend", "--help"], "hidden": true },
-        { "argv": ["exec", "--help"], "hidden": true }
+        { "argv": ["exec", "--help"] }
       ]
     },
     "flow": {

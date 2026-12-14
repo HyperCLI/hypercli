@@ -2056,7 +2056,7 @@
           "jobs"
         ],
         "summary": "Exec Job",
-        "description": "Execute a command non-interactively on a running job container.\n\nRuns an exact executable and argument vector inside your job's container and returns\nstdout, stderr, and exit code. For interactive shells, use the\nWebSocket shell endpoint instead.\n\n**Request Body:**\n```json\n{\n  \"command\": [\"nvidia-smi\", \"-L\"],\n  \"timeout\": 30\n}\n```\n\n**Response:**\n```json\n{\n  \"job_id\": \"uuid\",\n  \"stdout\": \"GPU 0: L40S (UUID: GPU-...)\",\n  \"stderr\": \"\",\n  \"exit_code\": 0\n}\n```\n\n**SDK:**\n```python\nresult = c3.jobs.exec(\"job-uuid\", [\"nvidia-smi\", \"-L\"])\nprint(result.stdout)\nprint(f\"Exit code: {result.exit_code}\")\n```\n\n**CLI:**\n```bash\nhyper jobs exec <job_id> nvidia-smi -L\n```\n\n**Keywords:** exec, execute, run, command, argv",
+        "description": "Execute a command non-interactively on a running job container.\n\nRuns an exact executable and argument vector inside your job's container and returns\nstdout, stderr, and exit code. For interactive shells, use the\nWebSocket shell endpoint instead.\n\n**Request Body:**\n```json\n{\n  \"command\": [\"nvidia-smi\", \"-L\"],\n  \"timeout\": 30\n}\n```\n\n**Response:**\n```json\n{\n  \"job_id\": \"uuid\",\n  \"stdout\": \"GPU 0: L40S (UUID: GPU-...)\",\n  \"stderr\": \"\",\n  \"exit_code\": 0\n}\n```\n\n**SDK:**\n```python\nresult = c3.jobs.exec(\"job-uuid\", [\"nvidia-smi\", \"-L\"])\nprint(result.stdout)\nprint(f\"Exit code: {result.exit_code}\")\n```\n\n**CLI:**\n```bash\nhyper jobs exec <job_id> -- nvidia-smi -L\n```\n\n**Keywords:** exec, execute, run, command, argv",
         "operationId": "exec_job_api_jobs__job_id__exec_post",
         "parameters": [
           {

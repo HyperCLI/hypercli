@@ -107,6 +107,7 @@ Usage:
   hyper jobs get <id> [--json]
   hyper jobs token <id> [--json]
   hyper jobs logs <id> [-f|--follow] [--tail N]
+  hyper jobs exec <id> [--timeout SEC] -- CMD...
   hyper jobs cancel <id> [--yes] [--json]
 
 Universal flags:

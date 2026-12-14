@@ -477,4 +477,13 @@ describe('hyper jobs', () => {
     expect(stdout()).toContain('--on-demand');
     expect(stdout()).toContain('--port, -p NAME=PORT');
   });
+
+  it('lists exec in group help and in its own --help', async () => {
+    const ctx = makeCtx(fakeClient(), 'table');
+
+    await jobs.run(ctx, ['exec', '--help']);
+
+    expect(ctx.client).not.toHaveBeenCalled();
+    expect(stdout()).toContain('hyper jobs exec <id> [--timeout SEC] -- CMD...');
+  });
 });
