@@ -1,6 +1,5 @@
-// The helper transport against the REAL Rust `hyper-proxy --share-stdio`
-// child: resource handshake, rendezvous records, authenticated loopback and
-// raw WebSocket framing interoperate with the shipped protocol, not a mock.
+// A simulated peer controls proof fragmentation. The integration tests use
+// the installed Rust `hyper-proxy --share-stdio` child for the full bridge.
 import { connect, createServer, Server, type Socket } from 'node:net';
 import { existsSync } from 'node:fs';
 import { once } from 'node:events';
