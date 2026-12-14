@@ -16,8 +16,8 @@ reference.
 
 | Command | Reads from | What it does | Effect |
 | --- | --- | --- | --- |
-| `hyper skills`, or `hyper skills ls` (`list`) | Live catalog | List the skills your key may see. | Read |
-| `hyper skills <name-or-prefix>` | Live catalog | Print one skill's document. | Read |
+| `hyper skills`, or `hyper skills ls` (`list`) `[--persona <id>]` | Live catalog | List general skills your key may see, or include one persona's skills with `--persona <id>`. | Read |
+| `hyper skills <name-or-prefix>` | Live catalog | Print one skill's metadata header and document. | Read |
 | `hyper skills get <name-or-prefix> <artifact-path> [--dest PATH]` | Live catalog | Fetch one artifact file after checking its digest. | Writes a local file |
 | `hyper skills export <dir>` | Bundled snapshot | Write every bundled skill to a directory. | Local write |
 | `hyper skills install <agent-id> [--dir PATH]` | Bundled snapshot | Copy every bundled skill into an agent. | Writes files in the agent |
@@ -40,13 +40,18 @@ Bare `hyper skills` is the list command, not help. It makes a live request.
 
 ```bash
 hyper skills ls
+hyper skills ls --persona atlas
 hyper skills hypercli-agents
 hyper skills hypercli-host --json
 ```
 
-The list prints NAME, DESCRIPTION and COMMANDS. Reading one skill prints its
-Markdown body with the frontmatter removed. `--json` adds `name`,
-`description`, `commands` and `markdown`.
+The list prints NAME, DESCRIPTION and COMMANDS. Without `--persona`, listing
+returns only general skills; passing `--persona <id>` adds skills scoped to
+that exact persona ID. Reading one skill prints a compact metadata header
+(`version`, `firstrun`, optional `persona`, `related_skills`, and `artifacts`)
+followed by its Markdown body. `--json` includes `name`, `description`,
+`commands`, `version`, `firstrun`, `related_skills`, optional `persona`,
+`markdown`, and any declared `artifacts`.
 
 `<name-or-prefix>` is an exact skill name or a prefix that resolves to one
 skill.

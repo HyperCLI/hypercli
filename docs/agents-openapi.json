@@ -8324,6 +8324,29 @@
         ],
         "summary": "List Skills",
         "operationId": "list_skills_agents_skills_get",
+        "security": [
+          {
+            "ProductBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "persona",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Persona"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -8334,13 +8357,18 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "ProductBearer": []
-          }
-        ]
+        }
       }
     },
     "/agents/skills/{name}": {
@@ -14151,6 +14179,38 @@
             },
             "type": "array",
             "title": "Commands"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "default": 1
+          },
+          "firstrun": {
+            "type": "boolean",
+            "title": "Firstrun",
+            "default": false
+          },
+          "related_skills": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+            },
+            "type": "array",
+            "title": "Related Skills"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
           }
         },
         "type": "object",
@@ -14179,6 +14239,38 @@
             },
             "type": "array",
             "title": "Commands"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "default": 1
+          },
+          "firstrun": {
+            "type": "boolean",
+            "title": "Firstrun",
+            "default": false
+          },
+          "related_skills": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+            },
+            "type": "array",
+            "title": "Related Skills"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
           },
           "markdown": {
             "type": "string",

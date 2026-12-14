@@ -132,14 +132,38 @@ def test_catalog_is_validated_including_order_duplicates_and_revisions():
 def test_artifact_entry_validation_rejects_malformed_shapes():
     artifact = persona_artifact_from_data(artifact_payload())
     assert artifact.entry.artifact == "/personas/researcher/INDEX.md"
+    assert artifact.entry.version == 1
+    assert artifact.entry.firstrun is False
+    assert artifact.entry.related_skills == []
     assert artifact.markdown == "# INDEX"
+
+    canonical = persona_artifact_from_data({
+        **artifact_payload(),
+        "sources": {"SKILL.md": {"sha256": DIGEST}, "GUARDRAILS.md": {"sha256": DIGEST}},
+        "version": 2, "firstrun": True, "related_skills": ["hypercli", "hypercli-agents"],
+    })
+    assert sorted(canonical.entry.sources) == ["GUARDRAILS.md", "SKILL.md"]
+    assert (canonical.entry.version, canonical.entry.firstrun, canonical.entry.related_skills) == (
+        2, True, ["hypercli", "hypercli-agents"])
 
     with pytest.raises(PersonaError, match="missing assembled Markdown"):
         persona_artifact_from_data(entry_payload())
     with pytest.raises(PersonaError, match="invalid artifact path"):
         persona_artifact_from_data({**artifact_payload(), "artifact": "/personas/other/INDEX.md"})
-    with pytest.raises(PersonaError, match="invalid source digests"):
-        persona_artifact_from_data({**artifact_payload(), "sources": {"PERSONA.md": {"sha256": DIGEST}}})
+    for bad_sources in (
+        {"PERSONA.md": {"sha256": DIGEST}},
+        {"SKILL.md": {"sha256": DIGEST}, "GUARDRAIL.md": {"sha256": DIGEST}},
+        {"PERSONA.md": {"sha256": DIGEST}, "GUARDRAILS.md": {"sha256": DIGEST}},
+    ):
+        with pytest.raises(PersonaError, match="invalid source digests"):
+            persona_artifact_from_data({**artifact_payload(), "sources": bad_sources})
+    for bad_meta in (
+        {"version": 0}, {"version": True}, {"version": "2"},
+        {"firstrun": "true"}, {"firstrun": 1},
+        {"related_skills": ["bad/skill"]}, {"related_skills": ["dup", "dup"]},
+    ):
+        with pytest.raises(PersonaError):
+            persona_artifact_from_data({**artifact_payload(), **bad_meta})
 
 
 def test_empty_string_name_fails_instead_of_falling_back_to_id():
@@ -164,12 +188,15 @@ def test_resolution_decodes_canonical_and_selected_personas():
 
     canonical = _persona_resolution_from_data(resolve_payload(soul="SOUL"), None)
     assert (canonical.source, canonical.persona_id, canonical.revision) == ("canonical", None, None)
+    assert (canonical.version, canonical.firstrun, canonical.related_skills) == (None, None, None)
     assert canonical.user == "" and canonical.soul == "SOUL"
 
     selected = _persona_resolution_from_data(resolve_payload(persona={
-        "name": "researcher", "revision": REVISION, "digest": DIGEST}), None)
+        "name": "researcher", "revision": REVISION, "digest": DIGEST,
+        "version": 3, "firstrun": True, "related_skills": ["hypercli"]}), None)
     assert (selected.source, selected.persona_id) == ("persona", "researcher")
     assert selected.revision == REVISION and selected.digest == DIGEST
+    assert (selected.version, selected.firstrun, selected.related_skills) == (3, True, ["hypercli"])
 
     with pytest.raises(PersonaError, match="invalid agent_id"):
         _persona_resolution_from_data(resolve_payload(agent_id="not-a-uuid"), None)

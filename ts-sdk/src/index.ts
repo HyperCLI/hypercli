@@ -706,4 +706,10 @@ export {
   GradioJob,
   type GradioJobOptions,
 } from './job/gradio.js';
-export { SkillCatalog, type CatalogSkill, type CatalogSkillDocument } from './skill-catalog.js';
+export {
+  SkillCatalog,
+  type CatalogSkill,
+  type CatalogSkillArtifact,
+  type CatalogSkillDocument,
+  type SkillListOptions,
+} from './skill-catalog.js';

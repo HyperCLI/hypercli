@@ -17,16 +17,22 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { CatalogSkillArtifact } from '@hypercli.com/sdk';
 import { CliError } from './errors.js';
 
 export interface SkillIndexEntry {
   name: string;
   description: string;
   commands: string[];
+  version?: number;
+  firstrun?: boolean;
+  related_skills?: string[];
+  persona?: string;
 }
 
 export interface BundledSkill extends SkillIndexEntry {
   markdown: string;
+  artifacts?: CatalogSkillArtifact[];
 }
 
 // The single-file image bundle lives in bin/ rather than dist/core/.

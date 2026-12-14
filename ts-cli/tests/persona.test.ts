@@ -21,6 +21,9 @@ function artifact(markdown = '# Live assembled INDEX\n'): PersonaArtifact {
     sources: {},
     digest: DIGEST,
     revision: REVISION,
+    version: 2,
+    firstrun: true,
+    related_skills: ['hypercli', 'hypercli-agents'],
     markdown,
   };
 }
@@ -35,6 +38,9 @@ function resolution(overrides: Partial<PersonaResolution> = {}): PersonaResoluti
     personaId: selected.id,
     revision: selected.revision,
     digest: selected.digest,
+    version: selected.version,
+    firstrun: selected.firstrun,
+    relatedSkills: selected.related_skills,
     source: 'persona',
     ...overrides,
   };
@@ -117,20 +123,14 @@ describe('hyper persona list|ls', () => {
     expect(result.stderr).toBe('');
   });
 
-  it('aliases ls and labels human discovery as live', async () => {
+  it('aliases ls and renders NAME and DESCRIPTION without a dead SOURCE column', async () => {
     const { client, personas } = clientFixture();
     const result = await invoke(['ls'], client);
     expect(personas.list).toHaveBeenCalledOnce();
+    expect(result.stdout).toContain('NAME');
+    expect(result.stdout).toContain('DESCRIPTION');
     expect(result.stdout).toContain('atlas');
-    expect(result.stdout).toContain('SOURCE');
-    expect(result.stdout).toContain('live');
-  });
-
-  it('accepts --source live as an explicit dynamic-source selector', async () => {
-    const { client, personas } = clientFixture();
-    const result = await invoke(['list', '--source', 'live', '--json'], client);
-    expect(personas.list).toHaveBeenCalledOnce();
-    expect(JSON.parse(result.stdout).source).toBe('live');
+    expect(result.stdout).not.toContain('SOURCE');
   });
 
   it('surfaces a live list failure without an empty/static fallback', async () => {
@@ -139,7 +139,8 @@ describe('hyper persona list|ls', () => {
     await expect(invoke(['list'], client)).rejects.toThrow(/list personas failed/);
   });
 
-  it('rejects offline/static sources before constructing a client', async () => {
+  it('rejects removed --source flag before constructing a client', async () => {
+    await expect(invoke(['list', '--source', 'live'])).rejects.toThrow(UsageError);
     await expect(invoke(['list', '--source', 'offline'])).rejects.toThrow(UsageError);
     await expect(invoke(['list', '--source', 'bundle'])).rejects.toThrow(UsageError);
   });
@@ -156,11 +157,12 @@ describe('hyper persona get', () => {
   it('returns live metadata and Markdown in JSON', async () => {
     const { client, personas } = clientFixture();
     const result = await invoke([
-      'get', 'atlas', '--source', 'live', '--json',
+      'get', 'atlas', '--json',
     ], client);
     expect(personas.get).toHaveBeenCalledExactlyOnceWith('atlas');
     expect(JSON.parse(result.stdout)).toMatchObject({
       name: 'atlas', markdown: '# Live assembled INDEX\n', digest: DIGEST,
+      version: 2, firstrun: true, related_skills: ['hypercli', 'hypercli-agents'],
       source: 'live',
     });
   });
@@ -172,7 +174,8 @@ describe('hyper persona get', () => {
     expect(personas.get).toHaveBeenCalledExactlyOnceWith('atl');
   });
 
-  it('rejects an offline get without constructing a client', async () => {
+  it('rejects removed --source flag on get without constructing a client', async () => {
+    await expect(invoke(['get', 'atlas', '--source', 'live'])).rejects.toThrow(UsageError);
     await expect(invoke(['get', 'atlas', '--source', 'offline'])).rejects.toThrow(UsageError);
   });
 });
@@ -205,6 +208,9 @@ describe('hyper persona resolve', () => {
       persona: 'atlas',
       revision: REVISION,
       digest: DIGEST,
+      version: 2,
+      firstrun: true,
+      related_skills: ['hypercli', 'hypercli-agents'],
       source: 'persona',
     });
   });
@@ -212,21 +218,24 @@ describe('hyper persona resolve', () => {
   it('returns canonical default SOUL + USER when selection is unset', async () => {
     const { client, personas } = clientFixture();
     personas.resolve.mockResolvedValue(resolution({
-      soul: '# Canonical SOUL\n', personaId: null, revision: null, digest: null, source: 'canonical',
+      soul: '# Canonical SOUL\n', personaId: null, revision: null, digest: null,
+      version: null, firstrun: null, relatedSkills: null, source: 'canonical',
     }));
     const result = await invoke(['resolve', '--json'], client);
     expect(personas.resolve).toHaveBeenCalledExactlyOnceWith({ agentId: undefined });
     expect(JSON.parse(result.stdout)).toMatchObject({
       user: '# Canonical USER\n', soul: '# Canonical SOUL\n',
-      persona: null, revision: null, digest: null, source: 'canonical',
+      persona: null, revision: null, digest: null,
+      version: null, firstrun: null, related_skills: null, source: 'canonical',
     });
   });
 
-  it('renders both documents in human mode without replacing either', async () => {
+  it('renders both documents in human mode with compact persona metadata without replacing either', async () => {
     const { client } = clientFixture();
     const result = await invoke(['resolve'], client);
     expect(result.stdout).toContain('--- USER ---\n# Canonical USER\n');
-    expect(result.stdout).toContain('--- SOUL: persona atlas');
+    expect(result.stdout).toContain('--- SOUL: persona atlas @ ');
+    expect(result.stdout).toContain('version: 2 | firstrun: true | related_skills: hypercli, hypercli-agents');
     expect(result.stdout).toContain('# Live assembled INDEX\n');
   });
 

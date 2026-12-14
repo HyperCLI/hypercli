@@ -98,10 +98,59 @@ describe('live persona discovery', () => {
       name: 'atlas',
       digest: DIGEST,
       revision: REVISION,
+      version: 1,
+      firstrun: false,
+      related_skills: [],
     });
     expect(result.catalog.digest).toBe(CATALOG_DIGEST);
     expect(calls.map(call => call.url)).toEqual(['https://api.example.test/agents/personas']);
     expect(calls[0].init?.headers).toMatchObject({ Authorization: 'Bearer secret' });
+  });
+
+  it('accepts canonical SKILL.md + GUARDRAILS.md sources with metadata and rejects mixed source keys', () => {
+    const canonical = {
+      personas: [entry({
+        sources: {
+          'SKILL.md': { sha256: 'c'.repeat(64) },
+          'GUARDRAILS.md': { sha256: 'd'.repeat(64) },
+        },
+        version: 2,
+        firstrun: true,
+        related_skills: ['hypercli', 'hypercli-agents'],
+      })],
+      catalog: { schema: 1, revision: REVISION, digest: CATALOG_DIGEST },
+    };
+    const parsed = personaCatalogFromData(canonical);
+    expect(parsed.personas[0].sources).toEqual({
+      'SKILL.md': { sha256: 'c'.repeat(64) },
+      'GUARDRAILS.md': { sha256: 'd'.repeat(64) },
+    });
+    expect(parsed.personas[0]).toMatchObject({
+      version: 2,
+      firstrun: true,
+      related_skills: ['hypercli', 'hypercli-agents'],
+    });
+    for (const badSources of [
+      { 'SKILL.md': { sha256: 'c'.repeat(64) }, 'GUARDRAIL.md': { sha256: 'd'.repeat(64) } },
+      { 'PERSONA.md': { sha256: 'c'.repeat(64) }, 'GUARDRAILS.md': { sha256: 'd'.repeat(64) } },
+    ]) {
+      expect(() => personaCatalogFromData({
+        personas: [entry({ sources: badSources })],
+        catalog: { schema: 1, revision: REVISION, digest: CATALOG_DIGEST },
+      })).toThrow(/invalid source digests/);
+    }
+    for (const badMeta of [
+      { version: 0 },
+      { version: '2' },
+      { firstrun: 'true' },
+      { related_skills: ['bad/skill'] },
+      { related_skills: ['dup', 'dup'] },
+    ]) {
+      expect(() => personaCatalogFromData({
+        personas: [entry(badMeta)],
+        catalog: { schema: 1, revision: REVISION, digest: CATALOG_DIGEST },
+      })).toThrow(PersonaError);
+    }
   });
 
   it('gets exact assembled Markdown without ID normalization', async () => {
@@ -154,6 +203,26 @@ describe('Backend persona resolution', () => {
       personaId: 'atlas',
       revision: REVISION,
       digest: DIGEST,
+      version: 1,
+      firstrun: false,
+      relatedSkills: [],
+      source: 'persona',
+    });
+  });
+
+  it('surfaces explicit metadata fields on the selected persona receipt', async () => {
+    const payload = selectedResolution();
+    const { api } = fixture({
+      resolvePayload: {
+        ...payload,
+        persona: { ...payload.persona, version: 3, firstrun: true, related_skills: ['hypercli-agents'] },
+      },
+    });
+    await expect(api.resolve({ retries: 1 })).resolves.toMatchObject({
+      personaId: 'atlas',
+      version: 3,
+      firstrun: true,
+      relatedSkills: ['hypercli-agents'],
       source: 'persona',
     });
   });
@@ -180,6 +249,9 @@ describe('Backend persona resolution', () => {
       personaId: null,
       revision: null,
       digest: null,
+      version: null,
+      firstrun: null,
+      relatedSkills: null,
       source: 'canonical',
     });
     // In particular, the SDK does not issue a second catalog/artifact request.

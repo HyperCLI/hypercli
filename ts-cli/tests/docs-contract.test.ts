@@ -55,7 +55,7 @@ describe('TS CLI documentation and generated skill contract', () => {
     expect(cli).toContain('hyper persona list');
     expect(cli).toContain('hyper persona ls --json');
     expect(cli).toContain('hyper persona resolve --agent <id> --json');
-    expect(cli).toContain('--source live');
+    expect(cli).not.toContain('--source live');
     expect(cli).toContain('Every list, get, and resolve request goes through the authenticated');
     expect(cli).toContain('does not ship or read a generated');
     expect(cli).toContain('Resolution is always live');

@@ -10,7 +10,10 @@ import type { HTTPClient, RequestOverrides } from './http.js';
 export const PERSONA_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const PERSONA_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 export const PERSONA_REVISION_PATTERN = /^persona-catalog-v1-[0-9a-f]{64}$/;
+const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const AGENT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CANONICAL_PERSONA_SOURCES = ['SKILL.md', 'GUARDRAILS.md'] as const;
+const LEGACY_PERSONA_SOURCES = ['PERSONA.md', 'GUARDRAIL.md'] as const;
 
 export interface PersonaSourceDigest {
   sha256: string;
@@ -28,6 +31,12 @@ export interface PersonaCatalogEntry {
   /** SHA-256 of the exact assembled INDEX.md bytes. */
   digest: string;
   revision: string;
+  /** Authored catalog revision; defaults to `1` on legacy payloads. */
+  version: number;
+  /** Whether the persona runs at first-run bootstrap; defaults to `false` on legacy payloads. */
+  firstrun: boolean;
+  /** Unique safe skill names related to this persona; defaults to `[]` on legacy payloads. */
+  related_skills: string[];
 }
 
 export interface PersonaCatalogMetadata {
@@ -65,6 +74,12 @@ export interface PersonaResolution {
   revision: string | null;
   /** Effective INDEX.md SHA-256 for a selected persona; null for canonical SOUL. */
   digest: string | null;
+  /** Authored catalog revision for a selected persona; null for canonical SOUL. */
+  version: number | null;
+  /** First-run bootstrap flag for a selected persona; null for canonical SOUL. */
+  firstrun: boolean | null;
+  /** Unique related skill names for a selected persona; null for canonical SOUL. */
+  relatedSkills: string[] | null;
   source: PersonaResolutionSource;
 }
 
@@ -114,6 +129,41 @@ export function assertPersonaId(value: unknown): string {
   return value;
 }
 
+function parsePersonaMetadata(
+  data: Record<string, unknown>,
+  label: string,
+): { version: number; firstrun: boolean; related_skills: string[] } {
+  let version = 1;
+  if (data.version !== undefined) {
+    if (typeof data.version !== 'number' || !Number.isInteger(data.version) || data.version < 1) {
+      throw new PersonaError('persona_invalid', `Backend persona ${label} has an invalid version`);
+    }
+    version = data.version;
+  }
+  let firstrun = false;
+  if (data.firstrun !== undefined) {
+    if (typeof data.firstrun !== 'boolean') {
+      throw new PersonaError('persona_invalid', `Backend persona ${label} has an invalid firstrun`);
+    }
+    firstrun = data.firstrun;
+  }
+  const related_skills: string[] = [];
+  if (data.related_skills !== undefined) {
+    if (!Array.isArray(data.related_skills)) {
+      throw new PersonaError('persona_invalid', `Backend persona ${label} has invalid related_skills`);
+    }
+    const seen = new Set<string>();
+    for (const item of data.related_skills) {
+      if (typeof item !== 'string' || !SKILL_NAME_PATTERN.test(item) || seen.has(item)) {
+        throw new PersonaError('persona_invalid', `Backend persona ${label} has invalid related_skills`);
+      }
+      seen.add(item);
+      related_skills.push(item);
+    }
+  }
+  return { version, firstrun, related_skills };
+}
+
 function personaCatalogEntryFromData(value: unknown): PersonaCatalogEntry {
   const data = record(value);
   if (!data) throw new PersonaError('persona_invalid', 'Backend persona entry must be an object');
@@ -133,17 +183,24 @@ function personaCatalogEntryFromData(value: unknown): PersonaCatalogEntry {
     throw new PersonaError('persona_invalid', `Backend persona '${name}' has an unsupported schema`);
   }
   const rawSources = record(data.sources);
-  if (!rawSources || Object.keys(rawSources).sort().join(',') !== 'GUARDRAIL.md,PERSONA.md') {
+  const sortedKeys = rawSources ? Object.keys(rawSources).sort().join(',') : '';
+  const sourcePaths = sortedKeys === 'GUARDRAILS.md,SKILL.md'
+    ? CANONICAL_PERSONA_SOURCES
+    : sortedKeys === 'GUARDRAIL.md,PERSONA.md'
+      ? LEGACY_PERSONA_SOURCES
+      : null;
+  if (!rawSources || !sourcePaths) {
     throw new PersonaError('persona_invalid', `Backend persona '${name}' has invalid source digests`);
   }
   const sources: Record<string, PersonaSourceDigest> = {};
-  for (const path of ['PERSONA.md', 'GUARDRAIL.md']) {
+  for (const path of sourcePaths) {
     const source = record(rawSources[path]);
     if (!source) {
       throw new PersonaError('persona_invalid', `Backend persona '${name}' has invalid source '${path}'`);
     }
     sources[path] = { sha256: requiredDigest(source.sha256, `sources.${path}.sha256`) };
   }
+  const metadata = parsePersonaMetadata(data, `'${name}'`);
   return {
     id: name,
     name,
@@ -153,6 +210,7 @@ function personaCatalogEntryFromData(value: unknown): PersonaCatalogEntry {
     sources,
     digest: requiredDigest(data.digest, `digest for '${name}'`),
     revision: requiredRevision(data.revision, `revision for '${name}'`),
+    ...metadata,
   };
 }
 
@@ -242,12 +300,16 @@ export function personaResolutionFromData(value: unknown, requestedAgentId?: str
       personaId: null,
       revision: null,
       digest: null,
+      version: null,
+      firstrun: null,
+      relatedSkills: null,
       source: 'canonical',
     };
   }
   const receipt = record(rawPersona);
   if (!receipt) throw new PersonaError('persona_invalid', 'Backend selected-persona receipt must be an object');
   const personaId = assertPersonaId(receipt.name);
+  const metadata = parsePersonaMetadata(receipt, `receipt '${personaId}'`);
   return {
     agentId,
     userId,
@@ -256,6 +318,9 @@ export function personaResolutionFromData(value: unknown, requestedAgentId?: str
     personaId,
     revision: requiredRevision(receipt.revision, 'resolution.persona.revision'),
     digest: requiredDigest(receipt.digest, 'resolution.persona.digest'),
+    version: metadata.version,
+    firstrun: metadata.firstrun,
+    relatedSkills: metadata.related_skills,
     source: 'persona',
   };
 }

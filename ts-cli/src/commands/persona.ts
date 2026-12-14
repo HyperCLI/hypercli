@@ -17,8 +17,8 @@ export const name = 'persona';
 export const summary = 'Discover personas and resolve current USER + effective SOUL.';
 export const usage = [
   'hyper persona [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
-  'hyper persona list|ls [--source live] [--json]',
-  'hyper persona get <id> [--source live] [--json]',
+  'hyper persona list|ls [--json]',
+  'hyper persona get <id> [--json]',
   'hyper persona resolve [--agent <id>] [--json]',
 ];
 
@@ -33,13 +33,6 @@ function noPositionals(parsed: ParsedCommand): void {
 function stringOption(parsed: ParsedCommand, key: string): string | undefined {
   const value = parsed.values[key];
   return typeof value === 'string' ? value : undefined;
-}
-
-function requireLiveSource(parsed: ParsedCommand): void {
-  const source = stringOption(parsed, 'source');
-  if (source !== undefined && source !== 'live') {
-    throw new UsageError(`--source supports only 'live'; no offline persona source is available (got '${source}')`);
-  }
 }
 
 function describeFailure(error: unknown): string {
@@ -74,6 +67,9 @@ function entryJson(entry: PersonaCatalogEntry): Record<string, unknown> {
     sources: entry.sources,
     digest: entry.digest,
     revision: entry.revision,
+    version: entry.version,
+    firstrun: entry.firstrun,
+    related_skills: entry.related_skills,
   };
 }
 
@@ -99,24 +95,22 @@ function truncate(text: string, max: number): string {
 }
 
 async function cmdList(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { source: { type: 'string' } });
+  const parsed = parseCommandArgs(args);
   if (parsed.help) return printHelp();
   noPositionals(parsed);
-  requireLiveSource(parsed);
   const catalog = await api('list personas', async () => (await ctx.client()).personas.list());
   ctx.output.result(catalogJson(catalog), {
-    columns: ['NAME', 'DESCRIPTION', 'SOURCE'],
-    rows: catalog.personas.map(persona => [persona.id, truncate(persona.description, 56), 'live']),
+    columns: ['NAME', 'DESCRIPTION'],
+    rows: catalog.personas.map(persona => [persona.id, truncate(persona.description, 56)]),
   });
 }
 
 async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { source: { type: 'string' } });
+  const parsed = parseCommandArgs(args);
   if (parsed.help) return printHelp();
   if (parsed.positionals.length === 0) throw new UsageError('missing persona id (hyper persona get <id>)');
   if (parsed.positionals.length > 1) throw new UsageError(`unexpected argument '${parsed.positionals[1]}'`);
   const id = parsed.positionals[0];
-  requireLiveSource(parsed);
   const artifact = await api('get persona', async () =>
     (await ctx.client()).personas.get(id));
   // Human get is a byte-exact Markdown read. Receipts belong to --json so no
@@ -133,6 +127,9 @@ function resolutionJson(resolution: PersonaResolution): Record<string, unknown> 
     persona: resolution.personaId,
     revision: resolution.revision,
     digest: resolution.digest,
+    version: resolution.version,
+    firstrun: resolution.firstrun,
+    related_skills: resolution.relatedSkills,
     source: resolution.source,
   };
 }
@@ -144,6 +141,10 @@ function separatedDocument(label: string, body: string): string {
 function resolutionText(resolution: PersonaResolution): string {
   const selection = resolution.source === 'persona'
     ? `persona ${resolution.personaId} @ ${resolution.digest ?? 'unknown'}`
+      + ` | version: ${resolution.version ?? 1} | firstrun: ${resolution.firstrun ?? false}`
+      + (resolution.relatedSkills && resolution.relatedSkills.length > 0
+        ? ` | related_skills: ${resolution.relatedSkills.join(', ')}`
+        : '')
     : 'canonical default';
   return `${separatedDocument('--- USER ---', resolution.user)}\n${separatedDocument(`--- SOUL: ${selection} ---`, resolution.soul)}`;
 }

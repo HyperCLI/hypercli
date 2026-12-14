@@ -18,11 +18,9 @@ All forms are read-only and none is hidden from `--help`.
 | Command | What it does |
 | --- | --- |
 | `hyper persona [--id SESSION_ID] [--json]` | Read the current session's persona guidance (defaults to `HYPER_SESSION_ID`; alias `--session-id`) |
-| `hyper persona list\|ls [--source live] [--json]` | List the persona catalog |
-| `hyper persona get <id> [--source live] [--json]` | Print one persona's assembled Markdown |
+| `hyper persona list\|ls [--json]` | List the persona catalog |
+| `hyper persona get <id> [--json]` | Print one persona's assembled Markdown |
 | `hyper persona resolve [--agent <id>] [--json]` | Print the combined USER and effective SOUL view for one agent |
-
-`--source` accepts only `live`, the default. Any other value exits 2.
 
 ## Dynamic discovery
 
@@ -32,9 +30,10 @@ hyper persona ls --json
 hyper persona get <persona-id>
 ```
 
-`list` prints `NAME`, `DESCRIPTION`, and `SOURCE`. `get` prints only the
-persona's assembled Markdown; `--json` adds its metadata, digest, catalog
-revision, the Markdown, and a `source: "live"` receipt. IDs are exact lowercase
+`list` prints `NAME` and `DESCRIPTION`. `get` prints only the
+persona's assembled Markdown; `--json` adds its metadata (`version`,
+`firstrun`, `related_skills`), digest, catalog revision, the Markdown, and a
+`source: "live"` receipt. IDs are exact lowercase
 hyphenated identifiers, at most 64 characters. There is no prefix or case
 matching, so take IDs from `list`, at call time: the catalog is live data.
 
@@ -46,19 +45,20 @@ hyper persona resolve --agent <id>
 hyper persona resolve --agent <id> --json
 ```
 
-Resolution is always live and has no `--source` option. The output has two
+Resolution is always live. The output has two
 labeled blocks: `--- USER ---` with the account profile from
 [`hyper user`](/cli/commands/user), and `--- SOUL: ... ---` with either
-`persona <id> @ <digest>` (the selected persona's current Markdown) or
-`canonical default` (the agent's stored SOUL override from
-[`hyper soul`](/cli/commands/soul)).
+`persona <id> @ <digest>` plus its compact metadata (`version`, `firstrun`, and
+any `related_skills`) or `canonical default` (the agent's stored SOUL override
+from [`hyper soul`](/cli/commands/soul)).
 
 Omit `--agent` only with a key bound to exactly one agent; any other key must
 pass `--agent <id>`. The CLI never guesses: the command exits 2 and the error
 asks for the flag. Empty USER or SOUL is valid. A blank, unknown, forbidden, or
 unavailable selected persona is an error, and nothing is substituted for it.
 `--json` returns `agent_id`, `user_id`, `user`, `soul`, `persona`, `revision`,
-`digest`, and `source` (`"persona"` or `"canonical"`).
+`digest`, `version`, `firstrun`, `related_skills`, and `source` (`"persona"` or
+`"canonical"`).
 
 ## Failures
 

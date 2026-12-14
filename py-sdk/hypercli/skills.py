@@ -26,6 +26,14 @@ class CatalogSkill:
     name: str
     description: str
     commands: list[str] = field(default_factory=list)
+    # Authored catalog revision; a legacy catalog without one reads as 1.
+    version: int = 1
+    # Whether the skill runs at first-run bootstrap; a legacy catalog reads as False.
+    firstrun: bool = False
+    # Unique safe skill names; a legacy catalog reads as [].
+    related_skills: list[str] = field(default_factory=list)
+    # The one persona this skill belongs to; None on general skills.
+    persona: str | None = None
 
 
 @dataclass
@@ -48,15 +56,52 @@ class CatalogSkillDocument:
     # Declared artifacts (name=rel-path, sha256, size); absent when the
     # skill declares none.
     artifacts: list[CatalogSkillArtifact] = field(default_factory=list)
+    version: int = 1
+    firstrun: bool = False
+    related_skills: list[str] = field(default_factory=list)
+    persona: str | None = None
+
+
+def _metadata_from_dict(row: dict[str, Any]) -> dict[str, Any]:
+    """Read ``version``/``firstrun``/``related_skills``/``persona`` with the
+    legacy-catalog defaults; a present but malformed value is refused."""
+    name = str(row.get("name") or "")
+    version = row.get("version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ValueError("Invalid skill version")
+    firstrun = row.get("firstrun", False)
+    if not isinstance(firstrun, bool):
+        raise ValueError("Invalid skill firstrun")
+    raw_related = row.get("related_skills", [])
+    if not isinstance(raw_related, list):
+        raise ValueError("Invalid skill related_skills")
+    related: list[str] = []
+    for item in raw_related:
+        if not isinstance(item, str) or not SKILL_NAME_RE.fullmatch(item) or item == name or item in related:
+            raise ValueError("Invalid skill related_skills")
+        related.append(item)
+    persona = row.get("persona")
+    if persona is not None and (
+        not isinstance(persona, str) or len(persona) > 64 or not _PERSONA_ID_RE.fullmatch(persona)
+    ):
+        raise ValueError("Invalid skill persona")
+    return {"version": version, "firstrun": firstrun, "related_skills": related, "persona": persona}
+
+
+# A persona ID: lowercase alphanumerics joined by single hyphens (personas.py).
+_PERSONA_ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 class SkillCatalog:
     def __init__(self, http: "HTTPClient"):
         self._http = http
 
-    def list(self) -> list[CatalogSkill]:
-        """List the authenticated catalog."""
-        data = self._http.get("/skills")
+    def list(self, *, persona: str | None = None) -> list[CatalogSkill]:
+        """List the authenticated catalog, optionally scoped to one persona."""
+        if persona is not None:
+            from .personas import assert_persona_id
+            assert_persona_id(persona)
+        data = self._http.get("/skills", params=None if persona is None else {"persona": persona})
         skills = data.get("skills") if isinstance(data, dict) else None
         return [self._skill_from_dict(row)
                 for row in skills] if isinstance(skills, list) else []
@@ -111,6 +156,7 @@ class SkillCatalog:
             description=str(row.get("description") or ""),
             commands=[str(command) for command in row.get("commands")]
                 if isinstance(row.get("commands"), list) else [],
+            **_metadata_from_dict(row),
         )
 
     @classmethod
@@ -129,4 +175,5 @@ class SkillCatalog:
                                      int(item.get("bytes") or 0))
                 for item in artifacts if isinstance(item, dict)
             ],
+            **_metadata_from_dict(row),
         )

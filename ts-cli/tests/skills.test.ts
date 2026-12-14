@@ -63,7 +63,14 @@ async function invoke(args: string[], options: { destRoot?: string } = {}): Prom
   }
 }
 
-const live = { name: 'live-only', description: 'Live fixture.', commands: ['hyper skills'] };
+const live = {
+  name: 'live-only',
+  description: 'Live fixture.',
+  commands: ['hyper skills'],
+  version: 1,
+  firstrun: false,
+  related_skills: [] as string[],
+};
 const installFetch = (response: () => Response) => {
   const fetch = vi.fn(async () => response());
   vi.stubGlobal('fetch', fetch);
@@ -82,12 +89,51 @@ describe('live skill reads', () => {
     }));
   });
 
-  it('lets Backend resolve the requested prefix and renders its full document', async () => {
-    const doc = { ...live, markdown: '---\nname: live-only\n---\n# Live body\n' };
+  it('forwards --persona on list and rejects invalid or misplaced --persona', async () => {
+    const scoped = {
+      ...live,
+      name: 'atlas-ops',
+      version: 2,
+      firstrun: true,
+      related_skills: ['hypercli'],
+      persona: 'atlas',
+    };
+    const fetch = installFetch(() => Response.json({ skills: [live, scoped] }));
+    const { stdout } = await invoke(['ls', '--persona', 'atlas', '--json']);
+    expect(JSON.parse(stdout)).toEqual([live, scoped]);
+    expect(fetch).toHaveBeenCalledWith('https://skills.test/agents/skills?persona=atlas', expect.objectContaining({
+      redirect: 'error', headers: expect.objectContaining({ Authorization: 'Bearer fixture' }),
+    }));
+    await expect(invoke(['list', '--persona', 'Atlas'])).rejects.toBeInstanceOf(UsageError);
+    await expect(invoke(['live', '--persona', 'atlas'])).rejects.toBeInstanceOf(UsageError);
+  });
+
+  it('lets Backend resolve the requested prefix and renders metadata header + full document', async () => {
+    const doc = {
+      ...live,
+      version: 2,
+      firstrun: true,
+      related_skills: ['hypercli'],
+      persona: 'atlas',
+      markdown: '---\nname: live-only\n---\n# Live body\n',
+      artifacts: [{ name: 'scripts/seed.py', sha256: 'a'.repeat(64), bytes: 14 }],
+    };
     const fetch = installFetch(() => Response.json(doc));
-    expect((await invoke(['live'])).stdout.trim()).toBe('# Live body');
+    const human = (await invoke(['live'])).stdout;
+    expect(human).toBe(
+      '[version: 2 | firstrun: true | persona: atlas | related_skills: hypercli | artifacts: scripts/seed.py]\n\n# Live body\n',
+    );
     expect(JSON.parse((await invoke(['live', '--json'])).stdout)).toEqual(doc);
     expect(fetch).toHaveBeenCalledWith('https://skills.test/agents/skills/live', expect.anything());
+  });
+
+  it('omits empty artifacts and persona from inspect --json', async () => {
+    const doc = { ...live, markdown: '# Plain body\n' };
+    installFetch(() => Response.json(doc));
+    const parsed = JSON.parse((await invoke(['live', '--json'])).stdout);
+    expect(parsed).toEqual(doc);
+    expect('artifacts' in parsed).toBe(false);
+    expect('persona' in parsed).toBe(false);
   });
 
   it('propagates Backend rejection even for an installed name', async () => {
@@ -112,7 +158,7 @@ describe('hyper skills export', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('writes every bundled skill as <dir>/<name>/SKILL.md, byte-verbatim including frontmatter', async () => {
+  it('writes every bundled skill as <dir>/<name>/SKILL.md with valid YAML frontmatter and body', async () => {
     const dir = join(tmp, 'nested', 'export');
     const { stdout, stderr } = await invoke(['export', dir]);
     for (const skillName of ALL_NAMES) {
@@ -123,9 +169,19 @@ describe('hyper skills export', () => {
           fileURLToPath(new URL(`../skills/${skillName}.json`, import.meta.url)),
           'utf8',
         ),
-      ) as { markdown: string };
-      expect(readFileSync(file, 'utf8')).toBe(compiled.markdown);
-      expect(readFileSync(file, 'utf8').startsWith('---\nname:')).toBe(true);
+      ) as { name: string; description: string; commands: string[]; markdown: string };
+      const exported = readFileSync(file, 'utf8');
+      expect(exported.startsWith(`---\nname: ${skillName}\n`)).toBe(true);
+      expect(exported).toContain('\nversion: 1\nfirstrun: false\n');
+      const fmEnd = exported.indexOf('\n---\n\n', 4);
+      expect(fmEnd).toBeGreaterThan(0);
+      const exportedBody = exported.slice(fmEnd + '\n---\n\n'.length);
+      expect(exportedBody.startsWith('---\n')).toBe(false);
+      const rawBody = compiled.markdown.replace(/\r\n/g, '\n');
+      const expectedBody = rawBody.startsWith('---\n')
+        ? rawBody.slice(rawBody.indexOf('\n---', 4) + '\n---'.length).replace(/^\n+/, '')
+        : rawBody;
+      expect(exportedBody).toBe(expectedBody.trimEnd() + '\n');
       expect(stderr).toContain(`wrote ${join(dir, skillName, 'SKILL.md')}`);
     }
     expect(stdout).toContain(dir);

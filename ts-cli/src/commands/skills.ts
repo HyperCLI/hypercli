@@ -45,19 +45,26 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, op
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { APIError, type Agent, type Deployments } from '@hypercli.com/sdk';
+import {
+  APIError,
+  PersonaError,
+  assertPersonaId,
+  type Agent,
+  type CatalogSkillDocument,
+  type Deployments,
+} from '@hypercli.com/sdk';
 import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { canonicalRuntimeName } from './agents.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
-import { getSkill, listSkills } from '../core/skills-runtime.js';
+import { getSkill, listSkills, type BundledSkill } from '../core/skills-runtime.js';
 import type { CommandContext } from '../core/types.js';
 
 export const name = 'skills';
 export const summary = 'List and inspect live skills, or export and install the packaged snapshot.';
 export const usage = [
-  'hyper skills [--json]',
-  'hyper skills ls|list [--json]',
+  'hyper skills [--persona <id>] [--json]',
+  'hyper skills ls|list [--persona <id>] [--json]',
   'hyper skills <name-or-prefix> [--json]',
   'hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]',
   'hyper skills export <dir> [--json]',
@@ -208,11 +215,62 @@ async function resolveAgentRef(d: Deployments, ref: string): Promise<string> {
 // export
 // ---------------------------------------------------------------------------
 
+function yamlListItem(value: string): string {
+  if (
+    value.length === 0 ||
+    /^[\s\-[\]{\},&*#?|<>=!%@`'"]/.test(value) ||
+    /:\s/.test(value) ||
+    /[\r\n]/.test(value) ||
+    value.trim() !== value
+  ) {
+    return JSON.stringify(value);
+  }
+  return value;
+}
+
+/** Synthesize a valid SKILL.md (YAML frontmatter + Markdown body) from one bundled record. */
+function renderSkillExport(skill: BundledSkill): string {
+  const lines: string[] = [
+    '---',
+    `name: ${skill.name}`,
+    'description: >',
+    `  ${skill.description.replace(/\s+/g, ' ').trim()}`,
+    `version: ${skill.version ?? 1}`,
+    `firstrun: ${skill.firstrun ? 'true' : 'false'}`,
+  ];
+  if (skill.persona !== undefined) {
+    lines.push(`persona: ${skill.persona}`);
+  }
+  if (skill.related_skills && skill.related_skills.length > 0) {
+    lines.push('related_skills:');
+    for (const related of skill.related_skills) {
+      lines.push(`  - ${related}`);
+    }
+  }
+  if (skill.commands.length === 0) {
+    lines.push('commands: []');
+  } else {
+    lines.push('commands:');
+    for (const command of skill.commands) {
+      lines.push(`  - ${yamlListItem(command)}`);
+    }
+  }
+  if (skill.artifacts && skill.artifacts.length > 0) {
+    lines.push('artifacts:');
+    for (const artifact of skill.artifacts) {
+      lines.push(`  - hyper skills get ${skill.name} ${artifact.name}`);
+    }
+  }
+  lines.push('---');
+  const body = displayMarkdown(skill.markdown).replace(/\r\n/g, '\n').replace(/\s+$/, '');
+  return `${lines.join('\n')}\n\n${body}\n`;
+}
+
 /**
- * Write every bundled skill as <dir>/<name>/SKILL.md with the compiled
- * markdown byte-verbatim. Directories are created as needed and existing
- * SKILL.md files are overwritten; unrelated files in <dir> are left alone.
- * Returns the written file paths in display order.
+ * Write every bundled skill as <dir>/<name>/SKILL.md with synthesized YAML
+ * frontmatter and the Markdown body. Directories are created as needed and
+ * existing SKILL.md files are overwritten; unrelated files in <dir> are left
+ * alone. Returns the written file paths in display order.
  */
 function exportSkills(dir: string): string[] {
   if (existsSync(dir) && !statSync(dir).isDirectory()) {
@@ -224,7 +282,7 @@ function exportSkills(dir: string): string[] {
     const skillDir = join(dir, skill.name);
     mkdirSync(skillDir, { recursive: true });
     const file = join(skillDir, 'SKILL.md');
-    writeFileSync(file, skill.markdown, 'utf8');
+    writeFileSync(file, renderSkillExport(skill), 'utf8');
     written.push(file);
   }
   return written;
@@ -508,26 +566,47 @@ interface RunOptions {
   destRoot?: string;
 }
 
+function skillMetadataHeader(skill: CatalogSkillDocument): string {
+  const parts = [`version: ${skill.version}`, `firstrun: ${skill.firstrun}`];
+  if (skill.persona !== undefined) parts.push(`persona: ${skill.persona}`);
+  if (skill.related_skills.length > 0) parts.push(`related_skills: ${skill.related_skills.join(', ')}`);
+  if (skill.artifacts && skill.artifacts.length > 0) {
+    parts.push(`artifacts: ${skill.artifacts.map((entry) => entry.name).join(', ')}`);
+  }
+  return `[${parts.join(' | ')}]\n\n`;
+}
+
 export async function run(ctx: CommandContext, args: string[], options: RunOptions = {}): Promise<void> {
   const [subcommand, ...rest] = args;
   if (subcommand === 'export') return cmdExport(ctx, rest);
   if (subcommand === 'install') return cmdInstall(ctx, rest);
   if (subcommand === 'get') return cmdGet(ctx, rest, options);
 
-  const parsed = parseCommandArgs(args);
+  const parsed = parseCommandArgs(args, { persona: { type: 'string' } });
   if (parsed.help) {
     printHelp();
     return;
   }
 
   const [target, ...extra] = parsed.positionals;
+  const personaOption = str(parsed, 'persona');
 
   if (extra.length > 0) {
     throw new UsageError(`usage: ${usage[0]}\n       ${usage[1]}\n       ${usage[2]}`);
   }
 
   if (!target || target === 'list' || target === 'ls') {
-    const { skills } = await api('list skills', async () => (await ctx.client()).skills.list());
+    let persona: string | undefined;
+    if (personaOption !== undefined) {
+      try {
+        persona = assertPersonaId(personaOption);
+      } catch (err) {
+        if (err instanceof PersonaError) throw new UsageError(`${err.code}: ${err.message}`);
+        throw err;
+      }
+    }
+    const { skills } = await api('list skills', async () =>
+      (await ctx.client()).skills.list(persona === undefined ? {} : { persona }));
     const width = (process.stdout.columns ?? 80) >= 40 ? (process.stdout.columns ?? 80) : 80;
     const nameWidth = Math.max('NAME'.length, ...skills.map((s) => s.name.length));
     let commandsWidth = Math.min(
@@ -541,7 +620,15 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
     }
     const commandCells = skills.map((s) => truncate(s.commands.join(', '), commandsWidth));
     ctx.output.result(
-      skills.map((s) => ({ name: s.name, description: s.description, commands: s.commands })),
+      skills.map((s) => ({
+        name: s.name,
+        description: s.description,
+        commands: s.commands,
+        version: s.version,
+        firstrun: s.firstrun,
+        related_skills: s.related_skills,
+        ...(s.persona !== undefined ? { persona: s.persona } : {}),
+      })),
       {
         columns: ['NAME', 'DESCRIPTION', 'COMMANDS'],
         rows: skills.map((s, i) => [
@@ -554,14 +641,23 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
     return;
   }
 
+  if (personaOption !== undefined) {
+    throw new UsageError('--persona is only supported when listing skills');
+  }
+
   const skill = await api('inspect skill', async () => (await ctx.client()).skills.get(target));
   ctx.output.result(
     {
       name: skill.name,
       description: skill.description,
       commands: skill.commands,
+      version: skill.version,
+      firstrun: skill.firstrun,
+      related_skills: skill.related_skills,
+      ...(skill.persona !== undefined ? { persona: skill.persona } : {}),
       markdown: skill.markdown,
+      ...(skill.artifacts && skill.artifacts.length > 0 ? { artifacts: skill.artifacts } : {}),
     },
-    displayMarkdown(skill.markdown),
+    `${skillMetadataHeader(skill)}${displayMarkdown(skill.markdown)}`,
   );
 }

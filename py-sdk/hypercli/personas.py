@@ -15,8 +15,11 @@ if TYPE_CHECKING:
 PERSONA_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 PERSONA_DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
 PERSONA_REVISION_PATTERN = re.compile(r"persona-catalog-v1-[0-9a-f]{64}")
+_SKILL_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _AGENT_UUID_PATTERN = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+_CANONICAL_PERSONA_SOURCES = ("SKILL.md", "GUARDRAILS.md")
+_LEGACY_PERSONA_SOURCES = ("PERSONA.md", "GUARDRAIL.md")
 
 
 class PersonaError(ValueError):
@@ -75,6 +78,9 @@ class PersonaCatalogEntry:
     sources: dict[str, dict[str, str]]
     digest: str
     revision: str
+    version: int = 1
+    firstrun: bool = False
+    related_skills: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,9 @@ class PersonaResolution:
     # Effective INDEX.md SHA-256 for a selected persona; None for canonical SOUL.
     digest: str | None
     source: str
+    version: int | None = None
+    firstrun: bool | None = None
+    related_skills: list[str] | None = None
 
 
 def canonical_soul(meta: dict | None) -> str:
@@ -119,6 +128,26 @@ def canonical_soul(meta: dict | None) -> str:
     meta = meta or {}
     value = meta.get("soul") if "soul" in meta else (meta.get("ui") or {}).get("soul")
     return value if isinstance(value, str) else ""
+
+
+def _persona_metadata(data: dict[str, Any], label: str) -> tuple[int, bool, list[str]]:
+    version = data.get("version", 1)
+    if type(version) is not int or version < 1:
+        raise PersonaError("persona_invalid", f"Backend persona {label} has an invalid version")
+    firstrun = data.get("firstrun", False)
+    if type(firstrun) is not bool:
+        raise PersonaError("persona_invalid", f"Backend persona {label} has an invalid firstrun")
+    raw_related = data.get("related_skills", [])
+    if not isinstance(raw_related, list):
+        raise PersonaError("persona_invalid", f"Backend persona {label} has invalid related_skills")
+    related_skills: list[str] = []
+    seen: set[str] = set()
+    for item in raw_related:
+        if not isinstance(item, str) or _SKILL_NAME_PATTERN.fullmatch(item) is None or item in seen:
+            raise PersonaError("persona_invalid", f"Backend persona {label} has invalid related_skills")
+        seen.add(item)
+        related_skills.append(item)
+    return version, firstrun, related_skills
 
 
 def _persona_catalog_entry_from_data(value: Any) -> PersonaCatalogEntry:
@@ -143,20 +172,27 @@ def _persona_catalog_entry_from_data(value: Any) -> PersonaCatalogEntry:
     if data.get("schema") != 1:
         raise PersonaError("persona_invalid", f"Backend persona '{name}' has an unsupported schema")
     raw_sources = _record(data.get("sources"))
-    if raw_sources is None or sorted(raw_sources) != ["GUARDRAIL.md", "PERSONA.md"]:
+    sorted_keys = sorted(raw_sources) if raw_sources is not None else []
+    if sorted_keys == ["GUARDRAILS.md", "SKILL.md"]:
+        source_paths = _CANONICAL_PERSONA_SOURCES
+    elif sorted_keys == ["GUARDRAIL.md", "PERSONA.md"]:
+        source_paths = _LEGACY_PERSONA_SOURCES
+    else:
         raise PersonaError("persona_invalid", f"Backend persona '{name}' has invalid source digests")
     sources: dict[str, dict[str, str]] = {}
-    for path in ("PERSONA.md", "GUARDRAIL.md"):
+    for path in source_paths:
         source = _record(raw_sources.get(path))
         if source is None:
             raise PersonaError("persona_invalid", f"Backend persona '{name}' has invalid source '{path}'")
         sources[path] = {"sha256": _required_digest(
             source.get("sha256"), f"sources.{path}.sha256")}
+    version, firstrun, related_skills = _persona_metadata(data, f"'{name}'")
     return PersonaCatalogEntry(
         id=name, name=name, description=description, artifact=artifact, schema=1,
         sources=sources,
         digest=_required_digest(data.get("digest"), f"digest for '{name}'"),
         revision=_required_revision(data.get("revision"), f"revision for '{name}'"),
+        version=version, firstrun=firstrun, related_skills=related_skills,
     )
 
 
@@ -237,17 +273,20 @@ def _persona_resolution_from_data(value: Any, requested_agent_id: str | None) ->
     if raw_persona is None:
         return PersonaResolution(agent_id=agent_id, user_id=user_id, user=profile,
                                  soul=soul, persona_id=None, revision=None, digest=None,
-                                 source="canonical")
+                                 source="canonical", version=None, firstrun=None,
+                                 related_skills=None)
     receipt = _record(raw_persona)
     if receipt is None:
         raise PersonaError("persona_invalid",
                            "Backend selected-persona receipt must be an object")
     persona_id = assert_persona_id(receipt.get("name"))
+    version, firstrun, related_skills = _persona_metadata(receipt, f"receipt '{persona_id}'")
     return PersonaResolution(
         agent_id=agent_id, user_id=user_id, user=profile, soul=soul, persona_id=persona_id,
         revision=_required_revision(receipt.get("revision"), "resolution.persona.revision"),
         digest=_required_digest(receipt.get("digest"), "resolution.persona.digest"),
         source="persona",
+        version=version, firstrun=firstrun, related_skills=related_skills,
     )
 
 

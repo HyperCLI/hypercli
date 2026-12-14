@@ -31,6 +31,14 @@ pub fn assert_persona_id(value: &str) -> Result<&str, PersonaError> {
     Ok(value)
 }
 
+/// A safe skill name: `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`.
+fn valid_skill_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some(first) if first.is_ascii_alphanumeric())
+        && value.len() <= 64
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+}
+
 /// SHA-256 digests: exactly 64 lowercase hex characters.
 fn valid_digest(value: &str) -> bool {
     value.len() == 64
@@ -121,6 +129,12 @@ pub struct PersonaCatalogEntry {
     /// SHA-256 of the exact assembled INDEX.md bytes.
     pub digest: String,
     pub revision: String,
+    /// Authored catalog revision; defaults to 1 on legacy payloads.
+    pub version: u32,
+    /// First-run bootstrap flag; defaults to false on legacy payloads.
+    pub firstrun: bool,
+    /// Unique safe related skill names; defaults to empty on legacy payloads.
+    pub related_skills: Vec<String>,
 }
 
 /// The catalog-level revision metadata.
@@ -169,6 +183,12 @@ pub struct PersonaResolution {
     pub revision: Option<String>,
     /// Effective INDEX.md SHA-256 for a selected persona; None for canonical.
     pub digest: Option<String>,
+    /// Authored catalog revision for a selected persona; None for canonical.
+    pub version: Option<u32>,
+    /// First-run bootstrap flag for a selected persona; None for canonical.
+    pub firstrun: Option<bool>,
+    /// Unique related skill names for a selected persona; None for canonical.
+    pub related_skills: Option<Vec<String>>,
     pub source: PersonaResolutionSource,
 }
 
@@ -216,6 +236,54 @@ fn field<'value>(record: &'value Map<String, Value>, key: &str) -> &'value Value
     record.get(key).unwrap_or(&Value::Null)
 }
 
+fn parse_persona_metadata(
+    data: &Map<String, Value>,
+    label: &str,
+) -> Result<(u32, bool, Vec<String>), PersonaError> {
+    let version = match data.get("version") {
+        None => 1,
+        Some(value) => value
+            .as_u64()
+            .filter(|v| *v >= 1)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| {
+                persona_error(format!("Backend persona {label} has an invalid version"))
+            })?,
+    };
+    let firstrun = match data.get("firstrun") {
+        None => false,
+        Some(value) => value.as_bool().ok_or_else(|| {
+            persona_error(format!("Backend persona {label} has an invalid firstrun"))
+        })?,
+    };
+    let related_skills = match data.get("related_skills") {
+        None => Vec::new(),
+        Some(value) => {
+            let items = value.as_array().ok_or_else(|| {
+                persona_error(format!(
+                    "Backend persona {label} has invalid related_skills"
+                ))
+            })?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(skill) = item.as_str() else {
+                    return Err(persona_error(format!(
+                        "Backend persona {label} has invalid related_skills"
+                    )));
+                };
+                if !valid_skill_name(skill) || out.iter().any(|seen| seen == skill) {
+                    return Err(persona_error(format!(
+                        "Backend persona {label} has invalid related_skills"
+                    )));
+                }
+                out.push(skill.to_owned());
+            }
+            out
+        }
+    };
+    Ok((version, firstrun, related_skills))
+}
+
 /// Validate one catalog entry against the service's closed shape.
 pub fn persona_catalog_entry_from_value(
     value: &Value,
@@ -260,13 +328,17 @@ pub fn persona_catalog_entry_from_value(
     };
     let mut source_paths = raw_sources.keys().cloned().collect::<Vec<_>>();
     source_paths.sort();
-    if source_paths != ["GUARDRAIL.md", "PERSONA.md"] {
+    let accepted_paths: [&str; 2] = if source_paths == ["GUARDRAILS.md", "SKILL.md"] {
+        ["SKILL.md", "GUARDRAILS.md"]
+    } else if source_paths == ["GUARDRAIL.md", "PERSONA.md"] {
+        ["PERSONA.md", "GUARDRAIL.md"]
+    } else {
         return Err(persona_error(format!(
             "Backend persona '{name}' has invalid source digests"
         )));
-    }
+    };
     let mut sources = std::collections::BTreeMap::new();
-    for path in ["PERSONA.md", "GUARDRAIL.md"] {
+    for path in accepted_paths {
         let Some(source) = record(field(raw_sources, path)) else {
             return Err(persona_error(format!(
                 "Backend persona '{name}' has invalid source '{path}'"
@@ -284,6 +356,7 @@ pub fn persona_catalog_entry_from_value(
     }
     let entry_digest = required_digest(field(data, "digest"), &format!("digest for '{raw_name}'"))?;
     let entry_revision = required_revision(field(data, "revision"), &format!("revision for '{raw_name}'"))?;
+    let (version, firstrun, related_skills) = parse_persona_metadata(data, &format!("'{name}'"))?;
     Ok(PersonaCatalogEntry {
         id: name.clone(),
         name,
@@ -293,6 +366,9 @@ pub fn persona_catalog_entry_from_value(
         sources,
         digest: entry_digest,
         revision: entry_revision,
+        version,
+        firstrun,
+        related_skills,
     })
 }
 
@@ -436,6 +512,9 @@ pub fn persona_resolution_from_value(
             persona_id: None,
             revision: None,
             digest: None,
+            version: None,
+            firstrun: None,
+            related_skills: None,
             source: PersonaResolutionSource::Canonical,
         });
     }
@@ -451,6 +530,8 @@ pub fn persona_resolution_from_value(
             .ok_or_else(|| persona_error("Backend persona id/name mismatch"))?,
     )?
     .to_owned();
+    let (version, firstrun, related_skills) =
+        parse_persona_metadata(receipt, &format!("receipt '{persona_id}'"))?;
     Ok(PersonaResolution {
         agent_id,
         user_id,
@@ -465,6 +546,9 @@ pub fn persona_resolution_from_value(
             field(receipt, "digest"),
             "resolution.persona.digest",
         )?),
+        version: Some(version),
+        firstrun: Some(firstrun),
+        related_skills: Some(related_skills),
         source: PersonaResolutionSource::Persona,
     })
 }
@@ -653,9 +737,67 @@ mod tests {
         assert_eq!(entry.artifact, "/personas/atlas/INDEX.md");
         assert_eq!(entry.sources["PERSONA.md"].sha256, "c".repeat(64));
         assert_eq!(entry.revision, listed.catalog.revision);
+        assert_eq!(entry.version, 1);
+        assert!(!entry.firstrun);
+        assert!(entry.related_skills.is_empty());
         // Live read: every call re-requests the Backend, never a cache.
         client(&server).personas().list().unwrap();
         mock.assert();
+    }
+
+    #[test]
+    fn accepts_canonical_skill_and_guardrails_sources_and_rejects_mixed_keys() {
+        let payload = json!({
+            "personas": [entry(json!({
+                "sources": {
+                    "SKILL.md": {"sha256": "c".repeat(64)},
+                    "GUARDRAILS.md": {"sha256": "d".repeat(64)},
+                },
+                "version": 2,
+                "firstrun": true,
+                "related_skills": ["hypercli", "hypercli-agents"],
+            }))],
+            "catalog": {"schema": 1, "revision": REVISION, "digest": CATALOG_DIGEST},
+        });
+        let parsed = persona_catalog_from_value(&payload).unwrap();
+        let row = &parsed.personas[0];
+        assert_eq!(row.sources["SKILL.md"].sha256, "c".repeat(64));
+        assert_eq!(row.sources["GUARDRAILS.md"].sha256, "d".repeat(64));
+        assert_eq!(row.version, 2);
+        assert!(row.firstrun);
+        assert_eq!(
+            row.related_skills,
+            vec!["hypercli".to_owned(), "hypercli-agents".to_owned()]
+        );
+        for mixed in [
+            json!({"SKILL.md": {"sha256": "c".repeat(64)}, "GUARDRAIL.md": {"sha256": "d".repeat(64)}}),
+            json!({"PERSONA.md": {"sha256": "c".repeat(64)}, "GUARDRAILS.md": {"sha256": "d".repeat(64)}}),
+        ] {
+            let bad = json!({
+                "personas": [entry(json!({"sources": mixed}))],
+                "catalog": {"schema": 1, "revision": REVISION, "digest": CATALOG_DIGEST},
+            });
+            assert_eq!(
+                persona_catalog_from_value(&bad).unwrap_err().code,
+                PersonaErrorCode::PersonaInvalid
+            );
+        }
+        for bad_meta in [
+            json!({"version": 0}),
+            json!({"version": "2"}),
+            json!({"firstrun": "true"}),
+            json!({"related_skills": ["bad/skill"]}),
+            json!({"related_skills": ["dup", "dup"]}),
+        ] {
+            let bad = json!({
+                "personas": [entry(bad_meta)],
+                "catalog": {"schema": 1, "revision": REVISION, "digest": CATALOG_DIGEST},
+            });
+            assert_eq!(
+                persona_catalog_from_value(&bad).unwrap_err().code,
+                PersonaErrorCode::PersonaInvalid
+            );
+        }
     }
 
     #[test]
@@ -792,6 +934,9 @@ mod tests {
         assert_eq!(resolved.user, "# Canonical USER\n");
         assert_eq!(resolved.soul, MARKDOWN);
         assert_eq!(resolved.persona_id.as_deref(), Some("atlas"));
+        assert_eq!(resolved.version, Some(1));
+        assert_eq!(resolved.firstrun, Some(false));
+        assert_eq!(resolved.related_skills, Some(Vec::new()));
         assert_eq!(resolved.source, PersonaResolutionSource::Persona);
         // An explicit Agent UUID passes agent_id to the same resolver.
         let explicit = api.resolve_for_agent(AGENT_ID).unwrap();
@@ -827,6 +972,9 @@ mod tests {
         assert_eq!(resolved.persona_id, None);
         assert_eq!(resolved.revision, None);
         assert_eq!(resolved.digest, None);
+        assert_eq!(resolved.version, None);
+        assert_eq!(resolved.firstrun, None);
+        assert_eq!(resolved.related_skills, None);
         assert_eq!(resolved.source, PersonaResolutionSource::Canonical);
         // Intentional empty strings stay strings, never substituted.
         assert_eq!(resolved.user, "");

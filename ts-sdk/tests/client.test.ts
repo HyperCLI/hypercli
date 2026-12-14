@@ -297,3 +297,86 @@ describe('SkillCatalog.artifact', () => {
     expect('sha256' in result).toBe(false);
   });
 });
+
+describe('SkillCatalog.list and get metadata', () => {
+  const originalFetch = globalThis.fetch;
+  let requests: string[];
+
+  beforeEach(() => {
+    requests = [];
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const skills = () =>
+    new HyperCLI({ apiKey: 'hyper_api_test_key', agentsApiBaseUrl: 'https://skills.test/agents' }).skills;
+
+  it('normalizes legacy defaults and forwards explicit persona filter', async () => {
+    globalThis.fetch = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith('/skills?persona=atlas')) {
+        return Response.json({
+          skills: [
+            { name: 'hypercli', description: 'Router', commands: ['hyper me'] },
+            {
+              name: 'atlas-ops',
+              description: 'Atlas ops',
+              commands: ['hyper agents ls'],
+              version: 2,
+              firstrun: true,
+              related_skills: ['hypercli'],
+              persona: 'atlas',
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/skills/atlas-ops')) {
+        return Response.json({
+          name: 'atlas-ops',
+          description: 'Atlas ops',
+          commands: ['hyper agents ls'],
+          version: 2,
+          firstrun: true,
+          related_skills: ['hypercli'],
+          persona: 'atlas',
+          markdown: '# Atlas ops\n',
+        });
+      }
+      return Response.json({ skills: [{ name: 'hypercli', description: 'Router', commands: [] }] });
+    }) as any;
+
+    const general = await skills().list();
+    expect(general.skills).toEqual([
+      { name: 'hypercli', description: 'Router', commands: [], version: 1, firstrun: false, related_skills: [] },
+    ]);
+    const scoped = await skills().list({ persona: 'atlas' });
+    expect(scoped.skills[1]).toEqual({
+      name: 'atlas-ops',
+      description: 'Atlas ops',
+      commands: ['hyper agents ls'],
+      version: 2,
+      firstrun: true,
+      related_skills: ['hypercli'],
+      persona: 'atlas',
+    });
+    expect('persona' in scoped.skills[0]).toBe(false);
+    const doc = await skills().get('atlas-ops');
+    expect(doc.persona).toBe('atlas');
+    expect(doc.version).toBe(2);
+    expect(requests).toEqual([
+      'https://skills.test/agents/skills',
+      'https://skills.test/agents/skills?persona=atlas',
+      'https://skills.test/agents/skills/atlas-ops',
+    ]);
+  });
+
+  it('rejects invalid persona filter before fetching', async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as any;
+    await expect(skills().list({ persona: 'Atlas' })).rejects.toMatchObject({ code: 'persona_invalid_id' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

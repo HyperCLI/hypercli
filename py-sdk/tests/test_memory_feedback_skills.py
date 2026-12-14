@@ -359,12 +359,35 @@ def test_skill_catalog_list_and_get():
     assert http.calls[0][1] == "/skills"
     assert skills[0].name == "hypercli-knowledge"
     assert skills[0].commands == ["hypercli"]
+    assert (skills[0].version, skills[0].firstrun, skills[0].related_skills, skills[0].persona) == (
+        1, False, [], None)
+
+    scoped = catalog.list(persona="atlas")
+    assert http.calls[1] == ("get", "/skills", {"persona": "atlas"})
+    assert len(scoped) == 1
+
+    with pytest.raises(ValueError, match="persona id"):
+        catalog.list(persona="Atlas")
 
     document = catalog.get("hypercli-knowledge")
-    assert http.calls[1][1] == "/skills/hypercli-knowledge"
+    assert http.calls[2][1] == "/skills/hypercli-knowledge"
     assert document.markdown == "# doc"
     assert document.artifacts[0].name == "refs/example.md"
     assert document.artifacts[0].size == 12
+    assert (document.version, document.firstrun, document.related_skills, document.persona) == (
+        1, False, [], None)
+
+    parsed = SkillCatalog._skill_from_dict({
+        "name": "atlas-ops", "description": "ops", "commands": [],
+        "version": 2, "firstrun": True, "related_skills": ["hypercli"], "persona": "atlas",
+    })
+    assert (parsed.version, parsed.firstrun, parsed.related_skills, parsed.persona) == (
+        2, True, ["hypercli"], "atlas")
+    for bad in ({"version": 0}, {"version": True}, {"firstrun": "yes"},
+                {"related_skills": ["atlas-ops"]}, {"related_skills": ["a", "a"]},
+                {"persona": "Atlas"}):
+        with pytest.raises(ValueError):
+            SkillCatalog._skill_from_dict({"name": "atlas-ops", "description": "ops", "commands": [], **bad})
 
     with pytest.raises(ValueError, match="Invalid skill name"):
         catalog.get("not a name!")
