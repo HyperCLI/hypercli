@@ -376,6 +376,7 @@ export interface AcpSessionMessagesWindow {
 export interface RoomAgent {
   agentId: string;
   name: string;
+  available?: boolean;
   /** The agent leg's native binding; null until Hyper-ACP binds it. */
   internalSessionId: string | null;
 }
@@ -421,6 +422,8 @@ export interface RoomRecord {
   rules: string[];
   ownerId: string;
   agents: RoomAgent[];
+  /** Includes configured agents outside the visible roster. */
+  hasUnavailableAgents?: boolean;
   /** Humans on the roster: the owner first, then additions in audit order. */
   users: RoomUser[];
   /** Aggregate per-epoch token budget; null means unlimited. */
@@ -628,6 +631,7 @@ function roomAgentFromWire(row: Record<string, unknown>): RoomAgent {
   const internalSessionId = pick<unknown>(row, 'internal_session_id', 'internalSessionId');
   return {
     agentId: String(pick<unknown>(row, 'agent_id', 'agentId') ?? ''),
+    ...(typeof row.available === 'boolean' ? { available: row.available } : {}),
     name: typeof row.name === 'string' ? row.name : '',
     internalSessionId: internalSessionId === undefined || internalSessionId === null ? null : String(internalSessionId),
   };
@@ -704,6 +708,7 @@ function roomFromWire(row: Record<string, unknown>): RoomRecord {
     ...roomBriefFromWire(row),
     ...(typeof row.prompt_conflict === 'boolean' ? { promptConflict: row.prompt_conflict } : {}),
     ownerId: String(pick<unknown>(row, 'owner_id', 'ownerId') ?? ''),
+    ...(typeof row.has_unavailable_agents === 'boolean' ? { hasUnavailableAgents: row.has_unavailable_agents } : {}),
     agents: agents.filter((agent) => agent && typeof agent === 'object').map(roomAgentFromWire),
     // Backends before humans-in-rooms omit the roster; an empty list keeps
     // their room reads working.

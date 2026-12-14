@@ -408,12 +408,29 @@ describe('room read and owner updates', () => {
     );
   });
 
+  it('preserves session availability independently of the visible agent roster', async () => {
+    const survivor = { agent_id: AGENT_B, name: 'Maya', available: true };
+    const get = vi.fn()
+      .mockResolvedValueOnce(roomRow({ has_unavailable_agents: true, agents: [
+        { agent_id: AGENT_A, name: 'Agent', available: false, internal_session_id: 'native-a' }, survivor,
+      ] }))
+      .mockResolvedValueOnce(roomRow({ has_unavailable_agents: true, agents: [survivor] }));
+    const api = new SessionsAPI({ get });
+    expect((await api.getRoomSession(ROOM_ID)).agents).toEqual([
+      { agentId: AGENT_A, name: 'Agent', available: false, internalSessionId: 'native-a' },
+      { agentId: AGENT_B, name: 'Maya', available: true, internalSessionId: null },
+    ]);
+    expect((await api.getRoomSession(ROOM_ID)).hasUnavailableAgents).toBe(true);
+  });
+
   it('reads a room from a backend that predates the human roster', async () => {
     const { users: _omitted, ...withoutUsers } = roomRow();
     const http = { get: vi.fn().mockResolvedValue(withoutUsers) };
     const room = await new SessionsAPI(http).getRoomSession(ROOM_ID);
     expect(room.users).toEqual([]);
     expect(room.agents).toHaveLength(2);
+    expect(room.hasUnavailableAgents).toBeUndefined();
+    expect(room.agents[0].available).toBeUndefined();
   });
 });
 
