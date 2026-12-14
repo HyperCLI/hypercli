@@ -67,16 +67,6 @@ ENV OPENCLAW_STATE_DIR=/home/node/.openclaw
 ENV OPENCLAW_CONFIG_PATH=/home/node/.openclaw/openclaw.json
 ENV OPENCLAW_CONFIG_TEMPLATE=/opt/hypercli-openclaw/openclaw.json
 ENV OPENCLAW_BUNDLED_PLUGINS_DIR=/app/dist/extensions
-ENV OPENCLAW_INSTALL_PLUGINS=
-ENV HYPER_DESKTOP_ENABLED=0
-ENV OPENCLAW_DESKTOP_PORT=3000
-ENV HYPER_DESKTOP_PORT=3000
-ENV HYPER_DESKTOP_GEOMETRY=1280x800x24
-ENV OPENCLAW_CRON_ENABLED=
-# Memory search: the pinned gateway only accepts memory.search.* config keys
-# and no longer exposes sync cadence knobs, so only ENABLED remains a knob.
-ENV OPENCLAW_MEMORY_SEARCH_ENABLED=
-ENV DISPLAY=:99
 # ACP leg as pod default: hyper-acp spawns `openclaw acp`; the entrypoint
 # backgrounds `openclaw gateway run` first (the bridge dials it loopback-only
 # with gateway auth mode "none"). `gateway run` override = native gateway.

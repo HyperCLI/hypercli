@@ -36,21 +36,6 @@ unset runtime_config
 /opt/hypercli-openclaw/init.sh
 CONFIG_PATH="${OPENCLAW_CONFIG_PATH}" node /opt/hypercli-openclaw/config.ts
 
-export NPM_CONFIG_CACHE="${NPM_CONFIG_CACHE:-/tmp/openclaw-npm-cache}"
-export npm_config_cache="${npm_config_cache:-${NPM_CONFIG_CACHE}}"
-
-find "${OPENCLAW_STATE_DIR}/extensions" -maxdepth 1 -type d \
-  \( -name '.openclaw-install-stage-*' -o -name '.openclaw-install-backups' \) \
-  -exec rm -rf {} + 2>/dev/null || true
-
-if [[ -n "${OPENCLAW_BUNDLED_PLUGINS_DIR:-}" ]]; then
-  # slack is no longer bundled but stays listed: purge legacy installs retained
-  # in agent state dirs.
-  for bundled_plugin_id in brave slack whatsapp; do
-    rm -rf "${OPENCLAW_STATE_DIR}/extensions/${bundled_plugin_id}" 2>/dev/null || true
-  done
-fi
-
 BUILD_INFO_PATH="${OPENCLAW_BUILD_INFO_PATH:-/app/dist/build-info.json}"
 RUNTIME_CHECKPOINT="${OPENCLAW_STATE_DIR}/.hypercli-runtime-checkpoint.json"
 if [[ ! -r "${BUILD_INFO_PATH}" ]] || ! cmp -s "${BUILD_INFO_PATH}" "${RUNTIME_CHECKPOINT}"; then
@@ -61,29 +46,6 @@ if [[ ! -r "${BUILD_INFO_PATH}" ]] || ! cmp -s "${BUILD_INFO_PATH}" "${RUNTIME_C
   fi
 else
   echo "[openclaw] state already repaired for this runtime build; skipping doctor"
-fi
-
-if [[ -n "${OPENCLAW_INSTALL_PLUGINS:-}" ]]; then
-  normalized_plugins="${OPENCLAW_INSTALL_PLUGINS//,/ }"
-  for plugin_spec in ${normalized_plugins}; do
-    if [[ -z "${plugin_spec}" ]]; then
-      continue
-    fi
-    plugin_id="$(basename "${plugin_spec}")"
-    if [[ "${plugin_spec}" = /* && -e "${OPENCLAW_STATE_DIR}/extensions/${plugin_id}" ]]; then
-      case "$(printf '%s' "${OPENCLAW_FORCE_INSTALL_PLUGINS:-0}" | tr '[:upper:]' '[:lower:]')" in
-        1|true|yes|on|enabled) ;;
-        *) echo "[openclaw] managed plugin already installed (${plugin_id}); skipping"; continue ;;
-      esac
-    fi
-    echo "[openclaw] installing managed plugin (${plugin_spec})"
-    INSTALL_ARGS=(plugins install)
-    case "$(printf '%s' "${OPENCLAW_FORCE_INSTALL_PLUGINS:-0}" | tr '[:upper:]' '[:lower:]')" in
-      1|true|yes|on|enabled) INSTALL_ARGS+=(--force) ;;
-    esac
-    INSTALL_ARGS+=("${plugin_spec}")
-    openclaw "${INSTALL_ARGS[@]}"
-  done
 fi
 
 if hyper_desktop_enabled; then
