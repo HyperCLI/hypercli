@@ -1220,8 +1220,7 @@ impl RoomsClient<'_> {
         _room_id: &str,
         _target: &RoomMemberTarget,
     ) -> Result<RoomEnrollmentReceipt, HyperCliError> {
-        let invalid = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
-        invalid("Direct enrollment is disabled; use invite_room_member")
+        Err(HyperCliError::InvalidResponse("Direct enrollment is disabled; use invite_room_member".into()))
     }
 
     /// Grant access to this child only, by account id

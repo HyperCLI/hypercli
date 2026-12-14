@@ -15186,13 +15186,10 @@
         "required": [
           "invitation_id",
           "room_id",
-          "room_title",
           "session_ids",
           "status",
           "created_at",
-          "expires_at",
-          "member_grant_id",
-          "session_grants"
+          "expires_at"
         ],
         "title": "Invitation"
       },

@@ -435,7 +435,7 @@ describe('room read and owner updates', () => {
   it.each([{ room_id: ROOM_ID }, { status: 'joined' }, { session_ids: null }, { email_sent: 'false' }, { email_status: 'delivered' }])(
     'rejects malformed invitation receipt %j', async (invalid) => {
       const post = vi.fn().mockResolvedValue({ ...pending, ...invalid });
-      await expect(new SessionsAPI({ get: vi.fn(), post }).inviteRoomMember(OWNER_ID, { email: 'rae@example.com' }))
+      await expect(new SessionsAPI({ get: vi.fn(), post }).inviteRoomMember(OWNER_ID, { email: 'rae@example.com', session_ids: pending.session_ids }))
         .rejects.toThrow('Invalid room invitation receipt');
     },
   );

@@ -25,6 +25,7 @@ def room_path(path: str) -> bool:
 
 if __name__ == "__main__":
     _agents_openapi.run(
-        __doc__, path_filter=room_path, owned_prefix=("Room", "ParentMemberReceipt"),
+        __doc__, path_filter=room_path,
+        owned_prefix=("Room", "ParentMemberReceipt", "Invitation", "SessionPeriod"),
         noun="room", label="Room",
     )

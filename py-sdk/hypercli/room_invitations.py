@@ -1,7 +1,7 @@
 """Allowlisted room invitation receipts. Access remains a Backend decision."""
 
 from datetime import datetime
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Literal, TypedDict, cast
 from uuid import UUID
 
 
@@ -10,21 +10,24 @@ class RoomInvitationSessionGrant(TypedDict):
     grant_id: str
 
 
-class RoomInvitation(TypedDict):
+class _InvitationIdentity(TypedDict):
     invitation_id: str
     room_id: str
     session_ids: list[str]
     status: Literal["pending", "accepted", "cancelled", "declined", "expired"]
     created_at: str
     expires_at: str
-    room_title: NotRequired[str | None]
-    inviter_name: NotRequired[str | None]
-    member_grant_id: NotRequired[str | None]
-    session_grants: NotRequired[list[RoomInvitationSessionGrant] | None]
-    email_sent: NotRequired[bool | None]
-    email_status: NotRequired[Literal[
+
+
+class RoomInvitation(_InvitationIdentity, total=False):
+    room_title: str | None
+    inviter_name: str | None
+    member_grant_id: str | None
+    session_grants: list[RoomInvitationSessionGrant] | None
+    email_sent: bool | None
+    email_status: Literal[
         "accepted", "test_mode", "unavailable", "failed", "unknown", "not_attempted"
-    ] | None]
+    ] | None
 
 
 class RoomInvitationList(TypedDict):
