@@ -49,6 +49,9 @@ from .config import (
 from .http import HTTPClient, APIError
 from .personas import PersonaResolution, _persona_resolution_from_data
 from .room_prompt import _check_room_settings, _text as _room_text
+from .room_invitations import (
+    RoomInvitation, RoomInvitationList, RoomInvitationSessionGrant, invitation_list, invitation_receipt, invitation_uuid,
+)
 from .sessions import (
     _room_brief_from_wire,
     RoomAttachment,
@@ -1791,6 +1794,28 @@ class RoomCreatedEvent:
         return None
 
 
+@dataclass(frozen=True)
+class RoomInvitationsChangedEvent:
+    """Payload-free hint to refresh room invitations over REST."""
+
+    type: Literal["roomInvitationsChanged"] = "roomInvitationsChanged"
+
+    @property
+    def agent_id(self) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class RoomAccessChangedEvent:
+    """Payload-free hint to refresh room access over REST."""
+
+    type: Literal["roomAccessChanged"] = "roomAccessChanged"
+
+    @property
+    def agent_id(self) -> None:
+        return None
+
+
 class DeploymentEventStreamError(ValueError):
     """A known product frame failed validation on the deployment event stream."""
 
@@ -2308,7 +2333,7 @@ def _deployment_event_frame(frame: Any):
     """Match, validate and project one deployment event-stream frame.
 
     Follows the product event wire: ``deployment.transition``/``import_status``
-    and the product frames (``roomCreated``, ``roomReaction``,
+    and the product frames (``roomCreated``, ``roomInvitationsChanged``, ``roomAccessChanged``, ``roomReaction``,
     ``addReaction``, ``removeReaction``, ``runner.presence``) validate and
     deliver; anything unknown is ignored without teardown. A matched reaction
     frame must carry a fully valid current metadata snapshot, so a malformed
@@ -2335,6 +2360,10 @@ def _deployment_event_frame(frame: Any):
             presence=presence,
             at=at,
         )
+    if frame_type == "roomInvitationsChanged":
+        return RoomInvitationsChangedEvent() if len(frame) == 1 else None
+    if frame_type == "roomAccessChanged":
+        return RoomAccessChangedEvent() if len(frame) == 1 else None
     if frame_type == "roomCreated":
         room_id = frame.get("room_id")
         session_id = frame.get("session_id")
@@ -3554,12 +3583,13 @@ class Deployments:
 
     async def subscribe(
         self,
-        handler: Callable[[DeploymentEvent], Any],
+        handler: Callable[[DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
+                           | RunnerPresenceEvent | SessionReactionOperation], Any],
         *,
         stop_event: asyncio.Event | None = None,
         on_ready: Callable[[], Any] | None = None,
     ) -> None:
-        """Subscribe to persisted deployment transitions until cancelled."""
+        """Subscribe to deployment transitions and product updates until cancelled."""
         import websockets
 
         retry_delay = 0.25
@@ -3689,7 +3719,8 @@ class Deployments:
                 )
             return None
 
-        def on_event(event: DeploymentEvent) -> None:
+        def on_event(event: DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
+                     | RunnerPresenceEvent | SessionReactionOperation) -> None:
             if event.agent_id == agent_id:
                 wake.set()
 
@@ -4516,6 +4547,8 @@ class Deployments:
                      *, subject_type: Literal["user", "agent"], subject_id: str,
                      member_grant_id: str | None = None) -> GrantPeriod:
         """Use the same grant_id when retrying one issuance."""
+        if resource == "rooms" and subject_type == "user":
+            raise ValueError("Use invite_room_member for people")
         if resource not in ("rooms", "sessions"):
             raise ValueError("Expected rooms or sessions")
         return self._post(f"/{resource}/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}",
@@ -4662,28 +4695,63 @@ class Deployments:
         return RoomReaction.from_dict(receipt)
 
     def enroll_room_member(self, room_id: str, *, email: str | None = None, user_id: str | None = None) -> dict:
-        """Enroll an existing account in the parent room.
+        """Direct human enrollment is disabled."""
+        raise ValueError("Direct enrollment is disabled; use invite_room_member")
 
-        Exactly one of ``email`` or ``user_id`` is accepted. Returns the
-        membership period receipt; enrollment does not grant access to any
-        child session.
-        """
+    def invite_room_member(self, room_id: str, *, email: str | None = None, user_id: str | None = None,
+                           session_ids: Sequence[str] = ()) -> RoomInvitation:
+        """Create a pending invitation for one existing account, without granting access."""
+        room_id = invitation_uuid(room_id)
         if (email is None) == (user_id is None):
             raise ValueError("Provide exactly one of email or user_id")
-        target: dict[str, str] = {"email": email} if email is not None else {"user_id": user_id}
-        receipt = self._post(f"/rooms/{quote(room_id, safe='')}/members", json=target)
-        if (not isinstance(receipt, dict)
-                or not isinstance(receipt.get("room_id"), str)
-                or not isinstance(receipt.get("subject_id"), str)
-                or not isinstance(receipt.get("member_grant_id"), str)
-                or (user_id is not None and receipt["subject_id"] != user_id)):
-            raise ValueError("Invalid membership receipt")
-        return receipt
+        if email is not None and (not isinstance(email, str) or not email.strip()):
+            raise ValueError("Expected a nonblank email")
+        if not isinstance(session_ids, Sequence) or isinstance(session_ids, (str, bytes)):
+            raise ValueError("Expected a sequence of session UUIDs")
+        target = {"email": email.strip()} if email is not None else {"user_id": invitation_uuid(user_id)}
+        selected = [invitation_uuid(sid) for sid in session_ids]
+        if len(set(selected)) != len(selected):
+            raise ValueError("Duplicate room invitation session")
+        body = {**target, "session_ids": selected}
+        return invitation_receipt(self._post(f"/rooms/{room_id}/invitations", json=body),
+                                  room_id=room_id, status="pending", selected=selected)
+
+    def list_room_invitations(self, room_id: str) -> RoomInvitationList:
+        room_id = invitation_uuid(room_id)
+        return invitation_list(self._get(f"/rooms/{room_id}/invitations"), room_id)
+
+    def list_my_room_invitations(self) -> RoomInvitationList:
+        return invitation_list(self._get("/room-invitations"))
+
+    def get_room_invitation(self, invitation_id: str) -> RoomInvitation:
+        invitation_id = invitation_uuid(invitation_id)
+        return invitation_receipt(self._get(f"/room-invitations/{invitation_id}"), invitation_id=invitation_id)
+
+    def accept_room_invitation(self, invitation_id: str) -> RoomInvitation:
+        """Explicitly accept as the signed-in recipient."""
+        invitation_id = invitation_uuid(invitation_id)
+        return invitation_receipt(self._post(f"/room-invitations/{invitation_id}/accept"),
+                                  invitation_id=invitation_id, status="accepted")
+
+    def decline_room_invitation(self, invitation_id: str) -> RoomInvitation:
+        invitation_id = invitation_uuid(invitation_id)
+        return invitation_receipt(self._post(f"/room-invitations/{invitation_id}/decline"),
+                                  invitation_id=invitation_id, status="declined")
+
+    def cancel_room_invitation(self, room_id: str, invitation_id: str) -> RoomInvitation:
+        room_id, invitation_id = invitation_uuid(room_id), invitation_uuid(invitation_id)
+        return invitation_receipt(self._post(f"/rooms/{room_id}/invitations/{invitation_id}/cancel"),
+                                  room_id=room_id, invitation_id=invitation_id, status="cancelled")
+
+    def resend_room_invitation(self, room_id: str, invitation_id: str) -> RoomInvitation:
+        room_id, invitation_id = invitation_uuid(room_id), invitation_uuid(invitation_id)
+        return invitation_receipt(self._post(f"/rooms/{room_id}/invitations/{invitation_id}/resend"),
+                                  room_id=room_id, invitation_id=invitation_id, status="pending")
 
     def add_participant(self, session_id: str, user_id: str, *, member_grant_id: str | None = None) -> RoomRecord:
         """Grant one current parent member access to this child session only.
 
-        Pass the enrollment receipt's ``member_grant_id`` to require that
+        Pass the current ``member_grant_id`` to require that
         exact membership period.
         """
         payload: dict[str, str] = {"user_id": user_id}

@@ -354,30 +354,89 @@ describe('room read and owner updates', () => {
     ]);
   });
 
-  it.each([false, true])('pins child access to the parent receipt regardless of email_sent=%s', async (email_sent) => {
-    const room_id = '44444444-4444-4444-8444-444444444444';
-    const receipt = { room_id, subject_id: USER_B, member_grant_id: '55555555-5555-4555-8555-555555555555', email_sent };
-    const post = vi.fn().mockResolvedValueOnce(receipt).mockResolvedValueOnce(roomRow({ room_id }));
-    const api = new SessionsAPI({ get: vi.fn(), post });
-    const target = { email: 'rae@example.com' };
-    const member = await api.enrollRoomMember(room_id, target);
-    expect(member).toEqual(receipt);
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${room_id}/members`, target, { retries: 1, redirect: 'error' });
-    const child = await api.addParticipantByEmail(ROOM_ID, target.email, member.member_grant_id);
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenLastCalledWith(`/sessions/${ROOM_ID}/room/participants`, {
-      email: target.email, member_grant_id: receipt.member_grant_id,
-    }, { retries: 1, redirect: 'error' });
-    expect(child).toMatchObject({ roomId: room_id, sessionId: ROOM_ID });
+  const pending = { invitation_id: AGENT_A, room_id: OWNER_ID, session_ids: [ROOM_ID], status: 'pending',
+    created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-08T00:00:00Z', email_sent: false, email_status: 'unavailable' };
+  it('creates only a pending invitation and reads both lists and detail without consent', async () => {
+    const post = vi.fn().mockResolvedValue({ ...pending, secret: 'not public' });
+    const page = { invitations: [pending] };
+    const get = vi.fn().mockResolvedValueOnce(page).mockResolvedValueOnce(page).mockResolvedValueOnce(pending);
+    const api = new SessionsAPI({ get, post });
+    const target = { user_id: USER_B, session_ids: [ROOM_ID] };
+    expect(await api.inviteRoomMember(OWNER_ID, target)).toEqual(pending);
+    expect(await api.listRoomInvitations(OWNER_ID)).toEqual(page);
+    expect(await api.listMyRoomInvitations()).toEqual(page);
+    expect(await api.getRoomInvitation(AGENT_A)).toEqual(pending);
+    expect(get.mock.calls).toEqual([[`/rooms/${OWNER_ID}/invitations`], ['/room-invitations'], [`/room-invitations/${AGENT_A}`]]);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${OWNER_ID}/invitations`, target, { retries: 1, redirect: 'error' });
   });
 
-  it.each([{ room_id: ROOM_ID }, { subject_id: 1 }, { member_grant_id: ' ' }, { email_sent: 'false' }])(
-    'rejects malformed parent receipt %j', async (invalid) => {
-      const post = vi.fn().mockResolvedValue({
-        room_id: OWNER_ID, subject_id: USER_B, member_grant_id: AGENT_A, email_sent: false, ...invalid,
-      });
-      await expect(new SessionsAPI({ get: vi.fn(), post }).enrollRoomMember(OWNER_ID, { email: 'rae@example.com' }))
-        .rejects.toThrow('Invalid membership receipt');
+  const accepted = { ...pending, status: 'accepted', member_grant_id: AGENT_B,
+    session_grants: [{ session_id: ROOM_ID, grant_id: USER_B }] };
+  it('addresses explicit decisions and owner actions separately', async () => {
+    const post = vi.fn().mockResolvedValueOnce(accepted)
+      .mockResolvedValueOnce({ ...pending, status: 'declined' }).mockResolvedValueOnce({ ...pending, status: 'cancelled' })
+      .mockResolvedValueOnce({ ...pending, email_status: 'test_mode', email_sent: null });
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    expect(await api.acceptRoomInvitation(AGENT_A)).toEqual(accepted);
+    expect((await api.declineRoomInvitation(AGENT_A)).status).toBe('declined');
+    expect((await api.cancelRoomInvitation(OWNER_ID, AGENT_A)).status).toBe('cancelled');
+    expect((await api.resendRoomInvitation(OWNER_ID, AGENT_A)).email_sent).toBeNull();
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      `/room-invitations/${AGENT_A}/accept`, `/room-invitations/${AGENT_A}/decline`,
+      `/rooms/${OWNER_ID}/invitations/${AGENT_A}/cancel`, `/rooms/${OWNER_ID}/invitations/${AGENT_A}/resend`,
+    ]);
+  });
+
+  it('checks the exact unordered selected set on create and rejects grants before acceptance', async () => {
+    const post = vi.fn().mockResolvedValueOnce({ ...pending, session_ids: [USER_B, ROOM_ID] });
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    await api.inviteRoomMember(OWNER_ID, { user_id: USER_B, session_ids: [ROOM_ID, USER_B] });
+    for (const bad of [{ status: 'expired' }, { session_ids: [] }, { session_ids: [USER_B] },
+      { session_ids: [ROOM_ID, ROOM_ID] }, { member_grant_id: AGENT_B }, { session_grants: accepted.session_grants }]) {
+      post.mockResolvedValueOnce({ ...pending, ...bad });
+      await expect(api.inviteRoomMember(OWNER_ID, { user_id: USER_B, session_ids: [ROOM_ID] })).rejects.toThrow();
+    }
+  });
+
+  it.each([pending, { ...accepted, invitation_id: USER_B }, { ...accepted, member_grant_id: null },
+    { ...accepted, session_grants: undefined }, { ...accepted, session_grants: [] },
+    { ...accepted, session_grants: [{ session_id: ROOM_ID, grant_id: 'invalid' }] },
+    { ...accepted, session_grants: [{ session_id: OWNER_ID, grant_id: USER_B }] },
+    { ...accepted, session_grants: [...accepted.session_grants, ...accepted.session_grants] },
+    { ...accepted, session_ids: [ROOM_ID, OWNER_ID], session_grants: [
+      ...accepted.session_grants, { session_id: OWNER_ID, grant_id: USER_B }] },
+  ])('refuses an unconfirmed acceptance %j', async row => {
+    const api = new SessionsAPI({ get: vi.fn(), post: vi.fn().mockResolvedValue(row) });
+    await expect(api.acceptRoomInvitation(AGENT_A)).rejects.toThrow();
+  });
+
+  it('rejects unexpected mutation status and wrong IDs', async () => {
+    const post = vi.fn().mockResolvedValue({ ...pending, status: 'expired' });
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    await expect(api.declineRoomInvitation(AGENT_A)).rejects.toThrow();
+    await expect(api.cancelRoomInvitation(OWNER_ID, AGENT_A)).rejects.toThrow();
+    await expect(api.resendRoomInvitation(OWNER_ID, AGENT_A)).rejects.toThrow();
+    post.mockResolvedValue(pending);
+    await expect(api.resendRoomInvitation(OWNER_ID, USER_B)).rejects.toThrow();
+    await expect(api.resendRoomInvitation(USER_B, AGENT_A)).rejects.toThrow();
+  });
+
+  it('refuses direct enrollment, bypass and malformed targets before dispatch', async () => {
+    const post = vi.fn();
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    await expect(api.enrollRoomMember(OWNER_ID, { user_id: USER_B })).rejects.toThrow('inviteRoomMember');
+    await expect(api.issueMember('rooms', OWNER_ID, ROOM_ID, { subject_type: 'user', subject_id: USER_B })).rejects.toThrow('inviteRoomMember');
+    await expect(api.inviteRoomMember(OWNER_ID, { user_id: USER_B, session_ids: ['..'] })).rejects.toThrow();
+    await expect(api.inviteRoomMember(OWNER_ID, { user_id: USER_B, session_ids: [ROOM_ID, ROOM_ID.toUpperCase()] })).rejects.toThrow();
+    await expect(api.inviteRoomMember(OWNER_ID, { user_id: USER_B, email: 'a@example.test' } as never)).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([{ room_id: ROOM_ID }, { status: 'joined' }, { session_ids: null }, { email_sent: 'false' }, { email_status: 'delivered' }])(
+    'rejects malformed invitation receipt %j', async (invalid) => {
+      const post = vi.fn().mockResolvedValue({ ...pending, ...invalid });
+      await expect(new SessionsAPI({ get: vi.fn(), post }).inviteRoomMember(OWNER_ID, { email: 'rae@example.com' }))
+        .rejects.toThrow('Invalid room invitation receipt');
     },
   );
 

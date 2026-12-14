@@ -1767,7 +1767,12 @@ export interface RoomCreatedEvent {
   title?: string | null;
 }
 
-export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | RoomCreatedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
+/** Invalidate invitation lists; read current state over REST. */
+export interface RoomInvitationsChangedEvent { type: 'roomInvitationsChanged' }
+/** Invalidate room access projections; read current state over REST. */
+export interface RoomAccessChangedEvent { type: 'roomAccessChanged' }
+
+export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
 
 export interface DeploymentSubscribeOptions {
   signal?: AbortSignal;
@@ -4464,6 +4469,8 @@ export class Deployments {
                   frame.type === 'runner.presence'
                   && typeof frame.runner_id === 'string'
                   && frame.runner_id.length > 0
+                ) || (
+                  (frame.type === 'roomInvitationsChanged' || frame.type === 'roomAccessChanged') && Object.keys(frame).length === 1
                 ) || (
                   frame.type === 'roomCreated'
                   && typeof frame.room_id === 'string' && frame.room_id.length > 0

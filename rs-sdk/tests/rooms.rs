@@ -327,6 +327,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .create();
     let enroll = server
         .mock("POST", "/agents/rooms/room-9/members")
+        .expect(0)
         .match_body(Matcher::Json(json!({"user_id": "user-1"})))
         .with_status(200)
         .with_header("content-type", "application/json")
@@ -379,13 +380,13 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
     let issue = server
         .mock("POST", "/agents/rooms/room-9/grants/grant-1")
         .match_body(Matcher::Json(json!({
-            "subject_type": "user", "subject_id": "user-2", "member_grant_id": null,
+            "subject_type": "agent", "subject_id": "agent-2", "member_grant_id": null,
         })))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(json!({
             "id": "period-2", "room_id": "room-9", "session_id": null,
-            "subject_type": "user", "subject_id": "user-2", "role": "member",
+            "subject_type": "agent", "subject_id": "agent-2", "role": "member",
             "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
             "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
             "revoked_by_id": null, "member_grant_id": null,
@@ -399,7 +400,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .with_header("content-type", "application/json")
         .with_body(json!({
             "id": "period-2", "room_id": "room-9", "session_id": null,
-            "subject_type": "user", "subject_id": "user-2", "role": "member",
+            "subject_type": "agent", "subject_id": "agent-2", "role": "member",
             "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
             "created_by_id": "owner-1", "revoked_at": "2026-02-01T00:00:00Z",
             "revoked_by_type": "user", "revoked_by_id": "owner-1", "member_grant_id": null,
@@ -429,8 +430,8 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
             .rooms()
             .enroll_room_member("room-9", &RoomMemberTarget::UserId("user-1".into()))
             .await
-            .unwrap();
-        assert_eq!(enrollment.member_grant_id, "grant-1");
+            .unwrap_err();
+        assert!(enrollment.to_string().contains("invite_room_member"));
         let added = client
             .rooms()
             .add_participant("session-1", "user-1", Some("grant-1"))
@@ -457,8 +458,8 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
                 "room-9",
                 "grant-1",
                 &hypercli_sdk::RoomGrantSubject {
-                    subject_type: "user",
-                    subject_id: "user-2",
+                    subject_type: "agent",
+                    subject_id: "agent-2",
                     member_grant_id: None,
                 },
             )
@@ -592,12 +593,18 @@ fn receipt_violations_fail_closed() {
         }).to_string())
         .create();
     let invalid_member = server
-        .mock("POST", "/agents/rooms/room-9/members")
+        .mock("GET", "/agents/room-invitations/11111111-2222-3333-4444-555555555555")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "room_id": "room-9", "subject_id": "user-1", "member_grant_id": " ",
-        }).to_string())
+        .with_body(
+            json!({
+                "invitation_id": "11111111-2222-3333-4444-555555555555",
+                "room_id": "11111111-2222-3333-4444-555555555556",
+                "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-08T00:00:00Z",
+                "session_ids": [], "status": "accepted", "member_grant_id": " ",
+            })
+            .to_string(),
+        )
         .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -625,10 +632,10 @@ fn receipt_violations_fail_closed() {
         assert!(format!("{error:?}").contains("does not identify the submitted message"));
         let error = client
             .rooms()
-            .enroll_room_member("room-9", &RoomMemberTarget::UserId("user-1".into()))
+            .get_room_invitation("11111111-2222-3333-4444-555555555555")
             .await
-            .expect_err("blank member grant ids invalidate membership receipts");
-        assert!(format!("{error:?}").contains("Invalid membership receipt"));
+            .expect_err("blank member grant ids invalidate invitation receipts");
+        assert!(format!("{error:?}").contains("Invalid room invitation UUID"));
     });
     echo_three.assert();
     message_mismatch.assert();

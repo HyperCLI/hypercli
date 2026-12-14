@@ -8056,7 +8056,7 @@
           "rooms"
         ],
         "summary": "Enroll Room Member",
-        "description": "Explicit parent-only enrollment. Retry returns the current membership period.",
+        "description": "Compatibility lookup for an existing period; never mint a grant.",
         "operationId": "enroll_room_member_agents_rooms__room_id__members_post",
         "parameters": [
           {
@@ -8627,6 +8627,557 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/rooms/{room_id}/invitations": {
+      "post": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Create Invitation",
+        "operationId": "create_invitation_agents_rooms__room_id__invitations_post",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Sent Invitations",
+        "operationId": "sent_invitations_agents_rooms__room_id__invitations_get",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitations"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/room-invitations": {
+      "get": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Received Invitations",
+        "operationId": "received_invitations_agents_room_invitations_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitations"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/room-invitations/{invitation_id}": {
+      "get": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Preview Invitation",
+        "operationId": "preview_invitation_agents_room_invitations__invitation_id__get",
+        "parameters": [
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/rooms/{room_id}/invitations/{invitation_id}/cancel": {
+      "post": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Cancel Invitation",
+        "operationId": "cancel_invitation_agents_rooms__room_id__invitations__invitation_id__cancel_post",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          },
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/rooms/{room_id}/invitations/{invitation_id}/resend": {
+      "post": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Resend Invitation",
+        "operationId": "resend_invitation_agents_rooms__room_id__invitations__invitation_id__resend_post",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          },
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/room-invitations/{invitation_id}/decline": {
+      "post": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Decline Invitation",
+        "operationId": "decline_invitation_agents_room_invitations__invitation_id__decline_post",
+        "parameters": [
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/room-invitations/{invitation_id}/accept": {
+      "post": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Accept Invitation",
+        "operationId": "accept_invitation_agents_room_invitations__invitation_id__accept_post",
+        "parameters": [
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/sessions/{session_id}/room/participants": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get Session Room Participants",
+        "operationId": "get_session_room_participants_agents_sessions__session_id__room_participants_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomParticipants"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/sessions/{session_id}/room/prompt": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get Session Room Prompt",
+        "description": "Read the current parent, never a child's historical brief or epoch.",
+        "operationId": "get_session_room_prompt_agents_sessions__session_id__room_prompt_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Get Session Room Prompt Agents Sessions  Session Id  Room Prompt Get"
+                }
               }
             }
           },
@@ -12768,7 +13319,6 @@
           "body": {
             "type": "string",
             "maxLength": 65536,
-            "minLength": 1,
             "title": "Body"
           },
           "message_id": {
@@ -13015,6 +13565,14 @@
             ],
             "title": "Title"
           },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "prompt_conflict": {
+            "type": "boolean",
+            "title": "Prompt Conflict"
+          },
           "purpose": {
             "type": "string",
             "title": "Purpose"
@@ -13041,6 +13599,10 @@
             },
             "type": "array",
             "title": "Agents"
+          },
+          "has_unavailable_agents": {
+            "type": "boolean",
+            "title": "Has Unavailable Agents"
           },
           "users": {
             "items": {
@@ -13118,11 +13680,14 @@
           "session_id",
           "kind",
           "title",
+          "prompt",
+          "prompt_conflict",
           "purpose",
           "style",
           "rules",
           "owner_id",
           "agents",
+          "has_unavailable_agents",
           "users",
           "token_limit",
           "agent_turn_limit",
@@ -13146,6 +13711,10 @@
             "type": "string",
             "title": "Name"
           },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
           "internal_session_id": {
             "anyOf": [
               {
@@ -13162,7 +13731,8 @@
         "type": "object",
         "required": [
           "agent_id",
-          "name"
+          "name",
+          "available"
         ],
         "title": "RoomAgent"
       },
@@ -13179,6 +13749,11 @@
               }
             ],
             "title": "Title"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt",
+            "default": ""
           },
           "purpose": {
             "anyOf": [
@@ -13278,6 +13853,11 @@
             ],
             "title": "Title"
           },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt",
+            "default": ""
+          },
           "purpose": {
             "type": "string",
             "maxLength": 4000,
@@ -13330,6 +13910,17 @@
               }
             ],
             "title": "Agent Turn Limit"
+          },
+          "firstMessage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firstmessage"
           }
         },
         "additionalProperties": false,
@@ -13706,6 +14297,14 @@
             ],
             "title": "Title"
           },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "prompt_conflict": {
+            "type": "boolean",
+            "title": "Prompt Conflict"
+          },
           "purpose": {
             "type": "string",
             "title": "Purpose"
@@ -13742,6 +14341,8 @@
           "token_limit",
           "id",
           "title",
+          "prompt",
+          "prompt_conflict",
           "purpose",
           "style",
           "rules",
@@ -13789,6 +14390,14 @@
               }
             ],
             "title": "Title"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "prompt_conflict": {
+            "type": "boolean",
+            "title": "Prompt Conflict"
           },
           "purpose": {
             "type": "string",
@@ -13838,6 +14447,8 @@
           "token_limit",
           "id",
           "title",
+          "prompt",
+          "prompt_conflict",
           "purpose",
           "style",
           "rules",
@@ -14151,6 +14762,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Member Grant Id"
+          },
+          "email_sent": {
+            "type": "boolean",
+            "title": "Email Sent",
+            "default": false
           }
         },
         "type": "object",
@@ -14389,6 +15005,272 @@
           "kind"
         ],
         "title": "WebhookRegistration"
+      },
+      "RoomParticipants": {
+        "properties": {
+          "roomUrl": {
+            "type": "string",
+            "title": "Roomurl"
+          },
+          "participants": {
+            "items": {
+              "$ref": "#/components/schemas/Participant"
+            },
+            "type": "array",
+            "title": "Participants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "roomUrl",
+          "participants"
+        ],
+        "title": "RoomParticipants"
+      },
+      "Participant": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent"
+            ],
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "user",
+              "agent"
+            ],
+            "title": "Role"
+          },
+          "handle": {
+            "type": "string",
+            "title": "Handle"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "role",
+          "handle",
+          "name"
+        ],
+        "title": "Participant"
+      },
+      "Invitation": {
+        "properties": {
+          "invitation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Invitation Id"
+          },
+          "room_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Room Id"
+          },
+          "room_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Title"
+          },
+          "inviter_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inviter Name"
+          },
+          "session_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Session Ids"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "cancelled",
+              "expired"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "member_grant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Grant Id"
+          },
+          "session_grants": {
+            "items": {
+              "$ref": "#/components/schemas/SessionPeriod"
+            },
+            "type": "array",
+            "title": "Session Grants"
+          },
+          "email_sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Sent"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "test_mode",
+                  "unavailable",
+                  "failed",
+                  "unknown",
+                  "not_attempted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invitation_id",
+          "room_id",
+          "room_title",
+          "session_ids",
+          "status",
+          "created_at",
+          "expires_at",
+          "member_grant_id",
+          "session_grants"
+        ],
+        "title": "Invitation"
+      },
+      "SessionPeriod": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "grant_id"
+        ],
+        "title": "SessionPeriod"
+      },
+      "Invitations": {
+        "properties": {
+          "invitations": {
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            },
+            "type": "array",
+            "title": "Invitations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invitations"
+        ],
+        "title": "Invitations"
+      },
+      "InvitationRequest": {
+        "properties": {
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 320,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "session_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Session Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "InvitationRequest"
       }
     },
     "securitySchemes": {

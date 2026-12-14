@@ -12,7 +12,7 @@ import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
-import type { HyperCLI, RoomMessage } from '@hypercli.com/sdk';
+import { getAgentsApiBaseUrl, type HyperCLI, type RoomMessage } from '@hypercli.com/sdk';
 
 export const name = 'rooms';
 export const summary = 'Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.';
@@ -21,10 +21,16 @@ export const usage = [
   'hyper rooms get <room-id> [--json]',
   'hyper rooms prompt [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
   'hyper rooms participants [--id SESSION_ID] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id)',
-  'hyper rooms invite <room-id> <email> [--json]',
+  'hyper rooms invite <room-id> (<email> | --user-id UUID) [--session UUID...] [--json]',
+  'hyper rooms invitations [room-id] [--json] (omit room-id for your inbox)',
+  'hyper rooms invitation <invitation-id> [--json]',
+  'hyper rooms accept-invite <invitation-id> (web review instructions only; no CLI consent)',
+  'hyper rooms decline-invite <invitation-id> (web review instructions only; no CLI consent)',
+  'hyper rooms cancel-invite <room-id> <invitation-id> [--json]',
+  'hyper rooms resend-invite <room-id> <invitation-id> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
   'hyper rooms grants <rooms|sessions> <resource-id>',
-  'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id]',
+  'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id] (rooms: agent only)',
   'hyper rooms revoke <rooms|sessions> <resource-id> <grant-id>',
   'hyper rooms children <room-id> [--json]',
   'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--first-message TEXT] [--json]',
@@ -48,6 +54,8 @@ const ARG_SPEC = {
   status: { type: 'string' },
   'reply-to': { type: 'string' },
   'member-grant-id': { type: 'string', multiple: true },
+  'user-id': { type: 'string', multiple: true },
+  session: { type: 'string', multiple: true },
 } as const;
 
 const ALLOWED_FLAGS: Record<string, readonly string[]> = {
@@ -55,7 +63,9 @@ const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   get: [],
   prompt: ['id', 'session-id'],
   participants: ['id', 'session-id'],
-  invite: [],
+  invite: ['session', 'user-id'],
+  invitations: [], invitation: [], 'accept-invite': [], 'decline-invite': [],
+  'cancel-invite': [], 'resend-invite': [],
   participant: ['member-grant-id'],
   grants: [], grant: [], revoke: [],
   children: [],
@@ -165,8 +175,31 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   }
   if (command === 'child-create' && rest.length < 2) throw new UsageError('child-create requires room ID and agents');
   if (rest.some(value => !value.trim())) throw new UsageError('Empty argument');
-  if ((command === 'invite' || command === 'participant') && rest.length !== 2) {
-    throw new UsageError(`rooms ${command} requires a ${command === 'invite' ? 'room' : 'session'} ID and an email`);
+  const users = parsed.values['user-id'] as string[] | undefined;
+  const session_ids = (parsed.values.session as string[] | undefined) ?? [];
+  if (command === 'invite' && (rest.length !== (users ? 1 : 2) || !FULL_UUID.test(rest[0])
+      || (users && (users.length !== 1 || !FULL_UUID.test(users[0]))) || session_ids.some(id => !FULL_UUID.test(id)))) {
+    throw new UsageError('rooms invite requires a room UUID, an email or --user-id UUID, and optional repeated --session UUID');
+  }
+  if (['invitations', 'invitation', 'accept-invite', 'decline-invite', 'cancel-invite', 'resend-invite'].includes(command)) {
+    const ownerAction = command === 'cancel-invite' || command === 'resend-invite';
+    if ((command === 'invitations' ? rest.length > 1 : rest.length !== (ownerAction ? 2 : 1))
+        || rest.some(id => !FULL_UUID.test(id))) {
+      throw new UsageError(`Invalid rooms ${command} IDs; see rooms --help`);
+    }
+  }
+  if (command === 'accept-invite' || command === 'decline-invite') {
+    const { origin } = new URL(getAgentsApiBaseUrl());
+    const review = origin === 'https://api.hypercli.com' || origin === 'https://api.dev.hypercli.com'
+      ? `${origin.replace('https://api.', 'https://app.')}/room-invitations/${rest[0]}`
+      : 'the invitation link in your email';
+    throw new UsageError(`CLI product keys cannot decide room invitations. Sign in as the recipient and review in the web app: ${review}`);
+  }
+  if (command === 'grant' && rest[0] === 'rooms' && rest[3] === 'user') {
+    throw new UsageError('Use rooms invite for people');
+  }
+  if (command === 'participant' && rest.length !== 2) {
+    throw new UsageError('rooms participant requires a session ID and an email');
   }
   const memberGrantIds = parsed.values['member-grant-id'] as string[] | undefined;
   if (memberGrantIds && (memberGrantIds.length !== 1 || !memberGrantIds[0].trim())) {
@@ -194,8 +227,31 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const sessions = client.sessions;
   switch (command) {
     case 'invite': {
-      const receipt = await sessions.enrollRoomMember(rest[0], { email: rest[1].trim() });
-      ctx.output.result(receipt, rowsBlock(Object.entries(receipt).map(([key, value]) => [key, String(value)])).join('\n'));
+      const receipt = await sessions.inviteRoomMember(rest[0], users
+        ? { user_id: users[0], session_ids } : { email: rest[1].trim(), session_ids });
+      const rows = Object.entries(receipt).map(([key, value]): [string, string] =>
+        [key, typeof value === 'string' ? JSON.stringify(value) : String(value)]);
+      ctx.output.result(receipt, rowsBlock(rows).join('\n'));
+      return;
+    }
+    case 'invitations': {
+      const page = rest.length ? await sessions.listRoomInvitations(rest[0]) : await sessions.listMyRoomInvitations();
+      ctx.output.result(page, {
+        columns: ['INVITATION', 'ROOM', 'STATUS', 'EXPIRES'],
+        rows: page.invitations.map(row => [row.invitation_id, row.room_id, row.status, row.expires_at]),
+      });
+      return;
+    }
+    case 'invitation':
+    case 'cancel-invite':
+    case 'resend-invite': {
+      const actions = {
+        invitation: () => sessions.getRoomInvitation(rest[0]),
+        'cancel-invite': () => sessions.cancelRoomInvitation(rest[0], rest[1]),
+        'resend-invite': () => sessions.resendRoomInvitation(rest[0], rest[1]),
+      };
+      const receipt = await actions[command]();
+      ctx.output.result(receipt, JSON.stringify(receipt, null, 2));
       return;
     }
     case 'participant': {

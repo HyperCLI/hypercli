@@ -17,6 +17,8 @@ from hypercli.agents import (
     DeploymentEventStreamError,
     Deployments,
     RoomCreatedEvent,
+    RoomInvitationsChangedEvent,
+    RoomAccessChangedEvent,
     RunnerPresenceEvent,
 )
 from hypercli.sessions import (
@@ -403,12 +405,16 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
          "meta": {"reactions": {}, "reactionSupport": "supported", "reactionsComplete": False,
                   "reactionUpdatedAt": "2026-10-17T12:00:00.000003Z"}},
         tick,
+        {"type": "roomInvitationsChanged", "room_id": "unexpected"},
+        {"type": "roomInvitationsChanged"},
+        {"type": "roomAccessChanged", "session_id": "unexpected"},
+        {"type": "roomAccessChanged"},
     ]
     events = await run_event_stream(frames)
     by_type = [getattr(event, "type", None) for event in events]
     assert by_type == [
         "deployment.transition", "runner.presence", "roomCreated",
-        "addReaction", "removeReaction", "roomReaction",
+        "addReaction", "removeReaction", "roomReaction", "roomInvitationsChanged", "roomAccessChanged",
     ]
     assert isinstance(events[1], RunnerPresenceEvent) and events[1].runner_id == "runner-1"
     assert isinstance(events[2], RoomCreatedEvent) and events[2].room_id == "room-1"
@@ -416,6 +422,8 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
     assert events[3].meta.reaction_updated_at == "2026-10-17T12:00:00.000002Z"
     assert events[4].meta.reactions == {}
     assert events[5].meta.reactions["unicode:👍"].count == 1
+    assert events[6] == RoomInvitationsChangedEvent()
+    assert events[7] == RoomAccessChangedEvent()
 
 
 @pytest.mark.asyncio
@@ -558,15 +566,85 @@ def test_upload_room_attachment_rejects_malformed_payload(monkeypatch):
         api.upload_room_attachment("r-1", b"x", "report.pdf", "application/pdf")
 
 
-def test_enroll_validate_members_window_search_and_set_mode(monkeypatch):
+def test_room_invitations_and_decisions(monkeypatch):
+    room, invitation, child = (f"{n:08d}-2222-3333-4444-555555555555" for n in range(1, 4))
+    owner = f"/agents/rooms/{room}/invitations"
+    inbox = "/agents/room-invitations"
+    detail = f"{inbox}/{invitation}"
+    pending = {"invitation_id": invitation, "room_id": room, "session_ids": [child],
+               "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-08T00:00:00Z",
+               "status": "pending", "email_sent": False, "member_grant_id": None}
+    member, grant = (f"{n:08d}-2222-3333-4444-555555555555" for n in (4, 5))
+    accepted = {**pending, "status": "accepted", "member_grant_id": member,
+                "session_grants": [{"session_id": child, "grant_id": grant}]}
+    page = {"invitations": [pending]}
+    calls = []
+
+    def send(self, request, **kwargs):
+        path = request.url.path
+        calls.append((request.method, path, json.loads(request.content or b"null")))
+        if request.method == "GET" and path in (owner, inbox):
+            return httpx.Response(200, json=page, request=request)
+        status = {"accept": "accepted", "decline": "declined", "cancel": "cancelled"}.get(
+            path.rsplit("/", 1)[-1], "pending")
+        if status == "accepted":
+            return httpx.Response(200, json=accepted, request=request)
+        return httpx.Response(200, json={**pending, "status": status, "private": "omit"}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    api = make_deployments("https://example.test/agents")
+    assert api.invite_room_member(room, email=" guest@example.test ", session_ids=[child]) == pending
+    assert api.list_room_invitations(room) == api.list_my_room_invitations() == page
+    assert api.get_room_invitation(invitation) == pending
+    assert calls == [("POST", owner, {"email": "guest@example.test", "session_ids": [child]}),
+                     ("GET", owner, None), ("GET", inbox, None), ("GET", detail, None)]
+    assert api.accept_room_invitation(invitation) == accepted
+    assert api.decline_room_invitation(invitation)["status"] == "declined"
+    assert api.cancel_room_invitation(room, invitation)["status"] == "cancelled"
+    assert api.resend_room_invitation(room, invitation) == pending
+    assert calls[4:] == [("POST", path, None) for path in (
+        f"{detail}/accept", f"{detail}/decline", f"{owner}/{invitation}/cancel", f"{owner}/{invitation}/resend")]
+    with pytest.raises(ValueError, match="invitation receipt"):
+        api.get_room_invitation(child)
+
+    monkeypatch.setattr(api, "_post", lambda *args, **kwargs: pytest.fail("unexpected write"))
+    with pytest.raises(ValueError, match="Duplicate"):
+        api.invite_room_member(room, user_id=member, session_ids=[child, child.replace("-", "")])
+    for bad in ({"status": "expired"}, {"room_id": child}, {"session_ids": []},
+                {"session_ids": [room]}, {"session_ids": [child, child]}, {"member_grant_id": member}):
+        monkeypatch.setattr(api, "_post", lambda *args, **kwargs: {**pending, **bad})
+        with pytest.raises(ValueError):
+            api.invite_room_member(room, user_id=member, session_ids=[child])
+    for bad in (pending, {**accepted, "invitation_id": child}, {**accepted, "member_grant_id": None},
+                {**accepted, "session_grants": None}, {**accepted, "session_grants": []},
+                {**accepted, "session_grants": [{"session_id": room, "grant_id": grant}]},
+                {**accepted, "session_grants": [{"session_id": child, "grant_id": "invalid"}]},
+                {**accepted, "session_grants": accepted["session_grants"] * 2},
+                {**accepted, "session_ids": [child, room], "session_grants": [
+                    {"session_id": child, "grant_id": grant}, {"session_id": room, "grant_id": grant}]}):
+        monkeypatch.setattr(api, "_post", lambda *args, **kwargs: bad)
+        with pytest.raises(ValueError):
+            api.accept_room_invitation(invitation)
+    monkeypatch.setattr(api, "_post", lambda *args, **kwargs: {**pending, "status": "expired"})
+    with pytest.raises(ValueError):
+        api.cancel_room_invitation(room, invitation)
+    with pytest.raises(ValueError):
+        api.resend_room_invitation(room, invitation)
+    with pytest.raises(ValueError):
+        api.decline_room_invitation(invitation)
+
+
+def test_validate_members_window_search_and_set_mode(monkeypatch):
     calls = []
 
     def send(self, request, **kwargs):
         calls.append((request.method, str(request.url), json.loads(request.content or b"null")))
         url = request.url.path
-        if url.endswith("/members"):
-            return httpx.Response(200, json={"room_id": "room-1", "subject_id": "user-2",
-                                            "member_grant_id": "mg-1"}, request=request)
+        if url.endswith("/invitations"):
+            return httpx.Response(200, json={"room_id": room, "invitation_id": invitation,
+                                            "session_ids": [], "status": "pending",
+                                            "created_at": "2026-01-01T00:00:00Z",
+                                            "expires_at": "2026-01-08T00:00:00Z"}, request=request)
         if url.endswith("/messages/around"):
             return httpx.Response(200, json={"session_id": "s-1", "focus_seq": 12,
                                              "items": [MESSAGE_ROW]}, request=request)
@@ -588,13 +666,18 @@ def test_enroll_validate_members_window_search_and_set_mode(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", send)
     api = make_deployments("https://example.test/agents")
 
-    receipt = api.enroll_room_member("room-1", email="member@example.test")
-    assert receipt["member_grant_id"] == "mg-1"
-    assert calls[0][2] == {"email": "member@example.test"}
+    room, invitation, user = (f"{n:08d}-2222-3333-4444-555555555555" for n in range(1, 4))
+    with pytest.raises(ValueError, match="invite_room_member"):
+        api.enroll_room_member(room, email="member@example.test")
+    with pytest.raises(ValueError, match="invite_room_member"):
+        api.issue_member("rooms", room, invitation, subject_type="user", subject_id=user)
     with pytest.raises(ValueError):
-        api.enroll_room_member("room-1")
+        api.invite_room_member(room)
     with pytest.raises(ValueError):
-        api.enroll_room_member("room-1", email="a@x.test", user_id="user-2")
+        api.invite_room_member(room, email="a@x.test", user_id=user)
+    assert not calls
+    assert api.invite_room_member(room, user_id=user)["status"] == "pending"
+    assert calls[0][2] == {"user_id": user, "session_ids": []}
 
     record = api.add_participant("s-1", "user-2", member_grant_id="mg-1")
     assert record.id == "s-1"

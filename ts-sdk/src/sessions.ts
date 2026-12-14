@@ -822,6 +822,85 @@ export interface RoomParent {
   status: 'live' | 'archived' | 'deleted'; created_at: string;
 }
 export interface RoomCreated extends RoomParent { session_id: string | null }
+
+export type RoomInvitationTarget = ({ email: string; user_id?: never } | { user_id: string; email?: never })
+  & { session_ids?: readonly string[] };
+
+export interface RoomInvitationSessionGrant {
+  session_id: string;
+  grant_id: string;
+}
+
+export interface RoomInvitation {
+  invitation_id: string;
+  room_id: string;
+  session_ids: string[];
+  status: 'pending' | 'accepted' | 'cancelled' | 'declined' | 'expired';
+  created_at: string;
+  expires_at: string;
+  room_title?: string | null;
+  inviter_name?: string | null;
+  member_grant_id?: string | null;
+  session_grants?: RoomInvitationSessionGrant[] | null;
+  email_sent?: boolean | null;
+  email_status?: 'accepted' | 'test_mode' | 'unavailable' | 'failed' | 'unknown' | 'not_attempted' | null;
+}
+
+export interface RoomInvitationList { invitations: RoomInvitation[] }
+
+function invitationId(value: string): string {
+  const id = typeof value === 'string' && canonicalUuid(value);
+  if (!id) throw new TypeError('Invalid room invitation UUID');
+  return id;
+}
+
+function invitationReceipt(row: RoomInvitation, expected: {
+  room?: string; id?: string; status?: RoomInvitation['status']; selected?: string[];
+} = {}): RoomInvitation {
+  const timestamp = (value: string) => typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value));
+  if (!row || (expected.room && expected.room !== row.room_id) || (expected.id && expected.id !== row.invitation_id)
+      || (expected.status && expected.status !== row.status)
+      || !Array.isArray(row.session_ids) || !timestamp(row.created_at) || !timestamp(row.expires_at)
+      || !['pending', 'accepted', 'cancelled', 'declined', 'expired'].includes(row.status)
+      || (row.email_sent != null && typeof row.email_sent !== 'boolean')
+      || (row.email_status != null && !['accepted', 'test_mode', 'unavailable', 'failed', 'unknown', 'not_attempted'].includes(row.email_status))
+      || [row.room_title, row.inviter_name].some(value => value != null && typeof value !== 'string')) {
+    throw new TypeError('Invalid room invitation receipt');
+  }
+  const { status, created_at, expires_at } = row;
+  const result: RoomInvitation = {
+    invitation_id: invitationId(row.invitation_id), room_id: invitationId(row.room_id),
+    session_ids: row.session_ids.map(invitationId), status, created_at, expires_at,
+  };
+  const sessions = new Set(result.session_ids);
+  if (sessions.size !== result.session_ids.length || (expected.selected &&
+      (sessions.size !== expected.selected.length || expected.selected.some(id => !sessions.has(id))))) {
+    throw new TypeError('Invalid room invitation receipt: session selection');
+  }
+  if (status === 'accepted') {
+    if (!row.member_grant_id || !Array.isArray(row.session_grants)) throw new TypeError('Missing room invitation grants');
+    const periods = new Set([invitationId(row.member_grant_id)]);
+    result.session_grants = row.session_grants.map(grant => {
+      const session_id = invitationId(grant?.session_id), grant_id = invitationId(grant?.grant_id);
+      if (!sessions.delete(session_id) || periods.has(grant_id)) throw new TypeError('Invalid room invitation grants');
+      periods.add(grant_id);
+      return { session_id, grant_id };
+    });
+    if (sessions.size) throw new TypeError('Missing room invitation grants');
+  } else {
+    if (row.member_grant_id != null || (row.session_grants != null &&
+        (!Array.isArray(row.session_grants) || row.session_grants.length))) {
+      throw new TypeError('Unexpected room invitation grants');
+    }
+    if (row.session_grants !== undefined) result.session_grants = row.session_grants;
+  }
+  if (row.room_title !== undefined) result.room_title = row.room_title;
+  if (row.inviter_name !== undefined) result.inviter_name = row.inviter_name;
+  if (row.member_grant_id !== undefined) result.member_grant_id = row.member_grant_id === null ? null : invitationId(row.member_grant_id);
+  if (row.email_sent !== undefined) result.email_sent = row.email_sent;
+  if (row.email_status !== undefined) result.email_status = row.email_status;
+  return result;
+}
 export interface RoomChild {
   id: string; room_id: string; title: string | null; token_limit: number | null; agent_turn_limit: number | null;
 }
@@ -1010,6 +1089,7 @@ export class SessionsAPI {
   }
   async issueMember(resource: 'rooms' | 'sessions', resourceId: string, grantId: string,
     subject: { subject_type: 'user' | 'agent'; subject_id: string; member_grant_id?: string | null }): Promise<GrantPeriod> {
+    if (resource === 'rooms' && subject.subject_type === 'user') throw new TypeError('Use inviteRoomMember for people');
     if (!this.http.post) throw new Error('Grant issuance requires a writable HTTP client');
     return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}`,
       { subject_type: subject.subject_type, subject_id: subject.subject_id, member_grant_id: subject.member_grant_id ?? null });
@@ -1329,30 +1409,74 @@ export class SessionsAPI {
     return roomMessageFromWire(payload, payload.session_id, payload.message_id);
   }
 
-  /**
-   * Enroll an existing account in the parent (`POST /rooms/{room_id}/members`).
-   * Returns its current membership period; does not grant access to any child.
-   * A fresh enrollment sends one best-effort `room_invite` email to the
-   * account address (the typed address when enrolling by email); unverified
-   * account emails are skipped, and a retried enrollment never re-sends.
-   * The receipt reports `email_sent`: true only when this request minted the
-   * membership period and the best-effort mail was accepted.
-   */
-  async enrollRoomMember(roomId: string, target: {email:string} | {user_id:string}) {
-    if (!this.http.post) throw new Error('Room enrollment requires a writable HTTP client');
-    const receipt = await this.http.post<{room_id:string; subject_id:string; member_grant_id:string; email_sent:boolean}>(
-      `/rooms/${encodeURIComponent(roomId)}/members`, target, { retries: 1, redirect: 'error' });
-    if (receipt?.room_id !== roomId || !roomId.trim() ||
-        typeof receipt.subject_id !== 'string' || !receipt.subject_id.trim() ||
-        typeof receipt.member_grant_id !== 'string' || !receipt.member_grant_id.trim() ||
-        typeof receipt.email_sent !== 'boolean' ||
-        ('user_id' in target && receipt.subject_id !== target.user_id)) throw new TypeError('Invalid membership receipt');
-    const { room_id, subject_id, member_grant_id, email_sent } = receipt;
-    return { room_id, subject_id, member_grant_id, email_sent };
+  /** @deprecated Direct enrollment is disabled. Create an invitation instead. */
+  async enrollRoomMember(_roomId: string, _target: {email:string} | {user_id:string}): Promise<never> {
+    throw new TypeError('Direct enrollment is disabled; use inviteRoomMember');
+  }
+
+  private async postInvitation(path: string, body?: Record<string, unknown>): Promise<RoomInvitation> {
+    if (!this.http.post) throw new Error('Room invitations require a writable HTTP client');
+    return this.http.post<RoomInvitation>(path, body, { retries: 1, redirect: 'error' });
+  }
+
+  /** Invite an existing account. Mail acceptance is independent of consent. */
+  async inviteRoomMember(roomId: string, target: RoomInvitationTarget): Promise<RoomInvitation> {
+    const room = invitationId(roomId);
+    const { email, user_id, session_ids = [] } = target;
+    if ((email === undefined) === (user_id === undefined) || !Array.isArray(session_ids)
+        || (email !== undefined && (typeof email !== 'string' || !email.trim()))) {
+      throw new TypeError('Provide exactly one email or user_id and an optional session_ids array');
+    }
+    const recipient = email !== undefined ? { email: email.trim() } : { user_id: invitationId(user_id!) };
+    const selected = session_ids.map(invitationId);
+    if (new Set(selected).size !== selected.length) throw new TypeError('Duplicate room invitation session');
+    return invitationReceipt(await this.postInvitation(`/rooms/${room}/invitations`,
+      { ...recipient, session_ids: selected }), { room, status: 'pending', selected });
+  }
+
+  private async invitationList(path: string, room?: string): Promise<RoomInvitationList> {
+    const page = await this.http.get<RoomInvitationList>(path);
+    if (!Array.isArray(page?.invitations)) throw new TypeError('Invalid room invitation list');
+    return { invitations: page.invitations.map(row => invitationReceipt(row, { room })) };
+  }
+
+  async listRoomInvitations(roomId: string): Promise<RoomInvitationList> {
+    const room = invitationId(roomId);
+    return this.invitationList(`/rooms/${room}/invitations`, room);
+  }
+
+  async listMyRoomInvitations(): Promise<RoomInvitationList> {
+    return this.invitationList('/room-invitations');
+  }
+
+  async getRoomInvitation(invitation: string): Promise<RoomInvitation> {
+    const id = invitationId(invitation);
+    return invitationReceipt(await this.http.get<RoomInvitation>(`/room-invitations/${id}`), { id });
+  }
+
+  /** Explicit recipient decision. Requires the invited user's authenticated session. */
+  async acceptRoomInvitation(invitation: string): Promise<RoomInvitation> {
+    const id = invitationId(invitation);
+    return invitationReceipt(await this.postInvitation(`/room-invitations/${id}/accept`), { id, status: 'accepted' });
+  }
+
+  async declineRoomInvitation(invitation: string): Promise<RoomInvitation> {
+    const id = invitationId(invitation);
+    return invitationReceipt(await this.postInvitation(`/room-invitations/${id}/decline`), { id, status: 'declined' });
+  }
+
+  async cancelRoomInvitation(roomId: string, invitation: string): Promise<RoomInvitation> {
+    const room = invitationId(roomId), id = invitationId(invitation);
+    return invitationReceipt(await this.postInvitation(`/rooms/${room}/invitations/${id}/cancel`), { room, id, status: 'cancelled' });
+  }
+
+  async resendRoomInvitation(roomId: string, invitation: string): Promise<RoomInvitation> {
+    const room = invitationId(roomId), id = invitationId(invitation);
+    return invitationReceipt(await this.postInvitation(`/rooms/${room}/invitations/${id}/resend`), { room, id, status: 'pending' });
   }
 
   /** Grant access to this child only. The user must already be a current parent member;
-   * pass the enrollment receipt's member_grant_id to require that exact period. */
+   * pass the current member_grant_id to require that exact period. */
   async addParticipant(sessionId: string, userId: string, memberGrantId?: string): Promise<RoomRecord> {
     if (!this.http.post) throw new Error('Room participants require a writable HTTP client');
     const payload = await this.http.post<Record<string, unknown>>(
@@ -1367,8 +1491,7 @@ export class SessionsAPI {
    * Adds an existing parent member to this child by account email
    * (`POST /sessions/{session_id}/room/participants` with `email`). The address must
    * resolve to exactly one existing HyperCLI account; anything else gets the
-   * backend's single 404 `room_person_not_added`. The invitation email belongs
-   * to the parent enrollment (`enrollRoomMember`): this child grant sends none.
+   * backend's single 404 `room_person_not_added`. This child grant sends no email.
    * Pass memberGrantId to require the exact parent enrollment period.
    * The authenticated caller must be the room owner; agent runtime keys are
    * refused.

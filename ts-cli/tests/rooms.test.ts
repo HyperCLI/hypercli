@@ -141,19 +141,56 @@ describe('hyper rooms', () => {
     expect(client).not.toHaveBeenCalled();
   });
 
-  const member = { room_id: PARENT_ID, subject_id: OWNER_ID, member_grant_id: PARENT_MEMBER_PERIOD, email_sent: false };
+  const member = { room_id: PARENT_ID, invitation_id: CHILD_GRANT_PERIOD, session_ids: [], status: 'pending',
+    created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-08T00:00:00Z', email_sent: false };
   const child = {
     ...parent, kind: 'room', id: SESSION_ID, session_id: SESSION_ID, room_id: PARENT_ID,
     configured_token_limit: null, configured_agent_turn_limit: null,
     agents: [], users: [{ user_id: OWNER_ID, name: 'Private', role: 'owner' }], setup_revision: 1,
   };
 
-  it('enrolls only the parent and preserves a false mail result without exposing extra fields', async () => {
+  it('invites without granting and preserves a false mail result without exposing extra fields', async () => {
     const post = vi.fn().mockResolvedValue({ ...member, email: 'private@example.org' });
     await rooms.run(membershipContext(post), ['invite', PARENT_ID, ' person@example.org ', '--json']);
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${PARENT_ID}/members`, { email: 'person@example.org' },
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${PARENT_ID}/invitations`, { email: 'person@example.org', session_ids: [] },
       { retries: 1, redirect: 'error' });
     expect(JSON.parse(stdout)).toEqual(member);
+  });
+
+  it('invites by account with explicit child selection', async () => {
+    const session_ids = [SESSION_ID, AGENT_B];
+    const post = vi.fn().mockResolvedValue({ ...member, session_ids });
+    await rooms.run(membershipContext(post), ['invite', PARENT_ID, '--user-id', OWNER_ID, '--session', SESSION_ID, '--session', AGENT_B]);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${PARENT_ID}/invitations`, { user_id: OWNER_ID, session_ids },
+      { retries: 1, redirect: 'error' });
+  });
+
+  it.each([
+    [['invitations'], '/room-invitations'],
+    [['invitations', PARENT_ID], `/rooms/${PARENT_ID}/invitations`],
+    [['invitation', CHILD_GRANT_PERIOD], `/room-invitations/${CHILD_GRANT_PERIOD}`],
+  ] as const)('reviews without writing: %j', async (args, path) => {
+    const get = vi.fn().mockResolvedValue(args[0] === 'invitations' ? { invitations: [member] } : member);
+    const sessions = new SessionsAPI({ get });
+    await rooms.run({ ...membershipContext(vi.fn()), client: async () => ({ sessions }) as HyperCLI }, [...args]);
+    expect(get).toHaveBeenCalledExactlyOnceWith(path);
+  });
+
+  it.each(['accept', 'decline'])('directs %s to signed-in review without using CLI credentials', async action => {
+    const { ctx, client } = setup();
+    vi.stubEnv('HYPER_AGENTS_API_BASE', 'https://api.dev.hypercli.com/agents');
+    await expect(rooms.run(ctx, [`${action}-invite`, CHILD_GRANT_PERIOD]))
+      .rejects.toThrow(`Sign in as the recipient and review in the web app: https://app.dev.hypercli.com/room-invitations/${CHILD_GRANT_PERIOD}`);
+    expect(client).not.toHaveBeenCalled();
+    expect(stdout).toBe('');
+  });
+
+  it.each(['resend', 'cancel'])('requires an explicit %s action', async action => {
+    const post = vi.fn().mockResolvedValue({ ...member, status: action === 'cancel' ? 'cancelled' : 'pending' });
+    await rooms.run(membershipContext(post), [`${action}-invite`, PARENT_ID, CHILD_GRANT_PERIOD]);
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      `/rooms/${PARENT_ID}/invitations/${CHILD_GRANT_PERIOD}/${action}`,
+      undefined, { retries: 1, redirect: 'error' });
   });
 
   it('reports mail acceptance without claiming delivery', async () => {
@@ -180,7 +217,7 @@ describe('hyper rooms', () => {
   });
 
   it.each([
-    ['invite', PARENT_ID, { ...member, email_sent: null }],
+    ['invite', PARENT_ID, { ...member, status: 'enrolled' }],
     ['participant', SESSION_ID, { ...child, session_id: AGENT_A, id: AGENT_A }],
   ] as const)('prints no success on an invalid %s receipt', async (command, id, response) => {
     const post = vi.fn().mockResolvedValue(response);
@@ -192,6 +229,9 @@ describe('hyper rooms', () => {
   it.each([
     ['invite', PARENT_ID], ['invite', PARENT_ID, '  '], ['participant', SESSION_ID, 'a@b.org', 'extra'],
     ['invite', PARENT_ID, 'a@b.org', '--member-grant-id', PARENT_MEMBER_PERIOD],
+    ['invite', PARENT_ID, 'a@b.org', '--user-id', OWNER_ID],
+    ['accept-invite'], ['decline-invite', 'invalid'], ['resend-invite', PARENT_ID],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID],
     ['participant', SESSION_ID, 'a@b.org', '--member-grant-id', ' '],
     ['participant', SESSION_ID, 'a@b.org', '--member-grant-id', 'a', '--member-grant-id', 'b'],
   ])('refuses invalid membership arguments offline: %s %s %s', async (...args) => {

@@ -28,7 +28,7 @@ ORDERS = (
 )
 
 SKILL_REMOVED = "/agents/skills/{skill_id}"
-ROOM_ADDED = "/agents/rooms/{room_id}/members"
+ROOM_ADDED = "/agents/room-invitations/{invitation_id}/accept"
 WEBHOOK_COLLECTION = "/agents/deployments/{agent_id}/webhooks"
 WEBHOOK_ITEM = "/agents/deployments/{agent_id}/webhooks/{webhook_id}"
 # Belongs to no surface and drifted upstream: not theirs to publish.

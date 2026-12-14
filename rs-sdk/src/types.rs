@@ -2096,6 +2096,10 @@ pub enum DeploymentEvent {
     RunnerPresence(RunnerPresenceEvent),
     /// A multiparty room was created.
     RoomCreated(RoomCreatedEvent),
+    /// Payload-free invalidation; refresh invitation lists over REST.
+    RoomInvitationsChanged,
+    /// Payload-free invalidation; refresh room access over REST.
+    RoomAccessChanged,
     /// Reaction snapshot tick for one room message.
     ReactionTick(crate::reactions::RoomReactionTick),
     /// A reaction was added to a session message.
@@ -2112,6 +2116,8 @@ impl DeploymentEvent {
             Self::ImportStatus(_) => "deployment.import_status",
             Self::RunnerPresence(_) => "runner.presence",
             Self::RoomCreated(_) => "roomCreated",
+            Self::RoomInvitationsChanged => "roomInvitationsChanged",
+            Self::RoomAccessChanged => "roomAccessChanged",
             Self::ReactionTick(_) => "roomReaction",
             Self::AddReaction(_) => "addReaction",
             Self::RemoveReaction(_) => "removeReaction",
@@ -2189,6 +2195,10 @@ pub fn deployment_event_from_wire(
                 Err(_) => Ok(None),
             }
         }
+        "roomInvitationsChanged" if record.len() == 1 => {
+            Ok(Some(DeploymentEvent::RoomInvitationsChanged))
+        }
+        "roomAccessChanged" if record.len() == 1 => Ok(Some(DeploymentEvent::RoomAccessChanged)),
         "roomCreated" => {
             if string_field("room_id").is_none_or(str::is_empty) {
                 return Ok(None);

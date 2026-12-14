@@ -34,6 +34,10 @@ mod renders;
 mod room_prompt;
 pub use room_prompt::{format_room_prompt, unroll_room_prompt, RoomPromptDraft};
 mod rooms;
+pub use rooms::invitations::{
+    RoomInvitation, RoomInvitationEmailStatus, RoomInvitationList, RoomInvitationSessionGrant,
+    RoomInvitationStatus,
+};
 mod routines;
 mod runners;
 mod runtime_auth;

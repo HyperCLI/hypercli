@@ -10,6 +10,8 @@ use serde_json::{json, Map, Value};
 
 use crate::{HyperCliClient, HyperCliError};
 
+pub(crate) mod invitations;
+
 /// One verified human roster entry on a room read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomUser {
@@ -706,7 +708,7 @@ impl GrantResource {
     }
 }
 
-/// Enrollment target for [`RoomsClient::enroll_room_member`]: an existing
+/// Invitation target for [`RoomsClient::invite_room_member`]: an existing
 /// account by id, or its typed address.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RoomMemberTarget {
@@ -1212,62 +1214,19 @@ impl RoomsClient<'_> {
         Ok(room_message_from_wire(&record, receipt_session, message_id))
     }
 
-    /// Enroll an existing account in the parent (`POST /rooms/{room_id}/members`);
-    /// returns the current membership period. Does not grant access to any
-    /// child. A fresh enrollment sends one best-effort invite email.
+    /// Direct human enrollment is disabled. Use [`Self::invite_room_member`].
     pub async fn enroll_room_member(
         &self,
-        room_id: &str,
-        target: &RoomMemberTarget,
+        _room_id: &str,
+        _target: &RoomMemberTarget,
     ) -> Result<RoomEnrollmentReceipt, HyperCliError> {
-        let body = match target {
-            RoomMemberTarget::Email(address) => json!({ "email": address }),
-            RoomMemberTarget::UserId(user_id) => json!({ "user_id": user_id }),
-        };
-        let record = Self::read_object(
-            self.request(Method::POST, &["rooms", room_id, "members"])?
-                .json(&body),
-        )
-        .await?;
-        let invalid = |detail: &str| {
-            Err(HyperCliError::InvalidResponse(detail.to_owned()))
-        };
-        if record
-            .get("room_id")
-            .and_then(Value::as_str)
-            .is_none_or(|listed| listed != room_id)
-        {
-            return invalid("Invalid membership receipt");
-        }
-        let Some(subject_id) = record
-            .get("subject_id")
-            .and_then(Value::as_str)
-            .filter(|subject| !subject.trim().is_empty())
-        else {
-            return invalid("Invalid membership receipt");
-        };
-        let Some(member_grant_id) = record
-            .get("member_grant_id")
-            .and_then(Value::as_str)
-            .filter(|grant| !grant.trim().is_empty())
-        else {
-            return invalid("Invalid membership receipt");
-        };
-        if let RoomMemberTarget::UserId(user_id) = target {
-            if subject_id != user_id {
-                return invalid("Invalid membership receipt");
-            }
-        }
-        Ok(RoomEnrollmentReceipt {
-            room_id: room_id.to_owned(),
-            subject_id: subject_id.to_owned(),
-            member_grant_id: member_grant_id.to_owned(),
-        })
+        let invalid = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
+        invalid("Direct enrollment is disabled; use invite_room_member")
     }
 
     /// Grant access to this child only, by account id
     /// (`POST /sessions/{session_id}/room/participants`). The user must
-    /// already be a current parent member; pass the enrollment receipt's
+    /// already be a current parent member; pass the current
     /// member grant id to require that exact period.
     pub async fn add_participant(
         &self,
@@ -1375,6 +1334,9 @@ impl RoomsClient<'_> {
         grant_id: &str,
         subject: &RoomGrantSubject<'_>,
     ) -> Result<GrantPeriod, HyperCliError> {
+        if resource == GrantResource::Rooms && subject.subject_type == "user" {
+            return Err(HyperCliError::InvalidResponse("Use invite_room_member for people".into()));
+        }
         let record = Self::read_object(
             self.request(
                 Method::POST,
