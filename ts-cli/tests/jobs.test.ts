@@ -486,4 +486,10 @@ describe('hyper jobs', () => {
     expect(ctx.client).not.toHaveBeenCalled();
     expect(stdout()).toContain('hyper jobs exec <id> [--timeout SEC] -- CMD...');
   });
+
+  it('suggests exec for a near miss', async () => {
+    const ctx = makeCtx(fakeClient(), 'table');
+
+    await expect(jobs.run(ctx, ['exe'])).rejects.toThrow(/did you mean 'exec'/);
+  });
 });

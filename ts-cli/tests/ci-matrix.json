@@ -200,10 +200,10 @@
         { "argv": ["get", "--help"] },
         { "argv": ["token", "--help"] },
         { "argv": ["logs", "--help"] },
+        { "argv": ["exec", "--help"] },
         { "argv": ["cancel", "--help"] },
         { "argv": ["ls", "--help"], "alias": true },
-        { "argv": ["extend", "--help"], "hidden": true },
-        { "argv": ["exec", "--help"] }
+        { "argv": ["extend", "--help"], "hidden": true }
       ]
     },
     "flow": {

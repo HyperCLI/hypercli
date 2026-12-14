@@ -27,7 +27,7 @@ export const usage = [
 ];
 
 const HIDDEN_COMMANDS = ['extend'];
-const COMMANDS = ['gpus', 'create', 'list', 'get', 'token', 'logs', 'cancel', ...HIDDEN_COMMANDS];
+const COMMANDS = ['gpus', 'create', 'list', 'get', 'token', 'logs', 'exec', 'cancel', ...HIDDEN_COMMANDS];
 
 const CREATE_OPTIONS_HELP = `Create options:
   --image IMG           Docker image (required)
