@@ -16,6 +16,8 @@ class ClientPrivacyTest(unittest.TestCase):
         (self.state / "openclaw.json").write_text("{}")
         self.client = self.state / "client"
         self.db = self.client / "credentials.sqlite"
+        self.control = self.state / "control"
+        self.pins = self.control / "services.sqlite"
 
     def init(self, *, reject=False, state=None):
         result = subprocess.run(
@@ -28,6 +30,66 @@ class ClientPrivacyTest(unittest.TestCase):
             capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode == 0, not reject, result.stderr)
+
+    def test_runtime_pins_on_every_init_with_or_without_client(self):
+        self.control.mkdir()
+        self.control.chmod(0o755)
+        self.pins.write_bytes(b"pins")
+        inode = self.pins.stat().st_ino
+        for mode, expected in ((0o660, 0o600), (0o444, 0o400), (0o644, 0o600)):
+            with self.subTest(mode=oct(mode)):
+                self.pins.chmod(mode)
+                self.init()
+                self.assertEqual(stat.S_IMODE(self.pins.stat().st_mode), expected)
+                self.assertEqual(self.pins.stat().st_ino, inode)
+                self.assertEqual(self.pins.read_bytes(), b"pins")
+                self.assertEqual(stat.S_IMODE(self.control.stat().st_mode), 0o755)
+            self.client.mkdir(exist_ok=True)
+
+    def test_missing_runtime_pins_stay_missing(self):
+        self.init()
+        self.assertFalse(self.control.exists())
+        self.control.mkdir()
+        self.init()
+        self.assertFalse(self.pins.exists())
+
+    def test_refuses_runtime_pin_aliases_and_special_files(self):
+        other = self.home / "other"
+        other.mkdir()
+        target = other / "services.sqlite"
+        target.touch()
+        target.chmod(0o644)
+        self.control.symlink_to(other)
+        self.init(reject=True)
+        self.control.unlink()
+        self.control.mkdir()
+        self.pins.symlink_to(target)
+        self.init(reject=True)
+        self.pins.unlink()
+        os.link(target, self.pins)
+        self.init(reject=True)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+        self.pins.unlink()
+        os.mkfifo(self.pins)
+        self.init(reject=True)
+        self.pins.unlink()
+        self.pins.touch()
+        self.pins.chmod(0o644)
+        alias = self.home / "alias"
+        alias.symlink_to(self.state)
+        self.init(state=f"{alias}/", reject=True)
+        self.assertEqual(stat.S_IMODE(self.pins.stat().st_mode), 0o644)
+        self.assertFalse((self.state / "workspace").exists())
+
+    def test_refuses_world_writable_runtime_pins(self):
+        self.control.mkdir()
+        self.pins.touch()
+        for path in (self.control, self.pins):
+            with self.subTest(path=path):
+                self.control.chmod(0o700)
+                path.chmod(0o777)
+                self.init(reject=True)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o777)
 
     def test_existing_store_on_every_init(self):
         self.client.mkdir()
@@ -135,13 +197,16 @@ class ClientPrivacyTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getuid() == 0, "needs chown in a disposable container")
     def test_refuses_foreign_owner(self):
-        self.client.mkdir()
-        os.chown(self.client, 1000, 1000)
-        self.init(reject=True)
-        os.chown(self.client, 0, 0)
-        self.db.touch()
-        os.chown(self.db, 1000, 1000)
-        self.init(reject=True)
+        for directory, db in ((self.control, self.pins), (self.client, self.db)):
+            with self.subTest(directory=directory):
+                directory.mkdir()
+                os.chown(directory, 1000, 1000)
+                self.init(reject=True)
+                os.chown(directory, 0, 0)
+                db.touch()
+                os.chown(db, 1000, 1000)
+                self.init(reject=True)
+                db.unlink()
 
 
 if __name__ == "__main__":
