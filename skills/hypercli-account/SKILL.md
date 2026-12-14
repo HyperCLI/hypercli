@@ -1,5 +1,10 @@
 ---
 name: hypercli-account
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-agents
+  - hypercli-auth
 description: >
   Inspect the active HyperCLI identity, capabilities, and entitlements with
   hyper me, read session persona guidance with hyper persona, discover live

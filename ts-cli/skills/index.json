@@ -9,6 +9,11 @@
         "hyper configure",
         "hyper skills",
         "hyper skills get <skill> <artifact>"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-auth"
       ]
     },
     {
@@ -16,6 +21,12 @@
       "description": "Publish a typed evidence, chart, table, document, rich-media, or interactive reply artifact in a hosted HyperCLI DM, then check the durable answer. Use for requests to create, visualize, show, ask, resend, or inspect an artifact and its receipt. Do not use it for host approval, native permission, credential collection, or an external action; those remain on their owning surfaces.",
       "commands": [
         "hyper skills generate-artifact"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents",
+        "hypercli-auth"
       ]
     },
     {
@@ -31,6 +42,12 @@
         "hyper user",
         "hyper agent <id> soul",
         "hyper configure"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents",
+        "hypercli-auth"
       ]
     },
     {
@@ -53,6 +70,14 @@
         "hyper agents routes add <agent> <name> --port N",
         "hyper agents archive <agent>",
         "hyper agents restore <agent>"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "generate-artifact",
+        "hypercli-account",
+        "hypercli-auth",
+        "hypercli-host"
       ]
     },
     {
@@ -63,6 +88,11 @@
         "hyper me",
         "hyper me --json",
         "hyper agents shell <agent>"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents"
       ]
     },
     {
@@ -79,6 +109,12 @@
         "hyper jobs extend <job> --seconds N",
         "hyper jobs exec <job> -- nvidia-smi",
         "hyper jobs cancel <job> --yes"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "generate-artifact",
+        "hypercli-auth"
       ]
     },
     {
@@ -95,6 +131,12 @@
         "hyper flow wait RENDER_ID --timeout 600 --json",
         "hyper flow list --json",
         "hyper flow cancel RENDER_ID --yes"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-auth",
+        "hypercli-knowledge"
       ]
     },
     {
@@ -106,6 +148,13 @@
         "hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]",
         "hyper host connect <host> <port> [local-port]",
         "hyper host exec <exposure-id> [--stdin]"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents",
+        "hypercli-host-connect",
+        "hypercli-host-exec"
       ]
     },
     {
@@ -114,6 +163,13 @@
       "commands": [
         "hyper host publish <host> <agent-id> connect <port>",
         "hyper host connect <host> <port> [local-port]"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents",
+        "hypercli-host",
+        "hypercli-host-exec"
       ]
     },
     {
@@ -122,6 +178,13 @@
       "commands": [
         "hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]",
         "hyper --json host exec <exposure-id>"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents",
+        "hypercli-host",
+        "hypercli-host-connect"
       ]
     },
     {
@@ -141,6 +204,12 @@
         "hyper memory chunks <session-id> --limit 50 --json",
         "hyper memory tail <session-id> --n 20 --json",
         "hyper memory rebuild <session-id> --json"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-auth",
+        "hypercli-flows"
       ]
     },
     {
@@ -152,6 +221,11 @@
         "hyper voice clone \"Hello world\" --file reference.wav --out cloned.mp3",
         "hyper voice clone \"Hello world\" --url https://example.com/reference.wav --out cloned.mp3",
         "hyper voice transcribe speech.wav --language en --out transcript.txt"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-auth"
       ]
     }
   ]

@@ -1,5 +1,10 @@
 ---
 name: hypercli-compute
+version: 1
+firstrun: false
+related_skills:
+  - generate-artifact
+  - hypercli-auth
 description: >
   Browse live GPU inventory and create, inspect, connect to, and control GPU
   jobs with hyper jobs. Use for GPU capacity, job submission, authenticated

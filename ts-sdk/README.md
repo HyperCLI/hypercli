@@ -569,14 +569,12 @@ and labels "Allow exact expansion" / "Keep current access". Approval needed (C14
 uses `approve` / "Approve" plus ordinary dismissal; Details is local inspection,
 not a reply option. These conventions create no new Backend kind or authority.
 
-C05 therefore remains partial: the app has protected handoff and durable Not now,
-but no correlated broker validation/disposal/authentication/`complete` outcome.
-R05 remains covered only under its narrower no-fabricated-login requirement. C07
-has receipt evidence, not authoritative current connection/revocation status.
-B05's Damian scripted demo path remains unverified even though direct
-`PublishedArtifact` rendering is covered. Signed file-download URLs prove only a
-file-download capability; they do not close any of these credential, receipt, or
-demo-verification limits.
+The handoff therefore has limits: the app has protected handoff and durable
+Not now, but no correlated broker validation/disposal/authentication/`complete`
+outcome. Receipt evidence is rendered, not authoritative current
+connection/revocation status. Signed file-download URLs prove only a
+file-download capability; they do not close any of these credential or receipt
+limits.
 
 Rich website/image/video/PDF/file-export/handoff URLs are **inert until a
 deliberate app Load/Open action**. Construction, parsing, and initial card

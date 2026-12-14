@@ -13,6 +13,16 @@ const agentsSkill = read('skills/hypercli-agents/SKILL.md');
 const generatedAgents = JSON.parse(read('ts-cli/skills/hypercli-agents.json')) as { markdown: string };
 const source = read('ts-sdk/src/artifacts.ts');
 
+/** The Markdown body of a SKILL.md source, without its YAML frontmatter block.
+ * The bundled projection publishes exactly this body: the frontmatter's
+ * metadata travels as structured fields instead (services/hypercli-skills). */
+function bodyOf(skillMd: string): string {
+  const lines = skillMd.replace(/\r\n/g, '\n').split('\n');
+  if (lines[0] !== '---') return skillMd;
+  const closing = lines.indexOf('---', 1);
+  return lines.slice(closing + 1).join('\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd() + '\n';
+}
+
 const registeredTypes = [...source.matchAll(/static readonly dataType = '([^']+)'/g)].map(match => match[1]);
 const artifactModels = [...source.matchAll(/export class (\w+Artifact) extends/g)].map(match => match[1]);
 
@@ -26,7 +36,9 @@ describe('public artifact guidance', () => {
       for (const type of registeredTypes) expect(document, `${name} missing ${type}`).toContain(type);
       for (const model of artifactModels) expect(document, `${name} missing ${model}`).toContain(model);
     }
-    expect(generated.markdown).toBe(skill);
+    // The bundle carries the frontmatter-free body; the source keeps its frontmatter.
+    expect(generated.markdown).toBe(bodyOf(skill));
+    expect(generated.markdown.startsWith('---')).toBe(false);
     expect(readme).toContain('Complete 51-type constructor registry');
     for (const document of [agentsSkill, generatedAgents.markdown]) {
       expect(document).toContain('complete 52-class SDK inventory');
@@ -113,13 +125,18 @@ describe('public artifact guidance', () => {
         'exact revision identity and attempt token',
         'Connected comes only from real integration state',
         'Cancel/Return neither cancels a provider flow nor infers success',
-        'C05',
-        'remains partial',
-        'no-fabricated-login',
+        // The credential-handoff limits: no document may claim a correlated
+        // broker result, a `complete` outcome, or more than download proof.
+        'correlated broker',
+        '`complete` outcome',
         'authoritative provider/connection ID and current-status source exists',
-        "B05's Damian scripted demo path remains unverified",
         'Signed file-download URLs prove only',
       ]) expect(normalized, `${name} missing ${contract}`).toContain(contract);
+    }
+    for (const name of ['skill', 'readme', 'generated'] as const) {
+      const document = { skill, readme, generated: generated.markdown }[name];
+      expect(document, `${name} must not leak internal QA identifiers`).not.toMatch(/\b(C05|R05|B05|R08|C07)\b/);
+      expect(document, `${name} must not name a private individual`).not.toContain('Damian');
     }
   });
 });

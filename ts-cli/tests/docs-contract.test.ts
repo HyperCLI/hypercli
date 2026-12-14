@@ -162,11 +162,10 @@ describe('TS CLI documentation and generated skill contract', () => {
       'exact revision identity and attempt token',
       '**Connected** comes only from real integration state',
       'Local **Cancel** and **Return to original task** neither cancel a provider flow nor infer success',
-      'C05 remains partial',
-      'R05 remains covered only under its narrower no-fabricated-login requirement',
-      'C07 renders supplied receipt evidence, including `accountAlias`',
+      'The handoff therefore has limits',
+      'no correlated broker result establishes one-time validation, disposal, authentication, connection, or a `complete` outcome',
+      'Receipt evidence is rendered, including `accountAlias`',
       'production **Status unknown** remains correct',
-      "B05's Damian scripted demo path remains unverified",
       'Signed file-download URLs prove only a file-download capability',
     ]) expect(page, `artifact app guidance missing ${contract}`).toContain(contract);
   });

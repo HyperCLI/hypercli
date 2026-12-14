@@ -1,5 +1,11 @@
 ---
 name: hypercli-host
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-agents
+  - hypercli-host-connect
+  - hypercli-host-exec
 description: >
   Request owner-approved access to an exact host port or one-shot command from
   an agent, and publish or consume host resources with `hyper host`. Use for

@@ -1,5 +1,12 @@
 ---
 name: hypercli-agents
+version: 1
+firstrun: false
+related_skills:
+  - generate-artifact
+  - hypercli-account
+  - hypercli-auth
+  - hypercli-host
 description: >
   Create, run, inspect, and control managed HyperCLI agents. Use for
   `hyper agents` lifecycle and wait, one-shot prompts and session history
@@ -172,8 +179,8 @@ pixel 269 at 1280 wide. Boxes are approximate: for a small target, capture
 closer and ask again instead of clicking a guess. Reject an empty box (`left`
 not below `right`, or `top` not below `bottom`).
 
-Where the catalog offers `decision-maker`, load it for the R08 voice-turn
-question and map `questions.next.instructions` to `question`, serialize its
+Where the catalog offers `decision-maker`, load it for a decision question
+and map `questions.next.instructions` to `question`, serialize its
 state as one JSON string, and map `questions.next.criteria` to `choices`. The
 MCP tool fixes the internal question ID to `decision`; do not send the raw
 System One `model` or `questions.next` envelope and do not look for `answers`

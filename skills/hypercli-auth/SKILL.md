@@ -1,5 +1,9 @@
 ---
 name: hypercli-auth
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-agents
 description: >
   Diagnose and configure HyperCLI credentials, API bases, and inactive keys,
   and authenticate hosted Buzz coding-runtime harnesses. Use when choosing

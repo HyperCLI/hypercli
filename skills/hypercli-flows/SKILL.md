@@ -1,5 +1,10 @@
 ---
 name: hypercli-flows
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-auth
+  - hypercli-knowledge
 description: >
   Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3
   families today). Use for hyper flow catalog and describe discovery,

@@ -1,5 +1,9 @@
 ---
 name: hypercli-voice
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-auth
 description: >
   Generate speech by cloning a reference voice with hyper voice clone
   (--file or --url reference audio, saved with --out), transcribe audio

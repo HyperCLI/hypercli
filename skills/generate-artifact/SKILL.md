@@ -1,5 +1,10 @@
 ---
 name: generate-artifact
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-agents
+  - hypercli-auth
 description: >
   Publish a typed evidence, chart, table, document, rich-media, or interactive
   reply artifact in a hosted HyperCLI DM, then check the durable answer. Use for
@@ -208,12 +213,11 @@ explicitly means **No audio**, `audio:true` means known audio, and omission mean
 unknown and is never guessed. Do not fetch or infer missing metadata.
 
 `CredentialHandoffArtifact` supports **Open protected handoff** or **Not now**.
-Not now is ordinary dismissal, not a hidden reply option. C05 remains partial:
-there is no correlated broker validation/disposal/authentication/connection or
-`complete` outcome. R05 remains covered only under its narrower no-fabricated-login
-requirement, and B05's Damian scripted demo path remains unverified despite direct
-`PublishedArtifact` coverage. Signed file-download URLs prove only file-download
-capability; they do not close these credential/status gaps or verify that demo.
+Not now is ordinary dismissal, not a hidden reply option. The handoff has no
+correlated broker validation, disposal, authentication, connection, or
+`complete` outcome: a published handoff proves that the card was delivered,
+never that the credential was used or connected. Signed file-download URLs prove
+only file-download capability; they do not close these credential/status gaps.
 Recipes are **not batch** publication or execution: every referenced artifact
 retains independent publication and authority.
 

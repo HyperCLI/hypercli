@@ -1,5 +1,11 @@
 ---
 name: hypercli-host-exec
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-agents
+  - hypercli-host
+  - hypercli-host-connect
 description: >
   Run one exact owner-approved command on the owner's machine from a hosted
   agent and report the observed exit code and output. Use for a host-side

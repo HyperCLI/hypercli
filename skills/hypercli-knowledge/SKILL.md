@@ -1,5 +1,10 @@
 ---
 name: hypercli-knowledge
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-auth
+  - hypercli-flows
 description: >
   Upload, inspect, download, and delete arbitrary account files in private
   30-day storage (hyper files), manage durable HyperCLI shared knowledge

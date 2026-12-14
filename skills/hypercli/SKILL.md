@@ -1,5 +1,9 @@
 ---
 name: hypercli
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-auth
 description: >
   Operate HyperCLI product APIs, GPU jobs, media flows, voice, managed
   agents, and host access with the `hyper` CLI. Use as the router for identity,

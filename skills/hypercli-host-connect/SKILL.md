@@ -1,5 +1,11 @@
 ---
 name: hypercli-host-connect
+version: 1
+firstrun: false
+related_skills:
+  - hypercli-agents
+  - hypercli-host
+  - hypercli-host-exec
 description: >
   Forward one owner-approved TCP port from the owner's computer into a hosted
   agent. Use for a local dev server, preview, or service behind a host proxy
