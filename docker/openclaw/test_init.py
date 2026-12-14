@@ -58,9 +58,12 @@ class ClientPrivacyTest(unittest.TestCase):
     def test_state_alias_without_client_still_initializes_workspace(self):
         alias = self.home / "alias"
         alias.symlink_to(self.state)
-        self.init(state=f"{alias}/")
-        self.assertTrue((self.state / "workspace").is_dir())
-        self.assertFalse(self.client.exists())
+        for path in (f"{alias}/", alias / ".." / self.state.name):
+            with self.subTest(path=path):
+                self.init(state=path)
+                self.assertTrue((self.state / "workspace").is_dir())
+                self.assertFalse(self.client.exists())
+                (self.state / "workspace").rmdir()
 
     def test_rejects_state_alias_before_writes(self):
         alias = self.home / "alias"

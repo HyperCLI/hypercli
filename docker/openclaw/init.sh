@@ -21,10 +21,10 @@ import sys
 parts = Path(sys.argv[1]).parts
 # Leave ordinary startup alone without a client. Missing/../ paths can
 # resolve differently after mkdir -p, so always walk those below.
-if ".." not in parts:
-    try:
-        os.lstat(os.path.join(sys.argv[1], "client"))
-    except FileNotFoundError:
+try:
+    os.lstat(os.path.join(sys.argv[1], "client"))
+except FileNotFoundError:
+    if ".." not in parts or os.path.isdir(sys.argv[1]):
         sys.exit(0)
 
 # Path.parts strips trailing slashes and '.' that would bypass O_NOFOLLOW.
