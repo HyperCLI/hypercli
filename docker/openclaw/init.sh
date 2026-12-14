@@ -18,9 +18,16 @@ from pathlib import Path
 import stat
 import sys
 
-# Check each component before mkdir/chmod. Path.parts retains '..' and strips
-# trailing slashes and '.' that would otherwise bypass O_NOFOLLOW.
 parts = Path(sys.argv[1]).parts
+# Leave ordinary startup alone without a client. Missing/../ paths can
+# resolve differently after mkdir -p, so always walk those below.
+if ".." not in parts:
+    try:
+        os.lstat(os.path.join(sys.argv[1], "client"))
+    except FileNotFoundError:
+        sys.exit(0)
+
+# Path.parts strips trailing slashes and '.' that would bypass O_NOFOLLOW.
 state = None
 for index, part in enumerate(parts):
     try:

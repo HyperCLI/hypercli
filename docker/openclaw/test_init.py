@@ -55,6 +55,13 @@ class ClientPrivacyTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.client.stat().st_mode), 0o700)
         self.assertFalse(self.db.exists())
 
+    def test_state_alias_without_client_still_initializes_workspace(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.state)
+        self.init(state=f"{alias}/")
+        self.assertTrue((self.state / "workspace").is_dir())
+        self.assertFalse(self.client.exists())
+
     def test_rejects_state_alias_before_writes(self):
         alias = self.home / "alias"
         alias.symlink_to(self.state)
