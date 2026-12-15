@@ -1,7 +1,9 @@
 """Interactive shell over WebSocket for running job containers.
 
 SDK-level: async WebSocket client that connects to the director's
-/orchestra/ws/shell/{job_id}?token={job_key} endpoint.
+/orchestra/ws/shell/{job_id} endpoint, admitted by a ticket minted per dial
+(`Sec-WebSocket-Protocol: job-ticket, <ticket>`) or, on a deployment without
+tickets, by `?token={job_key}`.
 
 Protocol (text frames):
   Client → Server:  raw stdin text, or xterm resize "\x1b[8;{rows};{cols}t"
@@ -12,6 +14,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 import websockets
 
+from .admission import connect_kwargs, socket_target
 from .config import get_ws_url
 
 if TYPE_CHECKING:
@@ -33,7 +36,7 @@ async def shell_connect(
     Args:
         client: HyperCLI client instance
         job_id: Job ID
-        job_key: Job key for auth (fetched if None)
+        job_key: Legacy job_key, used only when the API issues no admission ticket (fetched if None)
         shell: Shell executable (default: /bin/bash)
         on_output: Callback for output data
         on_close: Callback when shell closes (receives reason string)
@@ -41,20 +44,20 @@ async def shell_connect(
     Returns:
         ShellSession object for sending input and managing the connection.
     """
-    if not job_key:
-        job = client.jobs.get(job_id)
-        job_key = job.job_key
-
-    ws_url = get_ws_url()
-    url = f"{ws_url}{WS_SHELL_PATH}/{job_id}?token={job_key}&shell={shell}"
+    target = socket_target(
+        client.jobs, job_id, "shell", shell=shell, job_key=job_key,
+        ticket_url=lambda: f"{get_ws_url()}{WS_SHELL_PATH}/{job_id}",
+        legacy_url=lambda key: f"{get_ws_url()}{WS_SHELL_PATH}/{job_id}?token={key}&shell={shell}",
+    )
 
     ws = await websockets.connect(
-        url,
+        target.url,
         ping_interval=30,
         ping_timeout=20,
         close_timeout=5,
         max_size=2**20,
         compression=None,
+        **connect_kwargs(target),
     )
 
     session = ShellSession(ws, on_output=on_output, on_close=on_close)

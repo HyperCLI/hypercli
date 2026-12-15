@@ -95,6 +95,7 @@ export {
   isUuid,
   TERMINAL_JOB_STATES,
 } from './jobs.js';
+export { TICKET_PROTOCOL, type JobTicket, type JobTicketPurpose } from './job-admission.js';
 
 // Instances API
 export {

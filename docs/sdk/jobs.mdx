@@ -142,6 +142,18 @@ A ticket is bound to one job and one socket, expires after 300 seconds and never
 appears in a URL. An open stream outlives its ticket. Until `job_key` is retired,
 Director still admits a dial that presents it instead.
 
+```python
+ticket = client.jobs.ticket(job.job_id, purpose="logs")   # logs | lifecycle | metrics | shell
+ticket.ticket      # present it as Sec-WebSocket-Protocol: job-ticket, <ticket>
+ticket.expires_at
+ticket.ws_url      # where to dial Director
+```
+
+You rarely call it yourself: `shell_connect`, `metrics_stream` and
+`lifecycle_stream` (and the log helpers in [Log Streaming](./logs)) mint a
+ticket for every dial, reconnects included, and keep falling back to `job_key`
+only while a deployment issues no tickets.
+
 ## Lookup Helpers
 
 The package exports several search helpers:

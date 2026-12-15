@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from .admission import JobTicket, connect_kwargs, socket_target
 from .vllm_totals import VllmTotals, fetch_vllm_totals
 
 if TYPE_CHECKING:
@@ -407,6 +408,19 @@ class Jobs:
         data = self._http.get(f"/api/jobs/{job_id}/token")
         return data.get("token", "")
 
+    def ticket(self, job_id: str, purpose: str, shell: str | None = None) -> JobTicket:
+        """Mint a short-lived admission ticket for one job client socket.
+
+        ``purpose`` is ``logs``, ``lifecycle``, ``metrics`` or ``shell``; a shell
+        ticket names the shell to run (``shell``, default ``/bin/bash``). Present
+        it to Director as ``Sec-WebSocket-Protocol: job-ticket, <ticket>`` on
+        ``ws_url``. The streaming helpers do this per dial themselves.
+        """
+        body = {"purpose": purpose}
+        if shell is not None:
+            body["shell"] = shell
+        return JobTicket.from_dict(self._http.post(f"/api/jobs/{job_id}/ticket", json=body))
+
     def vllm_totals(
         self, job_id: str, model: str, *, port: int = 8000, timeout: int = 30
     ) -> VllmTotals:
@@ -450,6 +464,10 @@ class Jobs:
         Opens a PTY shell on the job's running container via:
         CLI → SDK → Director → Orchestrator → docker exec
 
+        Admission mints a ticket naming ``shell`` for this dial and presents it as
+        a WebSocket subprotocol; a deployment without tickets is dialed with the
+        job's ``job_key`` as before.
+
         Args:
             job_id: Job UUID.
             shell: Shell binary (default /bin/bash).
@@ -459,17 +477,12 @@ class Jobs:
         """
         import websockets
 
-        # Get job key for auth
-        job = self.get(job_id)
-        job_key = job.job_key
-
-        # Convert HTTP base to WebSocket base
-        ws_base = self._http.base_url.replace("https://", "wss://").replace("http://", "ws://")
-        # Strip /api suffix if present, shell endpoint is on /orchestra
-        ws_base = ws_base.removesuffix("/api")
-        url = f"{ws_base}/orchestra/ws/shell/{job_id}?token={job_key}&shell={shell}"
-
-        return await websockets.connect(url, ping_interval=20, ping_timeout=20)
+        target = socket_target(
+            self, job_id, "shell", shell=shell,
+            ticket_url=lambda: f"{self._ws_base()}/orchestra/ws/shell/{job_id}",
+            legacy_url=lambda job_key: f"{self._ws_base()}/orchestra/ws/shell/{job_id}?token={job_key}&shell={shell}",
+        )
+        return await websockets.connect(target.url, ping_interval=20, ping_timeout=20, **connect_kwargs(target))
 
     async def metrics_stream(self, job_id: str, *, interval: int = 5) -> AsyncIterator[JobMetrics]:
         """Stream job-scoped GPU metrics snapshots over the Orchestra metrics WebSocket.
@@ -480,11 +493,14 @@ class Jobs:
         """
         import websockets
 
-        job = self.get(job_id)
-        ws_base = self._ws_base()
-        url = (f"{ws_base}/orchestra/ws/metrics/jobs/{quote(job.job_key, safe='')}"
-               f"?interval={quote(str(int(interval)), safe='')}")
-        async with websockets.connect(url, ping_interval=20, ping_timeout=20) as ws:
+        target = socket_target(
+            self, job_id, "metrics",
+            ticket_url=lambda: f"{self._ws_base()}/orchestra/ws/metrics/jobs/{job_id}?interval={int(interval)}",
+            legacy_url=lambda job_key: (f"{self._ws_base()}/orchestra/ws/metrics/jobs/{quote(job_key, safe='')}"
+                                        f"?interval={quote(str(int(interval)), safe='')}"),
+        )
+        async with websockets.connect(target.url, ping_interval=20, ping_timeout=20,
+                                      **connect_kwargs(target)) as ws:
             async for raw in ws:
                 try:
                     payload = json.loads(raw)
@@ -512,17 +528,23 @@ class Jobs:
             await stream.aclose()
 
     async def lifecycle_stream(self, job_id: str) -> AsyncIterator[JobLifecycleEvent]:
-        """Stream job-scoped lifecycle events using the job key.
+        """Stream job-scoped lifecycle events.
+
+        Admission mints a ticket for this dial; a deployment without tickets is
+        dialed with the job's ``job_key`` as before.
 
         Treat events as wakeups; call :meth:`get` when an authoritative job
         snapshot is required. Malformed frames are ignored, never an error.
         """
         import websockets
 
-        job = self.get(job_id)
-        ws_base = self._ws_base()
-        url = f"{ws_base}/orchestra/ws/lifecycle/{quote(job.job_key, safe='')}"
-        async with websockets.connect(url, ping_interval=20, ping_timeout=20) as ws:
+        target = socket_target(
+            self, job_id, "lifecycle",
+            ticket_url=lambda: f"{self._ws_base()}/orchestra/ws/lifecycle/{job_id}",
+            legacy_url=lambda job_key: f"{self._ws_base()}/orchestra/ws/lifecycle/{quote(job_key, safe='')}",
+        )
+        async with websockets.connect(target.url, ping_interval=20, ping_timeout=20,
+                                      **connect_kwargs(target)) as ws:
             async for raw in ws:
                 try:
                     payload = json.loads(raw)

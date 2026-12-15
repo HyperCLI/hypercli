@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable
 
 import websockets
 
+from .admission import connect_kwargs, socket_target
 from .config import get_ws_url, WS_LOGS_PATH
 
 if TYPE_CHECKING:
@@ -70,7 +71,7 @@ class LogStream:
         Args:
             client: HyperCLI client instance
             job_id: Job ID for REST log fetch
-            job_key: Job key for websocket (if None, fetched from job)
+            job_key: Legacy job_key, used only when the API issues no admission ticket (if None, fetched from job)
             fetch_initial: Whether to fetch existing logs on connect
             max_initial_lines: Max lines to fetch initially (prevents huge fetch)
             max_buffer: Max lines to keep in buffer (oldest dropped)
@@ -117,27 +118,30 @@ class LogStream:
                 self._buffer.append(line)
             self._initial_fetched = True
 
-        # Get job_key if not provided
-        if not self.job_key:
-            job = self.client.jobs.get(self.job_id)
-            self.job_key = job.job_key
-
-        # Connect websocket with timeout
-        if self.job_key and not self._ws:
-            ws_url = get_ws_url()
-            full_url = f"{ws_url}{WS_LOGS_PATH}/{self.job_key}"
-            self._ws = await asyncio.wait_for(
-                websockets.connect(
-                    full_url,
-                    ping_interval=30,
-                    ping_timeout=20,
-                    close_timeout=5,
-                    max_size=2**20,  # 1MB max message size
-                    compression=None,  # Disable compression for lower latency
-                ),
-                timeout=30,
+        # Admission: a ticket minted for this dial, or the legacy job_key
+        if not self._ws:
+            target = socket_target(
+                self.client.jobs, self.job_id, "logs", job_key=self.job_key,
+                ticket_url=lambda: f"{get_ws_url()}{WS_LOGS_PATH}/{self.job_id}",
+                legacy_url=lambda job_key: f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}",
             )
-            self._connected = True
+            self.job_key = target.job_key or self.job_key
+
+            # Connect websocket with timeout
+            if target.subprotocols or target.job_key:
+                self._ws = await asyncio.wait_for(
+                    websockets.connect(
+                        target.url,
+                        ping_interval=30,
+                        ping_timeout=20,
+                        close_timeout=5,
+                        max_size=2**20,  # 1MB max message size
+                        compression=None,  # Disable compression for lower latency
+                        **connect_kwargs(target),
+                    ),
+                    timeout=30,
+                )
+                self._connected = True
 
         return initial_lines
 
@@ -244,11 +248,14 @@ async def stream_logs(
                 on_line(line)
             initial_fetched = True
 
-        # Connect websocket
-        if job.job_key:
-            ws_url = get_ws_url()
-            full_url = f"{ws_url}{WS_LOGS_PATH}/{job.job_key}"
-            ws = await websockets.connect(full_url)
+        # Admission: a ticket minted for this dial, or the legacy job_key
+        target = socket_target(
+            client.jobs, job_id, "logs", job_key=job.job_key,
+            ticket_url=lambda: f"{get_ws_url()}{WS_LOGS_PATH}/{job_id}",
+            legacy_url=lambda job_key: f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}",
+        )
+        if target.subprotocols or target.job_key:
+            ws = await websockets.connect(target.url, **connect_kwargs(target))
 
             # Stream logs while checking job state periodically
             while True:

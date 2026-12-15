@@ -4,6 +4,14 @@
 import type { HTTPClient } from './http.js';
 import WebSocket from 'ws';
 import {
+  openSocket,
+  productWsBase,
+  requestJobTicket,
+  socketTarget,
+  type JobTicket,
+  type JobTicketPurpose,
+} from './job-admission.js';
+import {
   jobFromDict,
   jobListPageFromDict,
   jobMetricsFromDict,
@@ -378,13 +386,16 @@ export class Jobs {
     options: { interval?: number } = {},
   ): AsyncGenerator<JobMetrics> {
     const interval = options.interval ?? 5;
-    const job = await this.get(jobId);
-    const wsBase = (this.http as any).baseUrl
-      .replace('https://', 'wss://')
-      .replace('http://', 'ws://')
-      .replace(/\/api$/, '');
-    const url = `${wsBase}/orchestra/ws/metrics/jobs/${encodeURIComponent(job.jobKey)}?interval=${encodeURIComponent(String(interval))}`;
-    const ws = new WebSocket(url);
+    const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}`;
+    const target = await socketTarget(jobId, 'metrics', {
+      issuer: this,
+      wsBase: productWsBase(this.http),
+      ticketPath: metricsPath(jobId),
+      legacyPath: metricsPath,
+    });
+    const url = new URL(target.url);
+    url.searchParams.set('interval', String(interval));
+    const ws = openSocket(WebSocket, { ...target, url: url.toString() });
 
     const queue: JobMetrics[] = [];
     let done = false;
@@ -463,6 +474,17 @@ export class Jobs {
     return data.token || '';
   }
 
+  /**
+   * Mint a short-lived admission ticket for one job client socket. `purpose`
+   * is `logs`, `lifecycle`, `metrics` or `shell`; a shell ticket names the
+   * shell to run. Present it to Director as
+   * `Sec-WebSocket-Protocol: job-ticket, <ticket>` on `wsUrl`. The streaming
+   * helpers do this per dial themselves.
+   */
+  async ticket(jobId: string, purpose: JobTicketPurpose, shell?: string): Promise<JobTicket> {
+    return requestJobTicket(this.http, jobId, purpose, shell);
+  }
+
   /** Fetch one model's cumulative counters from the running job's vLLM server. */
   vllmTotals(jobId: string, model: string, port = 8000, timeout = 30): Promise<VllmTotals> {
     return fetchVllmTotals(this, jobId, model, port, timeout);
@@ -496,15 +518,19 @@ export class Jobs {
    * Connect to a job shell via director WebSocket proxy.
    */
   async shellConnect(jobId: string, shell: string = '/bin/bash'): Promise<WebSocket> {
-    const job = await this.get(jobId);
-    const wsBase = (this.http as any).baseUrl
-      .replace('https://', 'wss://')
-      .replace('http://', 'ws://')
-      .replace(/\/api$/, '');
-    const url = `${wsBase}/orchestra/ws/shell/${jobId}?token=${encodeURIComponent(job.jobKey)}&shell=${encodeURIComponent(shell)}`;
+    // Admission mints a ticket naming the shell for this dial; a deployment
+    // without tickets is dialed with the job's job_key as before.
+    const target = await socketTarget(jobId, 'shell', {
+      issuer: this,
+      wsBase: productWsBase(this.http),
+      shell,
+      ticketPath: `/orchestra/ws/shell/${jobId}`,
+      legacyPath: (jobKey) =>
+        `/orchestra/ws/shell/${jobId}?token=${encodeURIComponent(jobKey)}&shell=${encodeURIComponent(shell)}`,
+    });
 
     return await new Promise<WebSocket>((resolve, reject) => {
-      const ws = new WebSocket(url);
+      const ws = openSocket(WebSocket, target);
       const onError = (err: Error) => reject(err);
       ws.once('error', onError);
       ws.once('open', () => {
@@ -519,14 +545,15 @@ export class Jobs {
    * when an authoritative job snapshot is required.
    */
   async *lifecycleStream(jobId: string): AsyncGenerator<JobLifecycleEvent> {
-    const job = await this.get(jobId);
-    const wsBase = (this.http as any).baseUrl
-      .replace('https://', 'wss://')
-      .replace('http://', 'ws://')
-      .replace(/\/api$/, '');
-    const url = `${wsBase}/orchestra/ws/lifecycle/${encodeURIComponent(job.jobKey)}`;
+    const lifecyclePath = (id: string) => `/orchestra/ws/lifecycle/${encodeURIComponent(id)}`;
+    const target = await socketTarget(jobId, 'lifecycle', {
+      issuer: this,
+      wsBase: productWsBase(this.http),
+      ticketPath: lifecyclePath(jobId),
+      legacyPath: lifecyclePath,
+    });
 
-    const ws = new WebSocket(url);
+    const ws = openSocket(WebSocket, target);
     const queue: JobLifecycleEvent[] = [];
     let done = false;
     let pending: ((value: IteratorResult<JobLifecycleEvent>) => void) | null = null;

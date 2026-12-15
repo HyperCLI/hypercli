@@ -148,6 +148,7 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "JobLifecycleEvent",
         "JobListPage",
         "JobMetrics",
+        "JobTicket",
         "KeysAPI",
         "LogStream",
         "Model",

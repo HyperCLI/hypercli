@@ -1,5 +1,14 @@
 import type { HTTPClient } from './http.js';
 import {
+  openSocket,
+  productWsBase,
+  requestJobTicket,
+  socketTarget,
+  type JobTicket,
+  type JobTicketPurpose,
+  type SocketTarget,
+} from './job-admission.js';
+import {
   jobFromDict,
   jobListPageFromDict,
   jobMetricsFromDict,
@@ -21,19 +30,12 @@ type BrowserWebSocket = {
   onerror?: ((event: any) => void) | null;
 };
 
-type BrowserWebSocketConstructor = new (url: string) => BrowserWebSocket;
+type BrowserWebSocketConstructor = new (url: string, protocols?: string | string[]) => BrowserWebSocket;
 
 function getBrowserWebSocket(): BrowserWebSocketConstructor {
   const ctor = (globalThis as typeof globalThis & { WebSocket?: BrowserWebSocketConstructor }).WebSocket;
   if (!ctor) throw new Error('WebSocket is not available in this browser environment');
   return ctor;
-}
-
-function productWsBase(http: HTTPClient): string {
-  return http.base
-    .replace('https://', 'wss://')
-    .replace('http://', 'ws://')
-    .replace(/\/api$/, '');
 }
 
 function buildListParams(options: ListJobsOptions = {}): Record<string, string | number | string[]> {
@@ -81,11 +83,10 @@ function frameText(data: unknown): string {
 }
 
 async function* websocketJsonStream<T>(
-  url: string,
+  target: SocketTarget,
   parseFrame: (frame: any) => T | undefined,
 ): AsyncGenerator<T> {
-  const SocketCtor = getBrowserWebSocket();
-  const socket = new SocketCtor(url);
+  const socket = openSocket(getBrowserWebSocket(), target);
   const queue: T[] = [];
   const cleanups: Array<() => void> = [];
   let done = false;
@@ -217,15 +218,30 @@ export class BrowserJobs {
     return result.value;
   }
 
+  /**
+   * Mint a short-lived admission ticket for one job client socket; the stream
+   * helpers do this per dial themselves.
+   */
+  async ticket(jobId: string, purpose: JobTicketPurpose, shell?: string): Promise<JobTicket> {
+    return requestJobTicket(this.http, jobId, purpose, shell);
+  }
+
   async *metricsStream(
     jobId: string,
     options: { interval?: number } = {},
   ): AsyncGenerator<JobMetrics> {
     const interval = options.interval ?? 5;
-    const job = await this.get(jobId);
-    const url = `${productWsBase(this.http)}/orchestra/ws/metrics/jobs/${encodeURIComponent(job.jobKey)}?interval=${encodeURIComponent(String(interval))}`;
+    const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}`;
+    const target = await socketTarget(jobId, 'metrics', {
+      issuer: this,
+      wsBase: productWsBase(this.http),
+      ticketPath: metricsPath(jobId),
+      legacyPath: metricsPath,
+    });
+    const url = new URL(target.url);
+    url.searchParams.set('interval', String(interval));
 
-    yield* websocketJsonStream(url, (parsed) => {
+    yield* websocketJsonStream({ ...target, url: url.toString() }, (parsed) => {
       if (parsed?.event === 'metrics_error') {
         throw new Error(String(parsed.detail || 'metrics stream failed'));
       }
@@ -235,8 +251,13 @@ export class BrowserJobs {
   }
 
   async *lifecycleStream(jobId: string): AsyncGenerator<JobLifecycleEvent> {
-    const job = await this.get(jobId);
-    const url = `${productWsBase(this.http)}/orchestra/ws/lifecycle/${encodeURIComponent(job.jobKey)}`;
-    yield* websocketJsonStream(url, lifecycleEventFromDict);
+    const lifecyclePath = (id: string) => `/orchestra/ws/lifecycle/${encodeURIComponent(id)}`;
+    const target = await socketTarget(jobId, 'lifecycle', {
+      issuer: this,
+      wsBase: productWsBase(this.http),
+      ticketPath: lifecyclePath(jobId),
+      legacyPath: lifecyclePath,
+    });
+    yield* websocketJsonStream(target, lifecycleEventFromDict);
   }
 }

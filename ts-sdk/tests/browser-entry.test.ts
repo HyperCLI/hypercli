@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import pkg from '../package.json' with { type: 'json' };
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { APIError } from '../src/errors.js';
 import { BrowserHyperCLI } from '../src/browser.js';
 import { BrowserJobs } from '../src/browser-jobs.js';
 import type { HTTPClient } from '../src/http.js';
@@ -171,22 +172,26 @@ describe('browser entry', () => {
     expect(typeof client.jobs.metricsStream).toBe('function');
   });
 
-  it('streams browser job metrics over job-key scoped websocket URLs', async () => {
+  it('streams browser job metrics over an admission-ticket websocket URL', async () => {
     const sockets: FakeBrowserWebSocket[] = [];
     class TestWebSocket extends FakeBrowserWebSocket {
-      constructor(url: string) {
-        super(url);
+      constructor(url: string, protocols?: string | string[]) {
+        super(url, protocols);
         sockets.push(this);
       }
     }
     vi.stubGlobal('WebSocket', TestWebSocket);
-    const jobs = new BrowserJobs(fakeJobsHttp());
+    const http = fakeJobsHttp('issue');
+    const jobs = new BrowserJobs(http);
 
     const stream = jobs.metricsStream('job-1', { interval: 7 });
     const next = stream.next();
 
     await waitUntil(() => sockets[0] !== undefined);
-    expect(sockets[0]?.url).toBe('wss://api.hypercli.com/orchestra/ws/metrics/jobs/job-key?interval=7');
+    expect(sockets[0]?.url).toBe('wss://api.hypercli.com/orchestra/ws/metrics/jobs/job-1?interval=7');
+    expect(sockets[0]?.protocols).toEqual(['job-ticket', 'fixture-ticket']);
+    expect(http.post).toHaveBeenCalledWith('/api/jobs/job-1/ticket', { purpose: 'metrics' });
+    expect(http.get).not.toHaveBeenCalled(); // a ticket needs no job lookup
     sockets[0]?.emit('message', {
       data: JSON.stringify({
         event: 'metrics_snapshot',
@@ -208,22 +213,25 @@ describe('browser entry', () => {
     expect(sockets[0]?.closed).toBe(true);
   });
 
-  it('streams browser job lifecycle over job-key scoped websocket URLs', async () => {
+  it('streams browser job lifecycle over the job_key URL when no ticket is issued', async () => {
     const sockets: FakeBrowserWebSocket[] = [];
     class TestWebSocket extends FakeBrowserWebSocket {
-      constructor(url: string) {
-        super(url);
+      constructor(url: string, protocols?: string | string[]) {
+        super(url, protocols);
         sockets.push(this);
       }
     }
     vi.stubGlobal('WebSocket', TestWebSocket);
-    const jobs = new BrowserJobs(fakeJobsHttp());
+    const http = fakeJobsHttp('refuse');
+    const jobs = new BrowserJobs(http);
 
     const stream = jobs.lifecycleStream('job-1');
     const next = stream.next();
 
     await waitUntil(() => sockets[0] !== undefined);
     expect(sockets[0]?.url).toBe('wss://api.hypercli.com/orchestra/ws/lifecycle/job-key');
+    expect(sockets[0]?.protocols).toBeUndefined();
+    expect(http.post).toHaveBeenCalledTimes(1);
     sockets[0]?.emit('message', {
       data: JSON.stringify({ event: 'runtime_extended', job_id: 'job-1', runtime: 900 }),
     });
@@ -244,7 +252,7 @@ class FakeBrowserWebSocket {
   readonly listeners: Record<string, Array<(event: any) => void>> = {};
   closed = false;
 
-  constructor(readonly url: string) {}
+  constructor(readonly url: string, readonly protocols?: string | string[]) {}
 
   addEventListener(type: string, listener: (event: any) => void): void {
     this.listeners[type] = [...(this.listeners[type] ?? []), listener];
@@ -264,9 +272,15 @@ class FakeBrowserWebSocket {
   }
 }
 
-function fakeJobsHttp(): HTTPClient {
+function fakeJobsHttp(ticket: 'issue' | 'refuse' = 'refuse'): HTTPClient {
   return {
     base: 'https://api.hypercli.com',
+    // 'refuse' is a deployment without tickets: the stream falls back to the job_key.
+    post: vi.fn(async (path: string, body: { purpose: string }) => {
+      if (ticket === 'refuse') throw new APIError(503, 'admission tickets not configured');
+      const socket = body.purpose === 'metrics' ? 'metrics/jobs' : body.purpose;
+      return { job_id: 'job-1', ticket: 'fixture-ticket', expires_at: null, ws_url: `wss://api.hypercli.com/orchestra/ws/${socket}/job-1` };
+    }),
     get: vi.fn().mockResolvedValue({
       job_id: 'job-1',
       job_key: 'job-key',

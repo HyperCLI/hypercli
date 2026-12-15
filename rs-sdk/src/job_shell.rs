@@ -8,11 +8,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    tungstenite::{handshake::client::generate_key, Message},
-    MaybeTlsStream, WebSocketStream,
-};
+use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
+use crate::job_admission::{JobSocketTarget, JobTicketPurpose};
 use crate::HyperCliError;
 
 type ShellSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -27,6 +25,16 @@ type ShellSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub struct ShellSession {
     socket: Option<ShellSocket>,
     closed: bool,
+}
+
+/// The legacy shell dial URL: the job key rides in the query, as it always has.
+fn shell_legacy_url(mut ws_base: url::Url, job_id: &str, job_key: &str, shell: &str) -> url::Url {
+    ws_base.set_path(&format!("orchestra/ws/shell/{job_id}"));
+    ws_base
+        .query_pairs_mut()
+        .append_pair("token", job_key)
+        .append_pair("shell", shell);
+    ws_base
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -45,24 +53,27 @@ pub(crate) async fn shell_connect(
             "job shell requires the job key".into(),
         ));
     }
-    let mut ws_url = ws_base;
-    // The query credential stays in the URL per the historic shell contract.
-    ws_url.set_path(&format!("orchestra/ws/shell/{job_id}"));
-    ws_url
-        .query_pairs_mut()
-        .append_pair("token", job_key)
-        .append_pair("shell", shell);
-    let request = tokio_tungstenite::tungstenite::http::Request::builder()
-        .uri(ws_url.as_str())
-        .header("host", ws_url.authority())
-        .header("sec-websocket-key", generate_key())
-        .header("connection", "Upgrade")
-        .header("upgrade", "websocket")
-        .header("sec-websocket-version", "13")
-        .body(())
-        .map_err(|error| {
-            HyperCliError::InvalidResponse(format!("invalid job shell request: {error}"))
-        })?;
+    connect_shell(
+        &shell_legacy_url(ws_base, job_id, job_key, shell),
+        None,
+        timeout,
+    )
+    .await
+}
+
+/// Dial one job shell socket: by ticket, which travels only as the
+/// `Sec-WebSocket-Protocol` header, or by the legacy URL already carrying the
+/// job key.
+pub(crate) async fn connect_shell(
+    url: &url::Url,
+    ticket: Option<&secrecy::SecretString>,
+    timeout: Duration,
+) -> Result<ShellSession, HyperCliError> {
+    let target = JobSocketTarget {
+        url: url.clone(),
+        ticket: ticket.cloned(),
+    };
+    let request = target.handshake_request("invalid job shell request")?;
     let socket =
         match tokio::time::timeout(timeout, tokio_tungstenite::connect_async(request)).await {
             Ok(result) => result.map_err(|error| {
@@ -197,18 +208,34 @@ fn split_log_lines(dump: &str, tail: usize) -> Vec<String> {
 
 impl crate::JobsClient<'_> {
     /// Connect to a running job's interactive shell
-    /// (`/orchestra/ws/shell/{job_id}?token=<job_key>&shell=<shell>`). The
-    /// job key honestly gates the session; resolve it through
-    /// [`crate::JobsClient::get`] like the sibling SDKs do. One session per
-    /// socket, no reconnection.
+    /// (`/orchestra/ws/shell/{job_id}`). The dial is admitted by a ticket
+    /// minted for it that names the shell; a deployment that issues no ticket
+    /// is dialed with the job key, like
+    /// [`crate::JobsClient::shell_session_with_key`]. One session per socket,
+    /// no reconnection.
     pub async fn shell_session(
         &self,
         job_id: &str,
         shell: Option<&str>,
     ) -> Result<ShellSession, HyperCliError> {
-        let job = self.get(job_id)?;
-        self.shell_session_with_key(job_id, &job.job_key, shell)
-            .await
+        if job_id.is_empty() {
+            return Err(HyperCliError::InvalidResponse("job_id is required".into()));
+        }
+        let shell = shell.unwrap_or("/bin/bash");
+        let ws_base = self.client.product_ws_url(&[""])?;
+        let target =
+            self.client
+                .job_socket_target(
+                    job_id,
+                    JobTicketPurpose::Shell,
+                    Some(shell),
+                    &["orchestra", "ws", "shell", job_id],
+                    |job_key| async move {
+                        Ok(shell_legacy_url(ws_base.clone(), job_id, &job_key, shell))
+                    },
+                )
+                .await?;
+        connect_shell(&target.url, target.ticket.as_ref(), Duration::from_secs(10)).await
     }
 
     /// The expanded shell-dial form with the job key already in hand.
@@ -289,28 +316,10 @@ impl crate::JobsClient<'_> {
                 on_line(&line);
             }
         }
-        // Stream leg: /orchestra/ws/logs/{job_key}, no polling, bounded by
-        // terminal-state polling of the job itself.
-        let job_key = job.job_key.trim().to_owned();
-        if job_key.is_empty() {
-            return Err(HyperCliError::InvalidResponse(
-                "job log streaming requires the job key".into(),
-            ));
-        }
-        let ws_url = self
-            .client
-            .product_ws_url(&["orchestra", "ws", "logs", &job_key])?;
-        let request = tokio_tungstenite::tungstenite::http::Request::builder()
-            .uri(ws_url.as_str())
-            .header("host", ws_url.authority())
-            .header("sec-websocket-key", generate_key())
-            .header("connection", "Upgrade")
-            .header("upgrade", "websocket")
-            .header("sec-websocket-version", "13")
-            .body(())
-            .map_err(|error| {
-                HyperCliError::InvalidResponse(format!("invalid job logs request: {error}"))
-            })?;
+        // Stream leg, admitted by a ticket minted for this dial or by the job
+        // key. No polling; bounded by terminal-state polling of the job itself.
+        let target = self.job_logs_target(job_id).await?;
+        let request = target.handshake_request("invalid job logs request")?;
         let (mut socket, _) = tokio_tungstenite::connect_async(request)
             .await
             .map_err(|error| {
@@ -350,6 +359,26 @@ impl crate::JobsClient<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The logs socket for one dial: by admission ticket when the API issues
+    /// one, otherwise by the job key exactly as before.
+    pub(crate) async fn job_logs_target(
+        &self,
+        job_id: &str,
+    ) -> Result<JobSocketTarget, HyperCliError> {
+        self.client
+            .job_socket_target(
+                job_id,
+                JobTicketPurpose::Logs,
+                None,
+                &["orchestra", "ws", "logs", job_id],
+                |job_key| async move {
+                    self.client
+                        .product_ws_url(&["orchestra", "ws", "logs", &job_key])
+                },
+            )
+            .await
     }
 
     /// fetch_logs: the bounded one-time REST read as a line list
