@@ -793,14 +793,15 @@ function roomReactionFromWire(row: Record<string, unknown>): { messageId: string
   return { messageId, meta };
 }
 
-/** One grant issuance period, including its revocation evidence when closed. */
+/** One grant issuance period, including its revocation evidence when closed.
+ * `admin` is a room period bound to an existing membership; it only lets that member add members to child sessions. */
 export interface GrantPeriod {
   id: string;
   room_id: string | null;
   session_id: string | null;
   subject_type: 'user' | 'agent';
   subject_id: string;
-  role: 'owner' | 'member';
+  role: 'owner' | 'admin' | 'member';
   created_at: string;
   created_by_type: 'user' | 'agent' | 'system';
   created_by_id: string;
@@ -1087,12 +1088,21 @@ export class SessionsAPI {
   async listGrants(resource: 'rooms'|'sessions', resourceId: string, cursor?: string): Promise<GrantPeriod[]> {
     return this.http.get(`/${resource}/${encodeURIComponent(resourceId)}/grants`, cursor ? {cursor} : {});
   }
+  /** Issue one member period.
+   * `role: 'admin'` appoints an existing human room member instead, with that member's current
+   * `member_grant_id`; it is the only way this method issues anything for a person on a room. */
   async issueMember(resource: 'rooms' | 'sessions', resourceId: string, grantId: string,
-    subject: { subject_type: 'user' | 'agent'; subject_id: string; member_grant_id?: string | null }): Promise<GrantPeriod> {
-    if (resource === 'rooms' && subject.subject_type === 'user') throw new TypeError('Use inviteRoomMember for people');
+    subject: { subject_type: 'user' | 'agent'; subject_id: string; member_grant_id?: string | null; role?: 'member' | 'admin' }): Promise<GrantPeriod> {
+    const admin = subject.role === 'admin';
+    if (subject.role !== undefined && subject.role !== 'member' && subject.role !== 'admin') throw new TypeError('Grant role must be member or admin');
+    if (resource === 'rooms' && subject.subject_type === 'user' && !admin) throw new TypeError('Use inviteRoomMember for people');
+    if (admin && (resource !== 'rooms' || subject.subject_type !== 'user' || !subject.member_grant_id?.trim())) {
+      throw new TypeError('An admin appointment needs a room, a human member and that member\'s current period');
+    }
     if (!this.http.post) throw new Error('Grant issuance requires a writable HTTP client');
     return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}`,
-      { subject_type: subject.subject_type, subject_id: subject.subject_id, member_grant_id: subject.member_grant_id ?? null });
+      { subject_type: subject.subject_type, subject_id: subject.subject_id, member_grant_id: subject.member_grant_id ?? null,
+        ...(subject.role !== undefined ? { role: subject.role } : {}) });
   }
 
   async revokeMember(resource: 'rooms' | 'sessions', resourceId: string, grantId: string): Promise<GrantPeriod> {

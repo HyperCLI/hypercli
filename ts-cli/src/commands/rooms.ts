@@ -30,7 +30,7 @@ export const usage = [
   'hyper rooms resend-invite <room-id> <invitation-id> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
   'hyper rooms grants <rooms|sessions> <resource-id>',
-  'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id] (rooms: agent only)',
+  'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id] [--role admin] (rooms: agent only, or an existing member with --role admin)',
   'hyper rooms revoke <rooms|sessions> <resource-id> <grant-id>',
   'hyper rooms children <room-id> [--json]',
   'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--first-message TEXT] [--json]',
@@ -54,6 +54,7 @@ const ARG_SPEC = {
   status: { type: 'string' },
   'reply-to': { type: 'string' },
   'member-grant-id': { type: 'string', multiple: true },
+  role: { type: 'string' },
   'user-id': { type: 'string', multiple: true },
   session: { type: 'string', multiple: true },
 } as const;
@@ -67,7 +68,7 @@ const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   invitations: [], invitation: [], 'accept-invite': [], 'decline-invite': [],
   'cancel-invite': [], 'resend-invite': [],
   participant: ['member-grant-id'],
-  grants: [], grant: [], revoke: [],
+  grants: [], grant: ['role'], revoke: [],
   children: [],
   'session-budget': ['token-limit', 'agent-turn-limit'],
   'child-create': ['title', 'first-message'],
@@ -195,7 +196,13 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       : 'the invitation link in your email';
     throw new UsageError(`CLI product keys cannot decide room invitations. Sign in as the recipient and review in the web app: ${review}`);
   }
-  if (command === 'grant' && rest[0] === 'rooms' && rest[3] === 'user') {
+  // Appointing a room admin is the one issuance a person receives through `grant`.
+  const role = optionalText(parsed.values.role);
+  if (role !== undefined && role !== 'admin') throw new UsageError('--role must be admin');
+  if (role === 'admin' && (command !== 'grant' || rest[0] !== 'rooms' || rest[3] !== 'user' || rest.length !== 6)) {
+    throw new UsageError('rooms grant --role admin requires a room, a grant ID, user, the member ID and that member\'s current period ID');
+  }
+  if (command === 'grant' && rest[0] === 'rooms' && rest[3] === 'user' && role !== 'admin') {
     throw new UsageError('Use rooms invite for people');
   }
   if (command === 'participant' && rest.length !== 2) {
@@ -281,8 +288,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         const result = await sessions.revokeMember(kind,id,period);
         ctx.output.result(result,JSON.stringify(result,null,2)); return;
       }
-      if (command === 'grant' && (rest.length === 5 || (kind === 'sessions' && rest.length === 6)) && (subjectType === 'agent' || subjectType === 'user')) {
-        const result = await sessions.issueMember(kind,id,period,{subject_type:subjectType,subject_id:subjectId,member_grant_id:parentPeriod ?? null});
+      if (command === 'grant' && (rest.length === 5 || ((kind === 'sessions' || role === 'admin') && rest.length === 6)) && (subjectType === 'agent' || subjectType === 'user')) {
+        const result = await sessions.issueMember(kind,id,period,{subject_type:subjectType,subject_id:subjectId,member_grant_id:parentPeriod ?? null,...(role !== undefined ? { role } : {})});
         ctx.output.result(result,JSON.stringify(result,null,2)); return;
       }
       throw new UsageError(`Invalid rooms ${command} arguments; see rooms --help`);

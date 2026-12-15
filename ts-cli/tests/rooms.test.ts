@@ -232,6 +232,12 @@ describe('hyper rooms', () => {
     ['invite', PARENT_ID, 'a@b.org', '--user-id', OWNER_ID],
     ['accept-invite'], ['decline-invite', 'invalid'], ['resend-invite', PARENT_ID],
     ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'member'],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, '--role', 'admin'],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'agent', AGENT_A, PARENT_MEMBER_PERIOD, '--role', 'admin'],
+    ['grant', 'sessions', SESSION_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'admin'],
+    ['revoke', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, '--role', 'admin'],
     ['participant', SESSION_ID, 'a@b.org', '--member-grant-id', ' '],
     ['participant', SESSION_ID, 'a@b.org', '--member-grant-id', 'a', '--member-grant-id', 'b'],
   ])('refuses invalid membership arguments offline: %s %s %s', async (...args) => {
@@ -344,6 +350,17 @@ describe('hyper rooms', () => {
     await rooms.run(ctx,['revoke','sessions',SESSION_ID,CHILD_GRANT_PERIOD]);
     expect(api.revokeMember).toHaveBeenCalledWith('sessions',SESSION_ID,CHILD_GRANT_PERIOD);
   });
+  it('appoints a room admin only with --role admin, the member and that member\'s current period',async()=>{
+    const {ctx,api}=setup('json');
+    api.issueMember.mockResolvedValue({id:CHILD_GRANT_PERIOD,role:'admin',revoked_at:null});
+    await rooms.run(ctx,['grant','rooms',PARENT_ID,CHILD_GRANT_PERIOD,'user',OWNER_ID,PARENT_MEMBER_PERIOD,'--role','admin']);
+    expect(api.issueMember).toHaveBeenCalledExactlyOnceWith('rooms',PARENT_ID,CHILD_GRANT_PERIOD,{subject_type:'user',subject_id:OWNER_ID,member_grant_id:PARENT_MEMBER_PERIOD,role:'admin'});
+    expect(JSON.parse(stdout)).toEqual({id:CHILD_GRANT_PERIOD,role:'admin',revoked_at:null});
+    // Every other issuance is unchanged and carries no role.
+    await rooms.run(ctx,['grant','rooms',PARENT_ID,CHILD_GRANT_PERIOD,'agent',AGENT_A]);
+    expect(api.issueMember).toHaveBeenLastCalledWith('rooms',PARENT_ID,CHILD_GRANT_PERIOD,{subject_type:'agent',subject_id:AGENT_A,member_grant_id:null});
+  });
+
   it('updates only the supplied fields', async () => {
     const { ctx, api } = setup();
     await rooms.run(ctx, ['update', PARENT_ID, '--title', 'New focus', '--status', 'archived']);

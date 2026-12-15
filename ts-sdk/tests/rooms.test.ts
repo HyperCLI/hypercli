@@ -20,6 +20,29 @@ it('addresses grant issue and revoke by the same exact period and session', asyn
 });
 const USER_B = '4b2d9c81-3e5f-4a7b-9c0d-1e2f3a4b5c6d';
 
+it('appoints a room admin only for a human member with the current period, and otherwise still refuses people', async () => {
+  const post = vi.fn().mockResolvedValue({ id: AGENT_B, role: 'admin', revoked_at: null });
+  const api = new SessionsAPI({ post, get: vi.fn() });
+  const admin = (extra: Record<string, unknown> = {}) => ({ subject_type: 'user', subject_id: USER_B, member_grant_id: OWNER_ID, ...extra });
+  expect((await api.issueMember('rooms', ROOM_ID, AGENT_B, { ...admin(), role: 'admin' })).role).toBe('admin');
+  expect(post.mock.calls).toEqual([[
+    `/rooms/${ROOM_ID}/grants/${AGENT_B}`,
+    { subject_type: 'user', subject_id: USER_B, member_grant_id: OWNER_ID, role: 'admin' },
+  ]]);
+  for (const invalid of [
+    admin({ role: 'admin', member_grant_id: undefined }),
+    admin({ role: 'admin', member_grant_id: ' ' }),
+    admin({ role: 'admin', subject_type: 'agent' }),
+    admin({ role: 'moderator' }),
+    admin(),
+    admin({ role: 'member' }),
+  ]) {
+    await expect(api.issueMember('rooms', ROOM_ID, AGENT_B, invalid as never)).rejects.toThrow(TypeError);
+  }
+  await expect(api.issueMember('sessions', ROOM_ID, AGENT_B, { ...admin(), role: 'admin' } as never)).rejects.toThrow('admin appointment');
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
 /** Mirror of the backend `RoomRecord` (`agents/backend/agents/session_room_routes.py`). */
 function roomRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
