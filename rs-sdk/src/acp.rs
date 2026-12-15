@@ -51,9 +51,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{
     connect_async_with_config,
-    tungstenite::{
-        handshake::client::generate_key, protocol::WebSocketConfig, Message,
-    },
+    tungstenite::{handshake::client::generate_key, protocol::WebSocketConfig, Message},
     MaybeTlsStream, WebSocketStream,
 };
 use url::Url;
@@ -517,7 +515,8 @@ impl AcpClient {
         mcp_servers: &[Value],
         opening: &SessionOpeningMetadata,
     ) -> Result<String, AcpError> {
-        self.new_session_inner(cwd, mcp_servers, Some(opening)).await
+        self.new_session_inner(cwd, mcp_servers, Some(opening))
+            .await
     }
 
     async fn new_session_inner(
@@ -968,14 +967,18 @@ async fn read_loop(
                 // Pending calls stay pending until their real response or a
                 // genuine connection failure settles them.
                 Err(error) => {
-                    eprintln!("hypercli-sdk: warning: skipping undecodable ACP text frame: {error}");
+                    eprintln!(
+                        "hypercli-sdk: warning: skipping undecodable ACP text frame: {error}"
+                    );
                 }
             },
             Some(Ok(Message::Binary(bytes))) => {
                 match serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)) {
                     Ok(frame) => dispatch_message(&frame, &state, &outbound, &updates),
                     Err(error) => {
-                        eprintln!("hypercli-sdk: warning: skipping undecodable ACP binary frame: {error}");
+                        eprintln!(
+                            "hypercli-sdk: warning: skipping undecodable ACP binary frame: {error}"
+                        );
                     }
                 }
             }
@@ -1113,12 +1116,13 @@ fn settle_startup_refusal(frame: &Value, state: &ConnState) {
     else {
         return;
     };
-    let refusal = frame.get("error").and_then(|error| {
-        match error.get("code").and_then(Value::as_str) {
-            Some("unavailable") => error.get("message").and_then(Value::as_str),
-            _ => None,
-        }
-    });
+    let refusal =
+        frame
+            .get("error")
+            .and_then(|error| match error.get("code").and_then(Value::as_str) {
+                Some("unavailable") => error.get("message").and_then(Value::as_str),
+                _ => None,
+            });
     let Some(message) = refusal else {
         return;
     };
@@ -1149,34 +1153,94 @@ mod tests {
         for (body, status, explicit, direct, fails) in [
             (known.clone(), 200, None, false, false),
             (known.clone(), 200, Some(vec![]), false, false),
-            (known.clone(), 200, Some(vec![json!({"name":"override"})]), false, false),
+            (
+                known.clone(),
+                200,
+                Some(vec![json!({"name":"override"})]),
+                false,
+                false,
+            ),
             (known.clone(), 503, None, false, true),
-            (json!({"session_id":"s", "agent_id":"agent", "setup":null}), 200, None, false, false),
-            (json!({"session_id":"s", "agent_id":"agent"}), 200, None, false, true),
-            (json!({"session_id":"s", "agent_id":"agent", "setup":{}}), 200, None, false, true),
-            (json!({"session_id":"wrong", "agent_id":"agent", "setup":null}), 200, None, false, true),
+            (
+                json!({"session_id":"s", "agent_id":"agent", "setup":null}),
+                200,
+                None,
+                false,
+                false,
+            ),
+            (
+                json!({"session_id":"s", "agent_id":"agent"}),
+                200,
+                None,
+                false,
+                true,
+            ),
+            (
+                json!({"session_id":"s", "agent_id":"agent", "setup":{}}),
+                200,
+                None,
+                false,
+                true,
+            ),
+            (
+                json!({"session_id":"wrong", "agent_id":"agent", "setup":null}),
+                200,
+                None,
+                false,
+                true,
+            ),
             (known.clone(), 200, None, true, false),
         ] {
             let reject_first = !fails && !direct && explicit.is_none() && body["setup"].is_object();
             let mut http = mockito::Server::new();
-            let setup = http.mock("GET", "/agents/sessions/s/setup")
-                .match_query(mockito::Matcher::UrlEncoded("agent_id".into(), "agent".into()))
+            let setup = http
+                .mock("GET", "/agents/sessions/s/setup")
+                .match_query(mockito::Matcher::UrlEncoded(
+                    "agent_id".into(),
+                    "agent".into(),
+                ))
                 .match_header("authorization", "Bearer test-key")
                 .match_header("x-caller-transport", "injected")
-                .with_status(status).with_body(body.to_string())
-                .expect(if direct || explicit.is_some() { 0 } else if reject_first { 2 } else { 1 }).create();
+                .with_status(status)
+                .with_body(body.to_string())
+                .expect(if direct || explicit.is_some() {
+                    0
+                } else if reject_first {
+                    2
+                } else {
+                    1
+                })
+                .create();
             let mut headers = reqwest::header::HeaderMap::new();
-            headers.insert("x-caller-transport", reqwest::header::HeaderValue::from_static("injected"));
+            headers.insert(
+                "x-caller-transport",
+                reqwest::header::HeaderValue::from_static("injected"),
+            );
             let platform = HyperCliClient::with_http_clients(
                 crate::ClientConfig {
                     api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
-                    api_key: secrecy::SecretString::from("test-key"), trace_file: None, timeout: None,
-                }, Url::parse(&http.url()).unwrap(),
-                reqwest::blocking::Client::builder().no_proxy().build().unwrap(),
-                reqwest::Client::builder().no_proxy().default_headers(headers).build().unwrap(),
-            ).unwrap();
+                    api_key: secrecy::SecretString::from("test-key"),
+                    trace_file: None,
+                    timeout: None,
+                },
+                Url::parse(&http.url()).unwrap(),
+                reqwest::blocking::Client::builder()
+                    .no_proxy()
+                    .build()
+                    .unwrap(),
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .default_headers(headers)
+                    .build()
+                    .unwrap(),
+            )
+            .unwrap();
             let expected = explicit.clone().map(Value::Array).unwrap_or_else(|| {
-                if direct || body["setup"].is_null() { json!([]) } else { entries.clone() }
+                if direct || body["setup"].is_null() {
+                    json!([])
+                } else {
+                    entries.clone()
+                }
             });
             tokio::runtime::Runtime::new().unwrap().block_on(async {
                 let (url, server) = start_server(move |mut socket| async move {
@@ -1829,7 +1893,10 @@ mod tests {
             // ...so the request settles on its real JSON-RPC response.
             send_frame(
                 &mut socket,
-                respond(third["id"].as_u64().unwrap(), json!({"sessionId":"opaque/runtime:id"})),
+                respond(
+                    third["id"].as_u64().unwrap(),
+                    json!({"sessionId":"opaque/runtime:id"}),
+                ),
             )
             .await;
             finish_rx.await.unwrap();
@@ -1838,10 +1905,15 @@ mod tests {
         let client = AcpClient::connect(&url, "").await.unwrap();
         client.initialize().await.unwrap();
         match client.new_session("/workspace").await {
-            Err(AcpError::Startup { message }) => assert_eq!(message, "All worker slots are occupied"),
+            Err(AcpError::Startup { message }) => {
+                assert_eq!(message, "All worker slots are occupied")
+            }
             other => panic!("numeric refusal: {other:?}"),
         }
-        assert!(!client.is_down(), "refusal must not kill the open connection");
+        assert!(
+            !client.is_down(),
+            "refusal must not kill the open connection"
+        );
         match client.new_session("/workspace").await {
             Err(AcpError::Startup { message }) => assert_eq!(message, "still occupied"),
             other => panic!("string refusal: {other:?}"),
@@ -2056,21 +2128,20 @@ mod tests {
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             #[allow(clippy::result_large_err)]
-            let mut socket = tokio_tungstenite::accept_hdr_async(
-                stream,
-                move |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
-                      response| {
-                    *server_headers.lock().unwrap() = Some(
-                        request
-                            .headers()
-                            .get("authorization")
-                            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
-                    );
-                    Ok(response)
-                },
-            )
-            .await
-            .unwrap();
+            let mut socket =
+                tokio_tungstenite::accept_hdr_async(
+                    stream,
+                    move |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                          response| {
+                        *server_headers.lock().unwrap() =
+                            Some(request.headers().get("authorization").map(|value| {
+                                String::from_utf8_lossy(value.as_bytes()).into_owned()
+                            }));
+                        Ok(response)
+                    },
+                )
+                .await
+                .unwrap();
             let init = read_frame(&mut socket).await;
             send_frame(
                 &mut socket,
@@ -2167,12 +2238,18 @@ mod tests {
             );
             send_frame(
                 &mut socket,
-                respond(new["id"].as_u64().unwrap(), json!({"sessionId": "opening-session"})),
+                respond(
+                    new["id"].as_u64().unwrap(),
+                    json!({"sessionId": "opening-session"}),
+                ),
             )
             .await;
             let prompt = read_frame(&mut socket).await;
             assert_eq!(prompt["method"], "session/prompt");
-            assert_eq!(prompt["params"]["prompt"], json!([{"type":"text","text":"Session opened."}]));
+            assert_eq!(
+                prompt["params"]["prompt"],
+                json!([{"type":"text","text":"Session opened."}])
+            );
             assert_eq!(
                 prompt["params"]["_meta"]["com.hypercli/session-opening"], *record,
                 "the opening prompt reuses the session/new record verbatim"

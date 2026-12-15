@@ -408,12 +408,15 @@ impl MemoryApiClient {
     /// (`GET /sessions/{id}/tail`); the count caps server-side.
     pub async fn get_tail(&self, session_id: &str, n: u32) -> Result<MemoryTail, MemoryApiError> {
         let n = n.to_string();
-        self.request(&format!("/sessions/{session_id}/tail"), &[("n", n.as_str())])
-            .await
-            .and_then(|value| {
-                serde_json::from_value::<MemoryTail>(value)
-                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
-            })
+        self.request(
+            &format!("/sessions/{session_id}/tail"),
+            &[("n", n.as_str())],
+        )
+        .await
+        .and_then(|value| {
+            serde_json::from_value::<MemoryTail>(value)
+                .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
+        })
     }
 
     /// Request a user summary rebuild
@@ -691,9 +694,7 @@ mod tests {
             .match_header("authorization", "Bearer key")
             .with_status(202)
             .with_header("content-type", "application/json")
-            .with_body(
-                json!({"session_id": "session-1", "status": "pending"}).to_string(),
-            )
+            .with_body(json!({"session_id": "session-1", "status": "pending"}).to_string())
             .create_async()
             .await;
         let client = MemoryApiClient::new(Url::parse(&server.url()).unwrap(), "key").unwrap();

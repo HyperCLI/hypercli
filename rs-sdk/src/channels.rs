@@ -407,7 +407,10 @@ mod tests {
             AgentConnectorSetupMode::parse("managed-auth"),
             Some(AgentConnectorSetupMode::ManagedAuth)
         );
-        assert_eq!(AgentConnectorSetupMode::parse("config"), Some(AgentConnectorSetupMode::Config));
+        assert_eq!(
+            AgentConnectorSetupMode::parse("config"),
+            Some(AgentConnectorSetupMode::Config)
+        );
         assert_eq!(AgentConnectorSetupMode::parse("oauth"), None);
 
         assert_eq!(

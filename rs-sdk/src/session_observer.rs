@@ -53,7 +53,6 @@ pub struct SessionObserverOptions {
     pub typing: Option<tokio::sync::mpsc::Receiver<bool>>,
 }
 
-
 /// Connect the observer transport at `ws_url` (already carrying
 /// `mode=observe`), run the correlated subscribe handshake, then deliver
 /// events to `handler` until the transport ends, a terminal protocol failure
@@ -72,7 +71,9 @@ where
     F: FnMut(SessionObserverEvent),
 {
     if session_id.is_empty() {
-        return Err(HyperCliError::InvalidResponse("sessionId is required".into()));
+        return Err(HyperCliError::InvalidResponse(
+            "sessionId is required".into(),
+        ));
     }
     let request = observer_request(&ws_url, credential)?;
     let (mut socket, _) = tokio::time::timeout(
@@ -245,17 +246,13 @@ where
                 };
                 let frame_type = frame.get("type").and_then(Value::as_str).unwrap_or("");
                 match frame_type {
-                    "sessionMessage" => {
-                        match session_message_event(&frame, session_id) {
-                            Ok(message) => {
-                                handler(SessionObserverEvent::Message(Box::new(message)))
-                            }
-                            Err(error) => {
-                                send_unsubscribe(&mut socket, session_id).await;
-                                return Err(error);
-                            }
+                    "sessionMessage" => match session_message_event(&frame, session_id) {
+                        Ok(message) => handler(SessionObserverEvent::Message(Box::new(message))),
+                        Err(error) => {
+                            send_unsubscribe(&mut socket, session_id).await;
+                            return Err(error);
                         }
-                    }
+                    },
                     "roomActivity" if wants_activity => {
                         // Foreign or malformed hints cannot replace valid
                         // leases or interrupt canonical observation.
@@ -264,18 +261,17 @@ where
                         }
                     }
                     "sessionSubscriptionError" => {
-                        let detail = if frame.get("sessionId").and_then(Value::as_str)
-                            != Some(session_id)
-                        {
-                            "Invalid session observer event".to_owned()
-                        } else {
-                            frame
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .filter(|message| !message.trim().is_empty())
-                                .unwrap_or("Session subscription rejected")
-                                .to_owned()
-                        };
+                        let detail =
+                            if frame.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+                                "Invalid session observer event".to_owned()
+                            } else {
+                                frame
+                                    .get("message")
+                                    .and_then(Value::as_str)
+                                    .filter(|message| !message.trim().is_empty())
+                                    .unwrap_or("Session subscription rejected")
+                                    .to_owned()
+                            };
                         send_unsubscribe(&mut socket, session_id).await;
                         return Err(HyperCliError::InvalidResponse(detail));
                     }
@@ -294,8 +290,7 @@ fn observer_request(
     credential: &str,
 ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, HyperCliError> {
     use tokio_tungstenite::tungstenite::handshake::client::generate_key;
-    let mut builder =
-        tokio_tungstenite::tungstenite::http::Request::builder().uri(ws_url.as_str());
+    let mut builder = tokio_tungstenite::tungstenite::http::Request::builder().uri(ws_url.as_str());
     if !credential.is_empty() {
         builder = builder.header("authorization", format!("Bearer {credential}"));
     }
@@ -359,10 +354,17 @@ fn session_message_event(
     if row.get("session_id").and_then(Value::as_str) != Some(session_id) {
         return invalid("Session message does not match selected session");
     }
-    if row.get("seq").and_then(Value::as_u64).is_none_or(|seq| seq == 0) {
+    if row
+        .get("seq")
+        .and_then(Value::as_u64)
+        .is_none_or(|seq| seq == 0)
+    {
         return invalid("Invalid session message event");
     };
-    if !matches!(row.get("role").and_then(Value::as_str), Some("user" | "assistant" | "tool")) {
+    if !matches!(
+        row.get("role").and_then(Value::as_str),
+        Some("user" | "assistant" | "tool")
+    ) {
         return invalid("Invalid session message event");
     }
     if !row.get("acp").is_some_and(Value::is_object) {
@@ -375,7 +377,10 @@ fn session_message_event(
 /// Validate one room-activity frame (mirrors the sibling SDKs: kind user/agent,
 /// non-empty id, 1..=120000 ms lease). Malformed or foreign hints yield [`None`]
 /// and keep the last valid lease intact.
-fn room_activity_event(frame: &Map<String, Value>, session_id: &str) -> Option<Vec<SessionRoomActor>> {
+fn room_activity_event(
+    frame: &Map<String, Value>,
+    session_id: &str,
+) -> Option<Vec<SessionRoomActor>> {
     if frame.get("sessionId").and_then(Value::as_str) != Some(session_id) {
         return None;
     }
@@ -386,7 +391,10 @@ fn room_activity_event(frame: &Map<String, Value>, session_id: &str) -> Option<V
         let kind = actor.get("kind").and_then(Value::as_str)?;
         let id = actor.get("id").and_then(Value::as_str)?;
         let expires_in_ms = actor.get("expiresInMs").and_then(Value::as_u64)?;
-        if !matches!(kind, "user" | "agent") || id.is_empty() || !(1..=120_000).contains(&expires_in_ms) {
+        if !matches!(kind, "user" | "agent")
+            || id.is_empty()
+            || !(1..=120_000).contains(&expires_in_ms)
+        {
             return None;
         }
         parsed.push(SessionRoomActor {

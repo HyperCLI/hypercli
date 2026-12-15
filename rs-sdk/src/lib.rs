@@ -10,8 +10,8 @@ mod acp;
 mod billing;
 mod channels;
 mod chat_integrations;
-mod comfyui;
 mod client;
+mod comfyui;
 mod config;
 mod feedback;
 mod files;
@@ -41,9 +41,9 @@ pub use rooms::invitations::{
 mod routines;
 mod runners;
 mod runtime_auth;
-mod sessions;
 mod session_observer;
 mod session_opening;
+mod sessions;
 mod skills_catalog;
 /// Bound voice admission over the product Talk socket.
 pub mod talk;
@@ -60,32 +60,30 @@ pub use acp::{
     AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, ACP_PROTOCOL_VERSION,
     DEFAULT_OPEN_TIMEOUT,
 };
-pub use channels::{
-    normalize_slack_relay_base_url, AgentChannel, AgentChannelAccountStatus,
-    AgentChannelConfigurationReadRequest, AgentChannelConfigurationReadResult,
-    AgentChannelHealthState, AgentChannelListOptions, AgentChannelReadOptions,
-    AgentChannelsProviderCapabilities, AgentChannelsSnapshot, AgentChannelSummary,
-    AgentChannelUpdateRequest, AgentConnectorAuthorizationProtocol,
-    AgentConnectorAuthorizationRequest, AgentConnectorAuthorizationResult,
-    AgentConnectorDescriptor, AgentConnectorListOptions, AgentRuntimeDescriptor,
-    AgentConnectorRuntimeSetupResult, AgentConnectorSetupMode, AgentConnectorSetupRequest,
-    AgentConnectorSetupState, AgentConnectorSetupStatus, AgentConnectorSetupStatusRequest,
-    SlackInstallStatusLike,
-};
 pub use billing::{
     Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,
     TransactionListResponse,
 };
+pub use channels::{
+    normalize_slack_relay_base_url, AgentChannel, AgentChannelAccountStatus,
+    AgentChannelConfigurationReadRequest, AgentChannelConfigurationReadResult,
+    AgentChannelHealthState, AgentChannelListOptions, AgentChannelReadOptions, AgentChannelSummary,
+    AgentChannelUpdateRequest, AgentChannelsProviderCapabilities, AgentChannelsSnapshot,
+    AgentConnectorAuthorizationProtocol, AgentConnectorAuthorizationRequest,
+    AgentConnectorAuthorizationResult, AgentConnectorDescriptor, AgentConnectorListOptions,
+    AgentConnectorRuntimeSetupResult, AgentConnectorSetupMode, AgentConnectorSetupRequest,
+    AgentConnectorSetupState, AgentConnectorSetupStatus, AgentConnectorSetupStatusRequest,
+    AgentRuntimeDescriptor, SlackInstallStatusLike,
+};
 pub use chat_integrations::{build_chat_integration_config, ChatIntegrationLaunchConfig};
 pub use client::{
-    build_browser_desktop_url,
-    DeploymentLogsSubscribeOptions, FileApiReadyOptions, HyperCliClient, HyperCliError,
-    AGENT_FILE_READ_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, DEFAULT_HOSTNAME_SETTLE_DELAY,
-    DEFAULT_REQUEST_TIMEOUT, RUNNER_FILE_MAX_BYTES,
+    build_browser_desktop_url, DeploymentLogsSubscribeOptions, FileApiReadyOptions, HyperCliClient,
+    HyperCliError, AGENT_FILE_READ_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES,
+    DEFAULT_HOSTNAME_SETTLE_DELAY, DEFAULT_REQUEST_TIMEOUT, RUNNER_FILE_MAX_BYTES,
 };
 pub use comfyui::{
-    apply_graph_modes, apply_params, expand_subgraphs, find_node, find_nodes,
-    graph_to_api, value_matches_type, ComfyWorkflowParams,
+    apply_graph_modes, apply_params, expand_subgraphs, find_node, find_nodes, graph_to_api,
+    value_matches_type, ComfyWorkflowParams,
 };
 pub use config::{
     agents_admin_base_url_from_product_base, agents_ws_url_from_product_base,
@@ -101,21 +99,21 @@ pub use config::{
     DEFAULT_AGENTS_ADMIN_API_BASE, DEFAULT_AGENTS_API_BASE, DEFAULT_AGENTS_WS_URL,
     DEFAULT_RUNNER_CONTROL_URL,
 };
-pub use feedback::{BugReportReceipt, BugReportSubmission, BugReportAttachment};
+pub use feedback::{BugReportAttachment, BugReportReceipt, BugReportSubmission};
 pub use files::{File, FilesClient};
 pub use gpu::{
     build_nvtop_graph, gpu_metric_history, parse_vllm_metrics, vllm_argv, vllm_command,
-    vllm_recipe, GpuMetricHistoryRow, GpuMetricHistorySample, GpuMetrics, GpuMetricSample,
+    vllm_recipe, GpuMetricHistoryRow, GpuMetricHistorySample, GpuMetricSample, GpuMetrics,
     NvidiaSmi, NvidiaSmiRow, NvtopGraph, NvtopGraphPoint, NvtopGraphSeries, VllmRecipe,
     VllmRecipeOptions, VllmStats, DEFAULT_VLLM_IMAGE, NVIDIA_SMI_ARGV,
 };
+pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
 pub use integrations::{
     connection_tags, derive_integrations_api_base, ConnectCompletion, ConnectSession,
     ConnectionEntry, ConnectionInfo, CredentialsResponse, DisconnectReceipt, EnabledReceipt,
     IntegrationsApiError, IntegrationsClient, IntegrationsError, LabelReceipt, Provider,
     TokenResponse, UpdateReceipt,
 };
-pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
 pub use job_shell::ShellSession;
 pub use jobs::{
     find_by_hostname, find_by_ip, is_uuid, CreateJobOptions, Job, JobExecResult, JobListFilters,
@@ -127,8 +125,8 @@ pub use keys::{
 };
 pub use mcp::build_additional_mcp_env;
 pub use memory::{
-    MemoryApiClient, MemoryApiError, MemorySearchHit, MemorySearchOptions, MemorySearchPage,
-    MemoryChunk, MemoryChunksOptions, MemoryChunkPage, MemoryRebuildResponse, MemorySummary,
+    MemoryApiClient, MemoryApiError, MemoryChunk, MemoryChunkPage, MemoryChunksOptions,
+    MemoryRebuildResponse, MemorySearchHit, MemorySearchOptions, MemorySearchPage, MemorySummary,
     MemoryTail, MemoryTailMessage,
 };
 pub use models::{ApiModel, ModelsClient};
@@ -138,6 +136,13 @@ pub use openclaw::{
     OPENCLAW_CRON_ENABLED_ENV, OPENCLAW_DESKTOP_PORT, OPENCLAW_DESKTOP_PREFIX, OPENCLAW_IMAGE,
     OPENCLAW_SYNC_EXCLUDE, OPENCLAW_SYNC_ROOT, OPENCLAW_TRUSTED_PROXIES_ENV,
 };
+pub use personas::{
+    assert_persona_id, canonical_soul, persona_artifact_from_value,
+    persona_catalog_entry_from_value, persona_catalog_from_value, persona_resolution_from_value,
+    PersonaApiError, PersonaArtifact, PersonaCatalog, PersonaCatalogEntry, PersonaCatalogMetadata,
+    PersonaError, PersonaErrorCode, PersonaResolution, PersonaResolutionSource,
+    PersonaSourceDigest, PersonasClient,
+};
 pub use reactions::{
     apply_session_reaction_operation, newer_session_message_meta, session_message_meta_from_wire,
     session_reaction_display, ReactionKind, ReactionMetaError, ReactionSupport, RoomReactionTick,
@@ -145,25 +150,18 @@ pub use reactions::{
     SessionReactionGroup, SessionReactionKey, SessionReactionOpKind, SessionReactionOperation,
     SessionReactionTarget,
 };
-pub use rooms::{
-    RoomPromptCreateOptions, RoomWithPrompt,
-    canonical_uuid, room_attachment_from_wire, room_message_from_wire, room_parent_from_wire,
-    room_record_from_wire, GrantPeriod, GrantResource, RoomAgent, RoomAttachment,
-    RoomAttachmentDelivery, RoomChild, RoomCreated, RoomCreateOptions, RoomEnrollmentReceipt,
-    RoomMemberTarget, RoomMessage, RoomMessageOptions, RoomPage, RoomParent, RoomRecord,
-    RoomGrantSubject, RoomUpdateOptions, RoomUser, RoomsClient, SessionBudgets,
-    SessionBudgetPatch,
-};
-pub use personas::{
-    assert_persona_id, canonical_soul, persona_artifact_from_value, persona_catalog_entry_from_value,
-    persona_catalog_from_value, persona_resolution_from_value, PersonaApiError, PersonaArtifact,
-    PersonaCatalog, PersonaCatalogEntry, PersonaCatalogMetadata, PersonaError, PersonaErrorCode,
-    PersonaResolution, PersonaResolutionSource, PersonaSourceDigest, PersonasClient,
-};
 pub use renders::{
     AudioToTextRequest, CreateRenderRequest, ImageToImageRequest, ImageToVideoRequest, Render,
     RenderListFilters, RenderStatus, RendersClient, SpeakingVideoRequest, TextToImageRequest,
     TextToSpeechRequest, TextToVideoRequest,
+};
+pub use rooms::{
+    RoomPromptCreateOptions, RoomWithPrompt,
+    canonical_uuid, room_attachment_from_wire, room_message_from_wire, room_parent_from_wire,
+    room_record_from_wire, GrantPeriod, GrantResource, RoomAgent, RoomAttachment,
+    RoomAttachmentDelivery, RoomChild, RoomCreateOptions, RoomCreated, RoomEnrollmentReceipt,
+    RoomGrantSubject, RoomMemberTarget, RoomMessage, RoomMessageOptions, RoomPage, RoomParent,
+    RoomRecord, RoomUpdateOptions, RoomUser, RoomsClient, SessionBudgetPatch, SessionBudgets,
 };
 pub use routines::{
     derive_routines_api_base, Routine, RoutineCreate, RoutinePatch, RoutinesApiClient,
@@ -174,46 +172,41 @@ pub use runtime_auth::{
     NativeRuntime, RuntimeAuthError, RuntimeAuthMethod, RuntimeAuthStatus, RuntimeLoginChallenge,
     RuntimeLoginResult, RuntimeLoginSession, RuntimeShellToken,
 };
-pub use session_observer::{
-    SessionObserverEvent, SessionObserverOptions, SessionRoomActor,
-};
+pub use session_observer::{SessionObserverEvent, SessionObserverOptions, SessionRoomActor};
 pub use session_opening::{
     session_opening_meta, session_opening_of, SessionOpeningError, SessionOpeningMetadata,
     SESSION_OPENING_META_KEY,
+};
+pub use sessions::{
+    RoomParticipant, RoomParticipants,
+    RoomReactionReceipt, SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions,
+    SessionMessage, SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow, SessionPage,
+    SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit, SessionSearchOptions,
+    SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
 };
 pub use skills_catalog::{
     CatalogArtifactBody, CatalogSkill, CatalogSkillArtifact, CatalogSkillDocument,
     CatalogSkillList, SkillCatalogClient,
 };
-pub use sessions::{
-    RoomParticipant, RoomParticipants,
-    RoomReactionReceipt, SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions,
-    SessionMessage, SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow,
-    SessionPage, SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit,
-    SessionSearchOptions, SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
-};
 pub use types::{
-    canonical_deployment_name, deployment_event_from_wire, is_agent_runtime_inactive_state,
-    is_agent_transitional_state, parse_agent_log_frame, AgentAccessIdentity, AgentCapacity,
+    canonical_deployment_name, deployment_event_from_wire, is_agent_delete_offerable,
+    is_agent_runtime_inactive_state, is_agent_transitional_state, parse_agent_log_frame,
+    validate_docker_launch_options, AgentAccessIdentity, AgentCapacity, AgentCapturedLogsSnapshot,
     AgentCorsConfig, AgentDirectoryListing, AgentFileEntry, AgentInferenceTarget,
     AgentInferenceTargetInput, AgentInferenceTargetList, AgentInferenceTargetMutation,
-    AgentLaunchValueMutation, AgentLogFrame, AgentSize,
-    AgentSlot, AgentSlotInventory, AgentsMe, ApiKey, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
+    AgentLaunchValueMutation, AgentLogCapture, AgentLogCaptureState, AgentLogFrame,
+    AgentSize, AgentSlot, AgentSlotInventory, AgentsMe,
+    ApiKey, AtlasCreateResult, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
     CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
     DeploymentEvent, DeploymentEventError, DeploymentFileWriteResponse,
-    DeploymentImportStatusEvent, DeploymentLaunchConfig, DeploymentListFilters,
-    DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus, DeploymentProfileImageResponse,
-    DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DeploymentSize,
-    DeploymentTransitionEvent, EntitlementsSummary, ExecDeploymentRequest, ExecDeploymentResponse,
-    AtlasCreateResult, AgentLogCapture, AgentLogCaptureState, AgentCapturedLogsSnapshot,
-    DesktopUrl, DeploymentLogsRead, DeploymentLogsReadOptions, DesktopViewport,
-    SlackInstallStatus, SlackOAuthStartResult,
-    MAX_DOCKER_VOLUMES, validate_docker_launch_options, is_agent_delete_offerable,
-    AGENT_STOPPING_DELETE_OFFER_SECONDS,
-    HyperAgentAgentUsage, HyperAgentAgentUsageEntry, HyperAgentBillingInfo,
-    HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse, HyperAgentBillingUser,
-    HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,
+    DeploymentImportStatusEvent, DeploymentLaunchConfig, DeploymentListFilters, DeploymentLogsRead,
+    DeploymentLogsReadOptions, DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus,
+    DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret, DeploymentSecretNames,
+    DeploymentSize, DeploymentTransitionEvent, DesktopUrl, DesktopViewport, EntitlementsSummary,
+    ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage, HyperAgentAgentUsageEntry,
+    HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
+    HyperAgentBillingUser, HyperAgentCanonicalPlanId, HyperAgentCurrentPlan, HyperAgentEntitlement,
     HyperAgentEntitlementsSummary, HyperAgentGrant, HyperAgentGrantRedemption, HyperAgentKeyUsage,
     HyperAgentKeyUsageEntry, HyperAgentPayment, HyperAgentPaymentEntitlement,
     HyperAgentPaymentSubscription, HyperAgentPaymentsResponse, HyperAgentPlan,
@@ -225,16 +218,17 @@ pub use types::{
     HyperAgentUsageHistoryEntry, HyperAgentUsageSummary, HyperAgentX402CheckoutResponse,
     JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable, RoomCreatedEvent,
     RouteConfig, RunnerPresenceEvent, RunnerTargetSpec, RuntimeIdentity, SetDeploymentRouteRequest,
-    SetDeploymentRoutesRequest, StartDeploymentRequest, UpdateDeploymentRequest,
-    AGENT_RUNTIME_INACTIVE_STATES, AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG,
-    BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG,
-    DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
+    SetDeploymentRoutesRequest, SlackInstallStatus, SlackOAuthStartResult, StartDeploymentRequest,
+    UpdateDeploymentRequest, AGENT_RUNTIME_INACTIVE_STATES, AGENT_STOPPING_DELETE_OFFER_SECONDS,
+    AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG, BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES,
+    CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG, DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
+    MAX_DOCKER_VOLUMES,
 };
+pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserUpdate};
 pub use voice::{
     TranscriptionResult, VoiceCloneChunk, VoiceCloneOptions, VoiceStreamError,
     VoiceTranscribeOptions,
 };
-pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserUpdate};
 pub use webhooks::{
     derive_webhooks_api_base, CreateWebhookRequest, Webhook, WebhookKind, WebhookRegistration,
     WebhookRevokeReceipt, WebhookState, WebhooksApiClient, WebhooksApiError,

@@ -44,7 +44,9 @@ fn inference_targets_parse_metadata_and_key_presence_only() {
         )
         .create();
 
-    let listed = client(&server).deployment_inference_targets("agent-1").unwrap();
+    let listed = client(&server)
+        .deployment_inference_targets("agent-1")
+        .unwrap();
 
     assert_eq!(listed.agent_id, "agent-1");
     assert_eq!(listed.launch_epoch, 7);
@@ -64,7 +66,10 @@ fn inference_targets_parse_metadata_and_key_presence_only() {
 fn set_inference_target_sends_the_whole_target_and_parses_the_receipt() {
     let mut server = mockito::Server::new();
     let response = server
-        .mock("PUT", "/agents/deployments/agent-1/inference-targets/coding")
+        .mock(
+            "PUT",
+            "/agents/deployments/agent-1/inference-targets/coding",
+        )
         .match_header("authorization", "Bearer test-key")
         .match_body(mockito::Matcher::PartialJson(json!({
             "base_url": "https://upstream.example",
@@ -108,7 +113,10 @@ fn set_inference_target_sends_the_whole_target_and_parses_the_receipt() {
 fn remove_inference_target_sends_delete_and_parses_the_receipt() {
     let mut server = mockito::Server::new();
     let response = server
-        .mock("DELETE", "/agents/deployments/agent-1/inference-targets/decision")
+        .mock(
+            "DELETE",
+            "/agents/deployments/agent-1/inference-targets/decision",
+        )
         .match_header("authorization", "Bearer test-key")
         .with_status(200)
         .with_header("content-type", "application/json")
@@ -139,33 +147,53 @@ fn inference_target_inputs_validate_client_side_without_touching_the_network() {
     let empty_slot = sdk.set_deployment_inference_target(
         "agent-1",
         " ",
-        AgentInferenceTargetInput { base_url: "https://u", model: None, key: None },
+        AgentInferenceTargetInput {
+            base_url: "https://u",
+            model: None,
+            key: None,
+        },
     );
     assert!(empty_slot.is_err());
     let empty_url = sdk.set_deployment_inference_target(
         "agent-1",
         "coding",
-        AgentInferenceTargetInput { base_url: " ", model: None, key: None },
+        AgentInferenceTargetInput {
+            base_url: " ",
+            model: None,
+            key: None,
+        },
     );
     assert!(empty_url.is_err());
-    assert!(sdk.remove_deployment_inference_target("agent-1", "").is_err());
+    assert!(sdk
+        .remove_deployment_inference_target("agent-1", "")
+        .is_err());
 }
 
 #[test]
 fn inference_target_errors_surface_as_typed_failures() {
     let mut server = mockito::Server::new();
     let response = server
-        .mock("PUT", "/agents/deployments/agent-1/inference-targets/coding")
+        .mock(
+            "PUT",
+            "/agents/deployments/agent-1/inference-targets/coding",
+        )
         .with_status(409)
         .with_header("content-type", "application/json")
-        .with_body(json!({"detail": "Agent inference targets can only be changed while stopped"}).to_string())
+        .with_body(
+            json!({"detail": "Agent inference targets can only be changed while stopped"})
+                .to_string(),
+        )
         .create();
 
     let error = client(&server)
         .set_deployment_inference_target(
             "agent-1",
             "coding",
-            AgentInferenceTargetInput { base_url: "https://u", model: None, key: None },
+            AgentInferenceTargetInput {
+                base_url: "https://u",
+                model: None,
+                key: None,
+            },
         )
         .unwrap_err();
 

@@ -14,8 +14,8 @@ use url::Url;
 const API_KEY: &str = "hyper_api_test_webhooks_key";
 
 fn load_fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/fixtures/webhooks-registration.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/webhooks-registration.json");
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|err| panic!("failed to read fixture {}: {err}", path.display()));
     serde_json::from_str(&raw).expect("fixture must be valid JSON")
@@ -34,7 +34,9 @@ fn kind_from_str(value: &str) -> WebhookKind {
 }
 
 fn build_create_request(req: &Value) -> CreateWebhookRequest {
-    let body = req["body"].as_object().expect("POST fixture must have body");
+    let body = req["body"]
+        .as_object()
+        .expect("POST fixture must have body");
     let kind = kind_from_str(body["kind"].as_str().expect("kind must be string"));
     let mut create = match kind {
         WebhookKind::Trigger => CreateWebhookRequest::trigger(),

@@ -167,13 +167,7 @@ impl<'client> BaseJob<'client> {
     /// window is needed.
     pub fn wait_existing(&mut self, timeout: Duration) -> Result<bool, HyperCliError> {
         self.refresh()?;
-        if self.job.state != "running"
-            || self
-                .job
-                .hostname
-                .as_deref()
-                .is_none_or(str::is_empty)
-        {
+        if self.job.state != "running" || self.job.hostname.as_deref().is_none_or(str::is_empty) {
             return Ok(false);
         }
         let deadline = std::time::Instant::now() + timeout;
@@ -308,10 +302,7 @@ mod tests {
             .mock("GET", "/api/jobs/1234-5678")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(
-                job_payload("running", Some("job.test.local"))
-                    .to_string(),
-            )
+            .with_body(job_payload("running", Some("job.test.local")).to_string())
             .expect(1)
             .create();
         let client_ref = client(&server);
@@ -365,11 +356,9 @@ mod tests {
         let client_ref = client(&server);
         let client_ref = &client_ref;
         let mut wrapped = BaseJob::new(client_ref, job_record("pending", None));
-        assert!(
-            !wrapped
-                .wait_ready(Duration::from_secs(5), Duration::from_millis(10), None)
-                .unwrap()
-        );
+        assert!(!wrapped
+            .wait_ready(Duration::from_secs(5), Duration::from_millis(10), None)
+            .unwrap());
         detail.assert();
     }
 
@@ -383,10 +372,7 @@ mod tests {
         let server2 = Server::new();
         let client2 = client(&server2);
         let client2 = &client2;
-        let wrapped = BaseJob::new(
-            client2,
-            job_record("running", Some("127.0.0.1:1")),
-        );
+        let wrapped = BaseJob::new(client2, job_record("running", Some("127.0.0.1:1")));
         // A dead endpoint with a 5s budget immediately fails false; the port
         // refuses the connection instead of timing out.
         assert!(!wrapped.check_health().unwrap());

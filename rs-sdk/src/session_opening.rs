@@ -57,9 +57,7 @@ fn bounded_non_blank(value: &str) -> bool {
 /// window as the sibling SDKs (a strict UUID, not only the v4 shape).
 fn valid_request_id(value: &str) -> bool {
     let bytes = value.as_bytes();
-    if bytes.len() != 36
-        || ![8, 13, 18, 23].iter().all(|dash| bytes[*dash] == b'-')
-    {
+    if bytes.len() != 36 || ![8, 13, 18, 23].iter().all(|dash| bytes[*dash] == b'-') {
         return false;
     }
     if !bytes
@@ -143,11 +141,9 @@ impl SessionOpeningMetadata {
     fn from_validated_record(record: Value) -> Option<Self> {
         let object = record.as_object()?;
         if object.len() != 5
-            || ![
-                "app", "version", "requestId", "agentId", "runner",
-            ]
-            .iter()
-            .all(|key| object.contains_key(*key))
+            || !["app", "version", "requestId", "agentId", "runner"]
+                .iter()
+                .all(|key| object.contains_key(*key))
         {
             return None;
         }
@@ -200,10 +196,7 @@ pub(crate) fn merge_session_opening_meta(
         .entry("_meta".to_owned())
         .or_insert_with(|| Value::Object(Map::new()));
     if let Value::Object(existing) = meta {
-        existing.insert(
-            SESSION_OPENING_META_KEY.to_owned(),
-            opening.wire_record(),
-        );
+        existing.insert(SESSION_OPENING_META_KEY.to_owned(), opening.wire_record());
     }
 }
 
@@ -216,8 +209,7 @@ mod tests {
     #[test]
     fn constructs_and_reads_only_the_approved_record() {
         let opening =
-            SessionOpeningMetadata::new("agent-1", true, Some("1.2.3"), Some(REQUEST_ID))
-                .unwrap();
+            SessionOpeningMetadata::new("agent-1", true, Some("1.2.3"), Some(REQUEST_ID)).unwrap();
         assert_eq!(opening.version(), "1.2.3");
         assert_eq!(opening.request_id(), REQUEST_ID);
         assert_eq!(opening.agent_id(), "agent-1");
@@ -271,7 +263,9 @@ mod tests {
         }
         // Construction runs the same validation and fails closed.
         assert_eq!(
-            SessionOpeningMetadata::new(" ", false, None, None).unwrap_err().to_string(),
+            SessionOpeningMetadata::new(" ", false, None, None)
+                .unwrap_err()
+                .to_string(),
             "Invalid session opening metadata"
         );
         assert!(SessionOpeningMetadata::new("agent", false, Some(""), None).is_err());
@@ -285,7 +279,9 @@ mod tests {
             None
         );
         assert_eq!(
-            session_opening_of(&json!({ "prompt": [{ "type": "text", "text": "Session opened." }] })),
+            session_opening_of(
+                &json!({ "prompt": [{ "type": "text", "text": "Session opened." }] })
+            ),
             None
         );
         assert_eq!(session_opening_of(&Value::Null), None);

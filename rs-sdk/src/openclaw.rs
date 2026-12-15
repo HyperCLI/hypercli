@@ -374,10 +374,13 @@ mod tests {
         // explicit caller value is the only per-launch override and must be
         // forwarded verbatim.
         let mut request = CreateDeploymentRequest::new(ManagedRuntime::Openclaw);
-        request.env.insert("HYPER_MODELS".to_owned(), "custom-model".to_owned());
         request
             .env
-            .insert("HYPER_EMBEDDING_MODELS".to_owned(), "nomic-embed-text".to_owned());
+            .insert("HYPER_MODELS".to_owned(), "custom-model".to_owned());
+        request.env.insert(
+            "HYPER_EMBEDDING_MODELS".to_owned(),
+            "nomic-embed-text".to_owned(),
+        );
 
         OpenClawLaunchConfig::new().apply_to_create(&mut request);
 
@@ -386,7 +389,10 @@ mod tests {
             Some("custom-model")
         );
         assert_eq!(
-            request.env.get("HYPER_EMBEDDING_MODELS").map(String::as_str),
+            request
+                .env
+                .get("HYPER_EMBEDDING_MODELS")
+                .map(String::as_str),
             Some("nomic-embed-text")
         );
     }

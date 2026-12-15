@@ -118,18 +118,16 @@ fn valid_skill_name(name: &str) -> bool {
     let mut characters = name.chars();
     matches!(characters.next(), Some(first) if first.is_ascii_alphanumeric())
         && name.chars().count() <= 64
-        && name
-            .chars()
-            .skip(1)
-            .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-')
+        && name.chars().skip(1).all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        })
 }
 
 /// An artifact rel-path: `/`-separated segments of dot-joined safe names; a
 /// path matching this shape can never spell a traversal.
 fn valid_artifact_path(path: &str) -> bool {
-    path.split('/').all(|segment| {
-        segment.split('.').all(valid_skill_name)
-    })
+    path.split('/')
+        .all(|segment| segment.split('.').all(valid_skill_name))
 }
 
 /// Blocking skill-catalog reader on the agents base.
@@ -200,7 +198,11 @@ impl SkillCatalogClient<'_> {
     /// as served; the digest metadata that makes them verifiable travels in
     /// the skill document. The backend may repeat its digest in the
     /// response headers for a cheap transport cross-check.
-    pub fn artifact(&self, name: &str, artifact: &str) -> Result<CatalogArtifactBody, HyperCliError> {
+    pub fn artifact(
+        &self,
+        name: &str,
+        artifact: &str,
+    ) -> Result<CatalogArtifactBody, HyperCliError> {
         if !valid_skill_name(name) {
             return Err(HyperCliError::InvalidResponse("Invalid skill name".into()));
         }
@@ -379,7 +381,13 @@ mod tests {
         })
         .unwrap();
         let catalog = client.skills_catalog();
-        for name in ["", "two tokens", "-leading", ".dot", "x!".to_owned().as_str()] {
+        for name in [
+            "",
+            "two tokens",
+            "-leading",
+            ".dot",
+            "x!".to_owned().as_str(),
+        ] {
             assert!(catalog.get(name).is_err(), "{name:?} must be rejected");
         }
         for path in ["../escape", "a//b", ".hidden", "/abs", "a/..", ""] {

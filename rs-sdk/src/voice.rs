@@ -89,10 +89,7 @@ fn transcription_from_response(
     if content_type.is_some_and(|kind| kind.contains("application/json")) {
         let payload: serde_json::Value = serde_json::from_slice(&body)
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
-        let mut extra = payload
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
+        let mut extra = payload.as_object().cloned().unwrap_or_default();
         let text = extra
             .get("text")
             .or_else(|| extra.get("transcript"))
@@ -104,7 +101,10 @@ fn transcription_from_response(
     }
     let text = String::from_utf8(body)
         .map_err(|_| HyperCliError::InvalidResponse("transcription body is not UTF-8".into()))?;
-    Ok(TranscriptionResult { text, extra: serde_json::Map::new() })
+    Ok(TranscriptionResult {
+        text,
+        extra: serde_json::Map::new(),
+    })
 }
 
 fn encode_reference_audio(ref_audio: &[u8]) -> String {
@@ -118,10 +118,7 @@ const VOICE_STREAM_DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 impl HyperCliClient {
     /// One-shot voice clone: synthesize `text` in the voice cloned from
     /// `ref_audio` (`POST /voice/clone`). Returns the encoded audio bytes.
-    pub fn voice_clone(
-        &self,
-        options: &VoiceCloneOptions<'_>,
-    ) -> Result<Vec<u8>, HyperCliError> {
+    pub fn voice_clone(&self, options: &VoiceCloneOptions<'_>) -> Result<Vec<u8>, HyperCliError> {
         let mut body = serde_json::json!({
             "text": options.text,
             "ref_audio_base64": encode_reference_audio(options.ref_audio),
@@ -160,9 +157,8 @@ impl HyperCliClient {
     ) -> Result<TranscriptionResult, HyperCliError> {
         let file_name = options.filename.unwrap_or("audio");
         let content_type = options.content_type.unwrap_or("application/octet-stream");
-        let mut audio_part =
-            reqwest::blocking::multipart::Part::bytes(options.audio.to_vec())
-                .file_name(file_name.to_owned());
+        let mut audio_part = reqwest::blocking::multipart::Part::bytes(options.audio.to_vec())
+            .file_name(file_name.to_owned());
         audio_part = audio_part
             .mime_str(content_type)
             .map_err(|_| HyperCliError::InvalidResponse("invalid audio content type".into()))?;
@@ -222,17 +218,26 @@ impl HyperCliClient {
 
         let timeout = timeout.unwrap_or(VOICE_STREAM_DEFAULT_TIMEOUT);
         let credential = self.api_key.expose_secret();
-        let mut ws_url = crate::agents_ws_url_from_product_base(self.api_base.as_str())
-            .map_err(|error| VoiceStreamError {
-                code: "invalid_url".to_owned(),
-                detail: error.to_string(),
+        let mut ws_url =
+            crate::agents_ws_url_from_product_base(self.api_base.as_str()).map_err(|error| {
+                VoiceStreamError {
+                    code: "invalid_url".to_owned(),
+                    detail: error.to_string(),
+                }
             })?;
         // The historic mixed-dial contract: literal query credential plus
         // the header, so whatever the peer checks is present.
-        ws_url.set_path(&format!("{}voice", if ws_url.path().ends_with('/') { "" } else { "/" }));
+        ws_url.set_path(&format!(
+            "{}voice",
+            if ws_url.path().ends_with('/') {
+                ""
+            } else {
+                "/"
+            }
+        ));
         ws_url.query_pairs_mut().append_pair("token", credential);
-        let mut request = tokio_tungstenite::tungstenite::http::Request::builder()
-            .uri(ws_url.as_str());
+        let mut request =
+            tokio_tungstenite::tungstenite::http::Request::builder().uri(ws_url.as_str());
         request = request.header("authorization", format!("Bearer {credential}"));
         let request = request
             .header("host", ws_url.authority())
@@ -245,12 +250,12 @@ impl HyperCliClient {
                 code: "invalid_request".to_owned(),
                 detail: error.to_string(),
             })?;
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.map_err(|error| {
-            VoiceStreamError {
+        let (mut socket, _) = tokio_tungstenite::connect_async(request)
+            .await
+            .map_err(|error| VoiceStreamError {
                 code: "transport".to_owned(),
                 detail: error.to_string(),
-            }
-        })?;
+            })?;
         // Incremental PCM by default for chunked streams, exactly like the
         // sibling SDKs' automatic negotiation.
         let speak = serde_json::json!({
@@ -308,12 +313,11 @@ impl HyperCliClient {
                     });
                 }
                 Message::Text(text) => {
-                    let frame: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
-                        VoiceStreamError {
+                    let frame: serde_json::Value =
+                        serde_json::from_str(&text).map_err(|_| VoiceStreamError {
                             code: "protocol".to_owned(),
                             detail: "Expected JSON control frame".to_owned(),
-                        }
-                    })?;
+                        })?;
                     let frame = match frame {
                         serde_json::Value::Object(frame) => frame,
                         _ => {
@@ -541,7 +545,6 @@ mod tests {
         transcribe.assert();
     }
 
-
     #[tokio::test(flavor = "multi_thread")]
     async fn voice_clone_stream_negotiates_and_delivers_ordered_chunks() {
         use futures_util::{SinkExt, StreamExt};
@@ -569,15 +572,16 @@ mod tests {
                             .and_then(|value| value.to_str().ok())
                             .map(str::to_owned),
                     ));
-                    Ok::<_, tokio_tungstenite::tungstenite::http::Response<Option<String>>>(response)
+                    Ok::<_, tokio_tungstenite::tungstenite::http::Response<Option<String>>>(
+                        response,
+                    )
                 },
             )
             .await
             .unwrap();
-            let speak: serde_json::Value = serde_json::from_str(
-                socket.next().await.unwrap().unwrap().to_text().unwrap(),
-            )
-            .unwrap();
+            let speak: serde_json::Value =
+                serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap();
             assert_eq!(speak["type"], "speak");
             assert_eq!(speak["op"], "clone");
             assert_eq!(speak["stream_mode"], "incremental_pcm");
@@ -596,7 +600,10 @@ mod tests {
                 ))
                 .await
                 .unwrap();
-            for (index, audio) in [b"alpha".as_slice(), b"beta".as_slice()].into_iter().enumerate() {
+            for (index, audio) in [b"alpha".as_slice(), b"beta".as_slice()]
+                .into_iter()
+                .enumerate()
+            {
                 socket
                     .send(Message::Text(
                         serde_json::json!({
@@ -656,7 +663,10 @@ mod tests {
         server.abort();
         let (uri, authorization) = observed.lock().unwrap().clone().unwrap();
         assert_eq!(authorization.as_deref(), Some("Bearer voice-secret"));
-        let query = uri.rsplit_once('?').map(|(_, query)| query).unwrap_or_default();
+        let query = uri
+            .rsplit_once('?')
+            .map(|(_, query)| query)
+            .unwrap_or_default();
         assert!(
             query.contains("token=voice-secret"),
             "the historic mixed-dial query credential must ride the URL: {uri}"

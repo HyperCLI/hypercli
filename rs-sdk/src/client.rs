@@ -25,15 +25,14 @@ use crate::types::BUZZ_DEPLOYMENT_TAG;
 use crate::{
     parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentDirectoryListing,
     AgentFileEntry, AgentInferenceTargetInput, AgentInferenceTargetList,
-    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame, AgentSize,
-    AgentsMe, ApiKey, AuthMe, ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest,
-    CreateDeploymentRequest, DeleteDeploymentResponse, Deployment, DeploymentAccessToken,
-    DeploymentEnvironment, DeploymentEvent, DeploymentFileWriteResponse, DeploymentListFilters,
-    AtlasCreateResult, DeploymentLogsRead, DeploymentLogsReadOptions, DeploymentLogsToken,
-    DesktopUrl, DeploymentProfileImageResponse, DeploymentLaunchConfig, DeploymentRoutes,
-    DeploymentSecret, DeploymentSecretNames, ManagedRuntime, ExecDeploymentRequest, SlackInstallStatus,
-    SlackOAuthStartResult, ExecDeploymentResponse,
-    HyperAgentAgentUsage,
+    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame,
+    AgentSize, AgentsMe, ApiKey, AtlasCreateResult, AuthMe, ClientConfig,
+    CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
+    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
+    DeploymentEvent, DeploymentFileWriteResponse, DeploymentLaunchConfig, DeploymentListFilters,
+    DeploymentLogsRead, DeploymentLogsReadOptions, DeploymentLogsToken,
+    DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret, DeploymentSecretNames,
+    DesktopUrl, ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage,
     HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
     HyperAgentCurrentPlan, HyperAgentEntitlement, HyperAgentEntitlementsSummary,
     HyperAgentGrantRedemption, HyperAgentKeyUsage, HyperAgentPayment, HyperAgentPaymentsResponse,
@@ -41,9 +40,9 @@ use crate::{
     HyperAgentSubscriptionList, HyperAgentSubscriptionMutationResult,
     HyperAgentSubscriptionSummary, HyperAgentTypeCatalog, HyperAgentUsageHistory,
     HyperAgentUsageSummary, HyperAgentX402CheckoutResponse, JobLifecycleEvent,
-    LifecycleActionRequest, NativeRuntime, RuntimeAuthError, RuntimeAuthStatus,
+    LifecycleActionRequest, ManagedRuntime, NativeRuntime, RuntimeAuthError, RuntimeAuthStatus,
     RuntimeLoginSession, RuntimeShellToken, SetDeploymentRouteRequest, SetDeploymentRoutesRequest,
-    StartDeploymentRequest, UpdateDeploymentRequest,
+    SlackInstallStatus, SlackOAuthStartResult, StartDeploymentRequest, UpdateDeploymentRequest,
 };
 
 type DeploymentEventSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -387,12 +386,20 @@ pub fn build_browser_desktop_url(
     let invalid_redirect = |detail: &str| Err(HyperCliError::InvalidResponse(detail.to_owned()));
     let default = "vnc_lite.html";
     let redirect = redirect.unwrap_or(default).trim();
-    let redirect = if redirect.is_empty() { default } else { redirect };
+    let redirect = if redirect.is_empty() {
+        default
+    } else {
+        redirect
+    };
     if redirect.contains('\\') || redirect.starts_with('/') || redirect.contains("://") {
         return invalid_redirect("Desktop redirect must be a relative path");
     }
-    if redirect.split('/').any(|segment| segment.is_empty() && redirect.contains("//"))
-        || redirect.split('/').any(|segment| segment == "." || segment == "..")
+    if redirect
+        .split('/')
+        .any(|segment| segment.is_empty() && redirect.contains("//"))
+        || redirect
+            .split('/')
+            .any(|segment| segment == "." || segment == "..")
     {
         return invalid_redirect("Desktop redirect must be a relative path");
     }
@@ -611,7 +618,8 @@ fn encode_reef_path(path: &str) -> String {
         .join("/")
 }
 
-fn reef_file_url(token: &FileToken, path: &str) -> Result<(Url, String), HyperCliError> {    let path = reef_relative_path(path, false)?;
+fn reef_file_url(token: &FileToken, path: &str) -> Result<(Url, String), HyperCliError> {
+    let path = reef_relative_path(path, false)?;
     let mut url = reef_base_url(token)?;
     url.set_path(&format!("/_reef/files/{}", encode_reef_path(&path)));
     Ok((url, path))
@@ -2350,9 +2358,12 @@ impl HyperCliClient {
                 return Err(invalid());
             }
         }
-        let deployment: Deployment = serde_json::from_value(Value::Object(deployment.clone()))
-            .map_err(|_| invalid())?;
-        Ok(AtlasCreateResult { created, deployment })
+        let deployment: Deployment =
+            serde_json::from_value(Value::Object(deployment.clone())).map_err(|_| invalid())?;
+        Ok(AtlasCreateResult {
+            created,
+            deployment,
+        })
     }
 
     /// Wait for RUNNING using WebSocket wakeups and REST confirmation.
@@ -2542,10 +2553,9 @@ impl HyperCliClient {
                 "Start the agent to open its desktop".into(),
             ));
         }
-        let hostname = deployment
-            .hostname
-            .clone()
-            .ok_or_else(|| HyperCliError::InvalidResponse("Desktop route is not enabled for this agent".into()))?;
+        let hostname = deployment.hostname.clone().ok_or_else(|| {
+            HyperCliError::InvalidResponse("Desktop route is not enabled for this agent".into())
+        })?;
         let routes = self.get_deployment_routes(deployment_id)?;
         let prefix = match routes.routes.get("desktop") {
             Some(route) => match route.prefix.as_deref() {
@@ -2566,7 +2576,6 @@ impl HyperCliClient {
             viewport: token.desktop_viewport,
         })
     }
-
 
     /// Normalize a Slack relay base URL: optional scheme, http/https only,
     /// and the public agents alias hosts fold to the relay hosts
@@ -2622,13 +2631,8 @@ impl HyperCliClient {
             .post(&url)
             .bearer_auth(credential)
             .json(&serde_json::Value::Object(body));
-        let mut result: serde_json::Value = self.send_json(
-            "attach_slack_relay_agent",
-            "POST",
-            &url,
-            None,
-            builder,
-        )?;
+        let mut result: serde_json::Value =
+            self.send_json("attach_slack_relay_agent", "POST", &url, None, builder)?;
         // The stored launch config is deployment surface, not payload detail.
         if let Some(record) = result.as_object_mut() {
             record.remove("config");
@@ -2646,14 +2650,7 @@ impl HyperCliClient {
         limit: Option<u32>,
         types: Option<&str>,
     ) -> Result<serde_json::Value, HyperCliError> {
-        self.slack_directory_read(
-            "conversations",
-            relay_base_url,
-            token,
-            cursor,
-            limit,
-            types,
-        )
+        self.slack_directory_read("conversations", relay_base_url, token, cursor, limit, types)
     }
 
     /// List sanitized Slack users visible to the hosted relay install
@@ -2695,13 +2692,7 @@ impl HyperCliClient {
         if let Some(types) = types.filter(|types| !types.is_empty()) {
             builder = builder.query(&[("types", types)]);
         }
-        self.send_json(
-            "list_slack_directory",
-            "GET",
-            &url,
-            None,
-            builder,
-        )
+        self.send_json("list_slack_directory", "GET", &url, None, builder)
     }
 
     /// Start a Slack OAuth install flow (`GET {relay}/slack/oauth/start`).
@@ -2717,8 +2708,9 @@ impl HyperCliClient {
                 "Slack relay base URL is required".into(),
             ));
         }
-        let Some(credential) =
-            token.or(Some(self.api_key.expose_secret())).filter(|token| !token.trim().is_empty())
+        let Some(credential) = token
+            .or(Some(self.api_key.expose_secret()))
+            .filter(|token| !token.trim().is_empty())
         else {
             return Err(HyperCliError::InvalidResponse(
                 "Slack OAuth requires an app token".into(),
@@ -2726,13 +2718,8 @@ impl HyperCliClient {
         };
         let url = format!("{relay}/slack/oauth/start");
         let builder = self.http.get(&url).bearer_auth(credential);
-        let payload: serde_json::Value = self.send_json(
-            "start_slack_oauth",
-            "GET",
-            &url,
-            None,
-            builder,
-        )?;
+        let payload: serde_json::Value =
+            self.send_json("start_slack_oauth", "GET", &url, None, builder)?;
         let authorize_url = payload
             .get("authorize_url")
             .and_then(Value::as_str)
@@ -2764,8 +2751,9 @@ impl HyperCliClient {
                 "Slack relay base URL is required".into(),
             ));
         }
-        let Some(credential) =
-            token.or(Some(self.api_key.expose_secret())).filter(|token| !token.trim().is_empty())
+        let Some(credential) = token
+            .or(Some(self.api_key.expose_secret()))
+            .filter(|token| !token.trim().is_empty())
         else {
             return Err(HyperCliError::InvalidResponse(
                 "Slack install status requires an app token".into(),
@@ -2773,19 +2761,9 @@ impl HyperCliClient {
         };
         let url = format!("{relay}/slack/install");
         let builder = self.http.get(&url).bearer_auth(credential);
-        let payload: serde_json::Value = self.send_json(
-            "get_slack_install_status",
-            "GET",
-            &url,
-            None,
-            builder,
-        )?;
-        let string_field = |key: &str| {
-            payload
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
+        let payload: serde_json::Value =
+            self.send_json("get_slack_install_status", "GET", &url, None, builder)?;
+        let string_field = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
         Ok(SlackInstallStatus {
             connected: payload.get("connected") == Some(&json!(true)),
             team_id: string_field("team_id"),
@@ -4024,9 +4002,6 @@ fn append_trace(path: &Path, event: &impl Serialize) {
     }
 }
 
-
-
-
 #[cfg(test)]
 #[path = "file_transport_tests.rs"]
 mod file_transport_tests;
@@ -4047,7 +4022,10 @@ mod tests {
             "routes": {"desktop": {"port": 5901, "auth": true, "prefix": "vnc"}},
         });
         let resize = server
-            .mock("PATCH", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .mock(
+                "PATCH",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000",
+            )
             .match_body(mockito::Matcher::PartialJson(json!({"size": "medium"})))
             .with_status(200)
             .with_header("content-type", "application/json")
@@ -4055,7 +4033,10 @@ mod tests {
             .expect(1)
             .create();
         let tri_state_update = server
-            .mock("PATCH", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .mock(
+                "PATCH",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000",
+            )
             .match_body(mockito::Matcher::PartialJson(json!({
                 "soul": "curious", "persona": null, "role": "helper",
                 "ui": {"theme": "dark"}, "reset_image": true, "runtime": "openclaw_acp",
@@ -4066,7 +4047,10 @@ mod tests {
             .expect(1)
             .create();
         let reset = server
-            .mock("PATCH", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .mock(
+                "PATCH",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000",
+            )
             .match_body(mockito::Matcher::PartialJson(json!({
                 "runtime": "openclaw_acp", "reset_image": true, "launch_config": {},
             })))
@@ -4076,7 +4060,10 @@ mod tests {
             .expect(1)
             .create();
         let hosted_logs = server
-            .mock("GET", mockito::Matcher::Regex(r"^/agents/deployments/[^/]+/logs".to_owned()))
+            .mock(
+                "GET",
+                mockito::Matcher::Regex(r"^/agents/deployments/[^/]+/logs".to_owned()),
+            )
             .match_query(mockito::Matcher::AllOf(vec![
                 mockito::Matcher::UrlEncoded("source".into(), "stdout".into()),
                 mockito::Matcher::UrlEncoded("generation".into(), "previous".into()),
@@ -4085,63 +4072,87 @@ mod tests {
             ]))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"agent_id": "123e4567-e89b-12d3-a456-426614174000", "logs": "boot\nready"}).to_string())
+            .with_body(
+                json!({"agent_id": "123e4567-e89b-12d3-a456-426614174000", "logs": "boot\nready"})
+                    .to_string(),
+            )
             .expect(1)
             .create();
         let captured_logs = server
-            .mock("GET", mockito::Matcher::Regex(r"^/agents/deployments/[^/]+/logs".to_owned()))
+            .mock(
+                "GET",
+                mockito::Matcher::Regex(r"^/agents/deployments/[^/]+/logs".to_owned()),
+            )
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "agent_id": "123e4567-e89b-12d3-a456-426614174000",
-                "transport": "runner",
-                "logs": "captured text",
-                "unavailable": null,
-                "captures": [{
-                    "assignment_id": "assignment-1",
-                    "source": "stdout",
-                    "generation": "current",
-                    "file_generation": null,
-                    "launch_epoch": 7,
-                    "content_base64": "Ym9vdA==",
-                    "truncated": false,
+            .with_body(
+                json!({
+                    "agent_id": "123e4567-e89b-12d3-a456-426614174000",
+                    "transport": "runner",
+                    "logs": "captured text",
                     "unavailable": null,
-                    "capture": {"state": "complete", "dropped_bytes": 0},
-                    "diagnostics_dropped": 0,
-                    "runner_version": "9.9.9",
-                    "runner_revision": null,
-                    "executable_sha256": null,
-                }],
-            }).to_string())
+                    "captures": [{
+                        "assignment_id": "assignment-1",
+                        "source": "stdout",
+                        "generation": "current",
+                        "file_generation": null,
+                        "launch_epoch": 7,
+                        "content_base64": "Ym9vdA==",
+                        "truncated": false,
+                        "unavailable": null,
+                        "capture": {"state": "complete", "dropped_bytes": 0},
+                        "diagnostics_dropped": 0,
+                        "runner_version": "9.9.9",
+                        "runner_revision": null,
+                        "executable_sha256": null,
+                    }],
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let detail = server
-            .mock("GET", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000")
+            .mock(
+                "GET",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000",
+            )
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(deployment_body.to_string())
             .expect(1)
             .create();
         let routes = server
-            .mock("GET", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000/routes")
+            .mock(
+                "GET",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000/routes",
+            )
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "agent_id": "123e4567-e89b-12d3-a456-426614174000",
-                "routes": {"desktop": {"port": 5901, "auth": true, "prefix": "vnc"}},
-            }).to_string())
+            .with_body(
+                json!({
+                    "agent_id": "123e4567-e89b-12d3-a456-426614174000",
+                    "routes": {"desktop": {"port": 5901, "auth": true, "prefix": "vnc"}},
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let token = server
-            .mock("GET", "/agents/deployments/123e4567-e89b-12d3-a456-426614174000/token")
+            .mock(
+                "GET",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000/token",
+            )
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "agent_id": "123e4567-e89b-12d3-a456-426614174000",
-                "token": "jwt-secret",
-                "expires_at": "2026-12-31T23:59:59Z",
-                "desktop_viewport": {"width": 1280, "height": 720},
-            }).to_string())
+            .with_body(
+                json!({
+                    "agent_id": "123e4567-e89b-12d3-a456-426614174000",
+                    "token": "jwt-secret",
+                    "expires_at": "2026-12-31T23:59:59Z",
+                    "desktop_viewport": {"width": 1280, "height": 720},
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let client = HyperCliClient::new(ClientConfig {
@@ -4155,9 +4166,8 @@ mod tests {
         let soul: crate::Nullable<String> = crate::Nullable::Value("curious".into());
         let persona: crate::Nullable<String> = crate::Nullable::Null;
         let role: crate::Nullable<String> = crate::Nullable::Value("helper".into());
-        let ui: crate::Nullable<serde_json::Map<String, serde_json::Value>> = crate::Nullable::Value(
-            json!({"theme": "dark"}).as_object().unwrap().clone(),
-        );
+        let ui: crate::Nullable<serde_json::Map<String, serde_json::Value>> =
+            crate::Nullable::Value(json!({"theme": "dark"}).as_object().unwrap().clone());
         assert_eq!(
             client
                 .resize_deployment(deployment_id, &AgentSize::Medium)
@@ -4221,13 +4231,18 @@ mod tests {
         let desktop = client.desktop_deployment_url(deployment_id, None).unwrap();
         assert_eq!(
             desktop.url,
-            format!("https://vnc-worker.agent.example/_jwt_auth?jwt=jwt-secret&redirect=vnc_lite.html"),
+            format!(
+                "https://vnc-worker.agent.example/_jwt_auth?jwt=jwt-secret&redirect=vnc_lite.html"
+            ),
             "route prefix and default redirect are the ts buildBrowserDesktopUrl contract"
         );
         assert_eq!(desktop.expires_at.as_deref(), Some("2026-12-31T23:59:59Z"));
         assert_eq!(desktop.viewport.as_ref().map(|view| view.width), Some(1280));
         assert!(build_browser_desktop_url("https://vnc.example", "", None).is_err());
-        assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("https://evil.test")).is_err());
+        assert!(
+            build_browser_desktop_url("https://vnc.example", "jwt", Some("https://evil.test"))
+                .is_err()
+        );
         // An encoded traversal stays a single literal segment on the
         // redirect path, exactly like the ts URL-parse check.
         assert!(build_browser_desktop_url("https://vnc.example", "jwt", Some("..%2Fx")).is_ok());
@@ -4554,7 +4569,10 @@ mod tests {
             .mock("POST", "/agents/deployments/atlas")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"created": true, "deployment": {"id": "  ", "state": "RUNNING"}}).to_string())
+            .with_body(
+                json!({"created": true, "deployment": {"id": "  ", "state": "RUNNING"}})
+                    .to_string(),
+            )
             .create_async()
             .await;
         let api_base = Url::parse(&format!("{}/agents", server.url())).unwrap();
@@ -4581,10 +4599,7 @@ mod tests {
         );
         let result = client.create_atlas().await.unwrap();
         assert!(result.created);
-        assert_eq!(
-            result.deployment.id,
-            "123e4567-e89b-12d3-a456-426614174000"
-        );
+        assert_eq!(result.deployment.id, "123e4567-e89b-12d3-a456-426614174000");
         assert_eq!(result.deployment.state, "RUNNING");
         let error = client
             .create_atlas()
@@ -4594,13 +4609,7 @@ mod tests {
             format!("{error:?}").contains("Invalid Atlas create response"),
             "{error:?}"
         );
-        for mock in [
-            slot_free,
-            slot_used,
-            slot_invalid,
-            create,
-            create_invalid,
-        ] {
+        for mock in [slot_free, slot_used, slot_invalid, create, create_invalid] {
             mock.assert_async().await;
         }
         tokio::task::spawn_blocking(move || drop(server))
@@ -8360,9 +8369,7 @@ mod tests {
             })))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(
-                json!({"ok": true, "config": {"relay": "should-not-leak"}}).to_string(),
-            )
+            .with_body(json!({"ok": true, "config": {"relay": "should-not-leak"}}).to_string())
             .expect(1)
             .create();
         let conversations = server
@@ -8375,7 +8382,9 @@ mod tests {
             .match_header("authorization", "Bearer test-credential")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"channels": [], "response_metadata": {"next_cursor": ""}}).to_string())
+            .with_body(
+                json!({"channels": [], "response_metadata": {"next_cursor": ""}}).to_string(),
+            )
             .expect(1)
             .create();
         let users = server
@@ -8427,7 +8436,10 @@ mod tests {
             HyperCliClient::normalize_slack_relay_base_url("api.agents.dev.hypercli.com"),
             "https://api.dev.hypercli.com"
         );
-        assert_eq!(HyperCliClient::normalize_slack_relay_base_url("ftp://x"), "");
+        assert_eq!(
+            HyperCliClient::normalize_slack_relay_base_url("ftp://x"),
+            ""
+        );
         let base = server.url();
         let result = client
             .attach_slack_relay_agent("deployment-1", &base, None, Some("C123"), Some("U9"))
@@ -8439,7 +8451,13 @@ mod tests {
             "the stored launch config detail never rides the receipt: {result}"
         );
         let conversations_payload = client
-            .list_slack_directory_conversations(&base, None, Some("next"), Some(25), Some("public_channel"))
+            .list_slack_directory_conversations(
+                &base,
+                None,
+                Some("next"),
+                Some(25),
+                Some("public_channel"),
+            )
             .unwrap();
         assert!(conversations_payload.get("channels").is_some());
         let users_payload = client
@@ -8447,10 +8465,7 @@ mod tests {
             .unwrap();
         assert_eq!(users_payload["members"][0]["id"], "U1");
         let started = client.start_slack_oauth(&base, None).unwrap();
-        assert_eq!(
-            started.authorize_url,
-            "https://slack.com/oauth/authorize"
-        );
+        assert_eq!(started.authorize_url, "https://slack.com/oauth/authorize");
         assert_eq!(started.expires_at.as_deref(), Some("expire"));
         let status = client.get_slack_install_status(&base, None).unwrap();
         assert!(status.connected);

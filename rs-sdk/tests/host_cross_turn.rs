@@ -133,10 +133,7 @@ async fn cross(rust_publishes: bool) {
         let call = tokio::spawn(async move { runtime2.exec(running).await });
         let _started = witness.await.unwrap();
         stdin.write_all(b"disconnect\n").await.unwrap();
-        assert!(matches!(
-            call.await.unwrap(),
-            Err(HostError::Transport(_))
-        ));
+        assert!(matches!(call.await.unwrap(), Err(HostError::Transport(_))));
         assert!(matches!(
             forward.closed().await,
             Err(HostError::Transport(_))

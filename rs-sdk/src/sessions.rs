@@ -564,9 +564,8 @@ impl SessionsClient<'_> {
         request: reqwest::RequestBuilder,
     ) -> Result<RoomReactionReceipt, HyperCliError> {
         let payload: Value = Self::read(request).await?;
-        let invalid_receipt = || {
-            HyperCliError::InvalidResponse("Invalid room reaction response".to_owned())
-        };
+        let invalid_receipt =
+            || HyperCliError::InvalidResponse("Invalid room reaction response".to_owned());
         let message_id = payload
             .get("message_id")
             .or_else(|| payload.get("messageId"))
@@ -612,7 +611,9 @@ impl SessionsClient<'_> {
         F: FnMut(SessionObserverEvent),
     {
         if session_id.is_empty() {
-            return Err(HyperCliError::InvalidResponse("sessionId is required".into()));
+            return Err(HyperCliError::InvalidResponse(
+                "sessionId is required".into(),
+            ));
         }
         let mut ws_url = crate::agents_ws_url_from_product_base(self.client.api_base.as_str())
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
@@ -642,6 +643,5 @@ async fn subscribe_session_observer<F>(
 where
     F: FnMut(crate::session_observer::SessionObserverEvent),
 {
-    crate::session_observer::observe_session(ws_url, credential, session_id, options, handler)
-        .await
+    crate::session_observer::observe_session(ws_url, credential, session_id, options, handler).await
 }

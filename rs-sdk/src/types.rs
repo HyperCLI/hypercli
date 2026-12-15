@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use crate::HyperCliError;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -1080,9 +1080,7 @@ impl DeploymentLogsRead {
             Some("runner") => serde_json::from_value::<AgentCapturedLogsSnapshot>(value.clone())
                 .map(Self::Captured)
                 .map_err(|error| {
-                    HyperCliError::InvalidResponse(format!(
-                        "error decoding response body: {error}"
-                    ))
+                    HyperCliError::InvalidResponse(format!("error decoding response body: {error}"))
                 }),
             None => Ok(Self::HostedLogs {
                 agent_id: value
@@ -2919,7 +2917,11 @@ mod tests {
         use super::*;
         use serde_json::json;
         assert!(is_agent_delete_offerable("STOPPED", None, Some(0),));
-        assert!(is_agent_delete_offerable("stopped", Some(&RunnerTargetSpec::default()), None));
+        assert!(is_agent_delete_offerable(
+            "stopped",
+            Some(&RunnerTargetSpec::default()),
+            None
+        ));
         assert!(is_agent_delete_offerable("FAILED", None, Some(0)));
         assert!(is_agent_delete_offerable("ARCHIVED", None, Some(0)));
         assert!(is_agent_delete_offerable("NO_NAMESPACE", None, None));
@@ -2928,8 +2930,16 @@ mod tests {
         assert!(!is_agent_delete_offerable("STOPPING", None, None));
         assert!(!is_agent_delete_offerable("STOPPING", None, Some(0)));
         assert!(!is_agent_delete_offerable("STOPPING", None, Some(299)));
-        assert!(is_agent_delete_offerable("STOPPING", None, Some(AGENT_STOPPING_DELETE_OFFER_SECONDS)));
-        assert!(!is_agent_delete_offerable("STOPPING", Some(&RunnerTargetSpec::default()), Some(10_000)));
+        assert!(is_agent_delete_offerable(
+            "STOPPING",
+            None,
+            Some(AGENT_STOPPING_DELETE_OFFER_SECONDS)
+        ));
+        assert!(!is_agent_delete_offerable(
+            "STOPPING",
+            Some(&RunnerTargetSpec::default()),
+            Some(10_000)
+        ));
 
         assert!(DeploymentLaunchConfig::validate_executor(&json!("process")).is_ok());
         assert!(DeploymentLaunchConfig::validate_executor(&json!("docker")).is_ok());

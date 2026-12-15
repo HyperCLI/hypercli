@@ -252,17 +252,17 @@ fn sorts_samples_groups_by_gpu_and_never_interpolates() {
     );
     assert_eq!(graph.gpus[0].points.len(), 2);
     assert_eq!(graph.gpus[0].points[0].at, at);
-    assert_eq!(graph.gpus[0].points[0].memory_percent, None, "no total observed");
+    assert_eq!(
+        graph.gpus[0].points[0].memory_percent, None,
+        "no total observed"
+    );
     assert_eq!(graph.gpus[0].points[1].at, later);
     assert!((graph.gpus[0].points[1].memory_percent.unwrap() - 25.0).abs() < 1e-9);
     assert_eq!(graph.gpus[1].points.len(), 2);
     assert_eq!(graph.gpus[1].points[0].utilization, 70.0);
     assert_eq!(graph.gpus[1].points[1].utilization, 80.0);
     assert!(
-        !graph.gpus[1]
-            .points
-            .iter()
-            .any(|point| point.at == at),
+        !graph.gpus[1].points.iter().any(|point| point.at == at),
         "missing samples are never interpolated"
     );
 
@@ -272,7 +272,10 @@ fn sorts_samples_groups_by_gpu_and_never_interpolates() {
     }];
     let history = gpu_metric_history(&mzero).unwrap();
     assert_eq!(history.len(), 1);
-    assert!(history[0].gpus.is_empty(), "no derivable percentage, no row");
+    assert!(
+        history[0].gpus.is_empty(),
+        "no derivable percentage, no row"
+    );
     let empty_graph = build_nvtop_graph(&[]).unwrap();
     assert!(empty_graph.gpus.is_empty());
 }

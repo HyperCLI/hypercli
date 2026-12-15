@@ -203,7 +203,9 @@ mod tests {
             ))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"user_id": "user-1", "name": "New Name", "is_active": true}).to_string())
+            .with_body(
+                json!({"user_id": "user-1", "name": "New Name", "is_active": true}).to_string(),
+            )
             .expect(1)
             .create();
         let profile = server
@@ -211,10 +213,13 @@ mod tests {
             .match_header("authorization", "Bearer test-credential")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "id": "user-1", "avatar_url": "https://img.example.test/u.png",
-                "profile": "# Markdown", "display_name": "Uma",
-            }).to_string())
+            .with_body(
+                json!({
+                    "id": "user-1", "avatar_url": "https://img.example.test/u.png",
+                    "profile": "# Markdown", "display_name": "Uma",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let patch_profile = server
@@ -238,10 +243,13 @@ mod tests {
             .match_header("authorization", "Bearer test-credential")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "id": "user-1", "avatar_url": "https://img.example.test/u.png",
-                "s3_key": "accounts/user-1/avatar.png",
-            }).to_string())
+            .with_body(
+                json!({
+                    "id": "user-1", "avatar_url": "https://img.example.test/u.png",
+                    "s3_key": "accounts/user-1/avatar.png",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let client = HyperCliClient::new_with_product_api_base(

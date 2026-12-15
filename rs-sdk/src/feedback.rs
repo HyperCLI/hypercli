@@ -62,8 +62,8 @@ impl HyperCliClient {
                 "bug reports accept at most {MAX_BUG_REPORT_ATTACHMENTS} attachments"
             )));
         }
-        let mut form = reqwest::blocking::multipart::Form::new()
-            .text("text", submission.text.to_owned());
+        let mut form =
+            reqwest::blocking::multipart::Form::new().text("text", submission.text.to_owned());
         if let Some(app_version) = submission.app_version {
             form = form.text("app_version", app_version.to_owned());
         }
@@ -74,10 +74,8 @@ impl HyperCliClient {
             form = form.text("session_id", session_id.to_owned());
         }
         for attachment in submission.attachments {
-            let mut part = reqwest::blocking::multipart::Part::bytes(
-                Vec::from(attachment.content),
-            )
-            .file_name(attachment.filename.clone());
+            let mut part = reqwest::blocking::multipart::Part::bytes(Vec::from(attachment.content))
+                .file_name(attachment.filename.clone());
             if let Some(content_type) = &attachment.content_type {
                 part = part.mime_str(content_type).map_err(|_| {
                     HyperCliError::InvalidResponse("invalid attachment content type".into())

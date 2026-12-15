@@ -42,7 +42,10 @@ pub fn find_nodes<'workflow>(
                         .and_then(|meta| meta.get("title"))
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    if title.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()) {
+                    if title
+                        .to_ascii_lowercase()
+                        .contains(&needle.to_ascii_lowercase())
+                    {
                         results.push((node_id.clone(), node));
                     }
                 }
@@ -59,7 +62,9 @@ pub fn find_node<'workflow>(
     class_type: &str,
     title_contains: Option<&str>,
 ) -> Option<(String, &'workflow Value)> {
-    find_nodes(workflow, class_type, title_contains).into_iter().next()
+    find_nodes(workflow, class_type, title_contains)
+        .into_iter()
+        .next()
 }
 
 /// Enable/disable nodes in a graph (UI format) before API conversion
@@ -71,11 +76,15 @@ pub fn apply_graph_modes(graph: &mut Value, nodes_config: &Map<String, Value>) {
         return;
     };
     for (raw_id, config) in nodes_config {
-        let Some(node) = nodes
-            .iter_mut()
-            .find(|node| node.get("id").and_then(Value::as_str) == Some(raw_id.as_str())
-                || node.get("id").and_then(Value::as_i64).map(|id| id.to_string()).as_deref() == Some(raw_id.as_str()))
-        else {
+        let Some(node) = nodes.iter_mut().find(|node| {
+            node.get("id").and_then(Value::as_str) == Some(raw_id.as_str())
+                || node
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .map(|id| id.to_string())
+                    .as_deref()
+                    == Some(raw_id.as_str())
+        }) else {
             continue;
         };
         if let Some(mode) = config.get("mode") {
@@ -113,27 +122,32 @@ const SAMPLER_TYPES: [&str; 4] = [
     "SamplerCustomAdvanced",
 ];
 
-const SAVE_TYPES: [&str; 4] = ["SaveImage", "SaveVideo", "SaveAnimatedWEBP", "SaveAnimatedPNG"];
+const SAVE_TYPES: [&str; 4] = [
+    "SaveImage",
+    "SaveVideo",
+    "SaveAnimatedWEBP",
+    "SaveAnimatedPNG",
+];
 
 /// Apply parameters to API-format workflow nodes by finding them by
 /// type/title (py apply_params). Unset options leave their nodes alone.
 pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowParams<'_>) {
-    let find_first = |workflow: &Map<String, Value>,
-                       types: &[&str],
-                       title: Option<&str>|
-     -> Option<String> {
-        for class_type in types {
-            if let Some((node_id, _)) = find_node(workflow, class_type, title) {
-                return Some(node_id);
+    let find_first =
+        |workflow: &Map<String, Value>, types: &[&str], title: Option<&str>| -> Option<String> {
+            for class_type in types {
+                if let Some((node_id, _)) = find_node(workflow, class_type, title) {
+                    return Some(node_id);
+                }
             }
-        }
-        None
-    };
+            None
+        };
 
     if let Some(prompt) = params.prompt {
         let target: Option<(String, &'static str)> = {
             let mut found: Option<(String, &'static str)> = None;
-            if let Some((node_id, _)) = find_node(workflow, "TextEncodeQwenImageEditPlus", Some("Positive")) {
+            if let Some((node_id, _)) =
+                find_node(workflow, "TextEncodeQwenImageEditPlus", Some("Positive"))
+            {
                 found = Some((node_id, "prompt"));
             }
             if found.is_none() {
@@ -163,7 +177,9 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
     if let Some(negative) = params.negative {
         let target: Option<(String, &'static str)> = {
             let mut found: Option<(String, &'static str)> = None;
-            if let Some((node_id, _)) = find_node(workflow, "TextEncodeQwenImageEditPlus", Some("Negative")) {
+            if let Some((node_id, _)) =
+                find_node(workflow, "TextEncodeQwenImageEditPlus", Some("Negative"))
+            {
                 found = Some((node_id, "prompt"));
             }
             if found.is_none() {
@@ -193,8 +209,8 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
                 ] {
                     if let Some(value) = value {
                         if let Some(inputs) = node.get_mut("inputs") {
-                        inputs[key] = value.clone();
-                    }
+                            inputs[key] = value.clone();
+                        }
                     }
                 }
             }
@@ -213,8 +229,8 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
                             .is_some();
                         if has_value {
                             if let Some(inputs) = node.get_mut("inputs") {
-                        inputs[key] = value.clone();
-                    }
+                                inputs[key] = value.clone();
+                            }
                         }
                     }
                 }
@@ -227,8 +243,8 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
         if let Some((node_id, _)) = find_node(workflow, "KSampler", None) {
             if let Some(node) = workflow.get_mut(&node_id) {
                 if let Some(inputs) = node.get_mut("inputs") {
-                inputs["seed"] = seed.clone();
-            }
+                    inputs["seed"] = seed.clone();
+                }
                 applied = true;
             }
         }
@@ -247,8 +263,8 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
             if let Some(node_id) = target {
                 if let Some(node) = workflow.get_mut(&node_id) {
                     if let Some(inputs) = node.get_mut("inputs") {
-                    inputs["noise_seed"] = seed.clone();
-                }
+                        inputs["noise_seed"] = seed.clone();
+                    }
                     applied = true;
                 }
             }
@@ -257,8 +273,8 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
             if let Some((node_id, _)) = find_node(workflow, "RandomNoise", None) {
                 if let Some(node) = workflow.get_mut(&node_id) {
                     if let Some(inputs) = node.get_mut("inputs") {
-                    inputs["noise_seed"] = seed.clone();
-                }
+                        inputs["noise_seed"] = seed.clone();
+                    }
                 }
             }
         }
@@ -268,14 +284,14 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
         if let Some(node_id) = find_first(workflow, &SAMPLER_TYPES, None) {
             if let Some(node) = workflow.get_mut(&node_id) {
                 if let Some(inputs) = node.get_mut("inputs") {
-                inputs["steps"] = steps.clone();
-            }
+                    inputs["steps"] = steps.clone();
+                }
             }
         } else if let Some((node_id, _)) = find_node(workflow, "Flux2Scheduler", None) {
             if let Some(node) = workflow.get_mut(&node_id) {
                 if let Some(inputs) = node.get_mut("inputs") {
-                inputs["steps"] = steps.clone();
-            }
+                    inputs["steps"] = steps.clone();
+                }
             }
         }
     }
@@ -284,14 +300,14 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
         if let Some(node_id) = find_first(workflow, &SAMPLER_TYPES, None) {
             if let Some(node) = workflow.get_mut(&node_id) {
                 if let Some(inputs) = node.get_mut("inputs") {
-                inputs["cfg"] = cfg.clone();
-            }
+                    inputs["cfg"] = cfg.clone();
+                }
             }
         } else if let Some((node_id, _)) = find_node(workflow, "FluxGuidance", None) {
             if let Some(node) = workflow.get_mut(&node_id) {
                 if let Some(inputs) = node.get_mut("inputs") {
-                inputs["guidance"] = cfg.clone();
-            }
+                    inputs["guidance"] = cfg.clone();
+                }
             }
         }
     }
@@ -300,8 +316,8 @@ pub fn apply_params(workflow: &mut Map<String, Value>, params: &ComfyWorkflowPar
         if let Some(node_id) = find_first(workflow, &SAVE_TYPES, None) {
             if let Some(node) = workflow.get_mut(&node_id) {
                 if let Some(inputs) = node.get_mut("inputs") {
-                inputs["filename_prefix"] = prefix.clone();
-            }
+                    inputs["filename_prefix"] = prefix.clone();
+                }
             }
         }
     }
@@ -350,7 +366,9 @@ pub fn value_matches_type(value: &Value, input_spec: Option<&Value>) -> bool {
         if options.contains(value) {
             return true;
         }
-        return value.as_str().is_some_and(|_| options.iter().any(|option| option.as_str().is_some()));
+        return value
+            .as_str()
+            .is_some_and(|_| options.iter().any(|option| option.as_str().is_some()));
     }
     let Some(type_name) = type_info.as_str() else {
         return true;
@@ -366,9 +384,10 @@ pub fn value_matches_type(value: &Value, input_spec: Option<&Value>) -> bool {
                     if options.contains(value) {
                         return true;
                     }
-                    value
-                        .as_str()
-                        .is_some_and(|_| !options.is_empty() && options.iter().any(|option| option.as_str().is_some()))
+                    value.as_str().is_some_and(|_| {
+                        !options.is_empty()
+                            && options.iter().any(|option| option.as_str().is_some())
+                    })
                 }
                 None => false,
             }
@@ -402,8 +421,16 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
     let mut nodes_to_remove: Vec<i64> = Vec::new();
     let mut links_to_remove: Vec<i64> = Vec::new();
 
-    let next_node_id = graph.get("last_node_id").and_then(Value::as_i64).unwrap_or(0) + 1;
-    let next_link_id = graph.get("last_link_id").and_then(Value::as_i64).unwrap_or(0) + 1;
+    let next_node_id = graph
+        .get("last_node_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        + 1;
+    let next_link_id = graph
+        .get("last_link_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        + 1;
     let mut next_node_id = next_node_id;
     let mut next_link_id = next_link_id;
 
@@ -419,7 +446,11 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
         .unwrap_or_default();
 
     for node in &nodes_array {
-        let node_type = node.get("type").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let node_type = node
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let node_id = node.get("id").and_then(Value::as_i64).unwrap_or_default();
         let mode = node.get("mode").and_then(Value::as_i64).unwrap_or_default();
         let Some(subgraph) = subgraph_defs
@@ -443,13 +474,24 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
             continue;
         }
 
-        let sg_nodes = subgraph.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
-        let sg_links = subgraph.get("links").and_then(Value::as_array).cloned().unwrap_or_default();
+        let sg_nodes = subgraph
+            .get("nodes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let sg_links = subgraph
+            .get("links")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
 
         // id mapping: subgraph node id -> fresh graph-unique id.
         let mut id_map = Map::new();
         for sg_node in &sg_nodes {
-            let old_id = sg_node.get("id").and_then(Value::as_i64).unwrap_or_default();
+            let old_id = sg_node
+                .get("id")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
             id_map.insert(old_id.to_string(), Value::from(next_node_id));
             next_node_id += 1;
         }
@@ -479,13 +521,17 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
             }
             widget_overrides
                 .entry(target.to_string())
-                .or_insert_with(|| Value::Object(Default::default()))[widget_name.as_str().unwrap_or_default().to_owned()] =
+                .or_insert_with(|| Value::Object(Default::default()))
+                [widget_name.as_str().unwrap_or_default().to_owned()] =
                 widget_values[position].clone();
         }
 
         let mut expand_batch: Vec<Value> = Vec::new();
         for sg_node in &sg_nodes {
-            let old_id = sg_node.get("id").and_then(Value::as_i64).unwrap_or_default();
+            let old_id = sg_node
+                .get("id")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
             let mut new_node = sg_node.clone();
             let fresh_id = id_map[&old_id.to_string()].clone();
             new_node["id"] = fresh_id;
@@ -556,10 +602,7 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
                 .get(&to_node.to_string())
                 .and_then(Value::as_i64)
                 .unwrap_or(to_node);
-            link_id_map.insert(
-                link_id.to_string(),
-                Value::from(next_link_id),
-            );
+            link_id_map.insert(link_id.to_string(), Value::from(next_link_id));
             new_links.push(Value::Array(vec![
                 Value::from(next_link_id),
                 Value::from(new_from),
@@ -584,8 +627,16 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
 
         // Rewire external connections: group-node inputs to subgraph
         // internal targets, and group-node outputs to internal sources.
-        let sg_inputs = subgraph.get("inputs").and_then(Value::as_array).cloned().unwrap_or_default();
-        let sg_outputs = subgraph.get("outputs").and_then(Value::as_array).cloned().unwrap_or_default();
+        let sg_inputs = subgraph
+            .get("inputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let sg_outputs = subgraph
+            .get("outputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         if let Some(node_inputs) = node.get("inputs").and_then(Value::as_array) {
             for input in node_inputs {
                 let Some(link_id) = input.get("link").and_then(Value::as_i64) else {
@@ -594,8 +645,7 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
                 let input_name = input.get("name").and_then(Value::as_str);
                 let input_label = input.get("label").and_then(Value::as_str);
                 for sg_input in &sg_inputs {
-                    let name_match =
-                        sg_input.get("name").and_then(Value::as_str) == input_name;
+                    let name_match = sg_input.get("name").and_then(Value::as_str) == input_name;
                     let label_match = sg_input.get("label").and_then(Value::as_str) == input_label
                         && input_label.is_some();
                     if !name_match && !label_match {
@@ -605,9 +655,9 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
                         for internal in internal_ids {
                             let internal_id = internal.as_i64().unwrap_or_default();
                             if let Some(Some((_, _, _, to_node, to_slot, _))) =
-                                sg_links.iter().map(link_fields).find(|fields| {
-                                    matches!(fields, Some((id, ..)) if *id == internal_id)
-                                })
+                                sg_links.iter().map(link_fields).find(
+                                    |fields| matches!(fields, Some((id, ..)) if *id == internal_id),
+                                )
                             {
                                 let target_node = id_map
                                     .get(&to_node.to_string())
@@ -644,9 +694,9 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
                         for internal in internal_ids {
                             let internal_id = internal.as_i64().unwrap_or_default();
                             if let Some(Some((_, from_node, from_slot, ..))) =
-                                sg_links.iter().map(link_fields).find(|fields| {
-                                    matches!(fields, Some((id, ..)) if *id == internal_id)
-                                })
+                                sg_links.iter().map(link_fields).find(
+                                    |fields| matches!(fields, Some((id, ..)) if *id == internal_id),
+                                )
                             {
                                 let source_node = id_map
                                     .get(&from_node.to_string())
@@ -654,9 +704,10 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
                                     .unwrap_or(from_node);
                                 for external in &out_links {
                                     let external_id = external.as_i64().unwrap_or_default();
-                                    if let Some(link) = links_array.iter_mut().find(|link| {
-                                        link[0].as_i64() == Some(external_id)
-                                    }) {
+                                    if let Some(link) = links_array
+                                        .iter_mut()
+                                        .find(|link| link[0].as_i64() == Some(external_id))
+                                    {
                                         if let Some(entries) = link.as_array_mut() {
                                             entries[1] = Value::from(source_node);
                                             entries[2] = Value::from(from_slot);
@@ -686,9 +737,7 @@ pub fn expand_subgraphs(graph: &Value) -> Result<Value, String> {
         .collect();
     let kept_links: Vec<Value> = links_array
         .into_iter()
-        .filter(|link| {
-            !links_to_remove.contains(&link[0].as_i64().unwrap_or_default())
-        })
+        .filter(|link| !links_to_remove.contains(&link[0].as_i64().unwrap_or_default()))
         .collect();
     if let Some(object) = graph.as_object_mut() {
         let mut nodes_value = kept_nodes;
@@ -723,9 +772,15 @@ fn link_fields(link: &Value) -> Option<(i64, i64, i64, i64, i64, Value)> {
         Some((
             object.get("id")?.as_i64()?,
             object.get("origin_id")?.as_i64()?,
-            object.get("origin_slot").and_then(Value::as_i64).unwrap_or(0),
+            object
+                .get("origin_slot")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
             object.get("target_id")?.as_i64()?,
-            object.get("target_slot").and_then(Value::as_i64).unwrap_or(0),
+            object
+                .get("target_slot")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
             object.get("type").cloned().unwrap_or(Value::from("")),
         ))
     } else {
@@ -738,7 +793,10 @@ fn link_fields(link: &Value) -> Option<(i64, i64, i64, i64, i64, Value)> {
 /// onto unconnected inputs positionally with type validation, links
 /// resolve through muted/bypassed/reroute nodes, and UI-only nodes never
 /// appear in the output.
-pub fn graph_to_api(graph: &Value, object_info: Option<&Map<String, Value>>) -> Result<Value, String> {
+pub fn graph_to_api(
+    graph: &Value,
+    object_info: Option<&Map<String, Value>>,
+) -> Result<Value, String> {
     let graph = expand_subgraphs(graph)?;
     let object_info = object_info.map(|info| Value::Object(info.clone()));
     let info_for = |class_type: &str| -> Map<String, Value> {
@@ -765,7 +823,10 @@ pub fn graph_to_api(graph: &Value, object_info: Option<&Map<String, Value>>) -> 
         .iter()
         .map(|node| {
             (
-                node.get("id").and_then(Value::as_i64).map(|id| id.to_string()).unwrap_or_default(),
+                node.get("id")
+                    .and_then(Value::as_i64)
+                    .map(|id| id.to_string())
+                    .unwrap_or_default(),
                 node.clone(),
             )
         })
@@ -785,7 +846,10 @@ pub fn graph_to_api(graph: &Value, object_info: Option<&Map<String, Value>>) -> 
         if class_type.is_empty() || matches!(class_type, "Note" | "Reroute" | "MarkdownNote") {
             return true;
         }
-        matches!(node.get("mode").and_then(Value::as_i64).unwrap_or_default(), 2 | 4)
+        matches!(
+            node.get("mode").and_then(Value::as_i64).unwrap_or_default(),
+            2 | 4
+        )
     }
 
     // Cycle-safe link resolution through skipped nodes: a skipped node's
@@ -824,16 +888,29 @@ pub fn graph_to_api(graph: &Value, object_info: Option<&Map<String, Value>>) -> 
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        if class_type.is_empty() || matches!(class_type.as_str(), "Note" | "Reroute" | "MarkdownNote") {
+        if class_type.is_empty()
+            || matches!(class_type.as_str(), "Note" | "Reroute" | "MarkdownNote")
+        {
             continue;
         }
-        if matches!(node.get("mode").and_then(Value::as_i64).unwrap_or_default(), 2 | 4) {
+        if matches!(
+            node.get("mode").and_then(Value::as_i64).unwrap_or_default(),
+            2 | 4
+        ) {
             continue;
         }
-        let node_id = node.get("id").and_then(Value::as_i64).map(|id| id.to_string()).unwrap_or_default();
+        let node_id = node
+            .get("id")
+            .and_then(Value::as_i64)
+            .map(|id| id.to_string())
+            .unwrap_or_default();
         let info = info_for(&class_type);
         if std::env::var("COMFYUI_DBG").is_ok() {
-            eprintln!("DBG class={class_type} info_keys={:?} specs={}", info.keys().collect::<Vec<_>>(), info.get("input").is_some());
+            eprintln!(
+                "DBG class={class_type} info_keys={:?} specs={}",
+                info.keys().collect::<Vec<_>>(),
+                info.get("input").is_some()
+            );
         }
 
         let mut input_specs = Map::new();
@@ -876,7 +953,12 @@ pub fn graph_to_api(graph: &Value, object_info: Option<&Map<String, Value>>) -> 
 
         let mut inputs = Map::new();
         let mut connected: Vec<String> = Vec::new();
-        for input in node.get("inputs").and_then(Value::as_array).into_iter().flatten() {
+        for input in node
+            .get("inputs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let Some(link_id) = input.get("link").and_then(Value::as_i64) else {
                 continue;
             };

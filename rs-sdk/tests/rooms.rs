@@ -208,35 +208,47 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
         .with_body(json!({"items": [serde_json::from_str::<serde_json::Value>(PARENT).unwrap()], "next_cursor": null}).to_string())
         .create();
     let child = server
-        .mock("GET", "/agents/rooms/11111111-2222-3333-4444-555555555555/sessions")
+        .mock(
+            "GET",
+            "/agents/rooms/11111111-2222-3333-4444-555555555555/sessions",
+        )
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "items": [{
-                "id": "99999999-9999-9999-9999-999999999999",
-                "room_id": "11111111-2222-3333-4444-555555555555",
-                "title": "Ops", "token_limit": null, "agent_turn_limit": null,
-            }],
-            "next_cursor": null,
-        }).to_string())
+        .with_body(
+            json!({
+                "items": [{
+                    "id": "99999999-9999-9999-9999-999999999999",
+                    "room_id": "11111111-2222-3333-4444-555555555555",
+                    "title": "Ops", "token_limit": null, "agent_turn_limit": null,
+                }],
+                "next_cursor": null,
+            })
+            .to_string(),
+        )
         .create();
     let room_session = server
         .mock("GET", "/agents/sessions/room%20session/room")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "id": "room session", "room_id": "11111111-2222-3333-4444-555555555555",
-            "session_id": "room session", "kind": "room",
-            "title": "Ops", "purpose": "ops", "style": "casual", "rules": [],
-            "owner_id": "owner-1", "agents": [{"agent_id": "agent-1", "name": "Rose"}],
-            "users": [{"user_id": "user-1", "name": "Uma", "role": "owner"}],
-            "token_limit": null, "agent_turn_limit": 25,
-            "configured_token_limit": null, "configured_agent_turn_limit": null,
-            "status": "live", "setup_revision": 3,
-        }).to_string())
+        .with_body(
+            json!({
+                "id": "room session", "room_id": "11111111-2222-3333-4444-555555555555",
+                "session_id": "room session", "kind": "room",
+                "title": "Ops", "purpose": "ops", "style": "casual", "rules": [],
+                "owner_id": "owner-1", "agents": [{"agent_id": "agent-1", "name": "Rose"}],
+                "users": [{"user_id": "user-1", "name": "Uma", "role": "owner"}],
+                "token_limit": null, "agent_turn_limit": 25,
+                "configured_token_limit": null, "configured_agent_turn_limit": null,
+                "status": "live", "setup_revision": 3,
+            })
+            .to_string(),
+        )
         .create();
     let update = server
-        .mock("PATCH", "/agents/rooms/11111111-2222-3333-4444-555555555555")
+        .mock(
+            "PATCH",
+            "/agents/rooms/11111111-2222-3333-4444-555555555555",
+        )
         .match_body(Matcher::PartialJson(json!({
             "purpose": "runbook", "status": "archived", "token_limit": 1000,
         })))
@@ -261,7 +273,10 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
             .unwrap();
         assert_eq!(created.parent.id, "11111111-2222-3333-4444-555555555555");
         assert_eq!(created.parent.agent_turn_limit, Some(25));
-        assert_eq!(created.session_id.as_deref(), Some("99999999-9999-9999-9999-999999999999"));
+        assert_eq!(
+            created.session_id.as_deref(),
+            Some("99999999-9999-9999-9999-999999999999")
+        );
         let detail = client
             .rooms()
             .get_room("11111111-2222-3333-4444-555555555555")
@@ -278,7 +293,11 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
             .await
             .unwrap();
         assert_eq!(children.items[0].id, "99999999-9999-9999-9999-999999999999");
-        let record = client.rooms().get_room_session("room session").await.unwrap();
+        let record = client
+            .rooms()
+            .get_room_session("room session")
+            .await
+            .unwrap();
         assert_eq!(record.id, "room session");
         assert_eq!(record.agent_turn_limit, 25);
         assert_eq!(record.setup_revision, 3);
@@ -310,20 +329,28 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .mock("GET", "/agents/sessions/session-1/budgets")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "agent_turn_limit": null, "token_limit": 2000,
-            "effective_agent_turn_limit": 25, "effective_token_limit": 2000,
-        }).to_string())
+        .with_body(
+            json!({
+                "agent_turn_limit": null, "token_limit": 2000,
+                "effective_agent_turn_limit": 25, "effective_token_limit": 2000,
+            })
+            .to_string(),
+        )
         .create();
     let patch_budgets = server
         .mock("PATCH", "/agents/sessions/session-1/budgets")
-        .match_body(Matcher::Json(json!({"agent_turn_limit": 5, "token_limit": null})))
+        .match_body(Matcher::Json(
+            json!({"agent_turn_limit": 5, "token_limit": null}),
+        ))
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "agent_turn_limit": 5, "token_limit": null,
-            "effective_agent_turn_limit": 5, "effective_token_limit": null,
-        }).to_string())
+        .with_body(
+            json!({
+                "agent_turn_limit": 5, "token_limit": null,
+                "effective_agent_turn_limit": 5, "effective_token_limit": null,
+            })
+            .to_string(),
+        )
         .create();
     let enroll = server
         .mock("POST", "/agents/rooms/room-9/members")
@@ -331,51 +358,65 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .match_body(Matcher::Json(json!({"user_id": "user-1"})))
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "room_id": "room-9", "subject_id": "user-1", "member_grant_id": "grant-1",
-        }).to_string())
+        .with_body(
+            json!({
+                "room_id": "room-9", "subject_id": "user-1", "member_grant_id": "grant-1",
+            })
+            .to_string(),
+        )
         .create();
     let participant = server
         .mock("POST", "/agents/sessions/session-1/room/participants")
-        .match_body(Matcher::Json(json!({"user_id": "user-1", "member_grant_id": "grant-1"})))
+        .match_body(Matcher::Json(
+            json!({"user_id": "user-1", "member_grant_id": "grant-1"}),
+        ))
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
-            "title": null, "purpose": "", "style": "", "rules": [], "owner_id": "owner-1",
-            "agents": [], "users": [],
-            "token_limit": null, "agent_turn_limit": 3,
-            "configured_token_limit": null, "configured_agent_turn_limit": null,
-            "status": "live", "setup_revision": 0,
-        }).to_string())
+        .with_body(
+            json!({
+                "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
+                "title": null, "purpose": "", "style": "", "rules": [], "owner_id": "owner-1",
+                "agents": [], "users": [],
+                "token_limit": null, "agent_turn_limit": 3,
+                "configured_token_limit": null, "configured_agent_turn_limit": null,
+                "status": "live", "setup_revision": 0,
+            })
+            .to_string(),
+        )
         .create();
     let participant_email = server
         .mock("POST", "/agents/sessions/session-1/room/participants")
         .match_body(Matcher::Json(json!({"email": "uma@example.test"})))
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
-            "title": null, "purpose": "", "style": "", "rules": [], "owner_id": "owner-1",
-            "agents": [], "users": [],
-            "token_limit": null, "agent_turn_limit": 3,
-            "configured_token_limit": null, "configured_agent_turn_limit": null,
-            "status": "live", "setup_revision": 0,
-        }).to_string())
+        .with_body(
+            json!({
+                "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
+                "title": null, "purpose": "", "style": "", "rules": [], "owner_id": "owner-1",
+                "agents": [], "users": [],
+                "token_limit": null, "agent_turn_limit": 3,
+                "configured_token_limit": null, "configured_agent_turn_limit": null,
+                "status": "live", "setup_revision": 0,
+            })
+            .to_string(),
+        )
         .create();
     let grants = server
         .mock("GET", "/agents/sessions/session-1/grants")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({"items": [{
-            "id": "period-1", "room_id": "room-9", "session_id": "session-1",
-            "subject_type": "user", "subject_id": "user-1", "role": "member",
-            "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
-            "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
-            "revoked_by_id": null, "member_grant_id": null,
-            "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
-            "removed_with_member_grant_id": null,
-        }]}).to_string())
+        .with_body(
+            json!({"items": [{
+                "id": "period-1", "room_id": "room-9", "session_id": "session-1",
+                "subject_type": "user", "subject_id": "user-1", "role": "member",
+                "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
+                "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
+                "revoked_by_id": null, "member_grant_id": null,
+                "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
+                "removed_with_member_grant_id": null,
+            }]})
+            .to_string(),
+        )
         .create();
     let issue = server
         .mock("POST", "/agents/rooms/room-9/grants/grant-1")
@@ -384,33 +425,43 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         })))
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "id": "period-2", "room_id": "room-9", "session_id": null,
-            "subject_type": "agent", "subject_id": "agent-2", "role": "member",
-            "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
-            "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
-            "revoked_by_id": null, "member_grant_id": null,
-            "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
-            "removed_with_member_grant_id": null,
-        }).to_string())
+        .with_body(
+            json!({
+                "id": "period-2", "room_id": "room-9", "session_id": null,
+                "subject_type": "agent", "subject_id": "agent-2", "role": "member",
+                "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
+                "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
+                "revoked_by_id": null, "member_grant_id": null,
+                "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
+                "removed_with_member_grant_id": null,
+            })
+            .to_string(),
+        )
         .create();
     let revoke = server
         .mock("POST", "/agents/rooms/room-9/grants/grant-1/revoke")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "id": "period-2", "room_id": "room-9", "session_id": null,
-            "subject_type": "agent", "subject_id": "agent-2", "role": "member",
-            "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
-            "created_by_id": "owner-1", "revoked_at": "2026-02-01T00:00:00Z",
-            "revoked_by_type": "user", "revoked_by_id": "owner-1", "member_grant_id": null,
-            "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
-            "removed_with_member_grant_id": null,
-        }).to_string())
+        .with_body(
+            json!({
+                "id": "period-2", "room_id": "room-9", "session_id": null,
+                "subject_type": "agent", "subject_id": "agent-2", "role": "member",
+                "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
+                "created_by_id": "owner-1", "revoked_at": "2026-02-01T00:00:00Z",
+                "revoked_by_type": "user", "revoked_by_id": "owner-1", "member_grant_id": null,
+                "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
+                "removed_with_member_grant_id": null,
+            })
+            .to_string(),
+        )
         .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let budgets = client.rooms().get_session_budgets("session-1").await.unwrap();
+        let budgets = client
+            .rooms()
+            .get_session_budgets("session-1")
+            .await
+            .unwrap();
         assert_eq!(budgets.effective_agent_turn_limit, 25);
         assert_eq!(budgets.token_limit, Some(2000));
         let patched = client
@@ -473,7 +524,16 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
             .unwrap();
         assert_eq!(revoked.revoked_at.as_deref(), Some("2026-02-01T00:00:00Z"));
     });
-    for mock in [budgets, patch_budgets, enroll, participant, participant_email, grants, issue, revoke] {
+    for mock in [
+        budgets,
+        patch_budgets,
+        enroll,
+        participant,
+        participant_email,
+        grants,
+        issue,
+        revoke,
+    ] {
         mock.assert();
     }
 }
@@ -539,10 +599,18 @@ fn room_messages_commit_with_identity_checks_and_attachments_upload() {
         assert_eq!(posted.message_id, "77777777-7777-7777-7777-777777777777");
         assert_eq!(posted.session_id, "77777777-7777-7777-7777-777777777777");
         assert_eq!(posted.sender_kind, "user");
-        assert_eq!(posted.fanout.get("11111111-1111-1111-1111-111111111111"), Some(&true));
+        assert_eq!(
+            posted.fanout.get("11111111-1111-1111-1111-111111111111"),
+            Some(&true)
+        );
         let uploaded = client
             .rooms()
-            .upload_room_attachment("session-1", b"release notes".to_vec(), "brief.md", "text/markdown")
+            .upload_room_attachment(
+                "session-1",
+                b"release notes".to_vec(),
+                "brief.md",
+                "text/markdown",
+            )
             .await
             .unwrap();
         assert_eq!(uploaded.attachment_id, "attachment-1");
@@ -566,7 +634,10 @@ fn canonical_uuid_normalizes_only_public_identities() {
     assert_eq!(canonical_uuid("not-a-uuid"), None);
     assert_eq!(canonical_uuid(""), None);
     assert_eq!(canonical_uuid("123e4567e89b12d3a45642661417400"), None);
-    assert_eq!(canonical_uuid("123e4567-e89b-12d3-a456-426614174000-extra"), None);
+    assert_eq!(
+        canonical_uuid("123e4567-e89b-12d3-a456-426614174000-extra"),
+        None
+    );
 }
 
 #[test]
@@ -576,21 +647,27 @@ fn receipt_violations_fail_closed() {
         .mock("POST", "/agents/rooms")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "id": "room-1", "title": null, "purpose": "", "style": "", "rules": [],
-            "status": "live", "created_at": "2026-01-01T00:00:00Z",
-            "token_limit": null, "agent_turn_limit": 25,
-            "session_id": "room-1",
-        }).to_string())
+        .with_body(
+            json!({
+                "id": "room-1", "title": null, "purpose": "", "style": "", "rules": [],
+                "status": "live", "created_at": "2026-01-01T00:00:00Z",
+                "token_limit": null, "agent_turn_limit": 25,
+                "session_id": "room-1",
+            })
+            .to_string(),
+        )
         .create();
     let message_mismatch = server
         .mock("POST", "/agents/sessions/session-1/room/messages")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(json!({
-            "session_id": "session-1", "message_id": "different-message", "seq": 1,
-            "epoch_id": "e", "sender_id": "u", "body": "x", "fanout": {},
-        }).to_string())
+        .with_body(
+            json!({
+                "session_id": "session-1", "message_id": "different-message", "seq": 1,
+                "epoch_id": "e", "sender_id": "u", "body": "x", "fanout": {},
+            })
+            .to_string(),
+        )
         .create();
     let invalid_member = server
         .mock("GET", "/agents/room-invitations/11111111-2222-3333-4444-555555555555")
@@ -613,9 +690,7 @@ fn receipt_violations_fail_closed() {
             .rooms()
             .create_room(&agents, &RoomCreateOptions::default())
             .await
-            .expect_err(
-                "session_id equal to room id must invalidate the creation receipt",
-            );
+            .expect_err("session_id equal to room id must invalidate the creation receipt");
         assert!(format!("{error:?}").contains("Invalid room creation receipt"));
         let error = client
             .rooms()

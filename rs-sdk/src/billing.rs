@@ -372,7 +372,8 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
-                json!({"session_id": "cs-1", "checkout_url": "https://checkout.example.test"}).to_string(),
+                json!({"session_id": "cs-1", "checkout_url": "https://checkout.example.test"})
+                    .to_string(),
             )
             .expect(1)
             .create();
@@ -400,8 +401,17 @@ mod tests {
         assert_eq!(page.transactions.len(), 1);
         let transaction = &page.transactions[0];
         assert_eq!(transaction.updated_at, "2026-01-02T00:00:00Z");
-        assert_eq!(transaction.expires_at.as_deref(), Some("2026-02-01T00:00:00Z"));
-        assert_eq!(transaction.meta.as_ref().and_then(|meta| meta.get("reason")), Some(&json!("render")));
+        assert_eq!(
+            transaction.expires_at.as_deref(),
+            Some("2026-02-01T00:00:00Z")
+        );
+        assert_eq!(
+            transaction
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get("reason")),
+            Some(&json!("render"))
+        );
         let balance = billing.balance().unwrap();
         assert_eq!(balance.pending_reservations, "1.50");
         assert_eq!(balance.user_id, "user-1");

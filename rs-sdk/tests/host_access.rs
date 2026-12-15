@@ -63,7 +63,9 @@ async fn exec_rejects_another_clients_open_before_using_its_ticket() {
     });
     let runtime = HostRuntime::new(url.parse().unwrap(), "test".into(), "proof".into());
     let result = runtime.exec(exec()).await;
-    assert!(matches!(result, Err(HostError::Transport(msg)) if msg == "unexpected exec stream reply"));
+    assert!(
+        matches!(result, Err(HostError::Transport(msg)) if msg == "unexpected exec stream reply")
+    );
     peer.await.unwrap();
 }
 

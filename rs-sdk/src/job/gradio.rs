@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 
-
 use crate::job::base::BaseJob;
 use crate::{HyperCliClient, HyperCliError, Job, JobsClient};
 
@@ -28,12 +27,7 @@ impl<'client> GradioJob<'client> {
     /// Wrap a live job. `use_lb` selects the HTTPS load-balancer URL over
     /// the direct service port; `use_auth` selects the job-token Bearer
     /// credential over the platform key.
-    pub fn new(
-        client: &'client HyperCliClient,
-        job: Job,
-        use_lb: bool,
-        use_auth: bool,
-    ) -> Self {
+    pub fn new(client: &'client HyperCliClient, job: Job, use_lb: bool, use_auth: bool) -> Self {
         Self {
             base: BaseJob::new(client, job),
             use_lb,
@@ -130,12 +124,7 @@ impl<'client> GradioJob<'client> {
         options.ports = Some(ports);
         options.auth = auth;
         let job = client.jobs().create(&options)?;
-        Ok(Self::new(
-            client,
-            job,
-            lb.is_some(),
-            auth,
-        ))
+        Ok(Self::new(client, job, lb.is_some(), auth))
     }
 }
 
@@ -194,12 +183,7 @@ mod tests {
             .create();
         let root = client(&server);
         let root_ref = &root;
-        let mut job = GradioJob::new(
-            root_ref,
-            job_record(Some("gradio.test.local")),
-            false,
-            true,
-        );
+        let mut job = GradioJob::new(root_ref, job_record(Some("gradio.test.local")), false, true);
         // Direct port URL.
         assert_eq!(
             job.base_url().as_deref(),
@@ -233,16 +217,18 @@ mod tests {
             })))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "job_id": "1234-5678", "job_key": "key-1", "state": "running",
-                "gpu_type": "l4", "gpu_count": 1, "region": "us",
-                "price_per_hour": 1.25, "price_per_second": 0.0,
-                "docker_image": "ghcr.io/example/whisperx-gradio:latest",
-                "runtime": 7200, "elapsed": 0, "time_left": 7200,
-                "interruptible": false, "cold_boot": true,
-                "hostname": "gradio.test.local",
-            })
-            .to_string())
+            .with_body(
+                json!({
+                    "job_id": "1234-5678", "job_key": "key-1", "state": "running",
+                    "gpu_type": "l4", "gpu_count": 1, "region": "us",
+                    "price_per_hour": 1.25, "price_per_second": 0.0,
+                    "docker_image": "ghcr.io/example/whisperx-gradio:latest",
+                    "runtime": 7200, "elapsed": 0, "time_left": 7200,
+                    "interruptible": false, "cold_boot": true,
+                    "hostname": "gradio.test.local",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let root = client(&server);
@@ -271,28 +257,23 @@ mod tests {
             })))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "job_id": "1234-5678", "job_key": "key-1", "state": "running",
-                "gpu_type": "l40s", "gpu_count": 1, "region": "us",
-                "price_per_hour": 1.25, "price_per_second": 0.0,
-                "docker_image": "image", "runtime": 3600, "elapsed": 0, "time_left": 3600,
-                "interruptible": false, "cold_boot": true, "hostname": "h",
-            })
-            .to_string())
+            .with_body(
+                json!({
+                    "job_id": "1234-5678", "job_key": "key-1", "state": "running",
+                    "gpu_type": "l40s", "gpu_count": 1, "region": "us",
+                    "price_per_hour": 1.25, "price_per_second": 0.0,
+                    "docker_image": "image", "runtime": 3600, "elapsed": 0, "time_left": 3600,
+                    "interruptible": false, "cold_boot": true, "hostname": "h",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let direct_root = client(&direct_server);
         let direct_ref = &direct_root;
-        let job = GradioJob::create_for_service(
-            direct_ref,
-            "image",
-            Some("l40s"),
-            1,
-            None,
-            None,
-            false,
-        )
-        .unwrap();
+        let job =
+            GradioJob::create_for_service(direct_ref, "image", Some("l40s"), 1, None, None, false)
+                .unwrap();
         assert!(!job.use_lb());
         assert_eq!(job.base_url().as_deref(), Some("http://h:7860"));
         direct.assert();

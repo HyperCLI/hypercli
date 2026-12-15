@@ -104,7 +104,9 @@ fn positive_integer_u32(
             Some(max) => format!(" through {max}"),
             None => String::new(),
         };
-        return Err(gpu_invalid(format!("{field} must be an integer from 1{bounds}")));
+        return Err(gpu_invalid(format!(
+            "{field} must be an integer from 1{bounds}"
+        )));
     }
     Ok(result)
 }
@@ -263,7 +265,9 @@ fn parse_smi_csv(raw: &str) -> Result<Vec<Vec<String>>, HyperCliError> {
         }
     }
     if quoted {
-        return Err(gpu_invalid("nvidia-smi CSV has an unterminated quote".into()));
+        return Err(gpu_invalid(
+            "nvidia-smi CSV has an unterminated quote".into(),
+        ));
     }
     if touched {
         end_field(&mut row, &mut field, &mut closed_quote);
@@ -335,12 +339,13 @@ pub fn vllm_argv(options: &VllmRecipeOptions<'_>) -> Result<Vec<String>, HyperCl
 
 fn posix_quote(argument: &str) -> String {
     let safe = !argument.is_empty()
-        && argument
-            .bytes()
-            .all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(byte, b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-')
-            });
+        && argument.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-'
+                )
+        });
     if safe {
         argument.to_owned()
     } else {
@@ -527,17 +532,12 @@ fn iso_ms_epoch(stamp: &str) -> Option<f64> {
 
 /// Build sparse, time-ordered per-GPU series suitable for nvtop-style
 /// charts.
-pub fn build_nvtop_graph(
-    samples: &[GpuMetricSample],
-) -> Result<NvtopGraph, HyperCliError> {
+pub fn build_nvtop_graph(samples: &[GpuMetricSample]) -> Result<NvtopGraph, HyperCliError> {
     let mut series: Vec<NvtopGraphSeries> = Vec::new();
     for sample in sorted_samples(samples)? {
         for gpu in &sample.gpus {
             let point = graph_point(&sample.at, gpu)?;
-            match series
-                .iter_mut()
-                .find(|entry| entry.index == gpu.index)
-            {
+            match series.iter_mut().find(|entry| entry.index == gpu.index) {
                 Some(entry) => {
                     entry.name = gpu.name.clone();
                     entry.points.push(point);
@@ -592,9 +592,9 @@ struct PrometheusSample {
 fn valid_metric_name(name: &str) -> bool {
     let mut characters = name.chars();
     matches!(characters.next(), Some(first) if first.is_ascii_alphabetic() || first == '_' || first == ':')
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == ':')
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == ':'
+        })
 }
 
 fn prometheus_sample(line: &str) -> Option<PrometheusSample> {
@@ -614,7 +614,10 @@ fn prometheus_sample(line: &str) -> Option<PrometheusSample> {
     if !valid_metric_name(name) {
         return None;
     }
-    let value_text = value_part.split(char::is_whitespace).next().unwrap_or_default();
+    let value_text = value_part
+        .split(char::is_whitespace)
+        .next()
+        .unwrap_or_default();
     let value: f64 = value_text.parse().ok()?;
     if !value.is_finite() {
         return None;
@@ -746,7 +749,10 @@ pub fn parse_vllm_metrics(raw: &str, model: &str) -> Result<VllmStats, HyperCliE
         if matching.is_empty() {
             return Ok(None);
         }
-        if matching.iter().any(|sample| sample.value != matching[0].value) {
+        if matching
+            .iter()
+            .any(|sample| sample.value != matching[0].value)
+        {
             return Err(gpu_invalid(format!(
                 "{name} has multiple different values for the selected model"
             )));

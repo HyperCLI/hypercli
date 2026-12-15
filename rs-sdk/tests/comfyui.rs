@@ -5,8 +5,8 @@
 //! subgraph expansion.
 
 use hypercli_sdk::{
-    apply_graph_modes, apply_params, expand_subgraphs, find_node, graph_to_api,
-    value_matches_type, ComfyWorkflowParams,
+    apply_graph_modes, apply_params, expand_subgraphs, find_node, graph_to_api, value_matches_type,
+    ComfyWorkflowParams,
 };
 use serde_json::{json, Map, Value};
 
@@ -77,26 +77,56 @@ fn object_info() -> Map<String, Value> {
 #[test]
 fn value_type_validation_matrix() {
     // STRING / INT / FLOAT / BOOLEAN checks.
-    assert!(value_matches_type(&json!("text"), Some(&json!(["STRING", {"multiline": true}]))));
+    assert!(value_matches_type(
+        &json!("text"),
+        Some(&json!(["STRING", {"multiline": true}]))
+    ));
     assert!(!value_matches_type(&json!(7), Some(&json!(["STRING"]))));
-    assert!(value_matches_type(&json!(7), Some(&json!(["INT", {"default": 0}]))));
-    assert!(value_matches_type(&json!(7.5), Some(&json!(["INT"]))), "ts accepts floats for INT fields");
+    assert!(value_matches_type(
+        &json!(7),
+        Some(&json!(["INT", {"default": 0}]))
+    ));
+    assert!(
+        value_matches_type(&json!(7.5), Some(&json!(["INT"]))),
+        "ts accepts floats for INT fields"
+    );
     assert!(!value_matches_type(&json!(true), Some(&json!(["INT"]))));
-    assert!(value_matches_type(&json!(7.5), Some(&json!(["FLOAT", {"default": 1.0}]))));
+    assert!(value_matches_type(
+        &json!(7.5),
+        Some(&json!(["FLOAT", {"default": 1.0}]))
+    ));
     assert!(value_matches_type(&json!(true), Some(&json!(["BOOLEAN"]))));
     assert!(!value_matches_type(&json!("on"), Some(&json!(["BOOLEAN"]))));
     // Legacy enum: exact match first, then any-string fallback.
-    assert!(value_matches_type(&json!("h264"), Some(&json!([["auto", "h264", "h265"], {}]))));
-    assert!(value_matches_type(&json!("vp9"), Some(&json!([["auto", "h264", "h265"], {}]))), "enum values differ across versions; strings are accepted");
-    assert!(!value_matches_type(&json!(3), Some(&json!([["auto", "h264"], {}]))));
+    assert!(value_matches_type(
+        &json!("h264"),
+        Some(&json!([["auto", "h264", "h265"], {}]))
+    ));
+    assert!(
+        value_matches_type(&json!("vp9"), Some(&json!([["auto", "h264", "h265"], {}]))),
+        "enum values differ across versions; strings are accepted"
+    );
+    assert!(!value_matches_type(
+        &json!(3),
+        Some(&json!([["auto", "h264"], {}]))
+    ));
     // COMBO: options live in the config.
     let combo = json!(["COMBO", {"options": ["auto", "mp4", "webm"]}]);
     assert!(value_matches_type(&json!("mp4"), Some(&combo)));
-    assert!(value_matches_type(&json!("mkv"), Some(&combo)), "combo strings accepted across versions");
+    assert!(
+        value_matches_type(&json!("mkv"), Some(&combo)),
+        "combo strings accepted across versions"
+    );
     assert!(!value_matches_type(&json!(4), Some(&combo)));
     // Connection types can never arrive as widgets.
-    assert!(!value_matches_type(&json!("MODEL"), Some(&json!(["MODEL"]))));
-    assert!(!value_matches_type(&json!(0), Some(&json!(["CONDITIONING"]))));
+    assert!(!value_matches_type(
+        &json!("MODEL"),
+        Some(&json!(["MODEL"]))
+    ));
+    assert!(!value_matches_type(
+        &json!(0),
+        Some(&json!(["CONDITIONING"]))
+    ));
     // Absent specs accept everything.
     assert!(value_matches_type(&json!("anything"), None));
 }
@@ -149,7 +179,10 @@ fn skips_muted_and_bypassed_nodes_and_resolves_through_them() {
     assert!(api.get("9").is_none(), "muted node skipped");
     assert!(api.get("11").is_none(), "bypassed node skipped");
     assert!(api.get("7").is_none(), "reroute skipped");
-    assert!(api["5"]["inputs"].get("clip").is_none(), "unresolvable link dropped");
+    assert!(
+        api["5"]["inputs"].get("clip").is_none(),
+        "unresolvable link dropped"
+    );
 }
 
 #[test]
@@ -305,10 +338,12 @@ fn apply_params_updates_matching_nodes() {
     apply_params(
         &mut workflow,
         &ComfyWorkflowParams {
-            nodes: Some(&serde_json::from_value::<Map<String, Value>>(json!({
-                "5": {"filename_prefix": "custom"}
-            }))
-            .unwrap()),
+            nodes: Some(
+                &serde_json::from_value::<Map<String, Value>>(json!({
+                    "5": {"filename_prefix": "custom"}
+                }))
+                .unwrap(),
+            ),
             ..Default::default()
         },
     );
@@ -339,7 +374,10 @@ fn apply_params_noise_seed_advanced_and_flux_guidance() {
         },
     );
     assert_eq!(workflow["4"]["inputs"]["noise_seed"], 99);
-    assert_eq!(workflow["4"]["inputs"]["cfg"], 10.0, "cfg lands on the first sampler type");
+    assert_eq!(
+        workflow["4"]["inputs"]["cfg"], 10.0,
+        "cfg lands on the first sampler type"
+    );
     // With no sampler in the workflow, cfg falls through to FluxGuidance.
     let mut flux_only = serde_json::from_value::<Map<String, Value>>(json!({
         "6": {"class_type": "FluxGuidance", "inputs": {"guidance": 3.5}},
@@ -408,10 +446,17 @@ fn subgraph_expansion_rewires_external_links() {
     });
     let expanded = expand_subgraphs(&graph).unwrap();
     // The original graph is untouched.
-    assert!(graph["nodes"].as_array().unwrap().iter().any(|node| node["id"] == 17));
+    assert!(graph["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|node| node["id"] == 17));
     // The group node went away.
     let nodes = expanded["nodes"].as_array().unwrap();
-    assert!(!nodes.iter().any(|node| node["id"] == 17), "group node replaced");
+    assert!(
+        !nodes.iter().any(|node| node["id"] == 17),
+        "group node replaced"
+    );
     // The subgraph's inner node exists with a fresh id, forwarded widget.
     let inner = nodes
         .iter()
@@ -428,7 +473,11 @@ fn subgraph_expansion_rewires_external_links() {
         .find(|link| link[0] == 150)
         .expect("external link kept");
     assert_eq!(link[3], fresh_id);
-    assert_eq!(expanded["last_node_id"].as_i64().unwrap(), 102, "the counter stays one past the last allocated id");
+    assert_eq!(
+        expanded["last_node_id"].as_i64().unwrap(),
+        102,
+        "the counter stays one past the last allocated id"
+    );
 }
 
 fn workflow_api_fixture() -> Map<String, Value> {

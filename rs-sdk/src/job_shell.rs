@@ -63,16 +63,17 @@ pub(crate) async fn shell_connect(
         .map_err(|error| {
             HyperCliError::InvalidResponse(format!("invalid job shell request: {error}"))
         })?;
-    let socket = match tokio::time::timeout(timeout, tokio_tungstenite::connect_async(request)).await {
-        Ok(result) => result.map_err(|error| {
-            HyperCliError::Transport(format!("job shell connect failed: {error}"))
-        })?,
-        Err(_) => {
-            return Err(HyperCliError::Transport(
-                "job shell connect timed out".into(),
-            ));
-        }
-    };
+    let socket =
+        match tokio::time::timeout(timeout, tokio_tungstenite::connect_async(request)).await {
+            Ok(result) => result.map_err(|error| {
+                HyperCliError::Transport(format!("job shell connect failed: {error}"))
+            })?,
+            Err(_) => {
+                return Err(HyperCliError::Transport(
+                    "job shell connect timed out".into(),
+                ));
+            }
+        };
     Ok(ShellSession {
         socket: Some(socket.0),
         closed: false,
@@ -89,10 +90,14 @@ impl ShellSession {
     /// failed write; a failed write marks the session closed.
     pub async fn send(&mut self, data: &str) -> Result<(), HyperCliError> {
         if self.closed {
-            return Err(HyperCliError::InvalidResponse("shell session is closed".into()));
+            return Err(HyperCliError::InvalidResponse(
+                "shell session is closed".into(),
+            ));
         }
         let Some(socket) = self.socket.as_mut() else {
-            return Err(HyperCliError::InvalidResponse("shell session is closed".into()));
+            return Err(HyperCliError::InvalidResponse(
+                "shell session is closed".into(),
+            ));
         };
         socket
             .send(Message::Text(data.to_owned().into()))
@@ -140,11 +145,7 @@ impl ShellSession {
     /// Drive the session until the shell closes: every output frame goes to
     /// `on_output`, then `on_close` receives the close reason text (or the
     /// error string when the socket failed).
-    pub async fn pump<F, C>(
-        &mut self,
-        mut on_output: F,
-        on_close: C,
-    ) -> Result<(), HyperCliError>
+    pub async fn pump<F, C>(&mut self, mut on_output: F, on_close: C) -> Result<(), HyperCliError>
     where
         F: FnMut(&str),
         C: FnOnce(&str),
@@ -200,9 +201,14 @@ impl crate::JobsClient<'_> {
     /// job key honestly gates the session; resolve it through
     /// [`crate::JobsClient::get`] like the sibling SDKs do. One session per
     /// socket, no reconnection.
-    pub async fn shell_session(&self, job_id: &str, shell: Option<&str>) -> Result<ShellSession, HyperCliError> {
+    pub async fn shell_session(
+        &self,
+        job_id: &str,
+        shell: Option<&str>,
+    ) -> Result<ShellSession, HyperCliError> {
         let job = self.get(job_id)?;
-        self.shell_session_with_key(job_id, &job.job_key, shell).await
+        self.shell_session_with_key(job_id, &job.job_key, shell)
+            .await
     }
 
     /// The expanded shell-dial form with the job key already in hand.
@@ -213,18 +219,21 @@ impl crate::JobsClient<'_> {
         shell: Option<&str>,
     ) -> Result<ShellSession, HyperCliError> {
         let ws_base = self.client.product_ws_url(&[""])?;
-        shell_connect(ws_base, job_id, job_key, shell.unwrap_or("/bin/bash"), Duration::from_secs(10)).await
+        shell_connect(
+            ws_base,
+            job_id,
+            job_key,
+            shell.unwrap_or("/bin/bash"),
+            Duration::from_secs(10),
+        )
+        .await
     }
 
     /// stream_logs: fetch existing logs ONCE over REST (bounded), stream
     /// live lines over the job's WebSocket, then fetch the final logs ONCE
     /// more after the job reaches a terminal state (py logs.py stream_logs
     /// semantics: log REST polling is forbidden; only job STATE is polled).
-    pub async fn stream_logs<F>(
-        &self,
-        job_id: &str,
-        on_line: F,
-    ) -> Result<(), HyperCliError>
+    pub async fn stream_logs<F>(&self, job_id: &str, on_line: F) -> Result<(), HyperCliError>
     where
         F: FnMut(&str),
     {
@@ -253,7 +262,10 @@ impl crate::JobsClient<'_> {
                 .map(|state| (*state).to_owned())
                 .collect()
         } else {
-            until_states.iter().map(|state| (*state).to_owned()).collect()
+            until_states
+                .iter()
+                .map(|state| (*state).to_owned())
+                .collect()
         };
         let max_initial_lines = max_initial_lines.max(1);
         let mut job = self.get(job_id)?;
@@ -342,7 +354,11 @@ impl crate::JobsClient<'_> {
 
     /// fetch_logs: the bounded one-time REST read as a line list
     /// (py fetch_logs).
-    pub fn fetch_log_lines(&self, job_id: &str, tail: Option<usize>) -> Result<Vec<String>, HyperCliError> {
+    pub fn fetch_log_lines(
+        &self,
+        job_id: &str,
+        tail: Option<usize>,
+    ) -> Result<Vec<String>, HyperCliError> {
         let tail = tail.unwrap_or(DEFAULT_MAX_INITIAL_LINES);
         Ok(split_log_lines(&self.logs(job_id)?, tail))
     }
@@ -351,9 +367,9 @@ impl crate::JobsClient<'_> {
 mod tests {
     use super::*;
     use crate::{ClientConfig, HyperCliClient};
-    use serde_json::json;
     use mockito::Server;
     use secrecy::SecretString;
+    use serde_json::json;
     use std::sync::Arc;
     use url::Url;
 
@@ -417,22 +433,13 @@ mod tests {
         let client = client_with(product_base);
         let mut session = client
             .jobs()
-            .shell_session_with_key(
-                "11111111-1111-4111-8111-111111111111",
-                "job-key-1",
-                None,
-            )
+            .shell_session_with_key("11111111-1111-4111-8111-111111111111", "job-key-1", None)
             .await
             .unwrap();
         assert!(!session.closed());
         session.send("ls -la\n").await.unwrap();
         session.resize(80, 24).await.unwrap();
-        let revealed = session
-            .next_output()
-            .await
-            .transpose()
-            .unwrap()
-            .unwrap();
+        let revealed = session.next_output().await.transpose().unwrap().unwrap();
         assert_eq!(revealed, "total 0\n");
         assert!(session.next_output().await.is_none());
         assert!(session.closed());

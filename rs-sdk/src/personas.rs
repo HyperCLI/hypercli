@@ -293,10 +293,7 @@ pub fn persona_catalog_entry_from_value(
     };
     let raw_name = match data.get("name") {
         Some(Value::Null) | None => field(data, "id").as_str().unwrap_or("").to_owned(),
-        Some(name) => name
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_default(),
+        Some(name) => name.as_str().map(str::to_owned).unwrap_or_default(),
     };
     let name = assert_persona_id(&raw_name)?.to_owned();
     if data.get("id").is_some_and(|id| id.as_str() != Some(&name)) {
@@ -304,13 +301,19 @@ pub fn persona_catalog_entry_from_value(
             "Backend persona id/name mismatch for '{name}'"
         )));
     }
-    let description = required_string(field(data, "description"), &format!("description for '{raw_name}'"))?;
+    let description = required_string(
+        field(data, "description"),
+        &format!("description for '{raw_name}'"),
+    )?;
     if description.trim().is_empty() || description.chars().count() > 4096 {
         return Err(persona_error(format!(
             "Backend persona '{name}' has an invalid description"
         )));
     }
-    let artifact = required_string(field(data, "artifact"), &format!("artifact for '{raw_name}'"))?;
+    let artifact = required_string(
+        field(data, "artifact"),
+        &format!("artifact for '{raw_name}'"),
+    )?;
     if artifact != format!("/personas/{name}/INDEX.md") {
         return Err(persona_error(format!(
             "Backend persona '{name}' has an invalid artifact path"
@@ -355,7 +358,10 @@ pub fn persona_catalog_entry_from_value(
         );
     }
     let entry_digest = required_digest(field(data, "digest"), &format!("digest for '{raw_name}'"))?;
-    let entry_revision = required_revision(field(data, "revision"), &format!("revision for '{raw_name}'"))?;
+    let entry_revision = required_revision(
+        field(data, "revision"),
+        &format!("revision for '{raw_name}'"),
+    )?;
     let (version, firstrun, related_skills) = parse_persona_metadata(data, &format!("'{name}'"))?;
     Ok(PersonaCatalogEntry {
         id: name.clone(),
@@ -478,8 +484,7 @@ pub fn persona_resolution_from_value(
     }
     if let Some(requested) = requested_agent_id {
         let same_agent = agent_id == requested
-            || (valid_agent_uuid(requested)
-                && agent_id.eq_ignore_ascii_case(requested));
+            || (valid_agent_uuid(requested) && agent_id.eq_ignore_ascii_case(requested));
         if !same_agent {
             return Err(persona_error(format!(
                 "Backend resolved Agent '{agent_id}' for exact request '{requested}'"
@@ -583,7 +588,11 @@ impl HyperCliClient {
 }
 
 impl PersonasClient<'_> {
-    fn get_json(&self, path: &str, query: Option<&[(&str, &str)]>) -> Result<Value, PersonaApiError> {
+    fn get_json(
+        &self,
+        path: &str,
+        query: Option<&[(&str, &str)]>,
+    ) -> Result<Value, PersonaApiError> {
         let url = self.client.endpoint(path);
         let mut builder = self
             .client
@@ -664,7 +673,8 @@ mod tests {
     const AGENT_ID: &str = "11111111-1111-4111-8111-111111111111";
     const MARKDOWN: &str = "# Effective persona: atlas\n\nExact assembled bytes.\n";
     const CATALOG_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    const REVISION: &str = "persona-catalog-v1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const REVISION: &str =
+        "persona-catalog-v1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     fn client(server: &Server) -> HyperCliClient {
         HyperCliClient::new(ClientConfig {
@@ -807,10 +817,16 @@ mod tests {
             .mock("GET", "/agents/personas/atlas")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(entry(json!({})).as_object_mut().map(|object| {
-                object.insert("markdown".into(), json!(MARKDOWN));
-                Value::Object(object.clone())
-            }).unwrap().to_string())
+            .with_body(
+                entry(json!({}))
+                    .as_object_mut()
+                    .map(|object| {
+                        object.insert("markdown".into(), json!(MARKDOWN));
+                        Value::Object(object.clone())
+                    })
+                    .unwrap()
+                    .to_string(),
+            )
             .create();
         let root = client(&server);
         let api = root.personas();
@@ -844,9 +860,12 @@ mod tests {
         let mut reversed = catalog();
         reversed["personas"][0]["name"] = json!("zeta");
         reversed["personas"][0]["artifact"] = json!("/personas/zeta/INDEX.md");
-        reversed["personas"].as_array_mut().unwrap().push(entry(json!({
-            "name": "atlas", "artifact": "/personas/atlas/INDEX.md"
-        })));
+        reversed["personas"]
+            .as_array_mut()
+            .unwrap()
+            .push(entry(json!({
+                "name": "atlas", "artifact": "/personas/atlas/INDEX.md"
+            })));
         cases.push(("unordered", reversed));
         // Revision mismatch with catalog.
         let mut mismatched = catalog();
@@ -922,7 +941,10 @@ mod tests {
             .create();
         let resolver_agent = server
             .mock("GET", "/agents/personas/resolve")
-            .match_query(mockito::Matcher::UrlEncoded("agent_id".into(), AGENT_ID.into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "agent_id".into(),
+                AGENT_ID.into(),
+            ))
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(selected_resolution().to_string())
@@ -950,7 +972,10 @@ mod tests {
         let mut server = Server::new();
         let resolver = server
             .mock("GET", "/agents/personas/resolve")
-            .match_query(mockito::Matcher::UrlEncoded("agent_id".into(), AGENT_ID.into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "agent_id".into(),
+                AGENT_ID.into(),
+            ))
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
@@ -965,10 +990,7 @@ mod tests {
             .expect(1)
             .create();
         let root = client(&server);
-        let resolved = root
-            .personas()
-            .resolve_for_agent(AGENT_ID)
-            .unwrap();
+        let resolved = root.personas().resolve_for_agent(AGENT_ID).unwrap();
         assert_eq!(resolved.persona_id, None);
         assert_eq!(resolved.revision, None);
         assert_eq!(resolved.digest, None);
@@ -987,7 +1009,10 @@ mod tests {
         let mut server = Server::new();
         let resolver = server
             .mock("GET", "/agents/personas/resolve")
-            .match_query(mockito::Matcher::UrlEncoded("agent_id".into(), AGENT_ID.into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "agent_id".into(),
+                AGENT_ID.into(),
+            ))
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
@@ -1027,13 +1052,20 @@ mod tests {
         let mut server = Server::new();
         let resolver = server
             .mock("GET", "/agents/personas/resolve")
-            .match_query(mockito::Matcher::UrlEncoded("agent_id".into(), AGENT_ID.into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "agent_id".into(),
+                AGENT_ID.into(),
+            ))
             .with_status(403)
             .with_header("content-type", "application/json")
             .with_body(json!({"detail": "persona_catalog_unavailable"}).to_string())
             .expect(1)
             .create();
-        let error = client(&server).personas().resolve_for_agent(AGENT_ID).err().unwrap();
+        let error = client(&server)
+            .personas()
+            .resolve_for_agent(AGENT_ID)
+            .err()
+            .unwrap();
         assert!(
             matches!(error, PersonaApiError::Http(HyperCliError::Status(code)) if code.as_u16() == 403),
             "selection failures propagate as status, got {error:?}"
@@ -1066,11 +1098,20 @@ mod tests {
             assert_persona_id(value).unwrap_or_else(|error| panic!("{value}: {error:?}"));
         }
         for value in [
-            "", "Atlas", "-atlas", "atlas-", "at--las", "a b", "atlas!", "🙂", "a_b", &"x".repeat(65),
+            "",
+            "Atlas",
+            "-atlas",
+            "atlas-",
+            "at--las",
+            "a b",
+            "atlas!",
+            "🙂",
+            "a_b",
+            &"x".repeat(65),
         ] {
-            let error = assert_persona_id(value).err().unwrap_or_else(|| {
-                panic!("{value:?} must be rejected")
-            });
+            let error = assert_persona_id(value)
+                .err()
+                .unwrap_or_else(|| panic!("{value:?} must be rejected"));
             assert_eq!(error.code, PersonaErrorCode::PersonaInvalidId);
         }
     }

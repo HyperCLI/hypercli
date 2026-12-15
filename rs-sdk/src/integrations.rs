@@ -181,9 +181,7 @@ pub enum IntegrationsApiError {
     #[error(transparent)]
     Transport(#[from] HyperCliError),
     #[error("{error}")]
-    Api {
-        error: IntegrationsError,
-    },
+    Api { error: IntegrationsError },
 }
 
 impl From<IntegrationsError> for IntegrationsApiError {
@@ -203,10 +201,9 @@ fn valid_tag_key(key: &str) -> bool {
     let mut bytes = key.bytes();
     matches!(bytes.next(), Some(first) if first.is_ascii_alphanumeric())
         && key.len() <= 64
-        && key
-            .bytes()
-            .skip(1)
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.' || byte == b'-')
+        && key.bytes().skip(1).all(|byte| {
+            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.' || byte == b'-'
+        })
 }
 
 /// Validate connection tags against the facade's closed shape. `status`
@@ -295,7 +292,11 @@ fn provider_from_value(name: &str, data: &Map<String, Value>) -> Provider {
             .or_else(|| data.get("name").and_then(Value::as_str))
             .unwrap_or(name)
             .to_owned(),
-        auth: data.get("auth").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        auth: data
+            .get("auth")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         modes: data
             .get("modes")
             .and_then(Value::as_array)
@@ -306,30 +307,39 @@ fn provider_from_value(name: &str, data: &Map<String, Value>) -> Provider {
                     .collect()
             })
             .unwrap_or_default(),
-        backend: field(data, "backend", "").as_str().unwrap_or_default().to_owned(),
+        backend: field(data, "backend", "")
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         icon_url: field(data, "icon_url", "iconUrl")
             .as_str()
             .unwrap_or_default()
             .to_owned(),
-        categories: data.get("categories").and_then(Value::as_array).map(|entries| {
-            entries
-                .iter()
-                .map(|entry| entry.to_string().trim_matches('"').to_owned())
-                .collect::<Vec<_>>()
-        }),
+        categories: data
+            .get("categories")
+            .and_then(Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|entry| entry.to_string().trim_matches('"').to_owned())
+                    .collect::<Vec<_>>()
+            }),
         docs_url: string_or_none(field(data, "docs_url", "docsUrl")),
         description: data
             .get("description")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        connect_flow: data.get("connect_flow").cloned().filter(|value| !value.is_null()),
+        connect_flow: data
+            .get("connect_flow")
+            .cloned()
+            .filter(|value| !value.is_null()),
     }
 }
 
 fn connection_info_from_value(value: &Value) -> Result<ConnectionInfo, IntegrationsApiError> {
-    let record = value.as_object().ok_or_else(|| {
-        IntegrationsError::new(502, "Invalid connection info")
-    })?;
+    let record = value
+        .as_object()
+        .ok_or_else(|| IntegrationsError::new(502, "Invalid connection info"))?;
     let id = record
         .get("id")
         .filter(|value| !value.is_null())
@@ -340,15 +350,26 @@ fn connection_info_from_value(value: &Value) -> Result<ConnectionInfo, Integrati
     let errors = record
         .get("errors")
         .and_then(Value::as_array)
-        .map(|errors| errors.iter().map(|error| error.to_string().trim_matches('"').to_owned()).collect())
+        .map(|errors| {
+            errors
+                .iter()
+                .map(|error| error.to_string().trim_matches('"').to_owned())
+                .collect()
+        })
         .unwrap_or_default();
-    let hyper_enabled = match record.get("hyper_enabled").or_else(|| record.get("hyperEnabled")) {
+    let hyper_enabled = match record
+        .get("hyper_enabled")
+        .or_else(|| record.get("hyperEnabled"))
+    {
         Some(Value::Bool(enabled)) => Some(*enabled),
         Some(Value::Null) | None => record.get("enabled").and_then(Value::as_bool),
         _ => None,
     };
     let label = match record.get("label") {
-        Some(value) => value.as_str().filter(|label| !label.is_empty()).map(str::to_owned),
+        Some(value) => value
+            .as_str()
+            .filter(|label| !label.is_empty())
+            .map(str::to_owned),
         None => None,
     };
     let tags = match record.get("tags") {
@@ -378,7 +399,10 @@ fn connection_entry_from_value(
 ) -> Result<ConnectionEntry, IntegrationsApiError> {
     Ok(ConnectionEntry {
         provider: provider_from_value(name, data),
-        connected: data.get("connected").and_then(Value::as_bool).unwrap_or(false),
+        connected: data
+            .get("connected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         backend_available: data
             .get("backend_available")
             .and_then(Value::as_bool)
@@ -409,26 +433,42 @@ fn connection_entry_from_value(
 fn connect_session_from_value(data: &Value) -> ConnectSession {
     let record = data.as_object().cloned().unwrap_or_default();
     ConnectSession {
-        provider: record.get("provider").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        provider: record
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         authorize_url: field(&record, "authorize_url", "authorizeUrl")
             .as_str()
             .unwrap_or_default()
             .to_owned(),
         expires_at: string_or_none(field(&record, "expires_at", "expiresAt")),
-        stack: record.get("stack").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        stack: record
+            .get("stack")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
 
 fn token_response_from_value(data: &Value) -> TokenResponse {
     let record = data.as_object().cloned().unwrap_or_default();
     TokenResponse {
-        provider: record.get("provider").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        provider: record
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         access_token: field(&record, "access_token", "accessToken")
             .as_str()
             .unwrap_or_default()
             .to_owned(),
         expires_at: string_or_none(field(&record, "expires_at", "expiresAt")),
-        stack: record.get("stack").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        stack: record
+            .get("stack")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
 
@@ -457,8 +497,6 @@ pub struct ProxyOptions {
     pub headers: Option<Vec<(String, String)>>,
 }
 
-
-
 /// Blocking integrations-facade client, rooted at
 /// [`derive_integrations_api_base`] of the parent's agents base.
 #[derive(Clone)]
@@ -479,10 +517,7 @@ impl HyperCliClient {
 
     /// The integrations facade on an explicit base URL.
     pub fn integrations_on(&self, base: url::Url) -> IntegrationsClient<'_> {
-        IntegrationsClient {
-            client: self,
-            base,
-        }
+        IntegrationsClient { client: self, base }
     }
 }
 
@@ -524,8 +559,10 @@ impl IntegrationsClient<'_> {
             let mut builder = self
                 .client
                 .http
-                .request(reqwest::Method::from_bytes(method.as_bytes()).expect("valid method"),
-                    url.clone())
+                .request(
+                    reqwest::Method::from_bytes(method.as_bytes()).expect("valid method"),
+                    url.clone(),
+                )
                 .bearer_auth(self.client.api_key.expose_secret());
             for (name, value) in headers {
                 builder = builder.header(name.as_str(), value.as_str());
@@ -561,7 +598,12 @@ impl IntegrationsClient<'_> {
             let detail = response.text().unwrap_or_default();
             let detail = serde_json::from_str::<Value>(&detail)
                 .ok()
-                .and_then(|payload| payload.get("detail").and_then(Value::as_str).map(str::to_owned))
+                .and_then(|payload| {
+                    payload
+                        .get("detail")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
                 .unwrap_or(detail);
             return Err(IntegrationsError::new(status.as_u16(), detail).into());
         }
@@ -593,7 +635,10 @@ impl IntegrationsClient<'_> {
             let Some(record) = provider.as_object() else {
                 continue;
             };
-            let name = record.get("name").and_then(Value::as_str).unwrap_or_default();
+            let name = record
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             parsed.push(provider_from_value(name, record));
         }
         Ok(parsed)
@@ -688,7 +733,11 @@ impl IntegrationsClient<'_> {
         if entry.filters_applied == Some(true) {
             return Ok(rows);
         }
-        rows.retain(|row| tags.iter().all(|(key, value)| row.tags.as_ref().and_then(|row_tags| row_tags.get(key)) == Some(value)));
+        rows.retain(|row| {
+            tags.iter().all(|(key, value)| {
+                row.tags.as_ref().and_then(|row_tags| row_tags.get(key)) == Some(value)
+            })
+        });
         match query {
             None => Ok(rows),
             Some(query) => {
@@ -814,15 +863,26 @@ impl IntegrationsClient<'_> {
         )?;
         let record = data.as_object().cloned().unwrap_or_default();
         Ok(ConnectCompletion {
-            provider: record.get("provider").and_then(Value::as_str).unwrap_or_default().to_owned(),
-            connected: record.get("connected").and_then(Value::as_bool).unwrap_or(false),
+            provider: record
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            connected: record
+                .get("connected")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             connection: match record.get("connection") {
                 Some(connection) if !connection.is_null() => {
                     Some(connection_info_from_value(connection)?)
                 }
                 _ => None,
             },
-            stack: record.get("stack").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            stack: record
+                .get("stack")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 
@@ -845,11 +905,9 @@ impl IntegrationsClient<'_> {
             &query,
             &[],
         )
-        .and_then(|data|
-            serde_json::from_value(data).map_err(|error| {
-                TransportDecode(error).into()
-            }),
-        )
+        .and_then(|data| {
+            serde_json::from_value(data).map_err(|error| TransportDecode(error).into())
+        })
     }
 
     /// PATCH /connections/{provider} - set the user's display name; `None`
@@ -872,11 +930,9 @@ impl IntegrationsClient<'_> {
             &query,
             &[],
         )
-        .and_then(|data|
-            serde_json::from_value(data).map_err(|error| {
-                TransportDecode(error).into()
-            }),
-        )
+        .and_then(|data| {
+            serde_json::from_value(data).map_err(|error| TransportDecode(error).into())
+        })
     }
 
     /// PATCH /connections/{provider} - update supplied metadata only.
@@ -893,12 +949,15 @@ impl IntegrationsClient<'_> {
         }
         if let Some(tags) = tags {
             let value = serde_json::to_value(tags).unwrap_or(Value::Null);
-            body.insert("tags".into(), serde_json::Value::Object(
-                connection_tags(Some(&value), 400)?
-                    .into_iter()
-                    .map(|(key, item)| (key, json!(item)))
-                    .collect(),
-            ));
+            body.insert(
+                "tags".into(),
+                serde_json::Value::Object(
+                    connection_tags(Some(&value), 400)?
+                        .into_iter()
+                        .map(|(key, item)| (key, json!(item)))
+                        .collect(),
+                ),
+            );
         }
         if body.is_empty() {
             return Err(IntegrationsError::new(400, "Nothing to update").into());
@@ -943,12 +1002,16 @@ impl IntegrationsClient<'_> {
             .map(|id| vec![("connection_id", id.to_owned())])
             .unwrap_or_default();
         let encoded = encode_component(provider);
-        self.request("DELETE", &format!("connections/{encoded}"), None, &query, &[])
-            .and_then(|data|
-            serde_json::from_value(data).map_err(|error| {
-                TransportDecode(error).into()
-            }),
+        self.request(
+            "DELETE",
+            &format!("connections/{encoded}"),
+            None,
+            &query,
+            &[],
         )
+        .and_then(|data| {
+            serde_json::from_value(data).map_err(|error| TransportDecode(error).into())
+        })
     }
 
     /// POST /token/{provider} - mint a fresh access token for the connection.
@@ -979,7 +1042,11 @@ impl IntegrationsClient<'_> {
         let record = data.as_object().cloned().unwrap_or_default();
         _ = query;
         Ok(CredentialsResponse {
-            provider: record.get("provider").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            provider: record
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
             connection_id: record
                 .get("connection_id")
                 .and_then(Value::as_str)
@@ -990,7 +1057,11 @@ impl IntegrationsClient<'_> {
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default(),
-            stack: record.get("stack").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            stack: record
+                .get("stack")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 
@@ -1030,12 +1101,15 @@ impl IntegrationsClient<'_> {
         }
         if let Some(tags) = tags {
             let value = serde_json::to_value(tags).unwrap_or(Value::Null);
-            body.insert("tags".into(), serde_json::Value::Object(
-                connection_tags(Some(&value), 400)?
-                    .into_iter()
-                    .map(|(key, item)| (key, json!(item)))
-                    .collect(),
-            ));
+            body.insert(
+                "tags".into(),
+                serde_json::Value::Object(
+                    connection_tags(Some(&value), 400)?
+                        .into_iter()
+                        .map(|(key, item)| (key, json!(item)))
+                        .collect(),
+                ),
+            );
         }
         let encoded = encode_component(provider);
         let data = self.request(
@@ -1096,15 +1170,18 @@ impl IntegrationsClient<'_> {
             .filter(|segment| !segment.is_empty())
             .map(encode_component)
             .collect();
-        let proxy_path = format!(
-            "proxy/{encoded_provider}/{}",
-            encoded_path.join("/")
-        );
+        let proxy_path = format!("proxy/{encoded_provider}/{}", encoded_path.join("/"));
         let query: Vec<(&str, String)> = query
             .iter()
             .map(|(key, value): &(String, String)| (key.as_str(), value.clone()))
             .collect();
-        self.request(&method, &proxy_path, options.body.as_ref(), &query, &headers)
+        self.request(
+            &method,
+            &proxy_path,
+            options.body.as_ref(),
+            &query,
+            &headers,
+        )
     }
 }
 
@@ -1171,7 +1248,9 @@ mod tests {
     #[test]
     fn derives_the_integrations_base_from_agents_bases() {
         assert_eq!(
-            derive_integrations_api_base("https://api.hypercli.com/agents").unwrap().as_str(),
+            derive_integrations_api_base("https://api.hypercli.com/agents")
+                .unwrap()
+                .as_str(),
             "https://api.hypercli.com/integrations"
         );
         assert_eq!(
@@ -1212,7 +1291,9 @@ mod tests {
             json!({"key": 42}),
             json!({"key": ["x"]}),
             json!({"email": null}),
-            json!((0..40).map(|i| (format!("key{i}"), "v")).collect::<Vec<_>>()),
+            json!((0..40)
+                .map(|i| (format!("key{i}"), "v"))
+                .collect::<Vec<_>>()),
             json!({"key": "x".repeat(257)}),
         ] {
             assert!(
@@ -1271,20 +1352,27 @@ mod tests {
             .match_query(mockito::Matcher::Any)
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "connections": {
-                    "github": entry_with_connections(json!([
-                        info_row("github/0", Some("primary"), Some(json!({"env": "prod"}))),
-                        info_row("github/1", Some("secondary"), Some(json!({"env": "dev"}))),
-                    ])),
-                },
-            }).to_string())
+            .with_body(
+                json!({
+                    "connections": {
+                        "github": entry_with_connections(json!([
+                            info_row("github/0", Some("primary"), Some(json!({"env": "prod"}))),
+                            info_row("github/1", Some("secondary"), Some(json!({"env": "dev"}))),
+                        ])),
+                    },
+                })
+                .to_string(),
+            )
             .expect(3)
             .create();
         let root = client(&server);
-        let tags: BTreeMap<String, String> =
-            [("env".to_owned(), "prod".to_owned())].into_iter().collect();
-        let rows = root.integrations().search_connections("github", None, Some(&tags)).unwrap();
+        let tags: BTreeMap<String, String> = [("env".to_owned(), "prod".to_owned())]
+            .into_iter()
+            .collect();
+        let rows = root
+            .integrations()
+            .search_connections("github", None, Some(&tags))
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label.as_deref(), Some("primary"));
         // Exposed-credential needles match ids and labels.
@@ -1310,25 +1398,37 @@ mod tests {
         let start = server
             .mock("POST", "/integrations/connections/github/start")
             .match_header("authorization", "Bearer secret")
-            .match_query(mockito::Matcher::UrlEncoded("new_connection".into(), "true".into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "new_connection".into(),
+                "true".into(),
+            ))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "provider": "github", "authorize_url": "https://github.com/oauth",
-                "expires_at": "2026-12-31T23:59:59Z", "stack": "prod",
-            }).to_string())
+            .with_body(
+                json!({
+                    "provider": "github", "authorize_url": "https://github.com/oauth",
+                    "expires_at": "2026-12-31T23:59:59Z", "stack": "prod",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let complete = server
             .mock("POST", "/integrations/connections/github/complete")
-            .match_query(mockito::Matcher::UrlEncoded("connection_id".into(), "conn-0".into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "connection_id".into(),
+                "conn-0".into(),
+            ))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "provider": "github", "connected": true,
-                "connection": info_row("github/enabled/0", Some("primary"), None),
-                "stack": "prod",
-            }).to_string())
+            .with_body(
+                json!({
+                    "provider": "github", "connected": true,
+                    "connection": info_row("github/enabled/0", Some("primary"), None),
+                    "stack": "prod",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let mint = server
@@ -1336,10 +1436,13 @@ mod tests {
             .match_query(mockito::Matcher::Any)
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "provider": "github", "access_token": "fresh-token",
-                "expires_at": "2026-12-31T23:59:59Z", "stack": "prod",
-            }).to_string())
+            .with_body(
+                json!({
+                    "provider": "github", "access_token": "fresh-token",
+                    "expires_at": "2026-12-31T23:59:59Z", "stack": "prod",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let credentials = server
@@ -1347,11 +1450,14 @@ mod tests {
             .match_query(mockito::Matcher::Any)
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "provider": "github", "connection_id": "conn-0",
-                "credentials": {"access_token": "secret-1", "refresh_token": "secret-2"},
-                "stack": "prod",
-            }).to_string())
+            .with_body(
+                json!({
+                    "provider": "github", "connection_id": "conn-0",
+                    "credentials": {"access_token": "secret-1", "refresh_token": "secret-2"},
+                    "stack": "prod",
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let disconnect = server
@@ -1368,7 +1474,9 @@ mod tests {
         assert_eq!(session.authorize_url, "https://github.com/oauth");
         assert_eq!(session.expires_at.as_deref(), Some("2026-12-31T23:59:59Z"));
         start.assert();
-        let completed = facade.complete_connection("github", Some("conn-0")).unwrap();
+        let completed = facade
+            .complete_connection("github", Some("conn-0"))
+            .unwrap();
         assert!(completed.connected);
         assert!(completed.connection.is_some());
         let minted = facade.mint_token("github", None).unwrap();
@@ -1389,7 +1497,10 @@ mod tests {
         let mut server = Server::new();
         let import = server
             .mock("POST", "/integrations/connections/github/import")
-            .match_query(mockito::Matcher::UrlEncoded("connection_id".into(), "conn-9".into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "connection_id".into(),
+                "conn-9".into(),
+            ))
             .match_body(mockito::Matcher::PartialJson(json!({
                 "credentials": {"access_token": "a"},
                 "connection_config": {},
@@ -1397,7 +1508,9 @@ mod tests {
             })))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"connection": info_row("github/9", Some("imported"), None)}).to_string())
+            .with_body(
+                json!({"connection": info_row("github/9", Some("imported"), None)}).to_string(),
+            )
             .expect(1)
             .create();
         let listing = server
@@ -1405,14 +1518,17 @@ mod tests {
             .match_query(mockito::Matcher::Any)
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({
-                "connections": {
-                    "github": entry_with_connections(json!([
-                        info_row("github/0", Some("shared"), None),
-                        info_row("github/1", Some("shared"), None),
-                    ])),
-                },
-            }).to_string())
+            .with_body(
+                json!({
+                    "connections": {
+                        "github": entry_with_connections(json!([
+                            info_row("github/0", Some("shared"), None),
+                            info_row("github/1", Some("shared"), None),
+                        ])),
+                    },
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let root = client(&server);
@@ -1444,7 +1560,10 @@ mod tests {
         let mut server = Server::new();
         let enable = server
             .mock("PATCH", "/integrations/connections/github")
-            .match_query(mockito::Matcher::UrlEncoded("connection_id".into(), "conn-0".into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "connection_id".into(),
+                "conn-0".into(),
+            ))
             .match_body(mockito::Matcher::Json(json!({"enabled": true})))
             .with_status(200)
             .with_header("content-type", "application/json")
@@ -1461,20 +1580,32 @@ mod tests {
             .create();
         let update = server
             .mock("PATCH", "/integrations/connections/github")
-            .match_query(mockito::Matcher::UrlEncoded("connection_id".into(), "conn-2".into()))
+            .match_query(mockito::Matcher::UrlEncoded(
+                "connection_id".into(),
+                "conn-2".into(),
+            ))
             .match_body(mockito::Matcher::PartialJson(json!({
                 "label": null,
                 "tags": {"env": "prod"},
             })))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"provider": "github", "label": null, "tags": {"env": "prod"}}).to_string())
+            .with_body(
+                json!({"provider": "github", "label": null, "tags": {"env": "prod"}}).to_string(),
+            )
             .expect(1)
             .create();
         let root = client(&server);
         let facade = root.integrations();
-        assert!(facade.set_connection_enabled("github", true, Some("conn-0")).unwrap().enabled);
-        let receipt = facade.set_connection_label("github", Some("pencil"), None).unwrap();
+        assert!(
+            facade
+                .set_connection_enabled("github", true, Some("conn-0"))
+                .unwrap()
+                .enabled
+        );
+        let receipt = facade
+            .set_connection_label("github", Some("pencil"), None)
+            .unwrap();
         assert_eq!(receipt.label.as_deref(), Some("pencil"));
         let tags: BTreeMap<String, String> = [("env".to_owned(), "prod".to_owned())]
             .into_iter()
@@ -1483,7 +1614,14 @@ mod tests {
             .update_connection("github", "conn-2", Some(None), Some(&tags))
             .unwrap();
         assert_eq!(updated.label, None);
-        assert_eq!(updated.tags.as_ref().and_then(|tags| tags.get("env")).map(String::as_str), Some("prod"));
+        assert_eq!(
+            updated
+                .tags
+                .as_ref()
+                .and_then(|tags| tags.get("env"))
+                .map(String::as_str),
+            Some("prod")
+        );
         // An empty patch never writes.
         let root_2 = client(&server);
         let error = root_2
@@ -1501,7 +1639,10 @@ mod tests {
     fn proxies_methods_paths_headers_and_queries() {
         let mut server = Server::new();
         let proxied = server
-            .mock("POST", "/integrations/proxy/github/repos/hypercli/hypercli/issues")
+            .mock(
+                "POST",
+                "/integrations/proxy/github/repos/hypercli/hypercli/issues",
+            )
             .match_query(mockito::Matcher::AllOf(vec![
                 mockito::Matcher::UrlEncoded("state".into(), "open".into()),
                 mockito::Matcher::UrlEncoded("per_page".into(), "10".into()),

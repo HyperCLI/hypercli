@@ -555,10 +555,8 @@ fn session_messages_reject_malformed_reaction_metadata_at_the_rest_boundary() {
 #[test]
 fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
     let mut server = mockito::Server::new();
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "fixtures/session-reactions.json"
-    ))
-    .unwrap();
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/session-reactions.json")).unwrap();
     let add = server
         .mock(
             "POST",
@@ -636,10 +634,8 @@ fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
 #[test]
 fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
     let mut server = mockito::Server::new();
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "fixtures/session-reactions.json"
-    ))
-    .unwrap();
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/session-reactions.json")).unwrap();
     for (index, body) in [
         r#"{"meta": {"reactions": {}, "reactionSupport": "supported", "reactionsComplete": false}}"#.to_owned(),
         serde_json::json!({
@@ -703,21 +699,18 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
     let capture_writer = Arc::clone(&captured);
     let server = tokio::spawn(async move {
         let connection = listener.accept().await.unwrap().0;
-        let mut socket = tokio_tungstenite::accept_hdr_async(
-            connection,
-            move |request: &Request, response| {
+        let mut socket =
+            tokio_tungstenite::accept_hdr_async(connection, move |request: &Request, response| {
                 let authorization = request
                     .headers()
                     .get("authorization")
                     .and_then(|value| value.to_str().ok())
                     .map(str::to_owned);
-                *capture_writer.lock().unwrap() =
-                    (Some(request.uri().to_string()), authorization);
+                *capture_writer.lock().unwrap() = (Some(request.uri().to_string()), authorization);
                 Ok::<_, tokio_tungstenite::tungstenite::http::Response<Option<String>>>(response)
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         let (uri, authorization) = captured.lock().unwrap().clone();
         assert_eq!(authorization.as_deref(), Some("Bearer test-key"));
         assert_eq!(
@@ -734,15 +727,9 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
                 .await
                 .unwrap();
         }
-        send(
-            &mut socket,
-            serde_json::json!({"type": "ready"}),
-        )
-        .await;
-        let subscribe: serde_json::Value = serde_json::from_str(
-            socket.next().await.unwrap().unwrap().to_text().unwrap(),
-        )
-        .unwrap();
+        send(&mut socket, serde_json::json!({"type": "ready"})).await;
+        let subscribe: serde_json::Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(
             subscribe,
             serde_json::json!({
@@ -802,10 +789,8 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
         )
         .await;
         // Typing updates flow through the caller's channel as roomTyping.
-        let typing: serde_json::Value = serde_json::from_str(
-            socket.next().await.unwrap().unwrap().to_text().unwrap(),
-        )
-        .unwrap();
+        let typing: serde_json::Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(
             typing,
             serde_json::json!({
@@ -813,10 +798,8 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
                 "sessionId": "session-1", "active": true,
             }),
         );
-        let retirement: serde_json::Value = serde_json::from_str(
-            socket.next().await.unwrap().unwrap().to_text().unwrap(),
-        )
-        .unwrap();
+        let retirement: serde_json::Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(
             retirement,
             serde_json::json!({
