@@ -19,7 +19,6 @@ def test_create_dry_run_job(client):
     )
 
     assert job.job_id == "dry-run"
-    assert job.job_key == "dry-run"
     assert job.state.lower() == "dry_run"
     assert job.gpu_type.lower() == first_type.id.lower()
     assert job.runtime == 60

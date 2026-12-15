@@ -35,7 +35,7 @@ DEV_AGENTS_API_BASE_URL = "https://api.dev.hypercli.com/agents"
 DEV_AGENTS_WS_URL = "wss://api.agents.dev.hypercli.com/ws"
 DEFAULT_AGENTS_ADMIN_API_BASE_URL = "https://api.agents.hypercli.com"
 DEV_AGENTS_ADMIN_API_BASE_URL = "https://api.agents.dev.hypercli.com"
-WS_LOGS_PATH = "/orchestra/ws/logs"  # WebSocket path for job logs: {WS_URL}{WS_LOGS_PATH}/{job_key}
+WS_LOGS_PATH = "/orchestra/ws/logs"  # WebSocket path for job logs: {WS_URL}{WS_LOGS_PATH}/{job_id} (account bearer at ?token=)
 
 # GHCR images
 GHCR_IMAGES = "ghcr.io/compute3ai/images"

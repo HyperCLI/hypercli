@@ -28,7 +28,6 @@ integrationDescribe("TS SDK integration: jobs", () => {
     });
 
     expect(job.jobId).toBe("dry-run");
-    expect(job.jobKey).toBe("dry-run");
     expect(job.state.toLowerCase()).toBe("dry_run");
     expect(job.gpuType.toLowerCase()).toBe(firstType.id.toLowerCase());
     expect(job.runtime).toBe(60);

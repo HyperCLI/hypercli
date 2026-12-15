@@ -1873,7 +1873,7 @@
           "jobs"
         ],
         "summary": "Get Job Logs",
-        "description": "Get stdout/stderr logs from a job.\n\nReturns the combined stdout and stderr output from your container.\nFor real-time streaming logs, use the WebSocket endpoint instead.\n\n**Response:**\n```json\n{\n  \"job_id\": \"uuid\",\n  \"logs\": \"Starting training...\\nEpoch 1/10...\"\n}\n```\n\n**SDK:**\n```python\nlogs = c3.jobs.logs(\"job-uuid\")\nprint(logs)\n```\n\n**CLI:**\n```bash\nc3 jobs logs <job_id>\n```\n\n**WebSocket (streaming):**\n```\nwss://api.hypercli.com/orchestra/ws/logs/<job_id>\n```\nAdmission is a short-lived ticket from `POST /api/jobs/{job_id}/ticket`,\npresented as `Sec-WebSocket-Protocol: job-ticket, <ticket>`.\n\n**Keywords:** logs, output, stdout, stderr, print, debug, console",
+        "description": "Get stdout/stderr logs from a job.\n\nReturns the combined stdout and stderr output from your container.\nFor real-time streaming logs, use the WebSocket endpoint instead.\n\n**Response:**\n```json\n{\n  \"job_id\": \"uuid\",\n  \"logs\": \"Starting training...\\nEpoch 1/10...\"\n}\n```\n\n**SDK:**\n```python\nlogs = c3.jobs.logs(\"job-uuid\")\nprint(logs)\n```\n\n**CLI:**\n```bash\nc3 jobs logs <job_id>\n```\n\n**WebSocket (streaming):**\n```\nwss://api.hypercli.com/orchestra/ws/logs/<job_id>\n```\nAdmission is your account bearer (JWT or API key) at `?token=`.\n\n**Keywords:** logs, output, stdout, stderr, print, debug, console",
         "operationId": "get_job_logs_api_jobs__job_id__logs_get",
         "parameters": [
           {
