@@ -93,7 +93,6 @@ job = client.jobs.get("job_id")
 | Field | Type | Description |
 | --- | --- | --- |
 | `job_id` | `str` | Job UUID |
-| `job_key` | `str` | Legacy stream credential. Streaming now uses admission tickets (see "Stream Admission Tickets") |
 | `state` | `str` | Current job state |
 | `gpu_type` | `str` | GPU type |
 | `gpu_count` | `int` | Number of GPUs |
@@ -123,36 +122,28 @@ client.jobs.cancel(job.job_id)
 
 `exec()` returns an `ExecResult` with `stdout`, `stderr`, and `exit_code`.
 
-## Stream Admission Tickets
+## Stream Admission
 
-Director's four job sockets take the job id in the path and admit a
-short-lived ticket instead of the job's `job_key`:
+Director's four job sockets take the job id in the path and admit the
+client's own credential — the API key the client was built with (an
+account JWT works exactly the same way) — as `?token=`:
 
-| Socket | `purpose` | Job state |
-| --- | --- | --- |
-| `/orchestra/ws/logs/{job_id}` | `logs` | any |
-| `/orchestra/ws/lifecycle/{job_id}` | `lifecycle` | any |
-| `/orchestra/ws/metrics/jobs/{job_id}` | `metrics` | `assigned`, `running` |
-| `/orchestra/ws/shell/{job_id}` | `shell` | `running` |
+| Socket | Dial |
+| --- | --- |
+| `/orchestra/ws/logs/{job_id}` | `?token=<credential>` |
+| `/orchestra/ws/lifecycle/{job_id}` | `?token=<credential>` |
+| `/orchestra/ws/metrics/jobs/{job_id}` | `?token=<credential>&interval=5` |
+| `/orchestra/ws/shell/{job_id}` | `?token=<credential>&shell=/bin/bash` |
 
-`POST /api/jobs/{job_id}/ticket` with `{"purpose": "logs"}` (plus `"shell"
-for a shell ticket) returns `{job_id, ticket, expires_at, ws_url}`. Present the
-ticket to Director on `ws_url` as `Sec-WebSocket-Protocol: job-ticket, <ticket>`.
-A ticket is bound to one job and one socket, expires after 300 seconds and never
-appears in a URL. An open stream outlives its ticket. Until `job_key` is retired,
-Director still admits a dial that presents it instead.
+Director verifies the account JWT locally with the platform public key and
+asks Backend one check call ("may this principal open job X purpose Y?"),
+which fails closed. There is no per-dial mint, no ticket, and no job_key.
+The credential never rides plaintext `ws://` unless the client is
+explicitly configured with a plain-http base.
 
-```python
-ticket = client.jobs.ticket(job.job_id, purpose="logs")   # logs | lifecycle | metrics | shell
-ticket.ticket      # present it as Sec-WebSocket-Protocol: job-ticket, <ticket>
-ticket.expires_at
-ticket.ws_url      # where to dial Director
-```
-
-You rarely call it yourself: `shell_connect`, `metrics_stream` and
-`lifecycle_stream` (and the log helpers in [Log Streaming](./logs)) mint a
-ticket for every dial, reconnects included, and keep falling back to `job_key`
-only while a deployment issues no tickets.
+You do not build the URL yourself: `shell_connect`, `metrics_stream` and
+`lifecycle_stream` (and the log helpers in [Log Streaming](./logs)) dial
+with the client's credential on every dial, reconnects included.
 
 ## Lookup Helpers
 

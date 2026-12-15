@@ -39,16 +39,12 @@ asyncio.run(stream_job_logs("your-job-id"))
 | --- | --- | --- | --- |
 | `client` | `HyperCLI` | required | HyperCLI client instance |
 | `job_id` | `str` | required | Job ID |
-| `job_key` | `str` | `None` | Legacy credential, only used when the API cannot mint admission tickets |
 | `fetch_initial` | `bool` | `True` | Fetch existing logs on connect |
 | `max_initial_lines` | `int` | `1000` | Limit initial fetch |
 | `max_buffer` | `int` | `5000` | Buffer size in memory |
 
-`LogStream` mints an admission ticket per dial (`POST /api/jobs/{job_id}/ticket`,
-purpose `logs`) and presents it to Director as
-`Sec-WebSocket-Protocol: job-ticket, <ticket>`. See "Stream Admission Tickets" in
-[Jobs](./jobs). `job_key` is the fallback for deployments that do not issue
-tickets yet.
+`LogStream` dials with the client's own credential (API key or account JWT)
+as `?token=`. See "Stream Admission" in [Jobs](./jobs).
 
 ## Stream Until A Job Finishes
 
