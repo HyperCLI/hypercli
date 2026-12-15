@@ -252,7 +252,9 @@ class FakeBrowserWebSocket {
   readonly listeners: Record<string, Array<(event: any) => void>> = {};
   closed = false;
 
-  constructor(readonly url: string, readonly protocols?: string | string[]) {}
+  constructor(readonly url: string, readonly protocols?: string | string[]) {
+    queueMicrotask(() => this.emit('open', {})); // like a real socket
+  }
 
   addEventListener(type: string, listener: (event: any) => void): void {
     this.listeners[type] = [...(this.listeners[type] ?? []), listener];

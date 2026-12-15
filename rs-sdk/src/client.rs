@@ -20,7 +20,9 @@ use tokio::runtime;
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use url::Url;
 
-use crate::job_admission::{JobSocketTarget, JobTicket, JobTicketPurpose};
+use crate::job_admission::{
+    connect_job_stream, open_with_fallback, JobSocketTarget, JobStream, JobTicket, JobTicketPurpose,
+};
 use crate::runtime_auth::{auth_status_command, RuntimeShellTokenResponse};
 use crate::types::BUZZ_DEPLOYMENT_TAG;
 use crate::{
@@ -2016,6 +2018,27 @@ impl HyperCliClient {
         }
     }
 
+    /// The legacy `job_key` target a refused ticketed dial is retried with, or
+    /// None when the job has no key to dial with.
+    pub(crate) async fn legacy_job_target<Fut>(
+        &self,
+        job_id: &str,
+        legacy_path: impl FnOnce(String) -> Fut,
+    ) -> Result<Option<JobSocketTarget>, HyperCliError>
+    where
+        Fut: std::future::Future<Output = Result<Url, HyperCliError>>,
+    {
+        match self.job_key_for_job_id(job_id).await {
+            Ok(job_key) => Ok(Some(JobSocketTarget::by_job_key(
+                legacy_path(job_key).await?,
+            ))),
+            // The job response carries no key (or none could be read): the
+            // refusal of the ticket stands.
+            Err(HyperCliError::InvalidResponse(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Subscribe to job-scoped GPU/job lifecycle ticks using the job key.
     ///
     /// Events are low-latency wakeups. Refresh the job over REST when an
@@ -2030,7 +2053,9 @@ impl HyperCliClient {
     {
         let url = self.product_ws_url(&["orchestra", "ws", "lifecycle", job_key])?;
         self.subscribe_job_lifecycle_dials(
+            "",
             || async { Ok(JobSocketTarget::by_job_key(url.clone())) },
+            || async { Ok(None) },
             handler,
         )
         .await
@@ -2039,8 +2064,8 @@ impl HyperCliClient {
     /// Subscribe to job-scoped GPU/job lifecycle ticks using the public job ID.
     ///
     /// Every dial, each reconnect included, first mints an admission ticket; a
-    /// deployment that issues none is dialed by the job key, matching
-    /// [`HyperCliClient::subscribe_job_lifecycle`].
+    /// deployment that issues none, or refuses the ticket at the handshake, is
+    /// dialed by the job key, matching [`HyperCliClient::subscribe_job_lifecycle`].
     pub async fn subscribe_job_lifecycle_by_id<F>(
         &self,
         job_id: &str,
@@ -2051,6 +2076,7 @@ impl HyperCliClient {
     {
         let lifecycle_path = ["orchestra", "ws", "lifecycle", job_id];
         self.subscribe_job_lifecycle_dials(
+            job_id,
             || {
                 self.job_socket_target(
                     job_id,
@@ -2062,20 +2088,32 @@ impl HyperCliClient {
                     },
                 )
             },
+            || {
+                self.legacy_job_target(job_id, |job_key| async move {
+                    self.product_ws_url(&["orchestra", "ws", "lifecycle", &job_key])
+                })
+            },
             handler,
         )
         .await
     }
 
     /// Reconnect forever: resolve a target, dial it, read it until it closes.
-    async fn subscribe_job_lifecycle_dials<D, Fut, F>(
+    ///
+    /// `legacy` is what a ticket refused at the handshake is retried with;
+    /// the key-taking entry point passes one that finds nothing.
+    async fn subscribe_job_lifecycle_dials<D, DFut, L, LFut, F>(
         &self,
+        job_id: &str,
         mut dial: D,
+        legacy: L,
         mut handler: F,
     ) -> Result<(), HyperCliError>
     where
-        D: FnMut() -> Fut,
-        Fut: std::future::Future<Output = Result<JobSocketTarget, HyperCliError>>,
+        D: FnMut() -> DFut,
+        DFut: std::future::Future<Output = Result<JobSocketTarget, HyperCliError>>,
+        L: Fn() -> LFut,
+        LFut: std::future::Future<Output = Result<Option<JobSocketTarget>, HyperCliError>>,
         F: FnMut(JobLifecycleEvent),
     {
         let mut retry_delay = Duration::from_millis(250);
@@ -2095,12 +2133,17 @@ impl HyperCliClient {
                 }
             };
             first_dial = false;
-            let connected = match target.handshake_request("invalid job lifecycle request") {
-                Ok(request) => connect_async(request).await,
-                Err(error) => return Err(error),
-            };
-            let (mut socket, _) = match connected {
-                Ok(connection) => connection,
+            let context = format!("job {job_id} (lifecycle)");
+            let connected = open_with_fallback(
+                target,
+                |dial| connect_job_stream(dial, "invalid job lifecycle request"),
+                // Borrowed: the reconnect loop needs `legacy` on every dial.
+                || async { legacy().await },
+                &context,
+            )
+            .await;
+            let mut socket = match connected {
+                Ok(socket) => socket,
                 Err(_) => {
                     tokio::time::sleep(retry_delay).await;
                     retry_delay = (retry_delay * 2).min(Duration::from_secs(5));
@@ -2138,16 +2181,16 @@ impl HyperCliClient {
             "jobs",
             job_key,
         ])?);
-        self.job_metrics_snapshot(target).await
+        self.job_metrics_snapshot(target, None).await
     }
 
     /// Get one GPU job metrics snapshot using the public job ID.
     ///
     /// The dial is admitted by a ticket minted for it; a deployment that
-    /// issues none is dialed by the job key, matching
-    /// [`HyperCliClient::job_metrics`].
+    /// issues none, or refuses the ticket at the handshake, is dialed by the
+    /// job key, matching [`HyperCliClient::job_metrics`].
     pub async fn job_metrics_by_id(&self, job_id: &str) -> Result<Value, HyperCliError> {
-        self.job_metrics_snapshot(self.job_metrics_target(job_id).await?)
+        self.job_metrics_snapshot(self.job_metrics_target(job_id).await?, Some(job_id))
             .await
     }
 
@@ -2168,15 +2211,15 @@ impl HyperCliClient {
             "jobs",
             job_key,
         ])?);
-        self.job_metrics_stream(target, interval, false, handler)
+        self.job_metrics_stream(target, None, interval, false, handler)
             .await
     }
 
     /// Subscribe to GPU job metrics snapshots using the public job ID.
     ///
     /// The dial is admitted by a ticket minted for it; a deployment that
-    /// issues none is dialed by the job key, matching
-    /// [`HyperCliClient::subscribe_job_metrics`].
+    /// issues none, or refuses the ticket at the handshake, is dialed by the
+    /// job key, matching [`HyperCliClient::subscribe_job_metrics`].
     pub async fn subscribe_job_metrics_by_id<F>(
         &self,
         job_id: &str,
@@ -2188,6 +2231,7 @@ impl HyperCliClient {
     {
         self.job_metrics_stream(
             self.job_metrics_target(job_id).await?,
+            Some(job_id),
             interval,
             false,
             handler,
@@ -2195,15 +2239,49 @@ impl HyperCliClient {
         .await
     }
 
+    fn metrics_path(id: &str) -> [&str; 5] {
+        ["orchestra", "ws", "metrics", "jobs", id]
+    }
+
     async fn job_metrics_target(&self, job_id: &str) -> Result<JobSocketTarget, HyperCliError> {
         self.job_socket_target(
             job_id,
             JobTicketPurpose::Metrics,
             None,
-            &["orchestra", "ws", "metrics", "jobs", job_id],
-            |job_key| async move {
-                self.product_ws_url(&["orchestra", "ws", "metrics", "jobs", &job_key])
+            &Self::metrics_path(job_id),
+            |job_key| async move { self.product_ws_url(&Self::metrics_path(&job_key)) },
+        )
+        .await
+    }
+
+    /// Open the metrics socket. `by_id` is set when the dial was resolved by
+    /// job id, so a ticket refused at the handshake is retried once by key.
+    async fn open_metrics_socket(
+        &self,
+        target: JobSocketTarget,
+        by_id: Option<&str>,
+        interval: &str,
+    ) -> Result<JobStream, HyperCliError> {
+        // The interval rides on whichever URL is dialled, the legacy one included.
+        let with_interval = |mut dial: JobSocketTarget| {
+            dial.url.query_pairs_mut().append_pair("interval", interval);
+            dial
+        };
+        open_with_fallback(
+            target,
+            |dial| connect_job_stream(with_interval(dial), "invalid metrics request"),
+            || async move {
+                match by_id {
+                    Some(job_id) => {
+                        self.legacy_job_target(job_id, |job_key| async move {
+                            self.product_ws_url(&Self::metrics_path(&job_key))
+                        })
+                        .await
+                    }
+                    None => Ok(None),
+                }
             },
+            &format!("job {} (metrics)", by_id.unwrap_or("<key>")),
         )
         .await
     }
@@ -2232,9 +2310,13 @@ impl HyperCliClient {
             .ok_or_else(|| HyperCliError::InvalidResponse("job response missing job_key".into()))
     }
 
-    async fn job_metrics_snapshot(&self, target: JobSocketTarget) -> Result<Value, HyperCliError> {
+    async fn job_metrics_snapshot(
+        &self,
+        target: JobSocketTarget,
+        by_id: Option<&str>,
+    ) -> Result<Value, HyperCliError> {
         let mut seen = None;
-        self.job_metrics_stream(target, Duration::from_secs(60), true, |metrics| {
+        self.job_metrics_stream(target, by_id, Duration::from_secs(60), true, |metrics| {
             if seen.is_none() {
                 seen = Some(metrics);
             }
@@ -2248,6 +2330,7 @@ impl HyperCliClient {
     async fn job_metrics_stream<F>(
         &self,
         target: JobSocketTarget,
+        by_id: Option<&str>,
         interval: Duration,
         once: bool,
         mut handler: F,
@@ -2256,13 +2339,7 @@ impl HyperCliClient {
         F: FnMut(Value),
     {
         let interval = interval.as_secs_f64().clamp(1.0, 60.0).to_string();
-        let mut url = target.url.clone();
-        url.query_pairs_mut().append_pair("interval", &interval);
-        let target = JobSocketTarget { url, ..target };
-        let request = target.handshake_request("invalid metrics request")?;
-        let (mut socket, _) = connect_async(request)
-            .await
-            .map_err(|_| HyperCliError::Transport("metrics websocket connection failed".into()))?;
+        let mut socket = self.open_metrics_socket(target, by_id, &interval).await?;
         while let Some(message) = socket.next().await {
             match message {
                 Ok(Message::Text(value)) => {

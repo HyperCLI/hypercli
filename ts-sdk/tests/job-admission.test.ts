@@ -21,6 +21,16 @@ const wsMock = vi.hoisted(() => {
 
     constructor(readonly url: string, readonly protocols?: string | string[]) {
       MockWebSocket.instances.push(this);
+      // Like a real socket: it opens, or Director refuses the upgrade with an
+      // HTTP status, on a later tick.
+      queueMicrotask(() => {
+        if (state.refuseAll || (state.refuseTicketed && protocols?.length)) {
+          this.emit('error', new Error('Unexpected server response: 403'));
+          this.close();
+        } else {
+          this.emit('open');
+        }
+      });
     }
 
     on(event: string, handler: (...args: any[]) => void): this {
@@ -50,18 +60,35 @@ const wsMock = vi.hoisted(() => {
       this.emit('close');
     }
   }
-  return { MockWebSocket };
+  // refuseTicketed: Director predates tickets or lacks its keys. refuseAll: nothing is admitted.
+  const state = { refuseTicketed: false, refuseAll: false };
+  return { MockWebSocket, ...state, state };
 });
 
 vi.mock('ws', () => ({ default: wsMock.MockWebSocket }));
 
 class FakeBrowserWebSocket {
   static instances: FakeBrowserWebSocket[] = [];
+  // refuseTicketed: Director predates tickets or lacks its keys. refuseAll: nothing is admitted.
+  static refuseTicketed = false;
+  static refuseAll = false;
   readonly handlers: Record<string, Array<(event: any) => void>> = {};
   closed = false;
 
   constructor(readonly url: string, readonly protocols?: string | string[]) {
     FakeBrowserWebSocket.instances.push(this);
+    // A browser socket opens, or fails before opening, on a later tick.
+    queueMicrotask(() => {
+      if (
+        FakeBrowserWebSocket.refuseAll
+        || (FakeBrowserWebSocket.refuseTicketed && protocols?.length)
+      ) {
+        this.emit('error');
+        this.emit('close', { code: 1006 });
+      } else {
+        this.emit('open');
+      }
+    });
   }
 
   addEventListener(type: string, listener: (event: any) => void): void {
@@ -180,7 +207,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   wsMock.MockWebSocket.instances = [];
+  wsMock.state.refuseTicketed = false;
+  wsMock.state.refuseAll = false;
   FakeBrowserWebSocket.instances = [];
+  FakeBrowserWebSocket.refuseTicketed = false;
+  FakeBrowserWebSocket.refuseAll = false;
 });
 
 // --- the public mint -----------------------------------------------------------------------
@@ -248,8 +279,8 @@ describe('job admission tickets', () => {
 
   // --- LogStream and streamLogs: a ticket per dial, on the client's own base (F9) -----------
 
-  function hyperCli() {
-    const client = new HyperCLI({ apiKey: 'fixture-key', apiUrl: 'https://client.example.test/api' });
+  function hyperCli(apiUrl = 'https://client.example.test/api') {
+    const client = new HyperCLI({ apiKey: 'fixture-key', apiUrl });
     const ticket = vi.spyOn(client.jobs, 'ticket');
     const get = vi.spyOn(client.jobs, 'get').mockResolvedValue(jobFromDict(JOB));
     vi.spyOn(client.jobs, 'logs').mockResolvedValue('earlier\n');
@@ -380,5 +411,170 @@ describe('job admission tickets', () => {
     await next;
     await stream.return(undefined);
     expect(wsMock.MockWebSocket.instances[0]?.url).toBe(`${SERVER_WS}/metrics/jobs/job-1?interval=7`);
+  });
+
+  // --- a ticketed dial refused at the handshake is retried once by job_key -----------------
+
+  const PROTOCOL = ['job-ticket', TICKET];
+  const CLIENT_BASE: Record<string, string> = {
+    shell: `${BASE}/shell/job-1`,
+    metrics: `${BASE}/metrics/jobs/job-1?interval=5`,
+    lifecycle: `${BASE}/lifecycle/job-1`,
+    logs: `${BASE}/logs/job-1`,
+  };
+  const nodeDials = () => wsMock.MockWebSocket.instances.map((socket) => [socket.url, socket.protocols]);
+  const browserDials = () => FakeBrowserWebSocket.instances.map((socket) => [socket.url, socket.protocols]);
+  const quietWarn = () => vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  // Observe a stream's outcome from the start: a refused dial rejects before
+  // the frames are due, and an unobserved rejection would be reported as an error.
+  // The caller re-throws once it awaits the outcome.
+  const settle = <T>(promise: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> => promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+
+  async function streamNodeOnce(site: 'shell' | 'metrics' | 'lifecycle', client: FakeHTTP): Promise<unknown[]> {
+    const jobs = new Jobs(client);
+    if (site === 'shell') {
+      await (await jobs.shellConnect('job-1')).close();
+      return ['opened'];
+    }
+    const stream = site === 'metrics' ? jobs.metricsStream('job-1') : jobs.lifecycleStream('job-1');
+    const next = settle(stream.next());
+    await settled();
+    wsMock.MockWebSocket.instances.at(-1)?.emit('message', Buffer.from(FRAME[site]));
+    const outcome = await next;
+    if (!outcome.ok) throw outcome.error;
+    await stream.return(undefined);
+    return [outcome.value];
+  }
+
+  async function streamBrowserOnce(site: 'metrics' | 'lifecycle', client: FakeHTTP): Promise<unknown[]> {
+    vi.stubGlobal('WebSocket', FakeBrowserWebSocket);
+    const jobs = new BrowserJobs(client);
+    const stream = site === 'metrics' ? jobs.metricsStream('job-1') : jobs.lifecycleStream('job-1');
+    const next = settle(stream.next());
+    await settled();
+    FakeBrowserWebSocket.instances.at(-1)?.emit('message', { data: FRAME[site] });
+    const outcome = await next;
+    if (!outcome.ok) throw outcome.error;
+    await stream.return(undefined);
+    return [outcome.value];
+  }
+
+  async function streamLogStreamOnce(client: HyperCLI): Promise<string[]> {
+    const stream = new LogStream(client, 'job-1', undefined, false);
+    await stream.connect();
+    const iterator = stream[Symbol.asyncIterator]();
+    const next = iterator.next();
+    await settled();
+    wsMock.MockWebSocket.instances.at(-1)?.emit('message', Buffer.from(FRAME.logs));
+    const { value } = await next;
+    await stream.close();
+    return [value];
+  }
+
+  it.each(NODE_SITES)('node %s: a ticketed dial refused at the handshake is retried once by job_key', async (site) => {
+    wsMock.state.refuseTicketed = true;
+    const warned = quietWarn();
+    const client = http();
+    expect(await streamNodeOnce(site, client)).toHaveLength(1); // the stream works, over the legacy dial
+    expect(client.mints()).toHaveLength(1); // one ticket for this dial
+    expect(client.jobFetches()).toEqual([['get', '/api/jobs/job-1']]); // the key was read once, for the retry
+    expect(nodeDials()).toEqual([[TICKETED[site], PROTOCOL], [LEGACY[site], undefined]]);
+    expect(warned).toHaveBeenCalledTimes(1);
+    const line = String(warned.mock.calls[0][0]);
+    expect(line).toContain('refused');
+    expect(line).not.toContain(TICKET);
+    expect(line).not.toContain('job-key-123');
+  });
+
+  it.each(BROWSER_SITES)('browser %s: a ticketed dial refused at the handshake is retried once by job_key', async (site) => {
+    vi.stubGlobal('WebSocket', FakeBrowserWebSocket);
+    FakeBrowserWebSocket.refuseTicketed = true;
+    const warned = quietWarn();
+    const client = http();
+    expect(await streamBrowserOnce(site, client)).toHaveLength(1);
+    expect(client.mints()).toHaveLength(1);
+    expect(client.jobFetches()).toEqual([['get', '/api/jobs/job-1']]);
+    expect(browserDials()).toEqual([[TICKETED[site], PROTOCOL], [LEGACY[site], undefined]]);
+    expect(warned).toHaveBeenCalledTimes(1);
+    expect(String(warned.mock.calls[0][0])).not.toContain(TICKET);
+  });
+
+  it('LogStream: a ticketed dial refused at the handshake is retried once by job_key', async () => {
+    wsMock.state.refuseTicketed = true;
+    const warned = quietWarn();
+    const { client, ticket, get } = hyperCli();
+    ticket.mockResolvedValue({ jobId: 'job-1', ticket: TICKET, expiresAt: null, wsUrl: null });
+    expect(await streamLogStreamOnce(client)).toEqual(['later']);
+    expect(ticket).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1); // the key was read once, for the retry
+    expect(nodeDials()).toEqual([
+      ['wss://client.example.test/orchestra/ws/logs/job-1', PROTOCOL],
+      ['wss://client.example.test/orchestra/ws/logs/job-key-123', undefined],
+    ]);
+    expect(warned).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(NODE_SITES)('node %s: without a job key the refusal surfaces, with nothing to retry', async (site) => {
+    wsMock.state.refuseTicketed = true;
+    const warned = quietWarn();
+    const client = http(undefined, { ...JOB, job_key: '' });
+    await expect(streamNodeOnce(site, client)).rejects.toThrow(/403/);
+    expect(nodeDials()).toEqual([[TICKETED[site], PROTOCOL]]);
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it('the legacy retry is never retried again', async () => {
+    wsMock.state.refuseAll = true;
+    const warned = quietWarn();
+    await expect(streamNodeOnce('lifecycle', http())).rejects.toThrow(/403/);
+    expect(nodeDials()).toEqual([[TICKETED.lifecycle, PROTOCOL], [LEGACY.lifecycle, undefined]]);
+    expect(warned).toHaveBeenCalledTimes(1);
+  });
+
+  // --- a ticket never rides a plaintext ws:// URL -------------------------------------------
+
+  const PLAIN = (site: Site) => TICKETED[site].replace('wss://', 'ws://');
+  const plainTicket = (site: Site): Answer => (purpose) => ({ ...ticketBody(purpose), ws_url: PLAIN(site) });
+
+  it.each(NODE_SITES)('node %s: a ticket never rides a plaintext ws:// URL', async (site) => {
+    const client = http(plainTicket(site));
+    await dialNode(site, client);
+    expect(nodeDials()).toEqual([[CLIENT_BASE[site], PROTOCOL]]); // the client's own TLS base
+    expect(client.jobFetches()).toEqual([]); // still by ticket
+  });
+
+  it.each(BROWSER_SITES)('browser %s: a ticket never rides a plaintext ws:// URL', async (site) => {
+    vi.stubGlobal('WebSocket', FakeBrowserWebSocket);
+    const client = http(plainTicket(site));
+    await dialBrowser(site, client);
+    expect(browserDials()).toEqual([[CLIENT_BASE[site], PROTOCOL]]);
+    expect(client.jobFetches()).toEqual([]);
+  });
+
+  it('LogStream: a ticket never rides a plaintext ws:// URL', async () => {
+    const { client, ticket } = hyperCli();
+    ticket.mockResolvedValue({ jobId: 'job-1', ticket: TICKET, expiresAt: null, wsUrl: 'ws://director.example.test/orchestra/ws/logs/job-1' });
+    expect(await streamLogStreamOnce(client)).toEqual(['later']);
+    expect(nodeDials()).toEqual([['wss://client.example.test/orchestra/ws/logs/job-1', PROTOCOL]]);
+  });
+
+  it.each([...NODE_SITES, ...BROWSER_SITES])('%s: only a client configured for plain http may dial ws', async (site) => {
+    const browser = BROWSER_SITES.includes(site as 'metrics');
+    if (browser) vi.stubGlobal('WebSocket', FakeBrowserWebSocket);
+    const client = Object.assign(http(plainTicket(site)), { base: 'http://localhost:8000', baseUrl: 'http://localhost:8000' });
+    if (browser) await dialBrowser(site, client);
+    else await dialNode(site, client);
+    const dials = browser ? browserDials() : nodeDials();
+    expect(dials).toEqual([[PLAIN(site), PROTOCOL]]);
+  });
+
+  it('LogStream: only a client configured for plain http may dial ws', async () => {
+    const { client, ticket } = hyperCli('http://client.example.test/api');
+    ticket.mockResolvedValue({ jobId: 'job-1', ticket: TICKET, expiresAt: null, wsUrl: 'ws://director.example.test/orchestra/ws/logs/job-1' });
+    expect(await streamLogStreamOnce(client)).toEqual(['later']);
+    expect(nodeDials()).toEqual([['ws://director.example.test/orchestra/ws/logs/job-1', PROTOCOL]]);
   });
 });

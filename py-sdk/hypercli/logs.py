@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable
 
 import websockets
 
-from .admission import connect_kwargs, socket_target
-from .config import get_ws_url, WS_LOGS_PATH
+from .admission import allows_plain_ws, connect_kwargs, dial, socket_target
+from .config import get_api_url, get_ws_url, WS_LOGS_PATH
 
 if TYPE_CHECKING:
     from .client import HyperCLI
@@ -120,24 +120,32 @@ class LogStream:
 
         # Admission: a ticket minted for this dial, or the legacy job_key
         if not self._ws:
+            def legacy_url(job_key):
+                return f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}"
+
             target = socket_target(
                 self.client.jobs, self.job_id, "logs", job_key=self.job_key,
                 ticket_url=lambda: f"{get_ws_url()}{WS_LOGS_PATH}/{self.job_id}",
-                legacy_url=lambda job_key: f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}",
+                legacy_url=legacy_url, plain_http=allows_plain_ws(get_api_url()),
             )
             self.job_key = target.job_key or self.job_key
 
             # Connect websocket with timeout
             if target.subprotocols or target.job_key:
                 self._ws = await asyncio.wait_for(
-                    websockets.connect(
-                        target.url,
-                        ping_interval=30,
-                        ping_timeout=20,
-                        close_timeout=5,
-                        max_size=2**20,  # 1MB max message size
-                        compression=None,  # Disable compression for lower latency
-                        **connect_kwargs(target),
+                    dial(
+                        target,
+                        lambda target: websockets.connect(
+                            target.url,
+                            ping_interval=30,
+                            ping_timeout=20,
+                            close_timeout=5,
+                            max_size=2**20,  # 1MB max message size
+                            compression=None,  # Disable compression for lower latency
+                            **connect_kwargs(target),
+                        ),
+                        jobs=self.client.jobs, job_id=self.job_id, purpose="logs",
+                        legacy_url=legacy_url, job_key=self.job_key or "",
                     ),
                     timeout=30,
                 )
@@ -249,13 +257,21 @@ async def stream_logs(
             initial_fetched = True
 
         # Admission: a ticket minted for this dial, or the legacy job_key
+        def legacy_url(job_key):
+            return f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}"
+
         target = socket_target(
             client.jobs, job_id, "logs", job_key=job.job_key,
             ticket_url=lambda: f"{get_ws_url()}{WS_LOGS_PATH}/{job_id}",
-            legacy_url=lambda job_key: f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}",
+            legacy_url=legacy_url, plain_http=allows_plain_ws(get_api_url()),
         )
         if target.subprotocols or target.job_key:
-            ws = await websockets.connect(target.url, **connect_kwargs(target))
+            ws = await dial(
+                target,
+                lambda target: websockets.connect(target.url, **connect_kwargs(target)),
+                jobs=client.jobs, job_id=job_id, purpose="logs", legacy_url=legacy_url,
+                job_key=job.job_key or "",
+            )
 
             # Stream logs while checking job state periodically
             while True:

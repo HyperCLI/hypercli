@@ -5,7 +5,10 @@
  * to Director as `Sec-WebSocket-Protocol: job-ticket, <ticket>`; the ticket
  * never goes in a URL. A deployment that issues no ticket yet (the endpoint is
  * missing or answers 503, or the account cannot mint one) is dialed with the
- * legacy `job_key` exactly as before.
+ * legacy `job_key` exactly as before, and so is a ticketed dial that Director
+ * refuses at the handshake (a Director that predates tickets or lacks its keys
+ * answers 403): that dial is retried once by `job_key`. Either way, Backend
+ * and Director can be rolled in any order.
  *
  * Browser-safe: nothing here needs Node.
  */
@@ -66,7 +69,7 @@ export interface SocketTarget {
 
 export interface SocketTargetOptions {
   issuer: TicketIssuer;
-  /** Director's public base for this client. */
+  /** Director's public base for this client. A `ws://` base marks a client configured for plain http. */
   wsBase: string;
   /** Path (with query) of the ticketed dial. */
   ticketPath: string;
@@ -88,11 +91,78 @@ export async function socketTarget(
 ): Promise<SocketTarget> {
   const ticket = await mint(options.issuer, jobId, purpose, options.shell);
   if (ticket) {
-    const url = isWebSocketUrl(ticket.wsUrl) ? ticket.wsUrl : `${options.wsBase}${options.ticketPath}`;
+    const url = carriesTheTicket(ticket.wsUrl, options.wsBase)
+      ? ticket.wsUrl
+      : `${options.wsBase}${options.ticketPath}`;
     return { url, subprotocols: [TICKET_PROTOCOL, ticket.ticket], jobKey: '' };
   }
-  const jobKey = options.jobKey || (await options.issuer.get(jobId)).jobKey;
-  return { url: `${options.wsBase}${options.legacyPath(jobKey)}`, subprotocols: [], jobKey };
+  const legacy = await legacyTarget({
+    issuer: options.issuer,
+    jobId,
+    purpose,
+    wsBase: options.wsBase,
+    legacyPath: options.legacyPath,
+    jobKey: options.jobKey,
+  });
+  return legacy ?? { url: `${options.wsBase}${options.legacyPath('')}`, subprotocols: [], jobKey: '' };
+}
+
+/** What a refused ticketed dial may be retried with: the legacy `job_key` dial. */
+export interface LegacyFallback {
+  issuer: TicketIssuer;
+  jobId: string;
+  purpose: JobTicketPurpose;
+  /** Director's public base for this client. */
+  wsBase: string;
+  legacyPath: (jobKey: string) => string;
+  /** A legacy key the caller already holds; otherwise it is read from the job. */
+  jobKey?: string;
+}
+
+/** The legacy `job_key` dial, or null when the job has no key to dial with. */
+export async function legacyTarget(fallback: LegacyFallback): Promise<SocketTarget | null> {
+  const jobKey = fallback.jobKey || (await fallback.issuer.get(fallback.jobId)).jobKey;
+  return jobKey ? { url: `${fallback.wsBase}${fallback.legacyPath(jobKey)}`, subprotocols: [], jobKey } : null;
+}
+
+/** A browser only reports that the connection failed before it opened. */
+export class HandshakeRefusedError extends Error {
+  constructor() {
+    super('WebSocket connection was refused before it opened');
+    this.name = 'HandshakeRefusedError';
+  }
+}
+
+/** Whether Director refused the upgrade: an HTTP status (`ws` reports it) or a failure before `open`. */
+export function isHandshakeRefusal(error: unknown): boolean {
+  return error instanceof HandshakeRefusedError
+    || (error instanceof Error && /Unexpected server response: \d{3}/.test(error.message));
+}
+
+/**
+ * Open a job socket and wait for it to open. A ticketed dial refused at the
+ * handshake is retried once with the legacy `job_key`, when the job has one:
+ * Director answers a refused upgrade with HTTP 403, so a client cannot tell
+ * why a ticket was refused, and the key still admits while it is issued.
+ * Whatever refuses the key too is then raised; nothing is retried twice.
+ */
+export async function openWithFallback<T>(
+  open: (target: SocketTarget) => Promise<T>,
+  target: SocketTarget,
+  fallback: LegacyFallback,
+): Promise<T> {
+  try {
+    return await open(target);
+  } catch (error) {
+    if (!target.subprotocols.length || !isHandshakeRefusal(error)) throw error;
+    const legacy = await legacyTarget(fallback);
+    if (!legacy) throw error;
+    console.warn(
+      `Admission ticket dial for job ${fallback.jobId} (${fallback.purpose}) was refused at the handshake; `
+      + 'retrying once with the legacy job_key',
+    );
+    return await open(legacy);
+  }
 }
 
 /** Open the socket for a target: protocols only when a ticket is presented, so a legacy dial is unchanged. */
@@ -129,6 +199,9 @@ async function mint(
   }
 }
 
-function isWebSocketUrl(url: string | null): url is string {
-  return !!url && /^wss?:\/\/[^\s/?#]+/i.test(url);
+function carriesTheTicket(url: string | null, wsBase: string): url is string {
+  // A ticket never rides plaintext ws:// unless this client is itself
+  // configured for plain http (its own Director base is then ws:// too).
+  if (!url || !/^wss?:\/\/[^\s/?#]+/i.test(url)) return false;
+  return url.startsWith('wss://') || wsBase.startsWith('ws://');
 }

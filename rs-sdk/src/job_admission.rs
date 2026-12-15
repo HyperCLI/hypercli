@@ -4,10 +4,16 @@
 //! it to Director as `Sec-WebSocket-Protocol: job-ticket, <ticket>`; the
 //! ticket never goes in a URL. A deployment that issues no ticket yet (the
 //! endpoint is missing or answers 503, or the account cannot mint one) is
-//! dialed with the legacy `job_key` exactly as before.
+//! dialed with the legacy `job_key` exactly as before, and so is a ticketed
+//! dial that Director refuses at the handshake (a Director that predates
+//! tickets or lacks its keys answers 403): that dial is retried once by
+//! `job_key`. Either way, Backend and Director can be rolled in any order.
+
+use std::future::Future;
 
 use secrecy::{ExposeSecret, SecretString};
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
+use tokio_tungstenite::{connect_async, tungstenite::Error, MaybeTlsStream, WebSocketStream};
 use url::Url;
 
 use crate::HyperCliError;
@@ -68,13 +74,95 @@ impl JobTicket {
     }
 
     /// The socket URL to dial: the one the API named when it is a WebSocket
-    /// URL, otherwise the client's own Director base.
+    /// URL the ticket may ride, otherwise the client's own Director base.
+    ///
+    /// A ticket never rides plaintext `ws://` unless the client is itself
+    /// configured for plain http, which is when its own Director base is
+    /// `ws://` too (a proxy reporting http must not downgrade the socket).
     pub(crate) fn socket_url(&self, fallback: Url) -> Url {
         self.ws_url
             .as_deref()
             .and_then(|ws_url| Url::parse(ws_url).ok())
             .filter(|url| matches!(url.scheme(), "ws" | "wss") && url.has_host())
+            .filter(|url| url.scheme() != "ws" || fallback.scheme() == "ws")
             .unwrap_or(fallback)
+    }
+}
+
+/// A job socket, or Director's refusal of the upgrade.
+pub(crate) enum Handshake<T> {
+    Open(T),
+    /// Director answered the WebSocket upgrade with an HTTP status (403)
+    /// before accepting anything.
+    Refused,
+}
+
+/// The stream of an admitted job client socket.
+pub(crate) type JobStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Send the handshake for a job socket. A refusal is reported as
+/// [`Handshake::Refused`], not as a transport error.
+pub(crate) async fn connect_job_stream(
+    target: JobSocketTarget,
+    invalid: &'static str,
+) -> Result<Handshake<JobStream>, HyperCliError> {
+    match connect_async(target.handshake_request(invalid)?).await {
+        Ok((socket, _response)) => Ok(Handshake::Open(socket)),
+        Err(Error::Http(_)) => Ok(Handshake::Refused),
+        Err(error) => Err(HyperCliError::Transport(error.to_string())),
+    }
+}
+
+/// Open a job socket. A ticketed dial refused at the handshake is retried
+/// once with the legacy `job_key`, when `legacy` finds one.
+///
+/// Director answers a refused upgrade with HTTP 403, so a client cannot tell
+/// why a ticket was refused. The legacy `job_key` still admits while it is
+/// issued, so exactly one fallback dial covers a Director that predates
+/// tickets or lacks its keys; whatever refuses the key too is then an error.
+/// Nothing is retried twice. `context` names the dial in the one log line
+/// (job and purpose; never the ticket or the key).
+pub(crate) async fn open_with_fallback<T, O, FO, L, FL>(
+    target: JobSocketTarget,
+    open: O,
+    legacy: L,
+    context: &str,
+) -> Result<T, HyperCliError>
+where
+    O: Fn(JobSocketTarget) -> FO,
+    FO: Future<Output = Result<Handshake<T>, HyperCliError>>,
+    L: FnOnce() -> FL,
+    FL: Future<Output = Result<Option<JobSocketTarget>, HyperCliError>>,
+{
+    let ticketed = target.ticket.is_some();
+    match open(target).await {
+        Ok(Handshake::Open(value)) => return Ok(value),
+        Ok(Handshake::Refused) => {}
+        Err(error) => return Err(error),
+    }
+    if !ticketed {
+        return Err(HyperCliError::Transport(
+            "job socket refused the job_key".to_owned(),
+        ));
+    }
+    match legacy().await {
+        Ok(Some(legacy)) => {
+            log::warn!(
+                "Admission ticket dial for {context} was refused at the handshake; \
+                 retrying once with the legacy job_key"
+            );
+            match open(legacy).await {
+                Ok(Handshake::Open(value)) => Ok(value),
+                Ok(Handshake::Refused) => Err(HyperCliError::Transport(
+                    "job socket refused the admission ticket and then the job_key".to_owned(),
+                )),
+                Err(error) => Err(error),
+            }
+        }
+        Ok(None) => Err(HyperCliError::Transport(
+            "job socket refused the admission ticket and the job has no job_key".to_owned(),
+        )),
+        Err(error) => Err(error),
     }
 }
 
@@ -116,8 +204,9 @@ impl JobSocketTarget {
 mod tests {
     use super::*;
     use crate::{ClientConfig, HyperCliClient};
-    use futures_util::SinkExt;
+    use futures_util::{SinkExt, StreamExt};
     use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -155,7 +244,7 @@ mod tests {
 
     /// One socket handshake the stand-in saw: the request URI and the
     /// `Sec-WebSocket-Protocol` header the client offered.
-    type Handshake = (String, Option<String>);
+    type SeenHandshake = (String, Option<String>);
 
     /// A Director stand-in on one port: it answers the ticket and job REST
     /// calls, records every request, and upgrades every job socket. Offering a
@@ -164,10 +253,16 @@ mod tests {
         base: Url,
         /// `Some` replaces the socket URL in a ticket response.
         ws_url: Option<String>,
+        /// refuse_ticketed: Director predates tickets or lacks its keys and
+        /// answers a ticketed upgrade with 403. refuse_all: nothing is admitted.
+        refuse_ticketed: AtomicBool,
+        refuse_all: AtomicBool,
+        /// Whether the job response carries a job_key.
+        with_job_key: AtomicBool,
         /// "METHOD path body", in arrival order.
         http: Arc<Mutex<Vec<String>>>,
         /// (uri, `Sec-WebSocket-Protocol`), in arrival order.
-        handshakes: Arc<Mutex<Vec<Handshake>>>,
+        handshakes: Arc<Mutex<Vec<SeenHandshake>>>,
     }
 
     impl Director {
@@ -175,7 +270,7 @@ mod tests {
             self.http.lock().unwrap().clone()
         }
 
-        fn handshakes(&self) -> Vec<Handshake> {
+        fn handshakes(&self) -> Vec<SeenHandshake> {
             self.handshakes.lock().unwrap().clone()
         }
 
@@ -246,6 +341,16 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((path.clone(), offered.clone()));
+            // Director refuses an upgrade before accepting anything: plain HTTP 403.
+            let refused = director.refuse_all.load(Ordering::SeqCst)
+                || (director.refuse_ticketed.load(Ordering::SeqCst) && offered.is_some());
+            if refused {
+                let response =
+                    "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                return;
+            }
             let accept = derive_accept_key(header(&head, "sec-websocket-key").unwrap().as_bytes());
             let mut response = format!(
                 "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n"
@@ -298,12 +403,12 @@ mod tests {
                 )
             }
         } else if path == format!("/api/jobs/{JOB_ID}") {
-            (
-                200,
-                json!({"job_id": JOB_ID, "job_key": "job-key-1", "state": "running", "gpu_type": "l40s",
-                       "gpu_count": 1, "region": "oh", "docker_image": "nvidia/cuda", "runtime": 120})
-                    .to_string(),
-            )
+            let mut job = json!({"job_id": JOB_ID, "state": "running", "gpu_type": "l40s", "gpu_count": 1,
+                       "region": "oh", "docker_image": "nvidia/cuda", "runtime": 120});
+            if director.with_job_key.load(Ordering::SeqCst) {
+                job["job_key"] = json!("job-key-1");
+            }
+            (200, job.to_string())
         } else if path == format!("/api/jobs/{JOB_ID}/logs") {
             (200, json!({"logs": "earlier\n"}).to_string())
         } else {
@@ -323,6 +428,9 @@ mod tests {
         let director = Arc::new(Director {
             base: Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap(),
             ws_url: ws_url.map(str::to_owned),
+            refuse_ticketed: AtomicBool::new(false),
+            refuse_all: AtomicBool::new(false),
+            with_job_key: AtomicBool::new(true),
             http: Default::default(),
             handshakes: Default::default(),
         });
@@ -441,23 +549,10 @@ mod tests {
         let runtime = runtime();
         let director = runtime.block_on(spawn_director(200, None));
         let client = client_for(&director.base);
-        let target = runtime
-            .block_on(client.jobs().job_logs_target(JOB_ID))
+        let mut socket = runtime
+            .block_on(client.jobs().open_job_logs_socket(JOB_ID))
             .unwrap();
-        assert_eq!(target.url.path(), format!("/orchestra/ws/logs/{JOB_ID}"));
-        let mut session = runtime
-            .block_on(crate::job_shell::connect_shell(
-                &target.url,
-                target.ticket.as_ref(),
-                Duration::from_secs(10),
-            ))
-            .unwrap();
-        let output = runtime
-            .block_on(session.next_output())
-            .transpose()
-            .unwrap()
-            .unwrap();
-        assert_eq!(output, "later");
+        assert_eq!(read_one(&runtime, &mut socket), "later");
         assert_eq!(director.ticket_bodies(), [json!({"purpose": "logs"})]);
         assert_eq!(director.job_reads(), 0);
         assert_eq!(
@@ -563,24 +658,10 @@ mod tests {
                 runtime.block_on(client.job_metrics_by_id(JOB_ID)).unwrap(),
                 json!({"gpu": []})
             );
-            let logs = runtime
-                .block_on(client.jobs().job_logs_target(JOB_ID))
+            let mut socket = runtime
+                .block_on(client.jobs().open_job_logs_socket(JOB_ID))
                 .unwrap();
-            let mut session = runtime
-                .block_on(crate::job_shell::connect_shell(
-                    &logs.url,
-                    logs.ticket.as_ref(),
-                    Duration::from_secs(10),
-                ))
-                .unwrap();
-            assert_eq!(
-                runtime
-                    .block_on(session.next_output())
-                    .transpose()
-                    .unwrap()
-                    .unwrap(),
-                "later"
-            );
+            assert_eq!(read_one(&runtime, &mut socket), "later");
             let other = client_for(&director.base);
             let subscriber = runtime
                 .spawn(async move { other.subscribe_job_lifecycle_by_id(JOB_ID, |_| {}).await });
@@ -673,5 +754,167 @@ mod tests {
         for error in [shell, metrics] {
             assert!(matches!(error, HyperCliError::Transport(_)), "{error:?}");
         }
+    }
+
+    // --- a ticketed dial refused at the handshake is retried once by job_key ---------------
+
+    fn read_one(runtime: &tokio::runtime::Runtime, socket: &mut JobStream) -> String {
+        let frame = runtime.block_on(socket.next()).unwrap().unwrap();
+        frame.into_text().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_ticketed_dial_refused_at_the_handshake_is_retried_once_by_job_key() {
+        let runtime = runtime();
+        let director = runtime.block_on(spawn_director(200, None));
+        // Backend is new with its key while Director is still old or keyless:
+        // every ticketed upgrade is answered with HTTP 403.
+        director.refuse_ticketed.store(true, Ordering::SeqCst);
+        let client = client_for(&director.base);
+
+        // Shell: the session works, over the legacy dial.
+        let mut session = runtime
+            .block_on(client.jobs().shell_session(JOB_ID, Some("/bin/zsh")))
+            .unwrap();
+        assert_eq!(
+            runtime
+                .block_on(session.next_output())
+                .transpose()
+                .unwrap()
+                .unwrap(),
+            "later"
+        );
+        // Metrics: a snapshot arrives, over the legacy dial.
+        assert_eq!(
+            runtime.block_on(client.job_metrics_by_id(JOB_ID)).unwrap(),
+            json!({"gpu": []})
+        );
+        // Logs: the log stream's own dial, over the legacy dial.
+        let mut logs = runtime
+            .block_on(client.jobs().open_job_logs_socket(JOB_ID))
+            .unwrap();
+        assert_eq!(read_one(&runtime, &mut logs), "later");
+
+        let handshakes = director.handshakes();
+        assert_eq!(
+            handshakes,
+            [
+                (format!("/orchestra/ws/shell/{JOB_ID}"), protocol()),
+                (
+                    format!("/orchestra/ws/shell/{JOB_ID}?token=job-key-1&shell=%2Fbin%2Fzsh"),
+                    None
+                ),
+                (
+                    format!("/orchestra/ws/metrics/jobs/{JOB_ID}?interval=60"),
+                    protocol()
+                ),
+                (
+                    "/orchestra/ws/metrics/jobs/job-key-1?interval=60".to_string(),
+                    None
+                ),
+                (format!("/orchestra/ws/logs/{JOB_ID}"), protocol()),
+                ("/orchestra/ws/logs/job-key-1".to_string(), None),
+            ]
+        );
+
+        // Lifecycle reconnects forever: every dial is ticketed first, then by key.
+        let other = client_for(&director.base);
+        let subscriber =
+            runtime.spawn(async move { other.subscribe_job_lifecycle_by_id(JOB_ID, |_| {}).await });
+        runtime.block_on(wait_until(|| director.handshakes().len() >= 10));
+        subscriber.abort();
+        let handshakes = director.handshakes();
+        for pair in handshakes[6..].chunks(2) {
+            assert_eq!(
+                pair,
+                [
+                    (format!("/orchestra/ws/lifecycle/{JOB_ID}"), protocol()),
+                    ("/orchestra/ws/lifecycle/job-key-1".to_string(), None),
+                ]
+            );
+        }
+        // One mint per dial, then the key was read once for that dial's retry.
+        assert_eq!(director.ticket_posts(), handshakes.len() / 2);
+        assert_eq!(director.job_reads(), handshakes.len() / 2);
+    }
+
+    #[test]
+    fn without_a_job_key_a_refused_ticketed_dial_surfaces_the_refusal() {
+        let runtime = runtime();
+        let director = runtime.block_on(spawn_director(200, None));
+        director.refuse_ticketed.store(true, Ordering::SeqCst);
+        director.with_job_key.store(false, Ordering::SeqCst);
+        let client = client_for(&director.base);
+        let shell = runtime
+            .block_on(client.jobs().shell_session(JOB_ID, None))
+            .err()
+            .unwrap();
+        let metrics = runtime
+            .block_on(client.job_metrics_by_id(JOB_ID))
+            .err()
+            .unwrap();
+        let logs = runtime
+            .block_on(client.jobs().open_job_logs_socket(JOB_ID))
+            .err()
+            .unwrap();
+        for error in [shell, metrics, logs] {
+            assert!(matches!(error, HyperCliError::Transport(_)), "{error:?}");
+            assert!(!error.to_string().contains("job-key"), "{error}");
+        }
+        assert_eq!(
+            director.handshakes(),
+            [
+                (format!("/orchestra/ws/shell/{JOB_ID}"), protocol()),
+                (
+                    format!("/orchestra/ws/metrics/jobs/{JOB_ID}?interval=60"),
+                    protocol()
+                ),
+                (format!("/orchestra/ws/logs/{JOB_ID}"), protocol()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_legacy_retry_is_never_retried_again() {
+        let runtime = runtime();
+        let director = runtime.block_on(spawn_director(200, None));
+        director.refuse_all.store(true, Ordering::SeqCst);
+        let client = client_for(&director.base);
+        assert!(runtime.block_on(client.job_metrics_by_id(JOB_ID)).is_err());
+        assert_eq!(
+            director.handshakes(),
+            [
+                (
+                    format!("/orchestra/ws/metrics/jobs/{JOB_ID}?interval=60"),
+                    protocol()
+                ),
+                (
+                    "/orchestra/ws/metrics/jobs/job-key-1?interval=60".to_string(),
+                    None
+                ),
+            ]
+        );
+    }
+
+    // --- a ticket never rides a plaintext ws:// URL -----------------------------------------
+
+    #[test]
+    fn a_ticket_never_rides_a_plaintext_ws_url_unless_the_client_is_plain_http() {
+        // A proxy reporting http made the API name a plaintext socket URL.
+        let ticket = JobTicket::from_value(&json!({
+            "job_id": JOB_ID, "ticket": TICKET,
+            "ws_url": "ws://director.example.test/orchestra/ws/x",
+        }));
+        let tls_base = Url::parse("wss://api.example.test/orchestra/ws/metrics/jobs/x").unwrap();
+        assert_eq!(
+            ticket.socket_url(tls_base.clone()).as_str(),
+            tls_base.as_str()
+        );
+        // Only a client configured for plain http (its own Director base is ws://) dials it.
+        let plain_base = Url::parse("ws://localhost:8000/orchestra/ws/metrics/jobs/x").unwrap();
+        assert_eq!(
+            ticket.socket_url(plain_base).as_str(),
+            "ws://director.example.test/orchestra/ws/x"
+        );
     }
 }

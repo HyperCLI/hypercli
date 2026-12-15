@@ -3,7 +3,7 @@
  */
 import WebSocket from 'ws';
 import type { HyperCLI } from './client.js';
-import { openSocket, socketTarget } from './job-admission.js';
+import { openSocket as dialSocket, openWithFallback, socketTarget, type SocketTarget } from './job-admission.js';
 
 // Default limits to prevent memory blowup
 const DEFAULT_MAX_INITIAL_LINES = 1000;
@@ -60,6 +60,35 @@ export class LogStream {
     return this.client.apiUrl.replace('https://', 'wss://').replace('http://', 'ws://').replace(/\/api$/, '');
   }
 
+  /**
+   * Open a log socket and wait for `open`. A ticketed dial refused at the
+   * handshake is retried once with the legacy job_key.
+   */
+  private openLogSocket(target: SocketTarget, legacyPath: (jobKey: string) => string): Promise<WebSocket> {
+    return openWithFallback(
+      (dial) => new Promise<WebSocket>((resolve, reject) => {
+        const ws = dialSocket(WebSocket, dial);
+        ws.once('error', reject);
+        ws.once('open', () => {
+          ws.off('error', reject);
+          // Until the iterator attaches its own handler, keep a late error
+          // from surfacing as an uncaught 'error' event.
+          ws.on('error', () => undefined);
+          resolve(ws);
+        });
+      }),
+      target,
+      {
+        issuer: this.client.jobs,
+        jobId: this.jobId,
+        purpose: 'logs',
+        wsBase: this.wsBase,
+        legacyPath,
+        jobKey: this.jobKey,
+      },
+    );
+  }
+
   get status(): 'disconnected' | 'connecting' | 'connected' | 'closed' {
     if (this.closed) return 'closed';
     if (this.connected) return 'connected';
@@ -92,12 +121,13 @@ export class LogStream {
 
     // Admission: a ticket minted for this dial, or the legacy job_key
     if (!this.ws) {
+      const legacyPath = (jobKey: string) => `/orchestra/ws/logs/${jobKey}`;
       const target = await socketTarget(this.jobId, 'logs', {
         issuer: this.client.jobs,
         wsBase: this.wsBase,
         jobKey: this.jobKey,
         ticketPath: `/orchestra/ws/logs/${encodeURIComponent(this.jobId)}`,
-        legacyPath: (jobKey) => `/orchestra/ws/logs/${jobKey}`,
+        legacyPath,
       });
       this.jobKey = target.jobKey || this.jobKey;
 
@@ -107,19 +137,18 @@ export class LogStream {
           const timeout = setTimeout(() => {
             reject(new Error('WebSocket connection timeout'));
           }, 30000);
-
-          this.ws = openSocket(WebSocket, target);
-
-          this.ws.on('open', () => {
-            clearTimeout(timeout);
-            this.connected = true;
-            resolve();
-          });
-
-          this.ws.on('error', (error) => {
-            clearTimeout(timeout);
-            reject(error);
-          });
+          this.openLogSocket(target, legacyPath).then(
+            (ws) => {
+              clearTimeout(timeout);
+              this.ws = ws;
+              this.connected = true;
+              resolve();
+            },
+            (error) => {
+              clearTimeout(timeout);
+              reject(error);
+            },
+          );
         });
       }
     }

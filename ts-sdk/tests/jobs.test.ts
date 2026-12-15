@@ -14,6 +14,7 @@ const wsMock = vi.hoisted(() => {
 
     constructor(readonly url: string, readonly protocols?: string | string[]) {
       MockWebSocket.instances.push(this);
+      queueMicrotask(() => this.emit('open')); // like a real socket
     }
 
     on(event: string, handler: (...args: any[]) => void): this {

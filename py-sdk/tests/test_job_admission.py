@@ -3,10 +3,13 @@
 Director admits ``Sec-WebSocket-Protocol: job-ticket, <ticket>`` (never a URL
 credential). Deployments that issue no ticket yet are dialed exactly as before.
 """
+import asyncio
 import logging
+from types import SimpleNamespace as NS
 
 import pytest
 import websockets
+from websockets.exceptions import InvalidStatus
 
 import hypercli
 from hypercli.http import APIError
@@ -77,8 +80,9 @@ class HTTP:
 class Socket:
     """A connected stream: yields ``frames`` in order, then reports a clean close."""
 
-    def __init__(self, frames):
+    def __init__(self, frames, protocols=()):
         self.frames = list(frames)
+        self.protocols = protocols
         self.closed = False
 
     def __aiter__(self):
@@ -109,13 +113,18 @@ class Socket:
 class Connection:
     """What websockets.connect(...) returns: await it for the socket, or ``async with`` it."""
 
-    def __init__(self, socket):
+    def __init__(self, socket, dial):
         self.socket = socket
+        self.dial = dial
 
     def __await__(self):
         return self._await().__await__()
 
     async def _await(self):
+        # The real handshake happens on await: a Director that refuses the
+        # upgrade (HTTP 403 before accept) raises InvalidStatus here.
+        if self.dial.refuse_all or (self.dial.refuse_ticketed and self.socket.protocols):
+            raise InvalidStatus(NS(status_code=403, headers={}, reason="Forbidden"))
         return self.socket
 
     async def __aenter__(self):
@@ -128,15 +137,19 @@ class Connection:
 class Dial:
     """Stands in for websockets.connect and records every dial as (url, subprotocols)."""
 
+    refuse_ticketed = False   # Director predates tickets, or lacks its keys
+    refuse_all = False        # nothing is admitted at all
+
     def __init__(self):
         self.calls = []
         self.frames = []
         self.sockets = []
 
     def connect(self, url, **kwargs):
-        self.calls.append((url, tuple(kwargs.get("subprotocols") or ())))
-        self.sockets.append(Socket(self.frames))
-        return Connection(self.sockets[-1])
+        protocols = tuple(kwargs.get("subprotocols") or ())
+        self.calls.append((url, protocols))
+        self.sockets.append(Socket(self.frames, protocols))
+        return Connection(self.sockets[-1], self)
 
 
 @pytest.fixture
@@ -171,6 +184,8 @@ async def dial_once(site, http, **kwargs):
 
 
 FRAMES = {
+    "jobs_shell": ["shell said hi\n"],
+    "module_shell": ["shell said hi\n"],
     "jobs_metrics": ['{"event": "metrics_snapshot", "job_id": "job-1", "data": {"gpus": [], "system": {}}}'],
     "jobs_lifecycle": ['{"event": "job_lifecycle_tick", "job_id": "job-1", "state": "running"}'],
     "log_stream": ['{"event": "log", "log": "later\\n"}'],
@@ -318,3 +333,117 @@ async def test_a_job_without_a_job_key_still_streams_while_tickets_are_issued(di
     await dial_once("log_stream", http)
     assert http.mints == [("post", "/api/jobs/job-1/ticket", {"purpose": "logs"})]
     assert dial.calls == [(TICKETED["log_stream"], ("job-ticket", TICKET))]
+
+
+# --- a ticketed dial refused at the handshake is retried once by job_key -------------------
+
+PROTOCOL = ("job-ticket", TICKET)
+
+
+async def stream_once(site, http, **kwargs):
+    """Perform one dial at ``site`` and return what the socket delivered."""
+    client = Client(http)
+    got = []
+    if site == "jobs_shell":
+        socket = await client.jobs.shell_connect("job-1", **kwargs)
+        got.append(await asyncio.wait_for(socket.recv(), 5))
+        await socket.close()
+    elif site == "jobs_metrics":
+        async for metrics in client.jobs.metrics_stream("job-1", **kwargs):
+            got.append(metrics)
+    elif site == "jobs_lifecycle":
+        async for event in client.jobs.lifecycle_stream("job-1", **kwargs):
+            got.append(event)
+    elif site == "log_stream":
+        async with LogStream(client, "job-1", **kwargs) as stream:
+            async for line in stream:
+                got.append(line)
+    else:
+        session = await shell_connect(client, "job-1", on_output=got.append, **kwargs)
+        for _ in range(1000):
+            if got:
+                break
+            await asyncio.sleep(0)
+        await session.close()
+    return got
+
+
+SOCKET_OF = {"jobs_shell": "shell", "jobs_metrics": "metrics", "jobs_lifecycle": "lifecycle",
+             "log_stream": "logs", "module_shell": "shell"}
+PLAIN_WS = SERVER_WS.replace("wss://", "ws://", 1)
+# The client's own Director base (TLS), derived from its https API base.
+CLIENT_BASE = {site: f"wss://api.hypercli.com/orchestra/ws/{SOCKET_PATH[SOCKET_OF[site]]}/job-1" for site in SITES}
+CLIENT_BASE["jobs_metrics"] += "?interval=5"
+
+
+def plain_ticket(purpose, shell):
+    """A ticket whose ws_url is plaintext, as a proxy reporting http used to produce."""
+    return {**ticket_body(purpose), "ws_url": PLAIN_WS.format(path=SOCKET_PATH[purpose])}
+
+
+def admission_warnings(caplog):
+    return [record.getMessage() for record in caplog.records
+            if record.name == "hypercli.admission" and record.levelno >= logging.WARNING]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", SITES)
+async def test_a_ticketed_dial_refused_at_the_handshake_is_retried_once_by_job_key(dial, caplog, site):
+    """Director may predate tickets or lack its keys: it refuses the upgrade (HTTP 403)."""
+    dial.refuse_ticketed = True
+    dial.frames = frames_for(site)
+    http = HTTP()
+    with caplog.at_level(logging.DEBUG):
+        got = await stream_once(site, http)
+    assert len(got) == 1                                       # the stream works, over the legacy dial
+    assert len(http.mints) == 1                                # one ticket for this dial
+    assert http.job_fetches == [("get", "/api/jobs/job-1", None)]   # the key was read once, for the retry
+    assert dial.calls == [(TICKETED[site], PROTOCOL), (LEGACY[site], ())]
+    lines = admission_warnings(caplog)
+    assert len(lines) == 1 and "refused" in lines[0], lines
+    assert TICKET not in lines[0] and "job-key-123" not in lines[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", SITES)
+async def test_without_a_job_key_a_refused_ticketed_dial_surfaces_the_refusal(dial, site):
+    dial.refuse_ticketed = True
+    http = HTTP(job={name: value for name, value in JOB.items() if name != "job_key"})
+    with pytest.raises(InvalidStatus):
+        await stream_once(site, http)
+    assert len(http.mints) == 1
+    assert dial.calls == [(TICKETED[site], PROTOCOL)]          # nothing to retry with
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", SITES)
+async def test_the_legacy_retry_is_never_retried_again(dial, site):
+    dial.refuse_all = True
+    with pytest.raises(InvalidStatus):
+        await stream_once(site, HTTP())
+    assert len(dial.calls) == 2                                 # ticketed, then exactly once by job_key
+    assert dial.calls[1] == (LEGACY[site], ())
+
+
+# --- a ticket never rides a plaintext ws:// URL ------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", SITES)
+async def test_a_ticket_never_rides_a_plaintext_ws_url(dial, site):
+    """A proxy reporting http must not put the ticket, and the I/O it admits, on plaintext."""
+    insecure = HTTP(plain_ticket)
+    dial.frames = frames_for(site)
+    await dial_once(site, insecure)
+    assert len(insecure.mints) == 1 and insecure.job_fetches == []
+    assert dial.calls == [(CLIENT_BASE[site], PROTOCOL)]   # still by ticket, on the client's own TLS base
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", SITES)
+async def test_only_a_client_configured_for_plain_http_dials_ws(dial, monkeypatch, site):
+    plain = HTTP(plain_ticket)
+    plain.base_url = "http://localhost:8000"
+    monkeypatch.setenv("HYPER_API_BASE", "http://localhost:8000")
+    dial.frames = frames_for(site)
+    await dial_once(site, plain)
+    assert dial.calls == [(PLAIN_WS.format(path=SOCKET_PATH[SOCKET_OF[site]]), PROTOCOL)]

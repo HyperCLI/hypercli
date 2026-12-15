@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 import websockets
 
-from .admission import connect_kwargs, socket_target
-from .config import get_ws_url
+from .admission import allows_plain_ws, connect_kwargs, dial, socket_target
+from .config import get_api_url, get_ws_url
 
 if TYPE_CHECKING:
     from .client import HyperCLI
@@ -44,20 +44,26 @@ async def shell_connect(
     Returns:
         ShellSession object for sending input and managing the connection.
     """
-    target = socket_target(
-        client.jobs, job_id, "shell", shell=shell, job_key=job_key,
-        ticket_url=lambda: f"{get_ws_url()}{WS_SHELL_PATH}/{job_id}",
-        legacy_url=lambda key: f"{get_ws_url()}{WS_SHELL_PATH}/{job_id}?token={key}&shell={shell}",
-    )
+    def legacy_url(key):
+        return f"{get_ws_url()}{WS_SHELL_PATH}/{job_id}?token={key}&shell={shell}"
 
-    ws = await websockets.connect(
-        target.url,
-        ping_interval=30,
-        ping_timeout=20,
-        close_timeout=5,
-        max_size=2**20,
-        compression=None,
-        **connect_kwargs(target),
+    target = socket_target(
+        client.jobs, job_id, "shell", shell=shell, job_key=job_key or "",
+        ticket_url=lambda: f"{get_ws_url()}{WS_SHELL_PATH}/{job_id}",
+        legacy_url=legacy_url, plain_http=allows_plain_ws(get_api_url()),
+    )
+    ws = await dial(
+        target,
+        lambda target: websockets.connect(
+            target.url,
+            ping_interval=30,
+            ping_timeout=20,
+            close_timeout=5,
+            max_size=2**20,
+            compression=None,
+            **connect_kwargs(target),
+        ),
+        jobs=client.jobs, job_id=job_id, purpose="shell", legacy_url=legacy_url, job_key=job_key or "",
     )
 
     session = ShellSession(ws, on_output=on_output, on_close=on_close)

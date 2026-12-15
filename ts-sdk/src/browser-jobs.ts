@@ -1,11 +1,14 @@
 import type { HTTPClient } from './http.js';
 import {
+  HandshakeRefusedError,
   openSocket,
+  openWithFallback,
   productWsBase,
   requestJobTicket,
   socketTarget,
   type JobTicket,
   type JobTicketPurpose,
+  type LegacyFallback,
   type SocketTarget,
 } from './job-admission.js';
 import {
@@ -25,6 +28,7 @@ type BrowserWebSocket = {
   close: () => void;
   addEventListener?: (type: string, listener: (event: any) => void, options?: any) => void;
   removeEventListener?: (type: string, listener: (event: any) => void) => void;
+  onopen?: ((event: any) => void) | null;
   onmessage?: ((event: any) => void) | null;
   onclose?: ((event: any) => void) | null;
   onerror?: ((event: any) => void) | null;
@@ -61,9 +65,9 @@ function addSocketListener(socket: BrowserWebSocket, type: string, listener: (ev
     socket.addEventListener(type, listener);
     return () => socket.removeEventListener?.(type, listener);
   }
-  const key = `on${type}` as 'onmessage' | 'onclose' | 'onerror';
-  const previous = socket[key];
-  const wrapped = (event: any) => {
+  const key = `on${type}` as 'onopen' | 'onmessage' | 'onclose' | 'onerror';
+  const previous = socket[key] as ((event: unknown) => void) | null | undefined;
+  const wrapped = (event: unknown) => {
     previous?.(event);
     listener(event);
   };
@@ -85,8 +89,28 @@ function frameText(data: unknown): string {
 async function* websocketJsonStream<T>(
   target: SocketTarget,
   parseFrame: (frame: any) => T | undefined,
+  fallback: LegacyFallback,
 ): AsyncGenerator<T> {
-  const socket = openSocket(getBrowserWebSocket(), target);
+  // Open the socket and wait for `open`. A ticketed dial refused at the
+  // handshake is retried once with the legacy job_key: a browser only reports
+  // that the connection failed before it opened.
+  const socket = await openWithFallback(
+    (dial) => new Promise<BrowserWebSocket>((resolve, reject) => {
+      const socket = openSocket(getBrowserWebSocket(), dial);
+      const cleanups = [
+        addSocketListener(socket, 'open', () => {
+          cleanups.forEach((cleanup) => cleanup());
+          resolve(socket);
+        }),
+        addSocketListener(socket, 'error', () => {
+          cleanups.forEach((cleanup) => cleanup());
+          reject(new HandshakeRefusedError());
+        }),
+      ];
+    }),
+    target,
+    fallback,
+  );
   const queue: T[] = [];
   const cleanups: Array<() => void> = [];
   let done = false;
@@ -232,11 +256,14 @@ export class BrowserJobs {
   ): AsyncGenerator<JobMetrics> {
     const interval = options.interval ?? 5;
     const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}`;
+    // The legacy job_key dial carries the interval too.
+    const legacyPath = (jobKey: string) => `${metricsPath(jobKey)}?interval=${encodeURIComponent(String(interval))}`;
+    const wsBase = productWsBase(this.http);
     const target = await socketTarget(jobId, 'metrics', {
       issuer: this,
-      wsBase: productWsBase(this.http),
+      wsBase,
       ticketPath: metricsPath(jobId),
-      legacyPath: metricsPath,
+      legacyPath,
     });
     const url = new URL(target.url);
     url.searchParams.set('interval', String(interval));
@@ -247,17 +274,20 @@ export class BrowserJobs {
       }
       if (parsed?.event !== 'metrics_snapshot') return undefined;
       return jobMetricsFromDict(parsed.data || {});
-    });
+    }, { issuer: this, jobId, purpose: 'metrics', wsBase, legacyPath });
   }
 
   async *lifecycleStream(jobId: string): AsyncGenerator<JobLifecycleEvent> {
     const lifecyclePath = (id: string) => `/orchestra/ws/lifecycle/${encodeURIComponent(id)}`;
+    const wsBase = productWsBase(this.http);
     const target = await socketTarget(jobId, 'lifecycle', {
       issuer: this,
-      wsBase: productWsBase(this.http),
+      wsBase,
       ticketPath: lifecyclePath(jobId),
       legacyPath: lifecyclePath,
     });
-    yield* websocketJsonStream(target, lifecycleEventFromDict);
+    yield* websocketJsonStream(target, lifecycleEventFromDict, {
+      issuer: this, jobId, purpose: 'lifecycle', wsBase, legacyPath: lifecyclePath,
+    });
   }
 }

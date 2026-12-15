@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from .admission import JobTicket, connect_kwargs, socket_target
+from .admission import JobTicket, allows_plain_ws, connect_kwargs, dial, socket_target
 from .vllm_totals import VllmTotals, fetch_vllm_totals
 
 if TYPE_CHECKING:
@@ -477,12 +477,19 @@ class Jobs:
         """
         import websockets
 
+        def legacy_url(job_key):
+            return f"{self._ws_base()}/orchestra/ws/shell/{job_id}?token={job_key}&shell={shell}"
+
         target = socket_target(
             self, job_id, "shell", shell=shell,
             ticket_url=lambda: f"{self._ws_base()}/orchestra/ws/shell/{job_id}",
-            legacy_url=lambda job_key: f"{self._ws_base()}/orchestra/ws/shell/{job_id}?token={job_key}&shell={shell}",
+            legacy_url=legacy_url, plain_http=allows_plain_ws(self._http.base_url),
         )
-        return await websockets.connect(target.url, ping_interval=20, ping_timeout=20, **connect_kwargs(target))
+        return await dial(
+            target,
+            lambda target: websockets.connect(target.url, ping_interval=20, ping_timeout=20, **connect_kwargs(target)),
+            jobs=self, job_id=job_id, purpose="shell", legacy_url=legacy_url,
+        )
 
     async def metrics_stream(self, job_id: str, *, interval: int = 5) -> AsyncIterator[JobMetrics]:
         """Stream job-scoped GPU metrics snapshots over the Orchestra metrics WebSocket.
@@ -493,14 +500,21 @@ class Jobs:
         """
         import websockets
 
+        def legacy_url(job_key):
+            return (f"{self._ws_base()}/orchestra/ws/metrics/jobs/{quote(job_key, safe='')}"
+                    f"?interval={quote(str(int(interval)), safe='')}")
+
         target = socket_target(
             self, job_id, "metrics",
             ticket_url=lambda: f"{self._ws_base()}/orchestra/ws/metrics/jobs/{job_id}?interval={int(interval)}",
-            legacy_url=lambda job_key: (f"{self._ws_base()}/orchestra/ws/metrics/jobs/{quote(job_key, safe='')}"
-                                        f"?interval={quote(str(int(interval)), safe='')}"),
+            legacy_url=legacy_url, plain_http=allows_plain_ws(self._http.base_url),
         )
-        async with websockets.connect(target.url, ping_interval=20, ping_timeout=20,
-                                      **connect_kwargs(target)) as ws:
+        ws = await dial(
+            target,
+            lambda target: websockets.connect(target.url, ping_interval=20, ping_timeout=20, **connect_kwargs(target)),
+            jobs=self, job_id=job_id, purpose="metrics", legacy_url=legacy_url,
+        )
+        try:
             async for raw in ws:
                 try:
                     payload = json.loads(raw)
@@ -516,6 +530,9 @@ class Jobs:
                     yield JobMetrics.from_dict(payload.get("data") or {})
                 elif event == "metrics_error":
                     raise RuntimeError(str(payload.get("detail") or "metrics stream failed"))
+        finally:
+            await ws.close()
+
 
     async def metrics(self, job_id: str) -> JobMetrics:
         """Get one job GPU metrics snapshot (ts jobs.ts:365-371)."""
@@ -538,13 +555,20 @@ class Jobs:
         """
         import websockets
 
+        def legacy_url(job_key):
+            return f"{self._ws_base()}/orchestra/ws/lifecycle/{quote(job_key, safe='')}"
+
         target = socket_target(
             self, job_id, "lifecycle",
             ticket_url=lambda: f"{self._ws_base()}/orchestra/ws/lifecycle/{job_id}",
-            legacy_url=lambda job_key: f"{self._ws_base()}/orchestra/ws/lifecycle/{quote(job_key, safe='')}",
+            legacy_url=legacy_url, plain_http=allows_plain_ws(self._http.base_url),
         )
-        async with websockets.connect(target.url, ping_interval=20, ping_timeout=20,
-                                      **connect_kwargs(target)) as ws:
+        ws = await dial(
+            target,
+            lambda target: websockets.connect(target.url, ping_interval=20, ping_timeout=20, **connect_kwargs(target)),
+            jobs=self, job_id=job_id, purpose="lifecycle", legacy_url=legacy_url,
+        )
+        try:
             async for raw in ws:
                 try:
                     payload = json.loads(raw)
@@ -553,6 +577,9 @@ class Jobs:
                 if not isinstance(payload, dict):
                     continue
                 yield JobLifecycleEvent.from_dict(payload)
+        finally:
+            await ws.close()
+
 
     def _ws_base(self) -> str:
         ws_base = self._http.base_url.replace("https://", "wss://").replace("http://", "ws://")
