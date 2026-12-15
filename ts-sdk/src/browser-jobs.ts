@@ -1,16 +1,11 @@
 import type { HTTPClient } from './http.js';
 import {
-  HandshakeRefusedError,
+  bearerSocketUrl,
+  clientCredential,
   openSocket,
-  openWithFallback,
   productWsBase,
-  requestJobTicket,
-  socketTarget,
-  type JobTicket,
-  type JobTicketPurpose,
-  type LegacyFallback,
   type SocketTarget,
-} from './job-admission.js';
+} from './job-socket-access.js';
 import {
   jobFromDict,
   jobListPageFromDict,
@@ -89,28 +84,22 @@ function frameText(data: unknown): string {
 async function* websocketJsonStream<T>(
   target: SocketTarget,
   parseFrame: (frame: any) => T | undefined,
-  fallback: LegacyFallback,
 ): AsyncGenerator<T> {
-  // Open the socket and wait for `open`. A ticketed dial refused at the
-  // handshake is retried once with the legacy job_key: a browser only reports
-  // that the connection failed before it opened.
-  const socket = await openWithFallback(
-    (dial) => new Promise<BrowserWebSocket>((resolve, reject) => {
-      const socket = openSocket(getBrowserWebSocket(), dial);
-      const cleanups = [
-        addSocketListener(socket, 'open', () => {
-          cleanups.forEach((cleanup) => cleanup());
-          resolve(socket);
-        }),
-        addSocketListener(socket, 'error', () => {
-          cleanups.forEach((cleanup) => cleanup());
-          reject(new HandshakeRefusedError());
-        }),
-      ];
-    }),
-    target,
-    fallback,
-  );
+  // Open the socket and wait for `open`; a dial Director refuses fails the
+  // stream with that error (the credential and the check call decided it).
+  const socket = await new Promise<BrowserWebSocket>((resolve, reject) => {
+    const socket = openSocket(getBrowserWebSocket(), target);
+    const cleanups = [
+      addSocketListener(socket, 'open', () => {
+        cleanups.forEach((cleanup) => cleanup());
+        resolve(socket);
+      }),
+      addSocketListener(socket, 'error', () => {
+        cleanups.forEach((cleanup) => cleanup());
+        reject(new Error('WebSocket connection was refused before it opened'));
+      }),
+    ];
+  });
   const queue: T[] = [];
   const cleanups: Array<() => void> = [];
   let done = false;
@@ -242,52 +231,33 @@ export class BrowserJobs {
     return result.value;
   }
 
-  /**
-   * Mint a short-lived admission ticket for one job client socket; the stream
-   * helpers do this per dial themselves.
-   */
-  async ticket(jobId: string, purpose: JobTicketPurpose, shell?: string): Promise<JobTicket> {
-    return requestJobTicket(this.http, jobId, purpose, shell);
-  }
-
   async *metricsStream(
     jobId: string,
     options: { interval?: number } = {},
   ): AsyncGenerator<JobMetrics> {
     const interval = options.interval ?? 5;
-    const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}`;
-    // The legacy job_key dial carries the interval too.
-    const legacyPath = (jobKey: string) => `${metricsPath(jobKey)}?interval=${encodeURIComponent(String(interval))}`;
-    const wsBase = productWsBase(this.http);
-    const target = await socketTarget(jobId, 'metrics', {
-      issuer: this,
-      wsBase,
-      ticketPath: metricsPath(jobId),
-      legacyPath,
-    });
-    const url = new URL(target.url);
-    url.searchParams.set('interval', String(interval));
-
-    yield* websocketJsonStream({ ...target, url: url.toString() }, (parsed) => {
+    const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}?interval=${encodeURIComponent(String(interval))}`;
+    const target: SocketTarget = {
+      url: bearerSocketUrl(
+        productWsBase(this.http), metricsPath(jobId), clientCredential(this.http), this.http.base,
+      ),
+    };
+    yield* websocketJsonStream(target, (parsed) => {
       if (parsed?.event === 'metrics_error') {
         throw new Error(String(parsed.detail || 'metrics stream failed'));
       }
       if (parsed?.event !== 'metrics_snapshot') return undefined;
       return jobMetricsFromDict(parsed.data || {});
-    }, { issuer: this, jobId, purpose: 'metrics', wsBase, legacyPath });
+    });
   }
 
   async *lifecycleStream(jobId: string): AsyncGenerator<JobLifecycleEvent> {
     const lifecyclePath = (id: string) => `/orchestra/ws/lifecycle/${encodeURIComponent(id)}`;
-    const wsBase = productWsBase(this.http);
-    const target = await socketTarget(jobId, 'lifecycle', {
-      issuer: this,
-      wsBase,
-      ticketPath: lifecyclePath(jobId),
-      legacyPath: lifecyclePath,
-    });
-    yield* websocketJsonStream(target, lifecycleEventFromDict, {
-      issuer: this, jobId, purpose: 'lifecycle', wsBase, legacyPath: lifecyclePath,
-    });
+    const target: SocketTarget = {
+      url: bearerSocketUrl(
+        productWsBase(this.http), lifecyclePath(jobId), clientCredential(this.http), this.http.base,
+      ),
+    };
+    yield* websocketJsonStream(target, lifecycleEventFromDict);
   }
 }

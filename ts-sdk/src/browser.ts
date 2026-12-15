@@ -31,7 +31,6 @@ export type {
   JobListPage,
   JobMetrics,
 } from './job-codecs.js';
-export { TICKET_PROTOCOL, type JobTicket, type JobTicketPurpose } from './job-admission.js';
 
 export interface BrowserHyperCLIOptions {
   apiUrl: string;

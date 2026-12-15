@@ -27,7 +27,6 @@ from .jobs import (
     JobLifecycleEvent,
     JobListPage,
     JobMetrics,
-    JobTicket,
     VllmTotals,
     GPUMetrics,
     find_job,
@@ -242,7 +241,7 @@ from .session_opening import (
     session_opening_meta,
     session_opening_of,
 )
-__version__ = "0.17.3"
+__version__ = "0.18.0"
 __all__ = [
     "CHAT_INTEGRATIONS",
     "build_chat_integration_config",
@@ -313,7 +312,6 @@ __all__ = [
     "Job",
     "JobListPage",
     "JobMetrics",
-    "JobTicket",
     "VllmTotals",
     "GPUMetrics",
     "JobLifecycleEvent",

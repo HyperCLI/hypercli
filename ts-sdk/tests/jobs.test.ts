@@ -364,8 +364,8 @@ describe('Jobs API', () => {
     ]);
   });
 
-  it('streams metrics over an admission-ticket websocket URL', async () => {
-    const http = fakeStreamHttp('issue');
+  it('streams metrics over the bearer websocket URL', async () => {
+    const http = fakeStreamHttp();
     const jobs = new Jobs(http);
 
     const stream = jobs.metricsStream('job-1', { interval: 7 });
@@ -373,10 +373,11 @@ describe('Jobs API', () => {
 
     await waitUntil(() => wsMock.MockWebSocket.instances[0] !== undefined);
     const socket = wsMock.MockWebSocket.instances[0];
-    expect(socket?.url).toBe('wss://api.hypercli.com/orchestra/ws/metrics/jobs/job-1?interval=7');
-    expect(socket?.protocols).toEqual(['job-ticket', 'fixture-ticket']);
-    expect(http.post).toHaveBeenCalledWith('/api/jobs/job-1/ticket', { purpose: 'metrics' });
-    expect(http.get).not.toHaveBeenCalled(); // a ticket needs no job lookup
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(socket?.url).toBe('wss://api.hypercli.com/orchestra/ws/metrics/jobs/job-1?interval=7&token=fixture-key');
+    expect(socket?.protocols).toBeUndefined();
+    expect(http.post).not.toHaveBeenCalled(); // the bearer dial never mints
+    expect(http.get).not.toHaveBeenCalled(); // and never reads the job
     socket?.emit('message', Buffer.from(JSON.stringify({
       event: 'metrics_snapshot',
       data: {
@@ -396,8 +397,8 @@ describe('Jobs API', () => {
     expect(socket?.closed).toBe(true);
   });
 
-  it('streams lifecycle over the job_key URL when no ticket is issued', async () => {
-    const http = fakeStreamHttp('refuse');
+  it('streams lifecycle over the bearer websocket URL', async () => {
+    const http = fakeStreamHttp();
     const jobs = new Jobs(http);
 
     const stream = jobs.lifecycleStream('job-1');
@@ -405,9 +406,10 @@ describe('Jobs API', () => {
 
     await waitUntil(() => wsMock.MockWebSocket.instances[0] !== undefined);
     const socket = wsMock.MockWebSocket.instances[0];
-    expect(socket?.url).toBe('wss://api.hypercli.com/orchestra/ws/lifecycle/job-key');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(socket?.url).toBe('wss://api.hypercli.com/orchestra/ws/lifecycle/job-1?token=fixture-key');
     expect(socket?.protocols).toBeUndefined();
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post).not.toHaveBeenCalled();
     socket?.emit('message', Buffer.from(JSON.stringify({
       event: 'terminated',
       job_id: 'job-1',
@@ -456,27 +458,15 @@ describe('BaseJob hostname settling', () => {
   });
 });
 
-function fakeStreamHttp(ticket: 'issue' | 'refuse' = 'refuse'): HTTPClient {
+function fakeStreamHttp(): HTTPClient {
   return {
-    baseUrl: 'https://api.hypercli.com',
-    // 'refuse' is a deployment without tickets: the stream falls back to the job_key.
-    post: vi.fn(async (path: string, body: { purpose: string }) => {
-      if (ticket === 'refuse') throw new APIError(503, 'admission tickets not configured');
-      const socket = body.purpose === 'metrics' ? 'metrics/jobs' : body.purpose;
-      return { job_id: 'job-1', ticket: 'fixture-ticket', expires_at: null, ws_url: `wss://api.hypercli.com/orchestra/ws/${socket}/job-1` };
+    base: 'https://api.hypercli.com',
+    credential: 'fixture-key',
+    post: vi.fn(async () => {
+      throw new Error('the bearer dial never mints');
     }),
-    get: vi.fn().mockResolvedValue({
-      job_id: 'job-1',
-      job_key: 'job-key',
-      state: 'running',
-      gpu_type: 'l40s',
-      gpu_count: 1,
-      region: 'us',
-      interruptible: true,
-      price_per_hour: 1,
-      price_per_second: 1 / 3600,
-      docker_image: 'ubuntu',
-      runtime: 600,
+    get: vi.fn(async () => {
+      throw new Error('the bearer dial never reads the job');
     }),
   } as unknown as HTTPClient;
 }

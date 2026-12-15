@@ -119,7 +119,7 @@ async def test_jobs_shell_connect(monkeypatch):
     ws = await jobs.shell_connect("job-1", shell="/bin/sh")
 
     assert ws == "ws-conn"
-    assert captured["url"] == "wss://api.hypercli.com/orchestra/ws/shell/job-1?token=job-key-123&shell=/bin/sh"
+    assert captured["url"] == "wss://api.hypercli.com/orchestra/ws/shell/job-1?shell=%2Fbin%2Fsh&token=hyper_api_test_key"
 
 
 def _closed(code=1000, reason=""):

@@ -16,7 +16,7 @@ from hypercli.agents import (
 from hypercli.billing import Billing, TopUpCheckoutSession, TransactionList
 from hypercli.http import APIError, HTTPClient
 from hypercli.instances import AvailableGPU
-from hypercli.jobs import JobTicket, Jobs, JobLifecycleEvent, JobMetrics
+from hypercli.jobs import Jobs, JobLifecycleEvent, JobMetrics
 from hypercli.keys import API_KEY_BASELINE_FAMILIES
 from hypercli.user import User, UserAPI, UserProfile
 from hypercli.workspaces import (
@@ -379,20 +379,6 @@ def test_files_download_url_never_forwards_generic_responses(monkeypatch):
 
 
 
-def admits_by_ticket(jobs, monkeypatch, port, socket):
-    """The API issues a ticket whose ws_url is the local server standing in for Director."""
-    url = f"ws://127.0.0.1:{port}/orchestra/ws/{socket}/job-1"
-    monkeypatch.setattr(jobs, "ticket",
-                        lambda job_id, purpose, shell=None: JobTicket("job-1", "fixture-ticket", None, url))
-
-
-def issues_no_ticket(jobs, monkeypatch):
-    """A deployment without tickets: the stream falls back to the legacy job_key."""
-    def refuse(job_id, purpose, shell=None):
-        raise APIError(503, "admission tickets not configured")
-    monkeypatch.setattr(jobs, "ticket", refuse)
-
-
 @pytest.mark.asyncio
 async def test_job_metrics_snapshot_stream_and_typed_close_errors(monkeypatch):
     frame = {"event": "metrics_snapshot", "data": {"gpus": [], "system": None}}
@@ -402,10 +388,9 @@ async def test_job_metrics_snapshot_stream_and_typed_close_errors(monkeypatch):
         await ws.send(json.dumps(frame))
         await asyncio.sleep(0.2)
 
-    async with serve(peer, "127.0.0.1", 0, subprotocols=["job-ticket"]) as server:
+    async with serve(peer, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
-        admits_by_ticket(jobs, monkeypatch, port, "metrics/jobs")
         snapshot = await jobs.metrics("job-1")
         assert isinstance(snapshot, JobMetrics)
 
@@ -413,10 +398,9 @@ async def test_job_metrics_snapshot_stream_and_typed_close_errors(monkeypatch):
         await ws.send(json.dumps({"event": "metrics_error", "detail": "no metrics"}))
         await asyncio.sleep(0.2)
 
-    async with serve(failing, "127.0.0.1", 0, subprotocols=["job-ticket"]) as server:
+    async with serve(failing, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
-        admits_by_ticket(jobs, monkeypatch, port, "metrics/jobs")
         with pytest.raises(RuntimeError, match="no metrics"):
             await jobs.metrics("job-1")
 
@@ -427,10 +411,9 @@ async def test_job_metrics_stream_closes_cleanly_and_fails_invalid_json(monkeypa
         # Mirror closes: no snapshot ever arrives.
         await asyncio.sleep(0.05)
 
-    async with serve(closer, "127.0.0.1", 0, subprotocols=["job-ticket"]) as server:
+    async with serve(closer, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
-        admits_by_ticket(jobs, monkeypatch, port, "metrics/jobs")
         with pytest.raises(RuntimeError,
                             match="metrics stream closed before first snapshot"):
             await jobs.metrics("job-1")
@@ -439,10 +422,9 @@ async def test_job_metrics_stream_closes_cleanly_and_fails_invalid_json(monkeypa
         await ws.send("not json at all")
         await asyncio.sleep(0.2)
 
-    async with serve(garbage, "127.0.0.1", 0, subprotocols=["job-ticket"]) as server:
+    async with serve(garbage, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
-        admits_by_ticket(jobs, monkeypatch, port, "metrics/jobs")
         with pytest.raises(RuntimeError, match="invalid metrics frame"):
             await jobs.metrics("job-1")
 
@@ -467,9 +449,6 @@ async def test_job_lifecycle_stream_yields_and_ignores_malformed(monkeypatch):
     async with serve(peer, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         jobs = Jobs(HTTPClient(f"http://127.0.0.1:{port}/api", "fixture-key"))
-        issues_no_ticket(jobs, monkeypatch)
-        monkeypatch.setattr(
-            jobs, "get", lambda job_id: type("Job", (), {"job_key": "job-key-1"})())
         events = [event async for event in jobs.lifecycle_stream("job-1")]
     assert [event.state for event in events] == ["RUNNING", "succeeded"]
     assert all(isinstance(event, JobLifecycleEvent) for event in events)

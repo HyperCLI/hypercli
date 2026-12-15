@@ -4,16 +4,12 @@
 import type { HTTPClient } from './http.js';
 import WebSocket from 'ws';
 import {
-  openSocket,
-  openWithFallback,
+  bearerSocketUrl,
+  clientCredential,
   productWsBase,
-  requestJobTicket,
-  socketTarget,
-  type JobTicket,
-  type JobTicketPurpose,
-  type LegacyFallback,
+  openSocket,
   type SocketTarget,
-} from './job-admission.js';
+} from './job-socket-access.js';
 import {
   jobFromDict,
   jobListPageFromDict,
@@ -389,23 +385,14 @@ export class Jobs {
     options: { interval?: number } = {},
   ): AsyncGenerator<JobMetrics> {
     const interval = options.interval ?? 5;
-    const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}`;
-    const withInterval = (dial: SocketTarget): SocketTarget => {
-      const url = new URL(dial.url);
-      url.searchParams.set('interval', String(interval));
-      return { ...dial, url: url.toString() };
+    const metricsPath = (id: string) =>
+      `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}?interval=${encodeURIComponent(String(interval))}`;
+    const target: SocketTarget = {
+      url: bearerSocketUrl(
+        productWsBase(this.http), metricsPath(jobId), clientCredential(this.http), this.http.base,
+      ),
     };
-    const target = await socketTarget(jobId, 'metrics', {
-      issuer: this,
-      wsBase: productWsBase(this.http),
-      ticketPath: metricsPath(jobId),
-      legacyPath: metricsPath,
-    });
-    const ws = await this.openJobSocket(
-      target,
-      { jobId, purpose: 'metrics', legacyPath: metricsPath },
-      withInterval,
-    );
+    const ws = await this.openJobSocket(target);
 
     const queue: JobMetrics[] = [];
     let done = false;
@@ -477,47 +464,27 @@ export class Jobs {
   }
 
   /**
-   * Get job auth token
+   * Mint the published-port (lb) access token for a job: a 48h bearer for the
+   * job's HTTPS endpoint (POST /api/jobs/{job_id}/token).
    */
   async token(jobId: string): Promise<string> {
-    const data = await this.http.get(`/api/jobs/${jobId}/token`);
+    const data = await this.http.post(`/api/jobs/${jobId}/token`);
     return data.token || '';
   }
 
   /**
-   * Mint a short-lived admission ticket for one job client socket. `purpose`
-   * is `logs`, `lifecycle`, `metrics` or `shell`; a shell ticket names the
-   * shell to run. Present it to Director as
-   * `Sec-WebSocket-Protocol: job-ticket, <ticket>` on `wsUrl`. The streaming
-   * helpers do this per dial themselves.
+   * Open a job socket and wait for `open`; a dial Director refuses rejects here.
    */
-  async ticket(jobId: string, purpose: JobTicketPurpose, shell?: string): Promise<JobTicket> {
-    return requestJobTicket(this.http, jobId, purpose, shell);
-  }
-
-  /**
-   * Open a job socket and wait for `open`. A ticketed dial refused at the
-   * handshake is retried once with the legacy job_key, so a Director that
-   * predates tickets (or lacks its keys) still admits while it issues keys.
-   */
-  private async openJobSocket(
-    target: SocketTarget,
-    fallback: Omit<LegacyFallback, 'issuer' | 'wsBase'>,
-    prepare: (dial: SocketTarget) => SocketTarget = (dial) => dial,
-  ): Promise<WebSocket> {
-    return openWithFallback(
-      (dial) => new Promise<WebSocket>((resolve, reject) => {
-        const ws = openSocket(WebSocket, prepare(dial));
-        const onError = (error: Error) => reject(error);
-        ws.once('error', onError);
-        ws.once('open', () => {
-          ws.off('error', onError);
-          resolve(ws);
-        });
-      }),
-      target,
-      { ...fallback, issuer: this, wsBase: productWsBase(this.http) },
-    );
+  private openJobSocket(target: SocketTarget): Promise<WebSocket> {
+    return new Promise<WebSocket>((resolve, reject) => {
+      const ws = openSocket(WebSocket, target);
+      const onError = (error: Error) => reject(error);
+      ws.once('error', onError);
+      ws.once('open', () => {
+        ws.off('error', onError);
+        resolve(ws);
+      });
+    });
   }
 
   /** Fetch one model's cumulative counters from the running job's vLLM server. */
@@ -553,19 +520,15 @@ export class Jobs {
    * Connect to a job shell via director WebSocket proxy.
    */
   async shellConnect(jobId: string, shell: string = '/bin/bash'): Promise<WebSocket> {
-    // Admission mints a ticket naming the shell for this dial; a deployment
-    // without tickets, or one that refuses the ticket, is dialed with the
-    // job's job_key as before.
-    const legacyPath = (jobKey: string) =>
-      `/orchestra/ws/shell/${jobId}?token=${encodeURIComponent(jobKey)}&shell=${encodeURIComponent(shell)}`;
-    const target = await socketTarget(jobId, 'shell', {
-      issuer: this,
-      wsBase: productWsBase(this.http),
-      shell,
-      ticketPath: `/orchestra/ws/shell/${jobId}`,
-      legacyPath,
-    });
-    return this.openJobSocket(target, { jobId, purpose: 'shell', legacyPath });
+    // The dial presents this client's own credential as ?token=.
+    const target: SocketTarget = {
+      url: bearerSocketUrl(
+        productWsBase(this.http),
+        `/orchestra/ws/shell/${jobId}?shell=${encodeURIComponent(shell)}`,
+        clientCredential(this.http), this.http.base,
+      ),
+    };
+    return this.openJobSocket(target);
   }
 
   /**
@@ -574,13 +537,12 @@ export class Jobs {
    */
   async *lifecycleStream(jobId: string): AsyncGenerator<JobLifecycleEvent> {
     const lifecyclePath = (id: string) => `/orchestra/ws/lifecycle/${encodeURIComponent(id)}`;
-    const target = await socketTarget(jobId, 'lifecycle', {
-      issuer: this,
-      wsBase: productWsBase(this.http),
-      ticketPath: lifecyclePath(jobId),
-      legacyPath: lifecyclePath,
-    });
-    const ws = await this.openJobSocket(target, { jobId, purpose: 'lifecycle', legacyPath: lifecyclePath });
+    const target: SocketTarget = {
+      url: bearerSocketUrl(
+        productWsBase(this.http), lifecyclePath(jobId), clientCredential(this.http), this.http.base,
+      ),
+    };
+    const ws = await this.openJobSocket(target);
 
     const queue: JobLifecycleEvent[] = [];
     let done = false;

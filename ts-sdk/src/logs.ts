@@ -3,7 +3,7 @@
  */
 import WebSocket from 'ws';
 import type { HyperCLI } from './client.js';
-import { openSocket as dialSocket, openWithFallback, socketTarget, type SocketTarget } from './job-admission.js';
+import { bearerSocketUrl, clientCredential, openSocket as dialSocket, productWsBase, type SocketTarget } from './job-socket-access.js';
 
 // Default limits to prevent memory blowup
 const DEFAULT_MAX_INITIAL_LINES = 1000;
@@ -45,7 +45,6 @@ export class LogStream {
   constructor(
     private client: HyperCLI,
     private jobId: string,
-    private jobKey?: string,
     private fetchInitial: boolean = true,
     private maxInitialLines: number = DEFAULT_MAX_INITIAL_LINES,
     private maxBuffer: number = DEFAULT_MAX_BUFFER
@@ -57,36 +56,24 @@ export class LogStream {
    * built with an explicit apiUrl must stream from that host.
    */
   private get wsBase(): string {
-    return this.client.apiUrl.replace('https://', 'wss://').replace('http://', 'ws://').replace(/\/api$/, '');
+    return productWsBase(this.client.http);
   }
 
   /**
-   * Open a log socket and wait for `open`. A ticketed dial refused at the
-   * handshake is retried once with the legacy job_key.
+   * Open a log socket and wait for `open`; a dial Director refuses rejects here.
    */
-  private openLogSocket(target: SocketTarget, legacyPath: (jobKey: string) => string): Promise<WebSocket> {
-    return openWithFallback(
-      (dial) => new Promise<WebSocket>((resolve, reject) => {
-        const ws = dialSocket(WebSocket, dial);
-        ws.once('error', reject);
-        ws.once('open', () => {
-          ws.off('error', reject);
-          // Until the iterator attaches its own handler, keep a late error
-          // from surfacing as an uncaught 'error' event.
-          ws.on('error', () => undefined);
-          resolve(ws);
-        });
-      }),
-      target,
-      {
-        issuer: this.client.jobs,
-        jobId: this.jobId,
-        purpose: 'logs',
-        wsBase: this.wsBase,
-        legacyPath,
-        jobKey: this.jobKey,
-      },
-    );
+  private openLogSocket(target: SocketTarget): Promise<WebSocket> {
+    return new Promise<WebSocket>((resolve, reject) => {
+      const ws = dialSocket(WebSocket, target);
+      ws.once('error', reject);
+      ws.once('open', () => {
+        ws.off('error', reject);
+        // Until the iterator attaches its own handler, keep a late error
+        // from surfacing as an uncaught 'error' event.
+        ws.on('error', () => undefined);
+        resolve(ws);
+      });
+    });
   }
 
   get status(): 'disconnected' | 'connecting' | 'connected' | 'closed' {
@@ -119,38 +106,31 @@ export class LogStream {
       this.initialFetched = true;
     }
 
-    // Admission: a ticket minted for this dial, or the legacy job_key
+    // The dial presents this client's own credential as ?token=.
     if (!this.ws) {
-      const legacyPath = (jobKey: string) => `/orchestra/ws/logs/${jobKey}`;
-      const target = await socketTarget(this.jobId, 'logs', {
-        issuer: this.client.jobs,
-        wsBase: this.wsBase,
-        jobKey: this.jobKey,
-        ticketPath: `/orchestra/ws/logs/${encodeURIComponent(this.jobId)}`,
-        legacyPath,
+      const target: SocketTarget = {
+        url: bearerSocketUrl(
+          this.wsBase, `/orchestra/ws/logs/${encodeURIComponent(this.jobId)}`,
+          clientCredential(this.client.http), this.client.http.base,
+        ),
+      };
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(new Error('WebSocket connection timeout'));
+        }, 30000);
+        this.openLogSocket(target).then(
+          (ws) => {
+            clearTimeout(timeout);
+            this.ws = ws;
+            this.connected = true;
+            resolve();
+          },
+          (error) => {
+            clearTimeout(timeout);
+            reject(error);
+          },
+        );
       });
-      this.jobKey = target.jobKey || this.jobKey;
-
-      // Connect WebSocket; without a ticket or a job_key there is nothing to connect to
-      if (target.subprotocols.length || target.jobKey) {
-        await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(() => {
-            reject(new Error('WebSocket connection timeout'));
-          }, 30000);
-          this.openLogSocket(target, legacyPath).then(
-            (ws) => {
-              clearTimeout(timeout);
-              this.ws = ws;
-              this.connected = true;
-              resolve();
-            },
-            (error) => {
-              clearTimeout(timeout);
-              reject(error);
-            },
-          );
-        });
-      }
     }
 
     return initialLines;
@@ -306,8 +286,7 @@ export async function streamLogs(
     }
   }
 
-  // Admission: a ticket minted for this dial, or the legacy job_key
-  const stream = new LogStream(client, jobId, job.jobKey, false);
+  const stream = new LogStream(client, jobId, false);
   await stream.connect();
 
   if (stream.status !== 'disconnected') {

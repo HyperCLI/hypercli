@@ -88,6 +88,11 @@ export class HyperCLI {
   private _apiKey: string;
   private _apiUrl: string;
   private _http: HTTPClient;
+
+  /** The HTTP client this SDK authenticates with (its credential dials job sockets). */
+  get http(): HTTPClient {
+    return this._http;
+  }
   private _agentsHttp: HTTPClient;
 
   public readonly billing: Billing;

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable
 
 import websockets
 
-from .admission import allows_plain_ws, connect_kwargs, dial, socket_target
+from .socket_access import bearer_socket_url
 from .config import get_api_url, get_ws_url, WS_LOGS_PATH
 
 if TYPE_CHECKING:
@@ -62,7 +62,6 @@ class LogStream:
         self,
         client: "HyperCLI",
         job_id: str,
-        job_key: str = None,
         fetch_initial: bool = True,
         max_initial_lines: int = DEFAULT_MAX_INITIAL_LINES,
         max_buffer: int = DEFAULT_MAX_BUFFER,
@@ -71,14 +70,12 @@ class LogStream:
         Args:
             client: HyperCLI client instance
             job_id: Job ID for REST log fetch
-            job_key: Legacy job_key, used only when the API issues no admission ticket (if None, fetched from job)
             fetch_initial: Whether to fetch existing logs on connect
             max_initial_lines: Max lines to fetch initially (prevents huge fetch)
             max_buffer: Max lines to keep in buffer (oldest dropped)
         """
         self.client = client
         self.job_id = job_id
-        self.job_key = job_key
         self.fetch_initial = fetch_initial
         self.max_initial_lines = max_initial_lines
         self.max_buffer = max_buffer
@@ -118,38 +115,25 @@ class LogStream:
                 self._buffer.append(line)
             self._initial_fetched = True
 
-        # Admission: a ticket minted for this dial, or the legacy job_key
+        # The dial presents this client's own credential (API key or account
+        # JWT) as ?token=; Director verifies it and asks Backend one check call.
         if not self._ws:
-            def legacy_url(job_key):
-                return f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}"
-
-            target = socket_target(
-                self.client.jobs, self.job_id, "logs", job_key=self.job_key,
-                ticket_url=lambda: f"{get_ws_url()}{WS_LOGS_PATH}/{self.job_id}",
-                legacy_url=legacy_url, plain_http=allows_plain_ws(get_api_url()),
+            url = bearer_socket_url(
+                get_ws_url(), f"{WS_LOGS_PATH}/{self.job_id}",
+                self.client._api_key, api_base=get_api_url(),
             )
-            self.job_key = target.job_key or self.job_key
-
-            # Connect websocket with timeout
-            if target.subprotocols or target.job_key:
-                self._ws = await asyncio.wait_for(
-                    dial(
-                        target,
-                        lambda target: websockets.connect(
-                            target.url,
-                            ping_interval=30,
-                            ping_timeout=20,
-                            close_timeout=5,
-                            max_size=2**20,  # 1MB max message size
-                            compression=None,  # Disable compression for lower latency
-                            **connect_kwargs(target),
-                        ),
-                        jobs=self.client.jobs, job_id=self.job_id, purpose="logs",
-                        legacy_url=legacy_url, job_key=self.job_key or "",
-                    ),
-                    timeout=30,
-                )
-                self._connected = True
+            self._ws = await asyncio.wait_for(
+                websockets.connect(
+                    url,
+                    ping_interval=30,
+                    ping_timeout=20,
+                    close_timeout=5,
+                    max_size=2**20,  # 1MB max message size
+                    compression=None,  # Disable compression for lower latency
+                ),
+                timeout=30,
+            )
+            self._connected = True
 
         return initial_lines
 
@@ -256,43 +240,33 @@ async def stream_logs(
                 on_line(line)
             initial_fetched = True
 
-        # Admission: a ticket minted for this dial, or the legacy job_key
-        def legacy_url(job_key):
-            return f"{get_ws_url()}{WS_LOGS_PATH}/{job_key}"
-
-        target = socket_target(
-            client.jobs, job_id, "logs", job_key=job.job_key,
-            ticket_url=lambda: f"{get_ws_url()}{WS_LOGS_PATH}/{job_id}",
-            legacy_url=legacy_url, plain_http=allows_plain_ws(get_api_url()),
+        # The dial presents this client's own credential as ?token=.
+        url = bearer_socket_url(
+            get_ws_url(), f"{WS_LOGS_PATH}/{job_id}",
+            client._api_key, api_base=get_api_url(),
         )
-        if target.subprotocols or target.job_key:
-            ws = await dial(
-                target,
-                lambda target: websockets.connect(target.url, **connect_kwargs(target)),
-                jobs=client.jobs, job_id=job_id, purpose="logs", legacy_url=legacy_url,
-                job_key=job.job_key or "",
-            )
+        ws = await websockets.connect(url)
 
-            # Stream logs while checking job state periodically
-            while True:
+        # Stream logs while checking job state periodically
+        while True:
+            try:
+                # Wait for message with timeout to allow state checks
+                message = await asyncio.wait_for(ws.recv(), timeout=poll_state_interval)
                 try:
-                    # Wait for message with timeout to allow state checks
-                    message = await asyncio.wait_for(ws.recv(), timeout=poll_state_interval)
-                    try:
-                        data = json.loads(message)
-                        if data.get("event") == "log" and data.get("log"):
-                            for line in data["log"].splitlines():
-                                if line:
-                                    on_line(line)
-                    except json.JSONDecodeError:
-                        continue
-                except asyncio.TimeoutError:
-                    # Check job state (NOT polling logs!)
-                    job = client.jobs.get(job_id)
-                    if job.state in until_state:
-                        break
-                except websockets.ConnectionClosed:
+                    data = json.loads(message)
+                    if data.get("event") == "log" and data.get("log"):
+                        for line in data["log"].splitlines():
+                            if line:
+                                on_line(line)
+                except json.JSONDecodeError:
+                    continue
+            except asyncio.TimeoutError:
+                # Check job state (NOT polling logs!)
+                job = client.jobs.get(job_id)
+                if job.state in until_state:
                     break
+            except websockets.ConnectionClosed:
+                break
 
         # Fetch final logs ONCE (may have missed some during shutdown)
         if fetch_final:
