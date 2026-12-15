@@ -121,7 +121,7 @@ class GrantPeriod(TypedDict):
     session_id: str | None
     subject_type: Literal["user", "agent"]
     subject_id: str
-    role: Literal["owner", "member"]
+    role: Literal["owner", "admin", "member"]
     created_at: str
     created_by_type: Literal["user", "agent", "system"]
     created_by_id: str
