@@ -12,7 +12,7 @@ import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
-import { getAgentsApiBaseUrl, type HyperCLI, type RoomMessage } from '@hypercli.com/sdk';
+import { type HyperCLI, type RoomMessage } from '@hypercli.com/sdk';
 
 export const name = 'rooms';
 export const summary = 'Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.';
@@ -24,8 +24,8 @@ export const usage = [
   'hyper rooms invite <room-id> (<email> | --user-id UUID) [--session UUID...] [--json]',
   'hyper rooms invitations [room-id] [--json] (omit room-id for your inbox)',
   'hyper rooms invitation <invitation-id> [--json]',
-  'hyper rooms accept-invite <invitation-id> (web review instructions only; no CLI consent)',
-  'hyper rooms decline-invite <invitation-id> (web review instructions only; no CLI consent)',
+  'hyper rooms accept-invite <invitation-id> [--json] (the invited account decides with the active credential)',
+  'hyper rooms decline-invite <invitation-id> [--json] (the invited account decides with the active credential)',
   'hyper rooms cancel-invite <room-id> <invitation-id> [--json]',
   'hyper rooms resend-invite <room-id> <invitation-id> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
@@ -189,13 +189,6 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       throw new UsageError(`Invalid rooms ${command} IDs; see rooms --help`);
     }
   }
-  if (command === 'accept-invite' || command === 'decline-invite') {
-    const { origin } = new URL(getAgentsApiBaseUrl());
-    const review = origin === 'https://api.hypercli.com' || origin === 'https://api.dev.hypercli.com'
-      ? `${origin.replace('https://api.', 'https://app.')}/room-invitations/${rest[0]}`
-      : 'the invitation link in your email';
-    throw new UsageError(`CLI product keys cannot decide room invitations. Sign in as the recipient and review in the web app: ${review}`);
-  }
   // Appointing a room admin is the one issuance a person receives through `grant`.
   const role = optionalText(parsed.values.role);
   if (role !== undefined && role !== 'admin') throw new UsageError('--role must be admin');
@@ -251,11 +244,17 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     case 'invitation':
     case 'cancel-invite':
-    case 'resend-invite': {
+    case 'resend-invite':
+    case 'accept-invite':
+    case 'decline-invite': {
+      // A decision is the invited account's own: the Backend admits the account's login or its
+      // own non-runtime `agents:*`/`*:*` key and refuses every other principal.
       const actions = {
         invitation: () => sessions.getRoomInvitation(rest[0]),
         'cancel-invite': () => sessions.cancelRoomInvitation(rest[0], rest[1]),
         'resend-invite': () => sessions.resendRoomInvitation(rest[0], rest[1]),
+        'accept-invite': () => sessions.acceptRoomInvitation(rest[0]),
+        'decline-invite': () => sessions.declineRoomInvitation(rest[0]),
       };
       const receipt = await actions[command]();
       ctx.output.result(receipt, JSON.stringify(receipt, null, 2));

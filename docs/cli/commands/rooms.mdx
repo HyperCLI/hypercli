@@ -24,8 +24,8 @@ use [`hyper agents chat`](/cli/commands/agents#send-one-prompt-and-read-the-sess
 | `hyper rooms invite <room-id> <email> [--session UUID...]` | Invite an existing account; use `--user-id UUID` instead of email to target by ID. | Pending invitation, best-effort email |
 | `hyper rooms invitations [room-id]` | List invitations for an owned room, or your inbox without a room ID. | Read |
 | `hyper rooms invitation <invitation-id>` | Review an invitation. | Read |
-| `hyper rooms accept-invite <invitation-id>` | Show signed-in web review instructions. | No decision; exits 2 |
-| `hyper rooms decline-invite <invitation-id>` | Show signed-in web review instructions. | No decision; exits 2 |
+| `hyper rooms accept-invite <invitation-id>` | Accept as the invited account and print the receipt. | Invitation change |
+| `hyper rooms decline-invite <invitation-id>` | Decline as the invited account and print the receipt. | Invitation change |
 | `hyper rooms cancel-invite <room-id> <invitation-id>` | Cancel a pending invitation as owner. | Invitation change |
 | `hyper rooms resend-invite <room-id> <invitation-id>` | Request another email as owner. | Best-effort email |
 | `hyper rooms participant <session-id> <email> [--member-grant-id ID]` | Give a current member access to one child session. | Access change |
@@ -220,11 +220,12 @@ Invitations expire after seven days. A pending invitation grants no access.
 `email_sent` and `email_status` report the mail attempt, not delivery or consent.
 Use `resend-invite` to request another email or `cancel-invite` to withdraw the invitation.
 
-To accept or decline, open the invitation link in the web app, sign in as the
-invited account, and review the selected conversations. A CLI product key
-cannot give consent. `accept-invite` and `decline-invite` show where to review
-the invitation and exit without sending a request. Reading an invitation
-never changes access.
+To accept or decline, review the selected conversations with `hyper rooms invitation`
+and run `accept-invite` or `decline-invite`. The decision is the invited account's own:
+the active key must belong to that account and carry `agents:*` or `*:*` access, and a
+narrow or agent runtime key is refused. The same account can also decide in the web app.
+Sending the same decision again returns the same receipt and never grants new access.
+Reading an invitation never changes access.
 
 For existing members, `participant` grants access to just the named child and sends no email.
 Pass `--member-grant-id` to require an exact membership

@@ -49,11 +49,11 @@ Pending invitations grant no access. Owners can use `list_room_invitations(room_
 `cancel_room_invitation(room_id, invitation_id)` and `resend_room_invitation(room_id, invitation_id)`.
 `email_status` describes the mail attempt, not the recipient's decision.
 
-The signed-in recipient can review `list_my_room_invitations()` and
+The invited account can review `list_my_room_invitations()` and
 `get_room_invitation(invitation_id)`. Only call `accept_room_invitation(invitation_id)`
-or `decline_room_invitation(invitation_id)` on the recipient's explicit instruction.
-Product keys cannot give consent; use the authenticated web review link if
-you do not have a recipient session. Both lists return an `invitations` array.
+or `decline_room_invitation(invitation_id)` on that account's explicit instruction,
+authenticated as its login or with its own non-runtime key that has `agents:*` or
+`*:*` access; any other key or account is refused. Both lists return an `invitations` array.
 Creating an invitation verifies the exact set of distinct selected sessions.
 An accepted receipt includes `member_grant_id` and `session_grants`, one
 `{session_id, grant_id}` pair per selected session. The SDK rejects a pending

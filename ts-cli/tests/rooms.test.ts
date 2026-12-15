@@ -176,12 +176,21 @@ describe('hyper rooms', () => {
     expect(get).toHaveBeenCalledExactlyOnceWith(path);
   });
 
-  it.each(['accept', 'decline'])('directs %s to signed-in review without using CLI credentials', async action => {
-    const { ctx, client } = setup();
-    vi.stubEnv('HYPER_AGENTS_API_BASE', 'https://api.dev.hypercli.com/agents');
-    await expect(rooms.run(ctx, [`${action}-invite`, CHILD_GRANT_PERIOD]))
-      .rejects.toThrow(`Sign in as the recipient and review in the web app: https://app.dev.hypercli.com/room-invitations/${CHILD_GRANT_PERIOD}`);
-    expect(client).not.toHaveBeenCalled();
+  it.each(['accept', 'decline'])('sends %s with the active credential and prints the receipt', async action => {
+    const receipt = action === 'accept'
+      ? { ...member, status: 'accepted', member_grant_id: CHILD_GRANT_PERIOD, session_grants: [] }
+      : { ...member, status: 'declined' };
+    const post = vi.fn().mockResolvedValue(receipt);
+    await rooms.run(membershipContext(post), [`${action}-invite`, CHILD_GRANT_PERIOD, '--json']);
+    expect(post).toHaveBeenCalledExactlyOnceWith(`/room-invitations/${CHILD_GRANT_PERIOD}/${action}`,
+      undefined, { retries: 1, redirect: 'error' });
+    expect(JSON.parse(stdout)).toEqual(receipt);
+  });
+
+  it('prints an accepted decision in table mode without inventing success', async () => {
+    const post = vi.fn().mockResolvedValue({ ...member, status: 'pending' });
+    await expect(rooms.run(membershipContext(post, 'table'), ['accept-invite', CHILD_GRANT_PERIOD]))
+      .rejects.toThrow('Invalid room invitation receipt');
     expect(stdout).toBe('');
   });
 

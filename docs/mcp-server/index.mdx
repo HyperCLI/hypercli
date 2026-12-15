@@ -113,8 +113,8 @@ for the connected server's authoritative names, descriptions, and input schemas:
 | `hyper_room_prompt` | Read the current parent Room prompt Markdown for an explicit child `session_id` (read-only) |
 | `hyper_room_participants` | Read current Room participants (including silent members) and child Room URL for an explicit child `session_id` (read-only) |
 | `create_room` | Create a multi-participant agent room scoped to the authenticated owner; the Backend resolves and authorizes the owner and every selected agent |
-| `room_invite` | Invite an existing account by sign-in email, optionally selecting child sessions. Only the room owner may call it, using human authentication or a non-runtime key with effective `agents:*` or `*:*` authority. Access stays pending until the recipient accepts in the App. `email_sent` reports mail submission, not delivery or consent. |
-| `room_invitations_list`, `room_invitation_cancel`, `room_invitation_resend` | List pending invitations, withdraw one or resend its review link as the Room owner. MCP cannot accept or decline for the recipient. |
+| `room_invite` | Invite an existing account by sign-in email, optionally selecting child sessions. Only the room owner may call it, using human authentication or a non-runtime key with effective `agents:*` or `*:*` authority. Access stays pending until the invited account accepts, in the App, with the CLI or over REST. `email_sent` reports mail submission, not delivery or consent. |
+| `room_invitations_list`, `room_invitation_cancel`, `room_invitation_resend` | List pending invitations, withdraw one or resend its review link as the Room owner. MCP exposes neither decision: the invited account accepts or declines with its login or its own non-runtime `agents:*` or `*:*` key. |
 | `room_participant_add` | Add an enrolled parent member to one child session by email. Requires the same room-owner authority as `room_invite` and sends no email. |
 
 The [Models page](/inference/models#decision-model) explains which model powers

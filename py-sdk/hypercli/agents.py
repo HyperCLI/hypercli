@@ -4728,12 +4728,14 @@ class Deployments:
         return invitation_receipt(self._get(f"/room-invitations/{invitation_id}"), invitation_id=invitation_id)
 
     def accept_room_invitation(self, invitation_id: str) -> RoomInvitation:
-        """Explicitly accept as the signed-in recipient."""
+        """Explicitly accept as the invited account: its login, or its own non-runtime
+        key with ``agents:*`` or ``*:*`` access."""
         invitation_id = invitation_uuid(invitation_id)
         return invitation_receipt(self._post(f"/room-invitations/{invitation_id}/accept"),
                                   invitation_id=invitation_id, status="accepted")
 
     def decline_room_invitation(self, invitation_id: str) -> RoomInvitation:
+        """Explicitly decline as the invited account; the same caller rule as accept."""
         invitation_id = invitation_uuid(invitation_id)
         return invitation_receipt(self._post(f"/room-invitations/{invitation_id}/decline"),
                                   invitation_id=invitation_id, status="declined")

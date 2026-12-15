@@ -183,13 +183,15 @@ impl RoomsClient<'_> {
         Self::invitation(request, None, Some(&invitation), None, None).await
     }
 
-    /// Explicit signed-in recipient decision.
+    /// Explicit recipient decision: the invited account's login, or its own non-runtime
+    /// key with `agents:*` or `*:*` access.
     pub async fn accept_room_invitation(&self, invitation_id: &str) -> Result<RoomInvitation, HyperCliError> {
         let invitation = id(invitation_id)?;
         let request = self.request(Method::POST, &["room-invitations", &invitation, "accept"])?;
         Self::invitation(request, None, Some(&invitation), Some(RoomInvitationStatus::Accepted), None).await
     }
 
+    /// Explicit recipient decision; the same caller rule as `accept_room_invitation`.
     pub async fn decline_room_invitation(&self, invitation_id: &str) -> Result<RoomInvitation, HyperCliError> {
         let invitation = id(invitation_id)?;
         let request = self.request(Method::POST, &["room-invitations", &invitation, "decline"])?;

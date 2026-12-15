@@ -1464,12 +1464,16 @@ export class SessionsAPI {
     return invitationReceipt(await this.http.get<RoomInvitation>(`/room-invitations/${id}`), { id });
   }
 
-  /** Explicit recipient decision. Requires the invited user's authenticated session. */
+  /**
+   * Explicit recipient decision. The caller must be the invited account: its login, or its own
+   * non-runtime key with `agents:*` or `*:*` access. Call only on that account's instruction.
+   */
   async acceptRoomInvitation(invitation: string): Promise<RoomInvitation> {
     const id = invitationId(invitation);
     return invitationReceipt(await this.postInvitation(`/room-invitations/${id}/accept`), { id, status: 'accepted' });
   }
 
+  /** Explicit recipient decision; the same caller rule as `acceptRoomInvitation`. */
   async declineRoomInvitation(invitation: string): Promise<RoomInvitation> {
     const id = invitationId(invitation);
     return invitationReceipt(await this.postInvitation(`/room-invitations/${id}/decline`), { id, status: 'declined' });
