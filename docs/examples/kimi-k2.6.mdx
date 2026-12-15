@@ -6,8 +6,7 @@ description: Run upstream vLLM recipes for Kimi K2.6 on 4× B300 NVFP4 or 8× H2
 The [official vLLM recipe](https://recipes.vllm.ai/moonshotai/Kimi-K2.6)
 provides the 8× H200 INT4 and 4× B300 NVFP4 with Eagle3 configurations
 below. Only `--host 0.0.0.0 --port 8000` is appended to each upstream serve
-command. The B300 environment variable is passed with `--env` instead of an
-`export`; all other serve arguments and environment values come from upstream.
+command. Both launches pass a job-specific `VLLM_API_KEY` to vLLM.
 The upstream recipe requires vLLM 0.25.0 or newer.
 
 <Warning>
@@ -30,12 +29,13 @@ This uses the upstream recipe's default H200 checkpoint,
 ### CLI
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --image vllm/vllm-openai:latest \
   --gpu h200 \
   --count 8 \
   --runtime 14400 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   -- vllm serve moonshotai/Kimi-K2.6 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
@@ -57,12 +57,13 @@ serve `nvidia/Kimi-K2.6-NVFP4` with tensor parallelism 4.
 ### CLI
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --image vllm/vllm-openai:latest \
   --gpu b300 \
   --count 4 \
   --runtime 14400 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   --env VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm \
   -- vllm serve nvidia/Kimi-K2.6-NVFP4 \
     --tensor-parallel-size 4 \
@@ -101,13 +102,13 @@ state with `hyper jobs get "$JOB_ID"`.
 ## Smoke-test the selected endpoint
 
 After the selected job is ready,
-[set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
-Then list its models without printing the service token:
+[set `JOB_HOST`](/examples/index#connect-to-a-launched-job).
+List models with the key generated at launch:
 
 ```bash
 curl --fail --silent --show-error \
   "https://${JOB_HOST}/v1/models" \
-  -H "Authorization: Bearer ${JOB_TOKEN}"
+  -H "Authorization: Bearer ${VLLM_API_KEY}"
 ```
 
 Look for the selected checkpoint's model ID in the JSON response.

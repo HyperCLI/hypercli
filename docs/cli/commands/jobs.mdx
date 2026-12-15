@@ -62,13 +62,21 @@ hyper jobs create --image my-api:latest --gpu l40s \
 
 `--port lb=8000` publishes container port 8000 at `https://<hostname>`. `--auth` requires `--port lb=PORT` and makes the endpoint require a bearer token. This is an authenticated public endpoint, not a private network. Use `--port 2222/tcp=2222` for a raw TCP mapping.
 
+### Use vLLM's own API key
+
+For [vLLM jobs](/examples/glm-5.3), use `--port lb=8000` without `--auth`.
+Pass `--env "VLLM_API_KEY=${VLLM_API_KEY:?}"` and send that key as the
+bearer token on `/v1` requests. Other paths such as `/health` can be public.
+Use dummy values with `--dry-run`, which prints environment values.
+
 ### Preserve command arguments
 
-Your shell parses the command first. The CLI then shell-quotes each argument so the job host receives the same boundaries, including spaces, empty arguments, quotes, and JSON:
+The CLI preserves argument boundaries, including quotes inside JSON.
+Preview the parsed command without launching a job:
 
 ```bash
-hyper jobs create --image vllm/vllm-openai:v0.34.0 -- \
-  vllm serve org/model --kv-transfer-config '{"kv_role":"kv_both"}'
+hyper jobs create --image python:3.12-slim --dry-run -- \
+  python -c 'import json, sys; print(json.loads(sys.argv[1]))' '{"name":"two words"}'
 ```
 
 ## Inspect and connect
@@ -82,13 +90,13 @@ hyper jobs logs <job-id> --follow
 
 `get`, `logs`, `token`, `extend`, `exec`, and `cancel` accept an unambiguous job-ID prefix. `logs --follow` stops on Ctrl+C, not automatically at job completion.
 
-For an authenticated `lb` endpoint:
+For a job created with `--auth`:
 
 ```bash
-export JOB_ID=<job-id>
+export JOB_ID="<job-id>"
 export JOB_HOST="$(hyper jobs get "$JOB_ID" --json | jq -r '.hostname // empty')"
 export JOB_TOKEN="$(hyper jobs token "$JOB_ID")"
-curl "https://$JOB_HOST/v1/models" -H "Authorization: Bearer $JOB_TOKEN"
+curl "https://$JOB_HOST/" -H "Authorization: Bearer $JOB_TOKEN"
 ```
 
 Wait until `JOB_HOST` is nonempty and the logs show application readiness. `hyper jobs token "$JOB_ID" --json` returns `{"token":"..."}` instead.

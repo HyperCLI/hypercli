@@ -25,10 +25,11 @@ Use a live `rtxpro6000 x4` listing to confirm capacity in `oh`.
 ## 2. Launch and inspect
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --image vllm/vllm-openai:v0.15.1-cu130 \
   --gpu rtxpro6000 --count 4 --region oh --runtime 7200 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   --env SAFETENSORS_FAST_GPU=1 \
   --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
   -- \
@@ -54,13 +55,13 @@ Press Ctrl+C to stop following logs; this does not cancel the job.
 
 ## 3. Query the endpoint
 
-Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+[Set `JOB_HOST`](/examples/index#connect-to-a-launched-job) and use the key generated at launch.
 
 ### Chat completion
 
 ```bash
 curl -X POST "https://$JOB_HOST/v1/chat/completions" \
-  -H "Authorization: Bearer $JOB_TOKEN" \
+  -H "Authorization: Bearer $VLLM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "minimax-m2.5",
@@ -77,7 +78,7 @@ curl -X POST "https://$JOB_HOST/v1/chat/completions" \
 
 ```bash
 curl -X POST "https://$JOB_HOST/v1/chat/completions" \
-  -H "Authorization: Bearer $JOB_TOKEN" \
+  -H "Authorization: Bearer $VLLM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "minimax-m2.5",

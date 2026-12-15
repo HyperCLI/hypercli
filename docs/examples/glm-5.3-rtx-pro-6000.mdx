@@ -15,8 +15,8 @@ Choose a recipe for RTX PRO 6000 Blackwell GPUs (96 GB each, SM120):
 
 Run `hyper jobs gpus` for current availability and pricing. These examples
 create billable jobs when you run them; no job is started by this page. After
-launch, [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job)
-for the stock recipes. The B12X example uses its own vLLM API key.
+launch, [set `JOB_HOST`](/examples/index#connect-to-a-launched-job).
+Keep the `VLLM_API_KEY` generated for each job to query its `/v1` API.
 Use `hyper jobs get <id>` and `hyper jobs logs <id>` to inspect a job, and
 `hyper jobs cancel <id> --yes` to stop it.
 
@@ -31,17 +31,18 @@ validated here.
 
 ### Launch with the CLI
 
-The CLI creates an authenticated HTTPS endpoint and uses spot capacity by
+The CLI publishes HTTPS and uses spot capacity by
 default; add `--on-demand` before `--` for on-demand capacity.
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --gpu rtxpro6000 \
   --count 8 \
   --runtime 7200 \
   --name glm53-stock-nvfp4 \
   --image vllm/vllm-openai:v0.32.0 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   -- vllm serve Inferact/GLM-5.3-NVFP4 \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
@@ -62,10 +63,10 @@ requests, then verify model registration and a real completion.
 
 ```bash
 curl "https://${JOB_HOST}/v1/models" \
-  -H "Authorization: Bearer ${JOB_TOKEN}"
+  -H "Authorization: Bearer ${VLLM_API_KEY}"
 
 curl "https://${JOB_HOST}/v1/chat/completions" \
-  -H "Authorization: Bearer ${JOB_TOKEN}" \
+  -H "Authorization: Bearer ${VLLM_API_KEY}" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "glm-5.3-nvfp4",
@@ -113,9 +114,7 @@ RUN printf '%s\n' '#!/bin/sh' 'set -eu' ': "${VLLM_API_KEY:?missing API key}"' \
 ENTRYPOINT []
 ```
 
-Generate a job-specific key and keep it in your shell for the requests below.
-Here vLLM checks the bearer token behind the HTTPS load balancer, so omit
-the CLI's `--auth` option.
+Launch the image with the same vLLM authentication pattern:
 
 ```bash
 export VLLM_API_KEY="$(openssl rand -hex 32)"
@@ -163,13 +162,14 @@ The stock recipe uses `vllm/vllm-openai:v0.32.0` and
 Launch it with the CLI:
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --gpu rtxpro6000 \
   --count 4 \
   --runtime 7200 \
   --name glm53-flash \
   --image vllm/vllm-openai:v0.32.0 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   -- vllm serve RedHatAI/GLM-5.3-Flash-NVFP4 \
     --served-model-name glm53-flash \
     --tensor-parallel-size 4 \

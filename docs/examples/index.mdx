@@ -11,19 +11,24 @@ Model launches use [hyper jobs](/cli/commands/jobs). Configure the CLI with
 
 ## Connect to a launched job
 
-Set `JOB_ID` to the printed ID. Wait until `hyper jobs get "$JOB_ID"` reports
-a running job and hostname; inspect logs instead of resubmitting after a
-failure. Then set the endpoint credentials with the CLI and `jq`:
+Set `JOB_ID` to the printed ID. Once the job has a hostname, get it with `jq`:
 
 ```bash
-export JOB_ID=<job-id>
+export JOB_ID="<job-id>"
 export JOB_HOST="$(hyper jobs get "$JOB_ID" --json | jq -r '.hostname // empty')"
-export JOB_TOKEN="$(hyper jobs token "$JOB_ID")"
 ```
 
-`JOB_HOST` is the complete hostname. `JOB_TOKEN` authenticates requests to
-that job. A running job can still be loading model weights; check its logs
-for application readiness before sending your first request.
+Wait for a nonempty `JOB_HOST` and check `hyper jobs logs "$JOB_ID"` for
+readiness. A running job can still be loading weights.
+
+- **vLLM:** `--port lb=8000` publishes HTTPS. Omit `--auth` and pass
+  `--env "VLLM_API_KEY=${VLLM_API_KEY:?}"` at launch. Use that same key as
+  the bearer token for `/v1` requests. Keep it in the requesting shell.
+  vLLM protects inference routes, not every route on the server.
+- **Jobs launched with `--auth`:** the load balancer checks the job service
+  token. Only for these jobs, run `export JOB_TOKEN="$(hyper jobs token "$JOB_ID")"`.
+
+`--dry-run` prints environment values. Use dummy keys for previews.
 
 ## Large Language Models
 
@@ -44,7 +49,7 @@ for application readiness before sending your first request.
 </Card>
 
 <Card title="GLM-5.3 on RTX PRO 6000" icon="microchip" href="/examples/glm-5.3-rtx-pro-6000">
-  Run full GLM-5.3 on 8 GPUs or Flash on 4 GPUs with stock vLLM.
+  Run full GLM-5.3 on 8 GPUs with stock vLLM or B12X, or Flash on 4 GPUs.
 </Card>
 
 ## Decision Models

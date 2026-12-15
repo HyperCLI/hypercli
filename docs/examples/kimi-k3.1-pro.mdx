@@ -18,19 +18,17 @@ default; add `--on-demand` before `--` for on-demand capacity.
 
 ## Launch the configured example
 
-The image, environment, and serve arguments below match the current
-configuration. vLLM listens on container port 8000.
-
-### CLI
+vLLM listens on container port 8000 and checks the generated key on `/v1` requests.
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --image vllm/vllm-openai:kimi-k31 \
   --gpu b300 \
   --count 8 \
   --region or \
   --runtime 14400 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   --env "LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu" \
   --env HF_HOME=/models/.cache/huggingface \
   --env HF_HUB_CACHE=/models/.cache/huggingface/hub \
@@ -85,13 +83,13 @@ state with `hyper jobs get "$JOB_ID"`.
 ## Smoke-test the endpoint
 
 After the job is ready,
-[set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
-Then list the exposed models without printing the service token:
+[set `JOB_HOST`](/examples/index#connect-to-a-launched-job).
+List models with the key generated at launch:
 
 ```bash
 curl --fail --silent --show-error \
   "https://${JOB_HOST}/v1/models" \
-  -H "Authorization: Bearer ${JOB_TOKEN}"
+  -H "Authorization: Bearer ${VLLM_API_KEY}"
 ```
 
 Look for `kimi-k31-pro` in the JSON response.

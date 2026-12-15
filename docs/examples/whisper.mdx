@@ -19,10 +19,11 @@ hyper jobs gpus --gpu l40s
 ## 2. Launch and inspect
 
 ```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create \
   --image vllm/vllm-openai:v0.15.1 \
   --gpu l40s --count 1 --region se --runtime 3600 \
-  --port lb=8000 --auth \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   -- \
   vllm serve openai/whisper-large-v3 \
     --host 0.0.0.0 --port 8000 \
@@ -40,11 +41,11 @@ hyper jobs logs "$JOB_ID" --follow
 
 ## 3. Transcribe audio
 
-Wait until `get` reports a hostname, then [set `JOB_HOST` and `JOB_TOKEN`](/examples/index#connect-to-a-launched-job).
+[Set `JOB_HOST`](/examples/index#connect-to-a-launched-job) and use the key generated at launch.
 
 ```bash
 curl -X POST "https://$JOB_HOST/v1/audio/transcriptions" \
-  -H "Authorization: Bearer $JOB_TOKEN" \
+  -H "Authorization: Bearer $VLLM_API_KEY" \
   -F "file=@audio.mp3" \
   -F "model=whisper-large-v3" \
   -F "response_format=text"
