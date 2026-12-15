@@ -2119,6 +2119,77 @@
         }
       }
     },
+    "/api/jobs/{job_id}/ticket": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Create Job Ticket",
+        "description": "Mint a short-lived admission ticket for one job client socket.\n\nPurpose is one of `logs`, `lifecycle`, `metrics` or `shell`; a shell ticket\nnames the shell to run (`shell`, default `/bin/bash`). Present the ticket to\nDirector as `Sec-WebSocket-Protocol: job-ticket, <ticket>` on\n`ws_url`. The ticket expires after 300 seconds and admits that one socket\nfor that one job. Open streams are not affected by expiry.\n\n**Auth:** account JWT, API key or x402 access key. The caller must own the\njob (or hold a live x402 access key for it) and hold the job grant.\n\n**SDK:**\n```python\nticket = c3.jobs.ticket(\"job-uuid\", purpose=\"logs\")\n```\n\n**Keywords:** ticket, admission, websocket, logs, lifecycle, metrics, shell, stream",
+        "operationId": "create_job_ticket_api_jobs__job_id__ticket_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-KEY",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobTicketResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/instances/capacity": {
       "get": {
         "tags": [
@@ -5472,6 +5543,70 @@
         ],
         "title": "JobResponse",
         "description": "Response after job creation or query"
+      },
+      "JobTicketRequest": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "logs",
+              "lifecycle",
+              "metrics",
+              "shell"
+            ],
+            "title": "Purpose"
+          },
+          "shell": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "purpose"
+        ],
+        "title": "JobTicketRequest",
+        "description": "Request a short-lived admission ticket for one job client socket"
+      },
+      "JobTicketResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "ws_url": {
+            "type": "string",
+            "title": "Ws Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "ticket",
+          "expires_at",
+          "ws_url"
+        ],
+        "title": "JobTicketResponse",
+        "description": "Short-lived admission ticket for one job client socket"
       },
       "JobTokenResponse": {
         "properties": {

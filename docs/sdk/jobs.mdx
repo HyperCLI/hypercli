@@ -93,7 +93,7 @@ job = client.jobs.get("job_id")
 | Field | Type | Description |
 | --- | --- | --- |
 | `job_id` | `str` | Job UUID |
-| `job_key` | `str` | Key used by streaming helpers |
+| `job_key` | `str` | Legacy stream credential. Streaming now uses admission tickets (see "Stream Admission Tickets") |
 | `state` | `str` | Current job state |
 | `gpu_type` | `str` | GPU type |
 | `gpu_count` | `int` | Number of GPUs |
@@ -122,6 +122,25 @@ client.jobs.cancel(job.job_id)
 ```
 
 `exec()` returns an `ExecResult` with `stdout`, `stderr`, and `exit_code`.
+
+## Stream Admission Tickets
+
+Director's four job sockets take the job id in the path and admit a
+short-lived ticket instead of the job's `job_key`:
+
+| Socket | `purpose` | Job state |
+| --- | --- | --- |
+| `/orchestra/ws/logs/{job_id}` | `logs` | any |
+| `/orchestra/ws/lifecycle/{job_id}` | `lifecycle` | any |
+| `/orchestra/ws/metrics/jobs/{job_id}` | `metrics` | `assigned`, `running` |
+| `/orchestra/ws/shell/{job_id}` | `shell` | `running` |
+
+`POST /api/jobs/{job_id}/ticket` with `{"purpose": "logs"}` (plus `"shell"
+for a shell ticket) returns `{job_id, ticket, expires_at, ws_url}`. Present the
+ticket to Director on `ws_url` as `Sec-WebSocket-Protocol: job-ticket, <ticket>`.
+A ticket is bound to one job and one socket, expires after 300 seconds and never
+appears in a URL. An open stream outlives its ticket. Until `job_key` is retired,
+Director still admits a dial that presents it instead.
 
 ## Lookup Helpers
 

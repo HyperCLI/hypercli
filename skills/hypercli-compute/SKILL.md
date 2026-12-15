@@ -119,5 +119,6 @@ artifact.
 - Treat `queued`, `assigned`, and `running` as transitional. Verify terminal
   state with `get` rather than submitting another job.
 - Dry runs expose environment values. Job JSON can include `jobKey`; token,
-  logs, and exec output can contain secrets. Redact them in reports/artifacts.
+  admission tickets, logs, and exec output can contain secrets. Redact them in
+  reports/artifacts.
 - Stop on `401` or `403`; fix authentication or grants instead of retrying.
