@@ -25,7 +25,6 @@ const at = '2026-12-11T00:00:00Z';
 function fakeJob(overrides: Partial<Job> = {}): Job {
   return {
     jobId: 'job-1',
-    jobKey: 'job-key-must-not-leak',
     state: 'running',
     gpuType: 'l40s',
     gpuCount: 1,
@@ -204,7 +203,7 @@ describe('GpuJob', () => {
 
   it('creates general GPU jobs through create and retains the exact launch command', async () => {
     const post = vi.fn().mockResolvedValue({
-      job_id: 'dry-run', job_key: 'dry-run-key', state: 'dry_run', docker_image: 'ubuntu', gpu_type: 'l40s',
+      job_id: 'dry-run', state: 'dry_run', docker_image: 'ubuntu', gpu_type: 'l40s',
       gpu_count: 1, region: 'us', runtime: 60, interruptible: false, price_per_hour: 1,
     });
     const jobs = new Jobs({ post } as unknown as HTTPClient);
@@ -255,7 +254,7 @@ describe('vLLM jobs and exact metrics', () => {
 
   it('forwards server-side dryRun through create without exec, refresh, or artifact credentials', async () => {
     const post = vi.fn().mockResolvedValue({
-      job_id: 'dry-run', job_key: 'dry-run-secret', state: 'dry_run', docker_image: 'registry.example/vllm:test',
+      job_id: 'dry-run', state: 'dry_run', docker_image: 'registry.example/vllm:test',
       gpu_type: 'h200', gpu_count: 2, region: 'br', runtime: 7200, interruptible: false, price_per_hour: 2,
     });
     const get = vi.fn();

@@ -145,7 +145,7 @@ function timestamp(value: unknown, field: string): string | undefined {
   return new Date(milliseconds).toISOString();
 }
 
-/** Project a codec Job without jobKey, constraints, tags, tokens, or creation credentials. */
+/** Project a codec Job without constraints, tags, tokens, or creation credentials. */
 export function jobDescriptor(job: Job): JobDescriptor {
   return {
     jobId: job.jobId,

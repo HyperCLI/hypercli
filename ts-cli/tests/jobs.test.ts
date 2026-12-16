@@ -41,7 +41,6 @@ const ID_FULL = '11111111-2222-3333-4444-555555555555';
 function jobFixture(overrides: Partial<Job> = {}): Job {
   return {
     jobId: ID_FULL,
-    jobKey: 'key',
     state: 'running',
     gpuType: 'l40s',
     gpuCount: 1,

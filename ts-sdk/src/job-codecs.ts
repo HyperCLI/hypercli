@@ -4,7 +4,6 @@ const TERMINAL_JOB_STATE_SET = new Set(TERMINAL_JOB_STATES);
 
 export interface Job {
   jobId: string;
-  jobKey: string;
   state: string;
   gpuType: string;
   gpuCount: number;
@@ -131,7 +130,6 @@ export function jobFromDict(data: any): Job {
   const { elapsed, timeLeft } = deriveRuntimeFields(data);
   return {
     jobId: data.job_id || '',
-    jobKey: data.job_key || '',
     state: data.state || '',
     gpuType: data.gpu_type || '',
     gpuCount: data.gpu_count || 1,

@@ -152,7 +152,6 @@ describe('Jobs API', () => {
     const http = {
       get: vi.fn().mockResolvedValue({
         job_id: 'job-1',
-        job_key: 'job-key',
         state: 'running',
         gpu_type: 'l40s',
         gpu_count: 1,
@@ -183,7 +182,6 @@ describe('Jobs API', () => {
     const http = {
       get: vi.fn().mockResolvedValue({
         job_id: 'job-1',
-        job_key: 'job-key',
         state: 'running',
         gpu_type: 'l40s',
         gpu_count: 1,
@@ -209,7 +207,6 @@ describe('Jobs API', () => {
     const http = {
       get: vi.fn().mockResolvedValue({
         job_id: 'job-1',
-        job_key: 'job-key',
         state: 'running',
         gpu_type: 'h200',
         gpu_count: 8,
@@ -232,7 +229,6 @@ describe('Jobs API', () => {
     const http = {
       post: vi.fn().mockResolvedValue({
         job_id: 'dry-run',
-        job_key: 'dry-run',
         state: 'dry_run',
         gpu_type: 'h200',
         gpu_count: 8,
@@ -264,7 +260,6 @@ describe('Jobs API', () => {
     const http = {
       get: vi.fn().mockResolvedValue({
         job_id: 'job-tagged',
-        job_key: 'job-key',
         state: 'running',
         gpu_type: 'l40s',
         gpu_count: 1,
@@ -288,7 +283,6 @@ describe('Jobs API', () => {
     const http = {
       post: vi.fn().mockResolvedValue({
         job_id: 'job-with-tags',
-        job_key: 'job-key',
         state: 'dry_run',
         gpu_type: 'l40s',
         gpu_count: 1,
@@ -329,8 +323,7 @@ describe('Jobs API', () => {
         jobs: [
           {
             job_id: 'job-1',
-            job_key: 'job-key',
-            state: 'running',
+                state: 'running',
             gpu_type: 'l40s',
             gpu_count: 1,
             region: 'oh',
