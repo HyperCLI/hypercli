@@ -2,6 +2,7 @@ import type { HTTPClient } from './http.js';
 import {
   bearerSocketUrl,
   clientCredential,
+  JobSocketCloseError,
   openSocket,
   productWsBase,
   type SocketTarget,
@@ -154,12 +155,15 @@ async function* websocketJsonStream<T>(
       fail(error);
     }
   }));
-  cleanups.push(addSocketListener(socket, 'close', () => {
+  cleanups.push(addSocketListener(socket, 'close', (event) => {
     if (done) return;
     done = true;
     if (!opened) {
-      const error = new Error('WebSocket closed before it opened');
+      const code = typeof event?.code === 'number' && Number.isFinite(event.code) ? event.code : 1006;
+      const reason = typeof event?.reason === 'string' ? event.reason : '';
+      const error = new JobSocketCloseError(code, reason);
       failed = error;
+      queue.length = 0;
       rejectOpen?.(error);
       if (rejectPending) {
         rejectPending(error);

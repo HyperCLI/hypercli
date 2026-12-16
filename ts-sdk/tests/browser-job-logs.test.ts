@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrowserJobs } from '../src/browser-jobs.js';
+import { JobSocketCloseError } from '../src/browser.js';
 import type { HTTPClient } from '../src/http.js';
 
 class FakeBrowserWebSocket {
@@ -115,6 +116,25 @@ describe('browser job log stream', () => {
     socket.emit('error');
 
     await expect(first).rejects.toThrow('WebSocket connection failed');
+    expect(socket.closed).toBe(true);
+  });
+
+  it('preserves Director close codes and reasons on a pre-open refusal', async () => {
+    installSocket();
+    const jobs = new BrowserJobs(fakeJobsHttp());
+    const stream = jobs.logsStream('job-1');
+    const first = stream.next();
+    await waitUntil(() => sockets.length === 1);
+    const socket = sockets[0]!;
+    socket.emit('close', { code: 4403, reason: 'Invalid credential: denied' });
+
+    const error = await first.catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(JobSocketCloseError);
+    expect(error).toMatchObject({
+      name: 'JobSocketCloseError',
+      code: 4403,
+      reason: 'Invalid credential: denied',
+    });
     expect(socket.closed).toBe(true);
   });
 

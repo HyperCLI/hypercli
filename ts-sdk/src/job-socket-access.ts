@@ -19,6 +19,17 @@ export interface SocketTarget {
   url: string;
 }
 
+/** A Director refusal/close received before the socket opened. */
+export class JobSocketCloseError extends Error {
+  constructor(
+    public readonly code: number,
+    public readonly reason: string,
+  ) {
+    super(`WebSocket closed before it opened with code ${code}${reason ? `: ${reason}` : ''}`);
+    this.name = 'JobSocketCloseError';
+  }
+}
+
 /** Append the bearer credential as `?token=` (or `&token=` after an existing query). */
 export function bearerSocketUrl(wsBase: string, path: string, credential: string, apiBase: string): string {
   if (!credential) {
