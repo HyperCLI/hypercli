@@ -180,13 +180,17 @@ class HTTPClient:
 
     def post(self, path: str, json: dict = None, *, retries: int = 3) -> Any:
         """POST with a total attempt budget; retries=1 disables automatic retries."""
+        job_mint = path.startswith("/api/jobs/") and path.endswith("/token")
+        base = self.base_url
+        if job_mint and path.count("/") == 4 and urlsplit(base).path.endswith("/api"):
+            base = base.removesuffix("/api")
         resp = request_with_retry(
-            "post", f"{self.base_url}{path}",
+            "post", f"{base}{path}",
             headers=self.headers, timeout=self.timeout, json=json, retries=retries
         )
         # A mint failure may echo either bearer. Don't pass its body to the
         # generic response logger or retain it on the exception.
-        if path.startswith("/api/jobs/") and path.endswith("/token") and not resp.is_success:
+        if job_mint and not resp.is_success:
             raise APIError(
                 resp.status_code, "job token mint failed", method="POST",
                 retry_after_seconds=_retry_after_seconds(resp),

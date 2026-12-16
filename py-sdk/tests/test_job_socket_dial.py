@@ -179,19 +179,62 @@ def test_job_token_requires_producer_response(monkeypatch, body):
     assert MINT["token"] not in repr(caught.value)
 
 
-def test_job_token_denial_is_safe(monkeypatch, caplog):
+@pytest.mark.parametrize("base,endpoint", [
+    ("", "/api/jobs/job-1/token"),
+    ("/p", "/p/api/jobs/job-1/token"),
+    ("/p/api/", "/p/api/jobs/job-1/token"),
+])
+def test_job_token_denial_is_safe(monkeypatch, caplog, base, endpoint):
+    calls = []
+
     def send(self, request, **kwargs):
+        calls.append((request.method, str(request.url), request.headers["Authorization"]))
         return httpx.Response(409, json={"detail": f"Bearer {CREDENTIAL}", **MINT},
                               request=request, headers={"Retry-After": "9"})
 
     monkeypatch.setattr(httpx.Client, "send", send)
-    client = HyperCLI(api_url="https://selected.invalid", api_key=CREDENTIAL)
+    client = HyperCLI(api_url=f"https://chosen.invalid{base}", api_key=CREDENTIAL)
     with pytest.raises(APIError) as caught:
         client.jobs.token("job-1")
+    assert calls == [("POST", f"https://chosen.invalid{endpoint}", f"Bearer {CREDENTIAL}")]
     assert caught.value.status_code == 409
     assert caught.value.retry_after_seconds == 9
     for secret in (CREDENTIAL, MINT["token"]):
         assert secret not in repr(caught.value) + str(caught.value) + caplog.text
+
+
+# Mirror rs-sdk/src/jobs.rs::lb_token_requires_a_valid_zoned_expiry.
+@pytest.mark.parametrize("expiry,valid", [
+    ("2030-01-02T03:04:05Z", True),
+    ("2032-02-29T23:59:59.123+05:30", True),
+    ("2000-02-29T00:00:00-07:00", True),
+    ("2030-01-02T03:04:05", False),
+    ("2030-01-02T24:04:05Z", False),
+    ("2030-01-02T03:60:05Z", False),
+    ("2030-01-02T03:04:60Z", False),
+    ("2030-01-02T03:04:05+24:00", False),
+    ("2030-01-02T03:04:05-01:60", False),
+    ("2030-01-02T03:04:05+0100", False),
+    ("2030/01/02T03:04:05Z", False),
+    ("2030-01-02 03:04:05Z", False),
+    ("2030-01-02T03-04-05Z", False),
+    ("2030-01-02T03:04:05.Z", False),
+    ("2030-02-29T03:04:05Z", False),
+    ("2100-02-29T03:04:05Z", False),
+    ("2030-04-31T03:04:05Z", False),
+    ("2030-01-02T03:04:05.123456789Z", True),
+])
+def test_job_token_zoned_expiry(monkeypatch, expiry, valid):
+    def send(self, request, **kwargs):
+        return httpx.Response(200, json={**MINT, "expires_at": expiry}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    client = HyperCLI(api_url="https://chosen.invalid", api_key=CREDENTIAL)
+    if valid:
+        assert client.jobs.token("job-1") == MINT["token"]
+    else:
+        with pytest.raises(ValueError, match="invalid job token response"):
+            client.jobs.token("job-1")
 
 
 def test_job_token_transport_error_is_safe(monkeypatch):

@@ -3,6 +3,7 @@ from __future__ import annotations
 """Jobs API"""
 import base64
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -430,14 +431,19 @@ class Jobs:
                        for k in ("job_id", "hostname", "token", "expires_at"))
         ):
             raise ValueError("invalid job token response")
-        expiry = data["expires_at"]
-        # Python 3.10's fromisoformat requires an explicit offset instead of Z.
-        if expiry.endswith("Z"):
-            expiry = expiry[:-1] + "+00:00"
+        # fromisoformat alone accepts other separators and normalizes offset minutes.
+        expiry = re.fullmatch(
+            r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
+            r"(?:\.[0-9]+)?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+            data["expires_at"],
+        )
+        if not expiry:
+            raise ValueError("invalid job token response")
+        # Check calendar and UTC range at whole-second precision. Python 3.10
+        # only accepts certain fractional widths and needs +00:00 instead of Z.
+        instant, offset = expiry.groups()
         try:
-            expires_at = datetime.fromisoformat(expiry)
-            if expires_at.tzinfo is None:
-                raise ValueError
+            expires_at = datetime.fromisoformat(instant + ("+00:00" if offset == "Z" else offset))
             expires_at.astimezone(timezone.utc)
         except (ValueError, OverflowError):
             raise ValueError("invalid job token response") from None
