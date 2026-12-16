@@ -1140,7 +1140,7 @@ export class HyperAgent {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to GET ${path}: ${response.statusText}`);
+      throw await responseAPIError(response, 'GET', url.toString());
     }
 
     return response.json() as Promise<T>;
@@ -1189,7 +1189,7 @@ export class HyperAgent {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to get plans: ${response.statusText}`);
+      throw await responseAPIError(response, 'GET', `${this.controlBaseUrl}/plans`);
     }
 
     const data: any = await response.json();
@@ -1204,7 +1204,7 @@ export class HyperAgent {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to get current plan: ${response.statusText}`);
+      throw await responseAPIError(response, 'GET', `${this.controlBaseUrl}/plans/current`);
     }
 
     const data: any = await response.json();
@@ -1234,7 +1234,7 @@ export class HyperAgent {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to get subscription summary: ${response.statusText}`);
+      throw await responseAPIError(response, 'GET', `${this.controlBaseUrl}/subscriptions/summary`);
     }
 
     const data: any = await response.json();

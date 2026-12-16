@@ -1087,4 +1087,82 @@ describe('HyperAgent API', () => {
       globalThis.fetch = fetchMock;
     }
   });
+
+  describe('control read HTTP errors', () => {
+    const reads = {
+      plans: {
+        url: 'https://api.hypercli.com/agents/plans',
+        run: (agent: HyperAgent) => agent.plans(),
+      },
+      currentPlan: {
+        url: 'https://api.hypercli.com/agents/plans/current',
+        run: (agent: HyperAgent) => agent.currentPlan(),
+      },
+      subscriptionSummary: {
+        url: 'https://api.hypercli.com/agents/subscriptions/summary',
+        run: (agent: HyperAgent) => agent.subscriptionSummary(),
+      },
+      billingProfile: {
+        url: 'https://api.hypercli.com/agents/billing/profile',
+        run: (agent: HyperAgent) => agent.billingProfile(),
+      },
+      payments: {
+        url: 'https://api.hypercli.com/agents/billing/payments?limit=100',
+        run: (agent: HyperAgent) => agent.payments({ limit: 100 }),
+      },
+    } as const;
+
+    it.each([
+      ['plans', 401, 'authentication required'],
+      ['currentPlan', 403, 'current plan forbidden'],
+      ['subscriptionSummary', 500, 'summary temporarily unavailable'],
+      ['billingProfile', 401, 'profile authentication required'],
+      ['payments', 500, 'payments temporarily unavailable'],
+    ] as const)('%s preserves HTTP %i and its detail', async (name, status, detail) => {
+      const http = { apiKey: 'hyper_api_test_key', baseUrl: 'https://api.hypercli.com' } as any;
+      const agent = new HyperAgent(http, 'sk-hyper-test', false, 'https://api.hypercli.com/agents');
+      const fetchMock = globalThis.fetch;
+      const calls: Array<{ url: string; init?: RequestInit }> = [];
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), init });
+        return new Response(JSON.stringify({
+          detail,
+          customer: { note: 'raw billing payload' },
+        }), {
+          status,
+          statusText: '',
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      try {
+        let thrown: unknown;
+        try {
+          await reads[name].run(agent);
+        } catch (error) {
+          thrown = error;
+        }
+
+        expect(thrown).toBeInstanceOf(APIError);
+        const error = thrown as APIError;
+        expect(error).toMatchObject({
+          statusCode: status,
+          detail,
+          method: 'GET',
+          url: reads[name].url,
+        });
+        expect(error.message).toContain(detail);
+        expect(error.message).not.toContain('raw billing payload');
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.url).toBe(reads[name].url);
+        expect(calls[0]?.init?.method ?? 'GET').toBe('GET');
+        expect(calls[0]?.init?.headers).toEqual({
+          Authorization: 'Bearer sk-hyper-test',
+        });
+      } finally {
+        globalThis.fetch = fetchMock;
+      }
+    });
+  });
 });
