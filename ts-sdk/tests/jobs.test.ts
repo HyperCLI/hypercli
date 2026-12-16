@@ -451,6 +451,65 @@ describe('BaseJob hostname settling', () => {
   });
 });
 
+describe('published-port token mint', () => {
+  const MINT = {
+    job_id: 'job-1',
+    hostname: 'job-1.hypercli.app',
+    token: 'lb-token',
+    expires_at: '2026-12-18T19:00:00Z',
+  };
+
+  it('mints the lb bearer and validates the mint response', async () => {
+    const post = vi.fn().mockResolvedValue(MINT);
+    const jobs = new Jobs({ post } as unknown as HTTPClient);
+    await expect(jobs.token('job-1')).resolves.toBe('lb-token');
+    expect(post).toHaveBeenCalledWith('/api/jobs/job-1/token');
+  });
+
+  it.each([
+    [], {}, { token: MINT.token }, { ...MINT, job_id: 'other' },
+    { ...MINT, hostname: ' ' }, { ...MINT, token: 4 }, { ...MINT, token: '' },
+    { ...MINT, expires_at: 'invalid' }, { ...MINT, expires_at: null },
+    { ...MINT, expires_at: '2027-01-01' },
+    { ...MINT, expires_at: '2027-01-01T00:00:00' },
+  ])('rejects malformed mint responses without echoing the token: %j', async body => {
+    const post = vi.fn().mockResolvedValue(body);
+    const jobs = new Jobs({ post } as unknown as HTTPClient);
+    const failure = await jobs.token('job-1').catch((error: unknown) => error) as Error;
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toBe('invalid job token response');
+    expect(failure.message).not.toContain(MINT.token);
+  });
+
+  it.each([
+    ['2030-01-02T03:04:05Z', true],
+    ['2032-02-29T23:59:59.123+05:30', true],
+    ['2000-02-29T00:00:00-07:00', true],
+    ['2030-01-02T03:04:05.123456789Z', true],
+    ['2030-01-02T03:04:05', false],
+    ['2030-01-02T24:04:05Z', false],
+    ['2030-01-02T03:60:05Z', false],
+    ['2030-01-02T03:04:60Z', false],
+    ['2030-01-02T03:04:05+24:00', false],
+    ['2030-01-02T03:04:05-01:60', false],
+    ['2030-01-02T03:04:05+0100', false],
+    ['2030/01/02T03:04:05Z', false],
+    ['2030-01-02 03:04:05Z', false],
+    ['2030-01-02T03-04-05Z', false],
+    ['2030-01-02T03:04:05.Z', false],
+    ['2030-02-29T03:04:05Z', false],
+    ['2100-02-29T03:04:05Z', false],
+    ['2030-04-31T03:04:05Z', false],
+    ['2030-01-00T03:04:05Z', false],
+    ['0000-01-01T00:00:00Z', false],
+  ])('validates the minted zoned expiry %s (valid: %s)', async (expiresAt, valid) => {
+    const post = vi.fn().mockResolvedValue({ ...MINT, expires_at: expiresAt });
+    const jobs = new Jobs({ post } as unknown as HTTPClient);
+    if (valid) await expect(jobs.token('job-1')).resolves.toBe(MINT.token);
+    else await expect(jobs.token('job-1')).rejects.toThrow('invalid job token response');
+  });
+});
+
 function fakeStreamHttp(): HTTPClient {
   return {
     base: 'https://api.hypercli.com',

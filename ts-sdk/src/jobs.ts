@@ -201,6 +201,20 @@ function execResultFromDict(data: any): ExecResult {
   };
 }
 
+/** The mint returns a zoned instant, unlike the flexible job runtime timestamps. */
+const LB_EXPIRY_PATTERN = /^([0-9]{4})-(0[1-9]|1[0-2])-([0-9]{2})T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$/;
+
+function validLbExpiry(value: string): boolean {
+  const parts = LB_EXPIRY_PATTERN.exec(value);
+  if (!parts) return false;
+  const year = Number(parts[1]);
+  const day = Number(parts[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const lastDay = parts[2] === '02' ? 28 + (leap ? 1 : 0)
+    : ['04', '06', '09', '11'].includes(parts[2]) ? 30 : 31;
+  return year !== 0 && day >= 1 && day <= lastDay;
+}
+
 export class Jobs {
   constructor(private http: HTTPClient) {}
 
@@ -465,11 +479,21 @@ export class Jobs {
 
   /**
    * Mint the published-port (lb) access token for a job: a 48h bearer for the
-   * job's HTTPS endpoint (POST /api/jobs/{job_id}/token).
+   * job's HTTPS endpoint (POST /api/jobs/{job_id}/token). The mint response is
+   * validated (job_id match, non-empty hostname/token, zoned expiry) and the
+   * token is never echoed in the error.
    */
   async token(jobId: string): Promise<string> {
     const data = await this.http.post(`/api/jobs/${jobId}/token`);
-    return data.token || '';
+    const invalid = () => new Error('invalid job token response');
+    const response = data !== null && typeof data === 'object' && !Array.isArray(data)
+      ? data as Record<string, unknown> : null;
+    if (!response || response.job_id !== jobId) throw invalid();
+    const hostname = typeof response.hostname === 'string' ? response.hostname : '';
+    const token = typeof response.token === 'string' ? response.token : '';
+    const expiresAt = typeof response.expires_at === 'string' ? response.expires_at : '';
+    if (!hostname.trim() || !token.trim() || !validLbExpiry(expiresAt)) throw invalid();
+    return token;
   }
 
   /**
