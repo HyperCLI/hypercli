@@ -1,18 +1,109 @@
 ---
 title: GLM-5.3 on 8× B200
-description: Serve full GLM-5.3 with a 1M-token context using the HyperCLI CLI.
+description: Launch GLM-5.3 with NVIDIA NVFP4 weights and packed KV on eight B200s. Compare DCP1, DCP2 and DCP8, or run the Z.ai FP8 reference.
 ---
 
-# Serve GLM-5.3 on 8× B200
+Run [NVIDIA GLM-5.3 NVFP4](https://huggingface.co/nvidia/GLM-5.3-NVFP4)
+with stock vLLM and packed NVFP4 KV. All three examples use tensor parallelism
+across eight B200s (TP8) and target a 1,048,576-token request limit. Decode
+context parallelism (DCP) controls how many GPUs share each KV history.
 
-This recipe runs the official Z.ai FP8 checkpoint on one 8× B200 node with stock vLLM, a 1,048,576-token context, and an authenticated OpenAI-compatible endpoint.
+| Configuration | GPU KV tokens | Evidence |
+| --- | ---: | --- |
+| [DCP1](#dcp1-local-kv) | 3,658,048 | Two Ohio boots, same reported capacity |
+| [DCP2](#dcp2-two-gpu-groups) | 6.7–7.3M estimated | CLI dry-run only |
+| [DCP8](#dcp8-maximum-measured-capacity) | 26,690,560 | Sweden boot and 4,121-token retrieval check |
 
-Check for a live `b200 x8` listing with `hyper jobs gpus --gpu b200`. The recipe uses `vllm/vllm-openai:v0.34.0` and a pinned model revision.
+The pool is shared across requests. These figures exclude CPU offload and
+do not establish throughput, concurrent full windows or retrieval at 1M.
+For PCIe GPUs, see [GLM-5.3 on RTX PRO 6000](/examples/glm-5.3-rtx-pro-6000).
 
-## Launch
+Check `hyper jobs gpus --gpu b200` and **choose one** command. Each starts
+a billable spot job and generates a new key. Keep that key for `/v1` requests.
+The load balancer provides HTTPS; vLLM checks the key, so omit `--auth`.
+For a preview, replace the generated key with a dummy value and insert
+`--dry-run` before `-- vllm`. The preview prints environment values.
 
-The load balancer provides HTTPS. vLLM checks the key generated below.
-Keep it for the client and omit `--auth`. This command starts a billable spot job.
+## DCP2: two-GPU groups
+
+Try this to split KV across pairs of GPUs without reserving host RAM for
+offload. The estimate scales the DCP8 pool by 2/8 and the DCP1 pool by 2.
+Different vLLM versions and memory budgets make these rough projections,
+not bounds. Check `GPU KV cache size` in the logs before sizing traffic.
+
+```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+hyper jobs create --image vllm/vllm-openai:v0.35.0 \
+  --gpu b200 --count 8 --region se --runtime 10800 \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
+  --env VLLM_USE_RUST_FRONTEND=0 --env HF_HUB_DISABLE_XET=1 \
+  --env HF_HUB_DOWNLOAD_TIMEOUT=120 --env HF_HUB_ETAG_TIMEOUT=60 \
+  -- vllm serve nvidia/GLM-5.3-NVFP4 \
+    --tensor-parallel-size 8 --decode-context-parallel-size 2 \
+    --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype nvfp4_ds_mla \
+    --attention-config '{"sparse_mla_shard_q":false}' \
+    --max-model-len 1048576 --gpu-memory-utilization 0.97 \
+    --enable-chunked-prefill --enable-prefix-caching \
+    --served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice \
+    --reasoning-parser glm47 --host 0.0.0.0 --port 8000
+```
+
+## DCP8: maximum measured capacity
+
+Use stock vLLM **v0.35.0** for packed KV with DCP. The earlier v0.34.0
+rejects that combination. Keep `sparse_mla_shard_q` disabled: a DCP8 run
+with ShardQ enabled hit a [prefill shape assertion](https://github.com/vllm-project/vllm/pull/69465).
+
+The DCP8 and DCP1 commands below reproduce the measured scheduler and
+offload settings. Each needs **1,552 GiB of spare host RAM** (194 GiB per
+rank). For a GPU-only launch, remove the `--kv-transfer-config` line.
+Remove `--max-num-seqs 8` to let vLLM choose its scheduler limit. Recheck
+capacity after either change. Both use the checkpoint's default revision
+and inherit its context limit.
+
+```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+hyper jobs create --image vllm/vllm-openai:v0.35.0 \
+  --gpu b200 --count 8 --region se --runtime 10800 \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
+  --env VLLM_USE_RUST_FRONTEND=0 --env HF_HUB_DISABLE_XET=1 \
+  --env HF_HUB_DOWNLOAD_TIMEOUT=120 --env HF_HUB_ETAG_TIMEOUT=60 \
+  -- vllm serve nvidia/GLM-5.3-NVFP4 \
+    --tensor-parallel-size 8 --decode-context-parallel-size 8 \
+    --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype nvfp4_ds_mla \
+    --attention-config '{"sparse_mla_shard_q":false}' \
+    --gpu-memory-utilization 0.97 --enable-chunked-prefill --enable-prefix-caching \
+    --max-num-seqs 8 \
+    --kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":208305913856,"lazy_offload":false}}' \
+    --served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice \
+    --reasoning-parser glm47 --host 0.0.0.0 --port 8000
+```
+
+## DCP1: local KV
+
+Omitting `--decode-context-parallel-size` keeps a complete KV history on
+each rank. This avoids DCP communication while retaining TP8. As above,
+omit the offload line if the host lacks 1,552 GiB of spare RAM.
+
+```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+hyper jobs create --image vllm/vllm-openai:v0.34.0 \
+  --gpu b200 --count 8 --region oh --runtime 10800 \
+  --port lb=8000 --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
+  --env VLLM_USE_RUST_FRONTEND=0 --env HF_HUB_DISABLE_XET=1 \
+  --env HF_HUB_DOWNLOAD_TIMEOUT=120 --env HF_HUB_ETAG_TIMEOUT=60 \
+  -- vllm serve nvidia/GLM-5.3-NVFP4 \
+    --tensor-parallel-size 8 --kv-cache-dtype nvfp4_ds_mla \
+    --gpu-memory-utilization 0.97 --enable-chunked-prefill --enable-prefix-caching \
+    --max-num-seqs 8 \
+    --kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":208305913856,"lazy_offload":false}}' \
+    --served-model-name glm-53 --tool-call-parser glm47 --enable-auto-tool-choice \
+    --reasoning-parser glm47 --host 0.0.0.0 --port 8000
+```
+
+## FP8 reference
+
+Use this separate recipe for the pinned Z.ai checkpoint with FP8 KV.
 
 ```bash
 export VLLM_API_KEY="$(openssl rand -hex 32)"
@@ -41,42 +132,42 @@ hyper jobs create \
     --host 0.0.0.0 --port 8000
 ```
 
-Set `JOB_ID` to the printed job ID. For a preview, use a dummy key and add
-`--dry-run` before `--`; the preview prints environment values.
+The measured B200 and H200 FP8 runs also used the `--max-num-seqs` and
+`--kv-transfer-config` lines from the DCP8 example. Both returned completions,
+with GPU KV pools of 11,243,008 and 5,242,880 tokens respectively. The
+simplified FP8 command above omits those two options.
 
-- Spot capacity is the default; add `--on-demand` before `--` for on-demand capacity. Add `--region <region>` to pin a region.
-- If Hugging Face requires authentication, add `--env HF_TOKEN="$HF_TOKEN"` at launch.
+### Other eight-GPU nodes
 
-### Optional: offload KV cache to host memory
+Apply these substitutions to the **FP8 reference command only**:
 
-The B200 and H200 reference runs used eager CPU offload. To match their
-offload settings, add this argument after `--enable-prefix-caching` **before
-launching**. Budget 194 GiB of host RAM per rank (1,552 GiB total), plus
-room for the OS and runtime. The basic command above omits offload.
-
-```bash
---kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":208305913856,"lazy_offload":false}}' \
-```
+- **B300:** use `--gpu b300`, replace `zai-org/GLM-5.3` with
+  `nvidia/GLM-5.3-NVFP4`, use
+  `--revision e3b8f9f2fad29727dfa95e766c5cac18ea1414bf`, and replace
+  `--gpu-memory-utilization 0.95` with `--gpu-memory-utilization 0.97`.
+  This variant retains FP8 KV.
+- **H200:** replace only `--gpu b200` with `--gpu h200`.
 
 ## Wait for readiness
+
+Set `JOB_ID` to the ID printed by your chosen launch command.
 
 ```bash
 hyper jobs get "$JOB_ID"
 hyper jobs logs "$JOB_ID" --follow
 ```
 
-A running job may still be downloading weights; wait for vLLM to listen on
-port 8000. The B200 and H200 reference runs with offload and an eight-sequence
-cap both returned completions. Their GPU KV pools held 11,243,008 and
-5,242,880 tokens respectively. These are capacity figures, not measurements
-of simultaneous 1M requests or of the simplified launch above.
+A running job may still be downloading weights. Look for `GPU KV cache size`
+and `Application startup complete`, then press Ctrl+C to stop following logs.
 
 ## Query the endpoint
 
 Once ready, [set `JOB_HOST`](/examples/index#connect-to-a-launched-job).
+Verify `glm-53` reports `max_model_len` of `1048576`, then request a completion.
 
 ```bash
-curl "https://$JOB_HOST/v1/completions" \
+curl -fsS "https://$JOB_HOST/v1/models" -H "Authorization: Bearer $VLLM_API_KEY"
+curl -fsS "https://$JOB_HOST/v1/completions" \
   -H "Authorization: Bearer $VLLM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"glm-53","prompt":"The capital of France is","max_tokens":8}'
@@ -89,15 +180,3 @@ hyper jobs cancel "$JOB_ID" --yes
 ```
 
 Confirm the final state with `hyper jobs get "$JOB_ID"`.
-
-## Other eight-GPU nodes
-
-Keep the rest of the launch command unchanged except for these substitutions:
-
-- **B300:** use `--gpu b300`, replace `zai-org/GLM-5.3` with
-  `nvidia/GLM-5.3-NVFP4`, use
-  `--revision e3b8f9f2fad29727dfa95e766c5cac18ea1414bf`, and replace
-  `--gpu-memory-utilization 0.95` with `--gpu-memory-utilization 0.97`.
-- **H200:** replace only `--gpu b200` with `--gpu h200`; retain the B200 model, revision, and memory settings.
-
-Check `hyper jobs gpus --gpu <type>` before choosing a variant.

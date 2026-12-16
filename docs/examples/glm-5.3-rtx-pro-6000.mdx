@@ -89,8 +89,15 @@ worked; a native 1M attempt failed KV-capacity validation. The recipe uses the
 Use this experimental recipe when the stock 256K limit is too small. The
 [Local Inference Lab fork](https://github.com/local-inference-lab/vllm/commit/6d66eed35b0ab1cc0e05f00e83ef638ba10ae3db)
 uses tensor parallelism and decode context parallelism on the same eight
-GPUs (TP8/DCP8). The pinned image needs a compatibility shim to expose the
-NVFP4 cache writer. Save this as `Dockerfile.glm53`:
+GPUs. Keep TP8 and choose DCP4 for higher measured short-prompt throughput
+or DCP8 for more cache. For stock vLLM on B200, see the
+[packed NVFP4 examples](/examples/glm-5.3).
+
+### Build one image for all three settings
+
+The pinned image needs a compatibility shim to expose the NVFP4 cache writer.
+Save this as `Dockerfile.glm53`. The launch script reads `DCP_SIZE` and
+`KV_BYTES` from the job environment; these are per-job inputs to `/go.sh`.
 
 ```dockerfile
 FROM ghcr.io/local-inference-lab/vllm@sha256:bc48d33ee167fb7675a59889fe0a7fea539bc6700c53cada89284d594a754b54
@@ -105,8 +112,8 @@ ENV VLLM_ENABLE_PCIE_ALLREDUCE=0 NCCL_P2P_LEVEL=SYS NCCL_IB_DISABLE=1 NCCL_NET_P
 RUN printf '%s\n' '#!/bin/sh' 'set -eu' ': "${VLLM_API_KEY:?missing API key}"' \
     'exec /opt/venv/bin/vllm serve Inferact/GLM-5.3-NVFP4 \' \
     '  --revision ce67b36f3669192b5bb233819f0fda6c8a9837f8 --served-model-name glm-53 \' \
-    '  --tensor-parallel-size 8 --decode-context-parallel-size 8 --max-model-len 1048576 \' \
-    '  --kv-cache-memory-bytes 21474836480 --block-size 256 --attention-backend B12X \' \
+    '  --tensor-parallel-size 8 --decode-context-parallel-size "${DCP_SIZE:-8}" --max-model-len 1048576 \' \
+    '  --kv-cache-memory-bytes "${KV_BYTES:-21474836480}" --block-size 256 --attention-backend B12X \' \
     '  --moe-backend b12x --linear-backend b12x --kv-cache-dtype nvfp4_ds_mla \' \
     '  --no-enable-flashinfer-autotune --tool-call-parser glm47 --reasoning-parser glm45 \' \
     '  --enable-auto-tool-choice --enable-chunked-prefill --enable-prefix-caching \' \
@@ -114,17 +121,50 @@ RUN printf '%s\n' '#!/bin/sh' 'set -eu' ': "${VLLM_API_KEY:?missing API key}"' \
 ENTRYPOINT []
 ```
 
-Launch the image with the same vLLM authentication pattern:
+### Launch DCP4 or DCP8
+
+Choose **one** command from the directory containing `Dockerfile.glm53`.
+Each uses the same checkpoint, CUDA graphs and 1M per-request limit.
+
+**DCP4, 24 GiB per GPU:** three full windows by capacity. This left only
+726–822 MiB free per GPU after the short benchmark on our node.
 
 ```bash
 export VLLM_API_KEY="$(openssl rand -hex 32)"
 hyper jobs create --gpu rtxpro6000 --count 8 --region se --runtime 10800 \
   --image glm53-b12x --dockerfile Dockerfile.glm53 --port lb=8000 \
   --env "VLLM_API_KEY=${VLLM_API_KEY:?}" --env HF_HUB_DISABLE_XET=1 \
+  --env DCP_SIZE=4 --env KV_BYTES=25769803776 \
   --env VLLM_ENGINE_READY_TIMEOUT_S=10800 -- /go.sh
 ```
 
-Cold startup took about 42 minutes on the two test nodes. Wait for
+**DCP4, 20 GiB per GPU:** two full windows by capacity, with 4 GiB more
+free VRAM per GPU than the 24 GiB configuration.
+
+```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+hyper jobs create --gpu rtxpro6000 --count 8 --region se --runtime 10800 \
+  --image glm53-b12x --dockerfile Dockerfile.glm53 --port lb=8000 \
+  --env "VLLM_API_KEY=${VLLM_API_KEY:?}" --env HF_HUB_DISABLE_XET=1 \
+  --env DCP_SIZE=4 --env KV_BYTES=21474836480 \
+  --env VLLM_ENGINE_READY_TIMEOUT_S=10800 -- /go.sh
+```
+
+**DCP8, 20 GiB per GPU:** five full windows by capacity. The cache is
+sharded across all eight GPUs rather than replicated across two groups of four.
+
+```bash
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+hyper jobs create --gpu rtxpro6000 --count 8 --region se --runtime 10800 \
+  --image glm53-b12x --dockerfile Dockerfile.glm53 --port lb=8000 \
+  --env "VLLM_API_KEY=${VLLM_API_KEY:?}" --env HF_HUB_DISABLE_XET=1 \
+  --env DCP_SIZE=8 --env KV_BYTES=21474836480 \
+  --env VLLM_ENGINE_READY_TIMEOUT_S=10800 -- /go.sh
+```
+
+### Check readiness
+
+Cold startup took about 42 minutes on the two DCP8 test nodes. Wait for
 `Application startup complete` in the logs. Set `JOB_HOST` to the hostname
 from `hyper jobs get <id>`, without `https://`. Check that the model reports
 `max_model_len: 1048576` and returns a real completion:
@@ -139,20 +179,21 @@ curl -fsS "https://${JOB_HOST}/v1/completions" \
 
 ### Capacity and short-prompt throughput
 
-Both nodes reported **5,457,920 KV tokens** with 20 GiB per GPU (160 GiB
-total). That is enough cache for five 1,048,576-token sequences by capacity.
-We did not test five simultaneous full windows or retrieval at 1M.
-
-| Region | One request (output tokens/s) | Eight concurrent requests (aggregate output tokens/s) |
-| --- | ---: | ---: |
-| Sweden | 40.2 | 204.5 |
-| Virginia | 37.7 | 205.1 |
+| Region | DCP | KV per GPU | GPU KV tokens | One request (tok/s) | Eight concurrent (aggregate tok/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sweden | 4 | 24 GiB | 3,274,752 | 45.3 | 241.4 |
+| Sweden | 4 | 20 GiB | 2,728,960 | 45.2 | 252.6 |
+| Sweden | 8 | 20 GiB | 5,457,920 | 40.2 | 204.5 |
+| Virginia | 8 | 20 GiB | 5,457,920 | 37.7 | 205.1 |
 
 These are means of two streaming runs per concurrency level on December 15,
 2026, through the HTTPS endpoint. Each request generated 128 tokens from a
-short prompt. Rates include network and first-token latency. Sweden fell
-back to collectives automatically; Virginia used `--env VLLM_USE_DIRECT_DCP_A2A=0`.
-Both used CUDA graphs. Stop the job with `hyper jobs cancel <id> --yes`.
+short prompt. Rates include network and first-token latency. We did not test
+simultaneous full windows or retrieval at 1M. For DCP8, Sweden fell back to
+collectives automatically. To reproduce the Virginia settings, use `--region va`
+and add `--env VLLM_USE_DIRECT_DCP_A2A=0` before `-- /go.sh`.
+
+Stop the job with `hyper jobs cancel <id> --yes`.
 
 ## GLM-5.3-Flash on 4× RTX PRO 6000
 
