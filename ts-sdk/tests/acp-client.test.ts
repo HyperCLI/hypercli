@@ -220,6 +220,17 @@ it('owns one proxy product heartbeat per socket, consumes pong, and never times 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('reports post-open transport failures to error observers, not "before opening"', async () => {
+  const f = await fixture(), errors: Error[] = [];
+  const client = await f.connect({ onError: e => errors.push(e) });
+  // A text frame with invalid UTF-8 fails the client socket after it opened.
+  f.peers[0].send(Buffer.from([0xff, 0xfe]), { binary: false });
+  await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0), { timeout: 3000 });
+  expect(errors[0]).toBeInstanceOf(CodingAgentAcpConnectionError);
+  expect(errors[0].message).toBe('ACP socket failed');
+  client.close();
+});
+
 it.each([
   {},
   { transport: 'proxy' as const },

@@ -478,27 +478,39 @@ export class CodingAgentAcpClient {
     const closeInfo: { code?: number; reason: string } = { reason: '' };
     let socketOpened!: () => void;
     let socketFailed!: (error: Error) => void;
+    let socketDidOpen = false;
     const opened = new Promise<void>((resolve, reject) => { socketOpened = resolve; socketFailed = reject; });
     void opened.catch(() => {});
     const WebSocketImpl = (NodeWebSocket ?? globalThis.WebSocket) as unknown as WebSocketConstructor;
     const diagnostic = (event: CodingAgentAcpDiagnostic) => this.diagnostic(event);
+    const reportError = (error: Error) => {
+      if (this.closedFlag || generation !== this.generation) return;
+      for (const listener of [this.options.onError, ...this.errorListeners]) callObserver(listener, error);
+    };
     const TrackedSocket = class {
       constructor(url: string, protocols?: string | string[], options?: { headers?: Record<string, string> }) {
         const ws = new WebSocketImpl(url, protocols, options) as WebSocketLike;
         socket = ws;
+        const onOpen = () => { socketDidOpen = true; socketOpened(); };
+        // Post-open the settled `opened` promise would discard these, so a
+        // transport failure is reported to the error observers instead.
+        const failed = (error: CodingAgentAcpConnectionError) => {
+          if (socketDidOpen) reportError(error);
+          else socketFailed(error);
+        };
         const closed = (code?: number, reason = '') => {
           stopHeartbeat();
           closeInfo.code = code; closeInfo.reason = reason;
-          socketFailed(new CodingAgentAcpConnectionError('ACP socket closed before opening', { code }));
+          if (!socketDidOpen) socketFailed(new CodingAgentAcpConnectionError('ACP socket closed before opening', { code }));
           diagnostic({ stage: 'transport', phase: 'closed', timestamp: Date.now(), code: code ?? null, reasonPresent: reason.length > 0 });
         };
         if (typeof ws.on === 'function') {
-          ws.on('open', socketOpened);
-          ws.on('error', (error: unknown) => socketFailed(new CodingAgentAcpConnectionError('ACP socket failed before opening', { cause: error })));
+          ws.on('open', onOpen);
+          ws.on('error', (error: unknown) => failed(new CodingAgentAcpConnectionError(socketDidOpen ? 'ACP socket failed' : 'ACP socket failed before opening', { cause: error })));
           ws.on('close', (...args: unknown[]) => closed(typeof args[0] === 'number' ? args[0] : undefined, String(args[1] ?? '')));
         } else {
-          ws.addEventListener?.('open', socketOpened);
-          ws.addEventListener?.('error', (error: unknown) => socketFailed(new CodingAgentAcpConnectionError('ACP socket failed before opening', { cause: error })));
+          ws.addEventListener?.('open', onOpen);
+          ws.addEventListener?.('error', (error: unknown) => failed(new CodingAgentAcpConnectionError(socketDidOpen ? 'ACP socket failed' : 'ACP socket failed before opening', { cause: error })));
           ws.addEventListener?.('close', (event: unknown) => { const e = event as { code: number; reason: string }; closed(e.code, e.reason); });
         }
         return ws;
