@@ -184,6 +184,13 @@ class HTTPClient:
             "post", f"{self.base_url}{path}",
             headers=self.headers, timeout=self.timeout, json=json, retries=retries
         )
+        # A mint failure may echo either bearer. Don't pass its body to the
+        # generic response logger or retain it on the exception.
+        if path.startswith("/api/jobs/") and path.endswith("/token") and not resp.is_success:
+            raise APIError(
+                resp.status_code, "job token mint failed", method="POST",
+                retry_after_seconds=_retry_after_seconds(resp),
+            )
         return _handle_response(resp)
 
     def post_bytes(self, path: str, json: dict = None, timeout: float | None = None) -> bytes:

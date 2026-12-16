@@ -110,7 +110,7 @@ async def test_jobs_shell_connect(monkeypatch):
     jobs = Jobs(http)
     captured = {}
 
-    async def fake_connect(url, ping_interval=20, ping_timeout=20):
+    async def fake_connect(url, ping_interval=20, ping_timeout=20, *, logger=None):
         captured["url"] = url
         return "ws-conn"
 

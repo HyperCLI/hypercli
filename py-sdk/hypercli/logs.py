@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable
 
 import websockets
 
-from .socket_access import bearer_socket_url
-from .config import get_api_url, get_ws_url, WS_LOGS_PATH
+from .config import WS_LOGS_PATH
+from .socket_access import connect_job_socket
 
 if TYPE_CHECKING:
     from .client import HyperCLI
@@ -118,13 +118,9 @@ class LogStream:
         # The dial presents this client's own credential (API key or account
         # JWT) as ?token=; Director verifies it and asks Backend one check call.
         if not self._ws:
-            url = bearer_socket_url(
-                get_ws_url(), f"{WS_LOGS_PATH}/{self.job_id}",
-                self.client._api_key, api_base=get_api_url(),
-            )
             self._ws = await asyncio.wait_for(
-                websockets.connect(
-                    url,
+                connect_job_socket(
+                    self.client._http, WS_LOGS_PATH, self.job_id,
                     ping_interval=30,
                     ping_timeout=20,
                     close_timeout=5,
@@ -241,11 +237,7 @@ async def stream_logs(
             initial_fetched = True
 
         # The dial presents this client's own credential as ?token=.
-        url = bearer_socket_url(
-            get_ws_url(), f"{WS_LOGS_PATH}/{job_id}",
-            client._api_key, api_base=get_api_url(),
-        )
-        ws = await websockets.connect(url)
+        ws = await connect_job_socket(client._http, WS_LOGS_PATH, job_id)
 
         # Stream logs while checking job state periodically
         while True:

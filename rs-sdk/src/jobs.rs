@@ -522,6 +522,31 @@ pub fn is_uuid(value: &str) -> bool {
     value.contains('-') && value.len() > 30
 }
 
+/// Unlike flexible job runtime timestamps, the mint returns a zoned instant.
+fn valid_lb_expiry(value: &str) -> bool {
+    use std::sync::LazyLock;
+    static EXPIRY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^([0-9]{4})-(0[1-9]|1[0-2])-([0-9]{2})",
+            r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?",
+            r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$",
+        ))
+        .expect("valid LB expiry pattern")
+    });
+    let Some(parts) = EXPIRY.captures(value) else {
+        return false;
+    };
+    let year = parts[1].parse::<u32>().expect("four digits");
+    let day = parts[3].parse::<u32>().expect("two digits");
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let last_day = match &parts[2] {
+        "02" => 28 + u32::from(leap),
+        "04" | "06" | "09" | "11" => 30,
+        _ => 31,
+    };
+    year != 0 && (1..=last_day).contains(&day)
+}
+
 /// Blocking client for the jobs product API.
 ///
 /// Obtained through [`HyperCliClient::jobs`]; borrows the client so it shares
@@ -632,17 +657,40 @@ impl JobsClient<'_> {
         Ok(self.get_value::<LogsResponse>("jobs.logs", &url, &[])?.logs)
     }
 
-    /// Get a job's auth token.
+    /// Mint a bearer for the job's published HTTPS endpoint, not Director.
     pub fn token(&self, job_id: &str) -> Result<String, HyperCliError> {
-        let url = self.url(&format!("/{job_id}/token"));
         #[derive(Deserialize)]
         struct TokenResponse {
-            #[serde(default)]
+            job_id: String,
+            hostname: String,
             token: String,
+            expires_at: String,
         }
-        Ok(self
-            .get_value::<TokenResponse>("jobs.token", &url, &[])?
-            .token)
+        let mut url = self.client.job_admission_base(job_id)?;
+        url.path_segments_mut()
+            .expect("HTTP(S) product base")
+            .pop_if_empty()
+            .extend(["api", "jobs", job_id, "token"]);
+        let response: TokenResponse = self.client.send_json(
+            "jobs.token",
+            "POST",
+            url.as_str(),
+            None,
+            self.client
+                .http
+                .post(url.as_str())
+                .bearer_auth(self.client.api_key.expose_secret()),
+        )?;
+        if response.job_id != job_id
+            || response.hostname.trim().is_empty()
+            || response.token.trim().is_empty()
+            || !valid_lb_expiry(&response.expires_at)
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid published-port token response".into(),
+            ));
+        }
+        Ok(response.token)
     }
 
     /// Execute an argv command non-interactively on a running job container.
@@ -764,7 +812,6 @@ mod tests {
     fn job_payload() -> Value {
         json!({
             "job_id": "job-1",
-            "job_key": "key-1",
             "state": "running",
             "gpu_type": "l40s",
             "gpu_count": 2,
@@ -862,7 +909,6 @@ mod tests {
             .with_body(
                 json!({
                     "job_id": "job-dry",
-                    "job_key": "",
                     "state": "dry_run",
                     "gpu_type": "l40s",
                     "docker_image": "nvidia/cuda:12.0",
@@ -954,10 +1000,17 @@ mod tests {
             .expect(1)
             .create();
         let token = server
-            .mock("GET", "/api/jobs/job-1/token")
+            .mock("POST", "/api/jobs/job-1/token")
+            .match_header("authorization", "Bearer test-credential")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"token": "job-token"}).to_string())
+            .with_body(
+                json!({
+                    "job_id": "job-1", "hostname": "job.test",
+                    "token": "job-token", "expires_at": "2030-01-02T03:04:05Z"
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let client = product_client(&server);
@@ -966,6 +1019,128 @@ mod tests {
         assert_eq!(client.jobs().token("job-1").unwrap(), "job-token");
         logs.assert();
         token.assert();
+    }
+
+    #[test]
+    fn lb_token_preserves_prefix_status_and_redacts_malformed_responses() {
+        let mut server = Server::new();
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace.jsonl");
+        let client = HyperCliClient::new_with_product_api_base(
+            ClientConfig {
+                api_base: Url::parse("https://unused.example/agents").unwrap(),
+                api_key: SecretString::from("fake-account"),
+                trace_file: Some(trace.clone()),
+                timeout: None,
+            },
+            Url::parse(&format!("{}/prefix/api/", server.url())).unwrap(),
+        )
+        .unwrap();
+        for status in [409, 200] {
+            let mint = server
+                .mock("POST", "/prefix/api/jobs/a%2Fb%3F%23/token")
+                .match_header("authorization", "Bearer fake-account")
+                .with_status(status)
+                .with_body("fake-lb-secret")
+                .create();
+            let error = client.jobs().token("a/b?#").unwrap_err();
+            if status == 409 {
+                assert_eq!(error.status(), Some(reqwest::StatusCode::CONFLICT));
+            } else {
+                assert!(matches!(error, HyperCliError::InvalidResponse(_)));
+            }
+            assert!(!format!("{error} {error:?}").contains("fake-"));
+            mint.assert();
+        }
+        let trace = std::fs::read_to_string(trace).unwrap();
+        assert!(trace.contains("jobs.token"));
+        assert!(!trace.contains("fake-"));
+    }
+
+    #[test]
+    fn lb_token_requires_a_valid_zoned_expiry() {
+        let mut server = Server::new();
+        let client = product_client(&server);
+        let mut mismatches = Vec::new();
+        for (expiry, valid) in [
+            ("2030-01-02T03:04:05Z", true),
+            ("2032-02-29T23:59:59.123+05:30", true),
+            ("2000-02-29T00:00:00-07:00", true),
+            ("2030-01-02T03:04:05", false),
+            ("2030-01-02T24:04:05Z", false),
+            ("2030-01-02T03:60:05Z", false),
+            ("2030-01-02T03:04:60Z", false),
+            ("2030-01-02T03:04:05+24:00", false),
+            ("2030-01-02T03:04:05-01:60", false),
+            ("2030-01-02T03:04:05+0100", false),
+            ("2030/01/02T03:04:05Z", false),
+            ("2030-01-02 03:04:05Z", false),
+            ("2030-01-02T03-04-05Z", false),
+            ("2030-01-02T03:04:05.Z", false),
+            ("2030-02-29T03:04:05Z", false),
+            ("2100-02-29T03:04:05Z", false),
+            ("2030-04-31T03:04:05Z", false),
+        ] {
+            let mint = server
+                .mock("POST", "/api/jobs/job-1/token")
+                .with_body(
+                    json!({
+                        "job_id": "job-1", "hostname": "job.test",
+                        "token": "fake-lb-secret", "expires_at": expiry
+                    })
+                    .to_string(),
+                )
+                .create();
+            let accepted = match client.jobs().token("job-1") {
+                Ok(token) => {
+                    assert_eq!(token, "fake-lb-secret");
+                    true
+                }
+                Err(HyperCliError::InvalidResponse(_)) => false,
+                Err(_) => panic!("unexpected mint error for {expiry}"),
+            };
+            mint.assert();
+            if accepted != valid {
+                mismatches.push(expiry);
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "wrong expiry verdict: {mismatches:?}"
+        );
+    }
+
+    #[test]
+    fn lb_token_rejects_incomplete_or_unrelated_responses_without_echoing_them() {
+        let mut server = Server::new();
+        let client = product_client(&server);
+        let valid = json!({
+            "job_id": "job-1", "hostname": "job.test",
+            "token": "fake-lb-secret", "expires_at": "2030-01-02T03:04:05Z"
+        });
+        let mut bodies = vec!["fake-lb-secret".to_string()];
+        for (field, invalid) in [
+            ("job_id", "other"),
+            ("hostname", " "),
+            ("token", ""),
+            ("expires_at", "invalid"),
+        ] {
+            let mut body = valid.clone();
+            body[field] = json!(invalid);
+            bodies.push(body.to_string());
+            body.as_object_mut().unwrap().remove(field);
+            bodies.push(body.to_string());
+        }
+        for body in bodies {
+            let mint = server
+                .mock("POST", "/api/jobs/job-1/token")
+                .with_body(body)
+                .create();
+            let error = client.jobs().token("job-1").unwrap_err();
+            assert!(matches!(error, HyperCliError::InvalidResponse(_)));
+            assert!(!format!("{error} {error:?}").contains("fake-lb-secret"));
+            mint.assert();
+        }
     }
 
     #[test]

@@ -9,7 +9,10 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from .socket_access import bearer_socket_url
+import httpx
+from websockets.exceptions import ConnectionClosed
+
+from .socket_access import connect_job_socket, socket_diagnostic
 from .vllm_totals import VllmTotals, fetch_vllm_totals
 
 if TYPE_CHECKING:
@@ -17,6 +20,12 @@ if TYPE_CHECKING:
 
 
 TERMINAL_JOB_STATES = {"succeeded", "failed", "terminated", "canceled", "cancelled"}
+
+
+def _check_close_diagnostic(exc: ConnectionClosed, credential: str) -> None:
+    if not socket_diagnostic(str(exc), credential, ""):
+        code = exc.rcvd.code if exc.rcvd else 1006
+        raise RuntimeError(f"job socket closed (code {code})") from None
 
 
 def _parse_runtime_seconds(value: object) -> int | None:
@@ -408,8 +417,31 @@ class Jobs:
         endpoint on the platform key; present it as ``Authorization: Bearer``
         (or exchange it for the browser cookie flow on the job hostname).
         """
-        data = self._http.post(f"/api/jobs/{job_id}/token")
-        return data.get("token", "")
+        try:
+            data = self._http.post(f"/api/jobs/{quote(job_id, safe='')}/token")
+        except (httpx.RequestError, httpx.InvalidURL) as exc:
+            raise RuntimeError(f"job token mint failed ({type(exc).__name__})") from None
+        except ValueError:
+            raise ValueError("invalid job token response") from None
+        if (
+            not isinstance(data, dict)
+            or data.get("job_id") != job_id
+            or not all(isinstance(data.get(k), str) and data[k].strip()
+                       for k in ("job_id", "hostname", "token", "expires_at"))
+        ):
+            raise ValueError("invalid job token response")
+        expiry = data["expires_at"]
+        # Python 3.10's fromisoformat requires an explicit offset instead of Z.
+        if expiry.endswith("Z"):
+            expiry = expiry[:-1] + "+00:00"
+        try:
+            expires_at = datetime.fromisoformat(expiry)
+            if expires_at.tzinfo is None:
+                raise ValueError
+            expires_at.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            raise ValueError("invalid job token response") from None
+        return data["token"]
 
     def vllm_totals(
         self, job_id: str, model: str, *, port: int = 8000, timeout: int = 30
@@ -465,13 +497,10 @@ class Jobs:
         Returns:
             WebSocket connection for bidirectional shell I/O.
         """
-        import websockets
-
-        url = bearer_socket_url(
-            self._ws_base(), f"/orchestra/ws/shell/{job_id}?shell={quote(shell, safe='')}",
-            self._http.api_key, api_base=self._http.base_url,
+        return await connect_job_socket(
+            self._http, "/orchestra/ws/shell", job_id, query={"shell": shell},
+            ping_interval=20, ping_timeout=20,
         )
-        return await websockets.connect(url, ping_interval=20, ping_timeout=20)
 
     async def metrics_stream(self, job_id: str, *, interval: int = 5) -> AsyncIterator[JobMetrics]:
         """Stream job-scoped GPU metrics snapshots over the Orchestra metrics WebSocket.
@@ -480,29 +509,32 @@ class Jobs:
         ``metrics_error`` frames fail the stream. Treat them as live reads;
         call :meth:`get` when an authoritative snapshot is required.
         """
-        import websockets
-
-        url = bearer_socket_url(
-            self._ws_base(), f"/orchestra/ws/metrics/jobs/{job_id}?interval={int(interval)}",
-            self._http.api_key, api_base=self._http.base_url,
+        ws = await connect_job_socket(
+            self._http, "/orchestra/ws/metrics/jobs", job_id, query={"interval": int(interval)},
+            ping_interval=20, ping_timeout=20,
         )
-        ws = await websockets.connect(url, ping_interval=20, ping_timeout=20)
         try:
             async for raw in ws:
                 try:
                     payload = json.loads(raw)
-                except (TypeError, ValueError) as exc:
+                except (TypeError, ValueError):
                     # ts fails the stream on an unparseable metrics frame
                     # (jobs.ts:396-409); non-dict payloads with no event
                     # key simply fall through below.
-                    raise RuntimeError("invalid metrics frame") from exc
+                    raise RuntimeError("invalid metrics frame") from None
                 if not isinstance(payload, dict):
                     continue
                 event = payload.get("event")
                 if event == "metrics_snapshot":
                     yield JobMetrics.from_dict(payload.get("data") or {})
                 elif event == "metrics_error":
-                    raise RuntimeError(str(payload.get("detail") or "metrics stream failed"))
+                    detail = str(payload.get("detail") or "metrics stream failed")
+                    raise RuntimeError(socket_diagnostic(
+                        detail, self._http.api_key, "metrics stream failed",
+                    ))
+        except ConnectionClosed as exc:
+            _check_close_diagnostic(exc, self._http.api_key)
+            raise
         finally:
             await ws.close()
 
@@ -526,13 +558,9 @@ class Jobs:
         Treat events as wakeups; call :meth:`get` when an authoritative job
         snapshot is required. Malformed frames are ignored, never an error.
         """
-        import websockets
-
-        url = bearer_socket_url(
-            self._ws_base(), f"/orchestra/ws/lifecycle/{job_id}",
-            self._http.api_key, api_base=self._http.base_url,
+        ws = await connect_job_socket(
+            self._http, "/orchestra/ws/lifecycle", job_id, ping_interval=20, ping_timeout=20,
         )
-        ws = await websockets.connect(url, ping_interval=20, ping_timeout=20)
         try:
             async for raw in ws:
                 try:
@@ -542,14 +570,11 @@ class Jobs:
                 if not isinstance(payload, dict):
                     continue
                 yield JobLifecycleEvent.from_dict(payload)
+        except ConnectionClosed as exc:
+            _check_close_diagnostic(exc, self._http.api_key)
+            raise
         finally:
             await ws.close()
-
-
-    def _ws_base(self) -> str:
-        ws_base = self._http.base_url.replace("https://", "wss://").replace("http://", "ws://")
-        return ws_base.removesuffix("/api")
-
 
 
 # Utility functions for finding jobs

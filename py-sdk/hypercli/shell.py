@@ -10,12 +10,10 @@ Protocol (text frames):
 """
 import asyncio
 from typing import TYPE_CHECKING, Callable, Optional
-from urllib.parse import quote
 
 import websockets
 
-from .socket_access import bearer_socket_url
-from .config import get_api_url, get_ws_url
+from .socket_access import connect_job_socket, socket_diagnostic
 
 if TYPE_CHECKING:
     from .client import HyperCLI
@@ -42,12 +40,8 @@ async def shell_connect(
     Returns:
         ShellSession object for sending input and managing the connection.
     """
-    url = bearer_socket_url(
-        get_ws_url(), f"{WS_SHELL_PATH}/{job_id}?shell={quote(shell, safe='')}",
-        client._api_key, api_base=get_api_url(),
-    )
-    ws = await websockets.connect(
-        url,
+    ws = await connect_job_socket(
+        client._http, WS_SHELL_PATH, job_id, query={"shell": shell},
         ping_interval=30,
         ping_timeout=20,
         close_timeout=5,
@@ -56,6 +50,7 @@ async def shell_connect(
     )
 
     session = ShellSession(ws, on_output=on_output, on_close=on_close)
+    session._credential = client._http.api_key
     session._reader_task = asyncio.create_task(session._read_loop())
     return session
 
@@ -72,6 +67,7 @@ class ShellSession:
         self._ws = ws
         self._on_output = on_output
         self._on_close = on_close
+        self._credential = None
         self._reader_task: Optional[asyncio.Task] = None
         self._closed = False
 
@@ -106,14 +102,15 @@ class ShellSession:
                 if self._on_output:
                     self._on_output(message)
         except websockets.ConnectionClosed as e:
-            reason = e.reason or f"code {e.code}"
             if self._on_close and not self._closed:
-                self._on_close(reason)
+                code = f"code {e.rcvd.code if e.rcvd else 1006}"
+                reason = e.rcvd.reason if e.rcvd else ""
+                self._on_close(socket_diagnostic(reason or code, self._credential, code))
         except asyncio.CancelledError:
             pass
         except Exception as e:
             if self._on_close and not self._closed:
-                self._on_close(str(e))
+                self._on_close(socket_diagnostic(str(e), self._credential, "shell connection closed"))
         finally:
             self._closed = True
 

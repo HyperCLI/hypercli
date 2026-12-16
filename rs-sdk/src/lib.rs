@@ -115,7 +115,6 @@ pub use integrations::{
     IntegrationsApiError, IntegrationsClient, IntegrationsError, LabelReceipt, Provider,
     TokenResponse, UpdateReceipt,
 };
-pub use job_admission::{JobTicket, JobTicketPurpose, JOB_TICKET_PROTOCOL};
 pub use job_shell::ShellSession;
 pub use jobs::{
     find_by_hostname, find_by_ip, is_uuid, CreateJobOptions, Job, JobExecResult, JobListFilters,

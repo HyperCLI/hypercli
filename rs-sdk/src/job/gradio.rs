@@ -153,7 +153,6 @@ mod tests {
     fn job_record(hostname: Option<&str>) -> Job {
         Job::from_value(&json!({
             "job_id": "1234-5678",
-            "job_key": "key-1",
             "state": "running",
             "gpu_type": "l4",
             "gpu_count": 1,
@@ -175,10 +174,17 @@ mod tests {
     fn base_url_and_credentials_follow_the_lb_and_auth_switches() {
         let mut server = Server::new();
         let token_mock = server
-            .mock("GET", "/api/jobs/1234-5678/token")
+            .mock("POST", "/api/jobs/1234-5678/token")
+            .match_header("authorization", "Bearer secret")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"token": "job-token-1"}).to_string())
+            .with_body(
+                json!({
+                    "job_id": "1234-5678", "hostname": "gradio.test.local",
+                    "token": "job-token-1", "expires_at": "2030-01-02T03:04:05+00:00"
+                })
+                .to_string(),
+            )
             .expect(1)
             .create();
         let root = client(&server);
@@ -219,7 +225,7 @@ mod tests {
             .with_header("content-type", "application/json")
             .with_body(
                 json!({
-                    "job_id": "1234-5678", "job_key": "key-1", "state": "running",
+                    "job_id": "1234-5678", "state": "running",
                     "gpu_type": "l4", "gpu_count": 1, "region": "us",
                     "price_per_hour": 1.25, "price_per_second": 0.0,
                     "docker_image": "ghcr.io/example/whisperx-gradio:latest",
@@ -259,7 +265,7 @@ mod tests {
             .with_header("content-type", "application/json")
             .with_body(
                 json!({
-                    "job_id": "1234-5678", "job_key": "key-1", "state": "running",
+                    "job_id": "1234-5678", "state": "running",
                     "gpu_type": "l40s", "gpu_count": 1, "region": "us",
                     "price_per_hour": 1.25, "price_per_second": 0.0,
                     "docker_image": "image", "runtime": 3600, "elapsed": 0, "time_left": 3600,

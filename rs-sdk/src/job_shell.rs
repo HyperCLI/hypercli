@@ -7,15 +7,11 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::tungstenite::Message;
 
-use crate::job_admission::{
-    connect_job_stream, open_with_fallback, Handshake, JobSocketTarget, JobStream, JobTicketPurpose,
-};
+use crate::job_admission::JobStream;
 use crate::HyperCliError;
 
-type ShellSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// Interactive shell session over `/orchestra/ws/shell/{job_id}`.
 ///
 /// Protocol: the client sends raw stdin text, or the xterm resize sequence
@@ -23,79 +19,10 @@ type ShellSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// sends raw stdout/stderr text frames. Received text goes to the
 /// `on_output` callback; the session surfaces a close reason through
 /// `on_close`. One socket per job shell: closing ends the session, and a
-/// new [`HyperCliClient::job_shell`] call dials a fresh one.
+/// new [`crate::JobsClient::shell_session`] call dials a fresh one.
 pub struct ShellSession {
-    socket: Option<ShellSocket>,
+    socket: Option<JobStream>,
     closed: bool,
-}
-
-/// The legacy shell dial URL: the job key rides in the query, as it always has.
-fn shell_legacy_url(mut ws_base: url::Url, job_id: &str, job_key: &str, shell: &str) -> url::Url {
-    ws_base.set_path(&format!("orchestra/ws/shell/{job_id}"));
-    ws_base
-        .query_pairs_mut()
-        .append_pair("token", job_key)
-        .append_pair("shell", shell);
-    ws_base
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn shell_connect(
-    ws_base: url::Url,
-    job_id: &str,
-    job_key: &str,
-    shell: &str,
-    timeout: Duration,
-) -> Result<ShellSession, HyperCliError> {
-    if job_id.is_empty() {
-        return Err(HyperCliError::InvalidResponse("job_id is required".into()));
-    }
-    if job_key.trim().is_empty() {
-        return Err(HyperCliError::InvalidResponse(
-            "job shell requires the job key".into(),
-        ));
-    }
-    match connect_shell(
-        JobSocketTarget::by_job_key(shell_legacy_url(ws_base, job_id, job_key, shell)),
-        timeout,
-    )
-    .await?
-    {
-        Handshake::Open(session) => Ok(session),
-        Handshake::Refused => Err(HyperCliError::Transport(
-            "job shell connect failed: the job_key was refused".to_owned(),
-        )),
-    }
-}
-
-/// Dial one job shell socket: by ticket, which travels only as the
-/// `Sec-WebSocket-Protocol` header, or by the legacy URL already carrying the
-/// job key. A refusal of the upgrade is reported, not treated as a transport
-/// error, so the caller can retry the dial by job key.
-pub(crate) async fn connect_shell(
-    target: JobSocketTarget,
-    timeout: Duration,
-) -> Result<Handshake<ShellSession>, HyperCliError> {
-    let request = target.handshake_request("invalid job shell request")?;
-    let socket =
-        match tokio::time::timeout(timeout, tokio_tungstenite::connect_async(request)).await {
-            Ok(result) => result,
-            Err(_) => {
-                return Err(HyperCliError::Transport(
-                    "job shell connect timed out".into(),
-                ));
-            }
-        };
-    match socket {
-        Ok((socket, _)) => Ok(Handshake::Open(ShellSession {
-            socket: Some(socket),
-            closed: false,
-        })),
-        Err(tokio_tungstenite::tungstenite::Error::Http(_)) => Ok(Handshake::Refused),
-        Err(error) => Err(HyperCliError::Transport(format!(
-            "job shell connect failed: {error}"
-        ))),
-    }
 }
 
 impl ShellSession {
@@ -215,65 +142,23 @@ fn split_log_lines(dump: &str, tail: usize) -> Vec<String> {
 
 impl crate::JobsClient<'_> {
     /// Connect to a running job's interactive shell
-    /// (`/orchestra/ws/shell/{job_id}`). The dial is admitted by a ticket
-    /// minted for it that names the shell; a deployment that issues no ticket,
-    /// or refuses the ticket at the handshake, is dialed with the job key,
-    /// like [`crate::JobsClient::shell_session_with_key`]. One session per
-    /// socket, no reconnection.
     pub async fn shell_session(
         &self,
         job_id: &str,
         shell: Option<&str>,
     ) -> Result<ShellSession, HyperCliError> {
-        if job_id.is_empty() {
-            return Err(HyperCliError::InvalidResponse("job_id is required".into()));
-        }
-        let shell = shell.unwrap_or("/bin/bash");
-        let ws_base = self.client.product_ws_url(&[""])?;
-        let retry_base = ws_base.clone();
-        let target =
-            self.client
-                .job_socket_target(
-                    job_id,
-                    JobTicketPurpose::Shell,
-                    Some(shell),
-                    &["orchestra", "ws", "shell", job_id],
-                    |job_key| async move {
-                        Ok(shell_legacy_url(ws_base.clone(), job_id, &job_key, shell))
-                    },
-                )
-                .await?;
-        open_with_fallback(
-            target,
-            |dial| connect_shell(dial, Duration::from_secs(10)),
-            || async move {
-                self.client
-                    .legacy_job_target(job_id, |job_key| async move {
-                        Ok(shell_legacy_url(retry_base, job_id, &job_key, shell))
-                    })
-                    .await
-            },
-            &format!("job {job_id} (shell)"),
-        )
-        .await
-    }
-
-    /// The expanded shell-dial form with the job key already in hand.
-    pub async fn shell_session_with_key(
-        &self,
-        job_id: &str,
-        job_key: &str,
-        shell: Option<&str>,
-    ) -> Result<ShellSession, HyperCliError> {
-        let ws_base = self.client.product_ws_url(&[""])?;
-        shell_connect(
-            ws_base,
+        let target = self.client.job_socket(
+            &["shell"],
             job_id,
-            job_key,
-            shell.unwrap_or("/bin/bash"),
-            Duration::from_secs(10),
-        )
-        .await
+            Some(("shell", shell.unwrap_or("/bin/bash"))),
+        )?;
+        let socket = tokio::time::timeout(Duration::from_secs(10), target.connect())
+            .await
+            .map_err(|_| HyperCliError::Transport("job shell connect timed out".into()))??;
+        Ok(ShellSession {
+            socket: Some(socket),
+            closed: false,
+        })
     }
 
     /// stream_logs: fetch existing logs ONCE over REST (bounded), stream
@@ -336,9 +221,6 @@ impl crate::JobsClient<'_> {
                 on_line(&line);
             }
         }
-        // Stream leg, admitted by a ticket minted for this dial or, when the
-        // API issues none or refuses the ticket, by the job key. No polling;
-        // bounded by terminal-state polling of the job itself.
         let mut socket = self.open_job_logs_socket(job_id).await?;
         loop {
             tokio::select! {
@@ -376,48 +258,14 @@ impl crate::JobsClient<'_> {
         Ok(())
     }
 
-    /// The logs socket for one dial: by admission ticket when the API issues
-    /// one, otherwise by the job key exactly as before.
-    pub(crate) async fn job_logs_target(
-        &self,
-        job_id: &str,
-    ) -> Result<JobSocketTarget, HyperCliError> {
-        self.client
-            .job_socket_target(
-                job_id,
-                JobTicketPurpose::Logs,
-                None,
-                &["orchestra", "ws", "logs", job_id],
-                |job_key| async move {
-                    self.client
-                        .product_ws_url(&["orchestra", "ws", "logs", &job_key])
-                },
-            )
-            .await
-    }
-
-    /// Open the log stream's socket: by the ticket minted for this dial, or,
-    /// when the API issues none or refuses the ticket at the handshake, once
-    /// by the job key.
     pub(crate) async fn open_job_logs_socket(
         &self,
         job_id: &str,
     ) -> Result<JobStream, HyperCliError> {
-        let target = self.job_logs_target(job_id).await?;
-        open_with_fallback(
-            target,
-            |dial| connect_job_stream(dial, "invalid job logs request"),
-            || async move {
-                self.client
-                    .legacy_job_target(job_id, |job_key| async move {
-                        self.client
-                            .product_ws_url(&["orchestra", "ws", "logs", &job_key])
-                    })
-                    .await
-            },
-            &format!("job {job_id} (logs)"),
-        )
-        .await
+        self.client
+            .job_socket(&["logs"], job_id, None)?
+            .connect()
+            .await
     }
 
     /// fetch_logs: the bounded one-time REST read as a line list
@@ -501,7 +349,7 @@ mod tests {
         let client = client_with(product_base);
         let mut session = client
             .jobs()
-            .shell_session_with_key("11111111-1111-4111-8111-111111111111", "job-key-1", None)
+            .shell_session("11111111-1111-4111-8111-111111111111", None)
             .await
             .unwrap();
         assert!(!session.closed());
@@ -519,25 +367,24 @@ mod tests {
             uri.contains("/orchestra/ws/shell/11111111-1111-4111-8111-111111111111"),
             "{uri}"
         );
-        assert!(uri.contains("token=job-key-1"), "{uri}");
+        assert!(uri.contains("token=secret"), "{uri}");
         // The default shell value percent-encodes in the query like any value
         // pair would on the wire.
         assert!(uri.contains("shell=%2Fbin%2Fbash"), "{uri}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn shell_session_requires_an_identity_and_a_key() {
-        let client = client_with(Url::parse("http://127.0.0.1:1").unwrap());
-        assert!(client
-            .jobs()
-            .shell_session_with_key("", "key", None)
-            .await
-            .is_err());
-        assert!(client
-            .jobs()
-            .shell_session_with_key("job-1", "", None)
-            .await
-            .is_err());
+    async fn shell_session_requires_an_identity_and_a_credential() {
+        let mut client = client_with(Url::parse("http://127.0.0.1:1").unwrap());
+        assert!(matches!(
+            client.jobs().shell_session("", None).await,
+            Err(HyperCliError::InvalidResponse(_))
+        ));
+        client.api_key = SecretString::from("");
+        assert!(matches!(
+            client.jobs().shell_session("job-1", None).await,
+            Err(HyperCliError::InvalidResponse(_))
+        ));
     }
 
     #[test]

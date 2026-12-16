@@ -274,7 +274,6 @@ mod tests {
     fn job_payload(state: &str, hostname: Option<&str>) -> serde_json::Value {
         json!({
             "job_id": "1234-5678",
-            "job_key": "key-1",
             "state": state,
             "gpu_type": "l40s",
             "gpu_count": 1,
