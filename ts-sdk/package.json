@@ -72,6 +72,10 @@
       "import": "./dist/http.js",
       "types": "./dist/http.d.ts"
     },
+    "./errors": {
+      "import": "./dist/errors.js",
+      "types": "./dist/errors.d.ts"
+    },
     "./artifact-authoring-catalog.json": "./generated/artifact-authoring-catalog.json"
   },
   "files": [

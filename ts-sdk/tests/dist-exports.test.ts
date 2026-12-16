@@ -37,6 +37,12 @@ describe('dist export parity', () => {
     const root = await import('../dist/index.js');
     expect(root.APP_VERSION).toBe(pkg.version);
   });
+  it('exposes APIError through the package errors subpath', async () => {
+    const { APIError } = await import('@hypercli.com/sdk/errors');
+    const error = new APIError(403, 'forbidden');
+    expect(error).toBeInstanceOf(APIError);
+    expect(error.statusCode).toBe(403);
+  });
   it('exports the flat Agent surface and pi defaults from root and agents entry points', async () => {
     const root = await import('../dist/index.js');
     const agents = await import('../dist/agents.js');
