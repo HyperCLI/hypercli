@@ -1058,8 +1058,8 @@ export interface AgentUiAvatarMeta {
 export interface AgentUiMeta {
   description?: string | null;
   /**
-   * Short greeting the agent shows at the top of a new chat. Backend accepts a
-   * strict nonblank string of at most 2000 characters; null on write clears it.
+   * Write-compat only: PATCHes still accept it (a strict string of at most
+   * 2000 characters; null clears it), but reads no longer project it.
    */
   intro?: string | null;
   /**

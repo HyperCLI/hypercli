@@ -121,7 +121,7 @@ hyper jobs cancel "$JOB_ID" --yes
 
 ## Secrets and failures
 
-- Dry runs print environment values. JSON output from `create`, `list`, `get`, and `extend` includes `jobKey`; `token` prints a service credential. Keep these out of logs and artifacts. Streaming sockets take short-lived admission tickets (`POST /api/jobs/{job_id}/ticket`), which are credentials too.
+- Dry runs print environment values. Job responses no longer carry `jobKey`; `token` prints a service credential. Keep these out of logs and artifacts. Streaming sockets dial with the client's own credential as `?token=` — no per-dial mint.
 - Stop on `401` or `403`; fix the credential or grant instead of retrying.
 - After a create timeout or connection error, run `hyper jobs list` before retrying. A duplicate create can bill twice.
 - Exit status 2 means local usage validation failed and no request was sent.

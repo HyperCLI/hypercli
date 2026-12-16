@@ -1931,7 +1931,7 @@
     "/api/jobs/{job_id}/token": {
       "post": {
         "summary": "Mint Published Port Token",
-        "description": "Mint the published-port (lb) access token for a job.\n\nMints a 48h bearer JWT for the job's HTTPS endpoint on the platform key\nwith the job's id as its audience (the on-host binding): present it as\n`Authorization: Bearer <token>` on the job hostname, or exchange it for\nthe browser cookie flow at the host's `/_jwt_auth`.\n\n**Auth:** account\nJWT, API key or x402 access key. The caller must own the job (or hold a\nlive x402 access key for it) and hold the job grant.",
+        "description": "Mint the published-port (lb) access token for a job.\n\nMints a 48h bearer JWT for the job's HTTPS endpoint on the platform key\nwith the job's hostname as its audience (the on-host binding): present it as\n`Authorization: Bearer <token>` on the job hostname, or exchange it for\nthe browser cookie flow at the host's `/_jwt_auth`.\n\n**Auth:** account\nJWT, API key or x402 access key. The caller must own the job (or hold a\nlive x402 access key for it) and hold the job grant.",
         "operationId": "mint_job_lb_token_api_jobs__job_id__token_post",
         "responses": {
           "200": {
@@ -5438,31 +5438,25 @@
             "title": "Job Id"
           },
           "token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Token"
           },
           "hostname": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Hostname"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
           }
         },
         "type": "object",
         "required": [
-          "job_id"
+          "job_id",
+          "hostname",
+          "token",
+          "expires_at"
         ],
         "title": "JobTokenResponse",
         "description": "Response for job JWT token"
