@@ -175,7 +175,11 @@ async function* websocketJsonStream<T>(
     resolveDone();
   }));
   cleanups.push(addSocketListener(socket, 'error', () => {
-    fail(new Error(opened ? 'WebSocket connection failed' : 'WebSocket connection was refused before it opened'));
+    if (opened) {
+      fail(new Error('WebSocket connection failed'));
+    }
+    // Before open, wait for the mandated close event: its code/reason are the
+    // authoritative Director admission result, not the generic browser error.
   }));
 
   const abort = () => {

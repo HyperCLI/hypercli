@@ -126,6 +126,7 @@ describe('browser job log stream', () => {
     const first = stream.next();
     await waitUntil(() => sockets.length === 1);
     const socket = sockets[0]!;
+    socket.emit('error');
     socket.emit('close', { code: 4403, reason: 'Invalid credential: denied' });
 
     const error = await first.catch((cause: unknown) => cause);
