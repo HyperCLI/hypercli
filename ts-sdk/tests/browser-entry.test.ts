@@ -169,6 +169,7 @@ describe('browser entry', () => {
 
     expect(client.jobs).toBeInstanceOf(BrowserJobs);
     expect(typeof client.jobs.lifecycleStream).toBe('function');
+    expect(typeof client.jobs.logsStream).toBe('function');
     expect(typeof client.jobs.metricsStream).toBe('function');
   });
 

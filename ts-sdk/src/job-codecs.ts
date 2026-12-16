@@ -36,6 +36,10 @@ export interface JobLifecycleEvent {
   payload: Record<string, unknown>;
 }
 
+export type JobLogEvent =
+  | { type: 'snapshot'; logs: string }
+  | { type: 'log'; log: string };
+
 export interface GPUMetrics {
   index: number;
   name: string;
@@ -170,6 +174,21 @@ export function lifecycleEventFromDict(data: any): JobLifecycleEvent {
     runtime: typeof data?.runtime === 'number' ? data.runtime : undefined,
     payload: data && typeof data === 'object' ? { ...data } : {},
   };
+}
+
+export function jobLogEventFromDict(data: any): JobLogEvent | undefined {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('invalid job log frame');
+  }
+  if (data.event === 'log_snapshot') {
+    if (typeof data.logs !== 'string') throw new Error('log_snapshot.logs must be a string');
+    return { type: 'snapshot', logs: data.logs };
+  }
+  if (data.event === 'log') {
+    if (typeof data.log !== 'string') throw new Error('log.log must be a string');
+    return { type: 'log', log: data.log };
+  }
+  return undefined;
 }
 
 export function gpuMetricsFromDict(data: any): GPUMetrics {

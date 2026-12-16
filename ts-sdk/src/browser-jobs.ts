@@ -9,11 +9,13 @@ import {
 import {
   jobFromDict,
   jobListPageFromDict,
+  jobLogEventFromDict,
   jobMetricsFromDict,
   lifecycleEventFromDict,
   normalizeTags,
   type Job,
   type JobLifecycleEvent,
+  type JobLogEvent,
   type JobListPage,
   type JobMetrics,
 } from './job-codecs.js';
@@ -84,28 +86,24 @@ function frameText(data: unknown): string {
 async function* websocketJsonStream<T>(
   target: SocketTarget,
   parseFrame: (frame: any) => T | undefined,
+  signal?: AbortSignal,
 ): AsyncGenerator<T> {
-  // Open the socket and wait for `open`; a dial Director refuses fails the
-  // stream with that error (the credential and the check call decided it).
-  const socket = await new Promise<BrowserWebSocket>((resolve, reject) => {
-    const socket = openSocket(getBrowserWebSocket(), target);
-    const cleanups = [
-      addSocketListener(socket, 'open', () => {
-        cleanups.forEach((cleanup) => cleanup());
-        resolve(socket);
-      }),
-      addSocketListener(socket, 'error', () => {
-        cleanups.forEach((cleanup) => cleanup());
-        reject(new Error('WebSocket connection was refused before it opened'));
-      }),
-    ];
-  });
+  if (signal?.aborted) return;
+
+  const socket = openSocket(getBrowserWebSocket(), target);
   const queue: T[] = [];
   const cleanups: Array<() => void> = [];
+  let opened = false;
   let done = false;
   let failed: Error | null = null;
   let pending: ((value: IteratorResult<T>) => void) | null = null;
   let rejectPending: ((error: Error) => void) | null = null;
+  let resolveOpen: (() => void) | undefined;
+  let rejectOpen: ((error: Error) => void) | undefined;
+  const openPromise = new Promise<void>((resolve, reject) => {
+    resolveOpen = resolve;
+    rejectOpen = reject;
+  });
 
   const resolveNext = (value: T) => {
     if (pending) {
@@ -117,9 +115,21 @@ async function* websocketJsonStream<T>(
     }
   };
 
-  const fail = (error: Error) => {
+  const resolveDone = () => {
+    if (pending) {
+      pending({ done: true, value: undefined });
+      pending = null;
+      rejectPending = null;
+    }
+  };
+
+  const fail = (cause: unknown) => {
+    if (done || failed) return;
+    const error = cause instanceof Error ? cause : new Error('invalid WebSocket frame');
     failed = error;
     done = true;
+    queue.length = 0;
+    if (!opened) rejectOpen?.(error);
     if (rejectPending) {
       rejectPending(error);
       pending = null;
@@ -127,28 +137,61 @@ async function* websocketJsonStream<T>(
     }
   };
 
+  // Attach every listener immediately. Director can send log_snapshot directly
+  // after accept, before the consumer attaches or requests its first item.
+  cleanups.push(addSocketListener(socket, 'open', () => {
+    if (done) return;
+    opened = true;
+    resolveOpen?.();
+  }));
   cleanups.push(addSocketListener(socket, 'message', (event) => {
+    if (done || failed) return;
     try {
       const parsed = JSON.parse(frameText(event.data));
       const value = parseFrame(parsed);
       if (value !== undefined) resolveNext(value);
     } catch (error) {
-      fail(error instanceof Error ? error : new Error('invalid WebSocket frame'));
+      fail(error);
     }
   }));
   cleanups.push(addSocketListener(socket, 'close', () => {
+    if (done) return;
     done = true;
-    if (pending) {
-      pending({ done: true, value: undefined });
-      pending = null;
-      rejectPending = null;
+    if (!opened) {
+      const error = new Error('WebSocket closed before it opened');
+      failed = error;
+      rejectOpen?.(error);
+      if (rejectPending) {
+        rejectPending(error);
+        pending = null;
+        rejectPending = null;
+      }
+      return;
     }
+    resolveDone();
   }));
   cleanups.push(addSocketListener(socket, 'error', () => {
-    fail(new Error('WebSocket connection failed'));
+    fail(new Error(opened ? 'WebSocket connection failed' : 'WebSocket connection was refused before it opened'));
   }));
 
+  const abort = () => {
+    if (done) return;
+    done = true;
+    queue.length = 0;
+    resolveOpen?.();
+    resolveDone();
+    try {
+      socket.close();
+    } catch {
+      // The finally block below makes a best-effort close as well.
+    }
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+
   try {
+    await openPromise;
+    if (failed) throw failed;
     while (!done || queue.length > 0) {
       if (failed) throw failed;
       const value = queue.shift();
@@ -164,6 +207,7 @@ async function* websocketJsonStream<T>(
       yield result.value;
     }
   } finally {
+    signal?.removeEventListener('abort', abort);
     for (const cleanup of cleanups) cleanup();
     socket.close();
   }
@@ -223,6 +267,22 @@ export class BrowserJobs {
     return data.logs || '';
   }
 
+  /** One bearer-admitted dial of Director's typed job log stream. */
+  async *logsStream(
+    jobId: string,
+    options: { signal?: AbortSignal } = {},
+  ): AsyncGenerator<JobLogEvent> {
+    const target: SocketTarget = {
+      url: bearerSocketUrl(
+        productWsBase(this.http),
+        `/orchestra/ws/logs/${encodeURIComponent(jobId)}`,
+        clientCredential(this.http),
+        this.http.base,
+      ),
+    };
+    yield* websocketJsonStream(target, jobLogEventFromDict, options.signal);
+  }
+
   async metrics(jobId: string): Promise<JobMetrics> {
     const stream = this.metricsStream(jobId, { interval: 60 });
     const result = await stream.next();
@@ -233,7 +293,7 @@ export class BrowserJobs {
 
   async *metricsStream(
     jobId: string,
-    options: { interval?: number } = {},
+    options: { interval?: number; signal?: AbortSignal } = {},
   ): AsyncGenerator<JobMetrics> {
     const interval = options.interval ?? 5;
     const metricsPath = (id: string) => `/orchestra/ws/metrics/jobs/${encodeURIComponent(id)}?interval=${encodeURIComponent(String(interval))}`;
@@ -248,7 +308,7 @@ export class BrowserJobs {
       }
       if (parsed?.event !== 'metrics_snapshot') return undefined;
       return jobMetricsFromDict(parsed.data || {});
-    });
+    }, options.signal);
   }
 
   async *lifecycleStream(jobId: string): AsyncGenerator<JobLifecycleEvent> {

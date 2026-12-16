@@ -29,6 +29,7 @@ export type {
   Job,
   JobLifecycleEvent,
   JobListPage,
+  JobLogEvent,
   JobMetrics,
 } from './job-codecs.js';
 
