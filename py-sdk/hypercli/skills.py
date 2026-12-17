@@ -34,6 +34,14 @@ class CatalogSkill:
     related_skills: list[str] = field(default_factory=list)
     # The one persona this skill belongs to; None on general skills.
     persona: str | None = None
+    # The product MCP tool names this skill teaches; None on un-adopted skills.
+    tools: list[str] | None = None
+    # The first-run marker path (authored or default-derived); None on a legacy catalog.
+    firstrun_path: str | None = None
+    # sha256 of the exact served markdown bytes; None on a legacy catalog.
+    sha256: str | None = None
+    # Byte length of the served markdown; None on a legacy catalog.
+    bytes: int | None = None
 
 
 @dataclass
@@ -60,6 +68,44 @@ class CatalogSkillDocument:
     firstrun: bool = False
     related_skills: list[str] = field(default_factory=list)
     persona: str | None = None
+    tools: list[str] | None = None
+    firstrun_path: str | None = None
+    sha256: str | None = None
+    bytes: int | None = None
+
+
+def _valid_skill_name(value: str) -> bool:
+    """One safe token: the SKILL_NAME grammar, plain string operations."""
+    return (
+        0 < len(value) <= 64
+        and value[0].isascii()
+        and value[0].isalnum()
+        and all(char.isascii() and (char.isalnum() or char in "_-") for char in value)
+    )
+
+
+# One segment of a first-run marker path; the whole path is validated
+# segment-wise below (skill-catalog.ts keeps the twin grammar).
+_FIRSTRUN_PATH_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
+)
+_FIRSTRUN_PATH_SEGMENT_MAX_CHARS = 128
+_FIRSTRUN_PATH_MAX_CHARS = 256
+
+
+def _valid_firstrun_path(value: str) -> bool:
+    """A clean relative marker path: no leading slash, no '.'/'..'/'empty segment."""
+    if len(value) > _FIRSTRUN_PATH_MAX_CHARS:
+        return False
+    for segment in value.split("/"):
+        if (
+            not segment
+            or segment in (".", "..")
+            or len(segment) > _FIRSTRUN_PATH_SEGMENT_MAX_CHARS
+            or any(char not in _FIRSTRUN_PATH_CHARS for char in segment)
+        ):
+            return False
+    return True
 
 
 def _metadata_from_dict(row: dict[str, Any]) -> dict[str, Any]:
@@ -85,7 +131,34 @@ def _metadata_from_dict(row: dict[str, Any]) -> dict[str, Any]:
         not isinstance(persona, str) or len(persona) > 64 or not _PERSONA_ID_RE.fullmatch(persona)
     ):
         raise ValueError("Invalid skill persona")
-    return {"version": version, "firstrun": firstrun, "related_skills": related, "persona": persona}
+    raw_tools = row.get("tools")
+    if raw_tools is not None:
+        if (
+            not isinstance(raw_tools, list)
+            or not all(isinstance(item, str) and _valid_skill_name(item) for item in raw_tools)
+            or len(set(raw_tools)) != len(raw_tools)
+        ):
+            raise ValueError("Invalid skill tools")
+    firstrun_path = row.get("firstrun_path")
+    if firstrun_path is not None and (
+        not isinstance(firstrun_path, str) or not _valid_firstrun_path(firstrun_path)
+    ):
+        raise ValueError("Invalid skill firstrun_path")
+    sha256 = row.get("sha256")
+    if sha256 is not None and (
+        not isinstance(sha256, str) or len(sha256) != 64
+        or any(char not in "0123456789abcdef" for char in sha256)
+    ):
+        raise ValueError("Invalid skill sha256")
+    bytes_value = row.get("bytes")
+    if bytes_value is not None and (
+        isinstance(bytes_value, bool) or not isinstance(bytes_value, int) or bytes_value < 0
+    ):
+        raise ValueError("Invalid skill bytes")
+    return {
+        "version": version, "firstrun": firstrun, "related_skills": related, "persona": persona,
+        "tools": raw_tools, "firstrun_path": firstrun_path, "sha256": sha256, "bytes": bytes_value,
+    }
 
 
 # A persona ID: lowercase alphanumerics joined by single hyphens (personas.py).

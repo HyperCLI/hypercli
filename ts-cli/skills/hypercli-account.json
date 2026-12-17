@@ -18,5 +18,8 @@
   "related_skills": [
     "hypercli-agents",
     "hypercli-auth"
-  ]
+  ],
+  "firstrun_path": ".hypercli/skills/hypercli-account/.firstrun",
+  "sha256": "9f6982898e4aef9729b4ce98e9e459c6d42465595f6a14fa6a238066fa694f8c",
+  "bytes": 5281
 }

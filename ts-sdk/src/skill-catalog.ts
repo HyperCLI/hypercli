@@ -13,6 +13,14 @@ export interface CatalogSkill {
   related_skills: string[];
   /** Optional persona ID scoping this skill; omitted on general skills. */
   persona?: string;
+  /** The product MCP tool names this skill teaches; omitted on un-adopted skills. */
+  tools?: string[];
+  /** The first-run marker path (authored or default-derived); omitted on a legacy catalog. */
+  firstrun_path?: string;
+  /** sha256 of the exact served markdown bytes; omitted on a legacy catalog. */
+  sha256?: string;
+  /** Byte length of the served markdown; omitted on a legacy catalog. */
+  bytes?: number;
 }
 
 export interface CatalogSkillArtifact {
@@ -34,6 +42,35 @@ export interface SkillListOptions {
 
 /** A skill name: one safe token. */
 const SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** One segment of a first-run marker path, mirroring the assembler and
+ *  Backend grammars; the whole path is validated segment-wise below. */
+const FIRSTRUN_PATH_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-';
+const FIRSTRUN_PATH_SEGMENT_MAX_CHARS = 128;
+const SHA256_CHARS = '0123456789abcdef';
+const SKILL_NAME_FIRST_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const SKILL_NAME_CHARS = SKILL_NAME_FIRST_CHARS + '_-';
+
+/** A skill/tool name as one safe token (the SKILL_NAME grammar), plain
+ *  string operations. */
+function isValidSkillName(value: string): boolean {
+  if (value.length === 0 || value.length > 64) return false;
+  if (!SKILL_NAME_FIRST_CHARS.includes(value[0]!)) return false;
+  return [...value].every((char) => SKILL_NAME_CHARS.includes(char));
+}
+
+/** A clean relative marker path: no leading slash, no `.`/`..`/empty segment. */
+function isValidFirstrunPath(value: string): boolean {
+  if (value.length > 256 || value.startsWith('/')) return false;
+  return value.split('/').every(
+    (segment) =>
+      segment.length > 0 &&
+      segment !== '.' &&
+      segment !== '..' &&
+      segment.length <= FIRSTRUN_PATH_SEGMENT_MAX_CHARS &&
+      [...segment].every((char) => FIRSTRUN_PATH_CHARS.includes(char)),
+  );
+}
+
 /** An artifact rel-path: `/`-separated segments, each dot-joined safe names;
  *  no empty segment or leading, trailing or doubled dot, so a path can never
  *  spell a traversal. */
@@ -74,9 +111,40 @@ function parseSkillMetadata(row: Record<string, unknown>, selfName: string): Pic
     if (typeof persona !== 'string' || persona.length > 64 || !PERSONA_ID_PATTERN.test(persona)) {
       throw new Error('Invalid skill persona');
     }
-    return { version, firstrun, related_skills: related, persona };
   }
-  return { version, firstrun, related_skills: related };
+  const tools = row.tools;
+  if (tools !== undefined) {
+    if (!Array.isArray(tools) || new Set(tools).size !== tools.length
+      || !tools.every((item) => typeof item === 'string' && isValidSkillName(item))) {
+      throw new Error('Invalid skill tools');
+    }
+  }
+  const firstrunPath = row.firstrun_path;
+  if (firstrunPath !== undefined) {
+    if (typeof firstrunPath !== 'string' || !isValidFirstrunPath(firstrunPath)) {
+      throw new Error('Invalid skill firstrun_path');
+    }
+  }
+  const sha256 = row.sha256;
+  if (sha256 !== undefined && (
+    typeof sha256 !== 'string' || sha256.length !== 64
+    || [...sha256].some((char) => !SHA256_CHARS.includes(char))
+  )) {
+    throw new Error('Invalid skill sha256');
+  }
+  const bytes = row.bytes;
+  if (bytes !== undefined && (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 0)) {
+    throw new Error('Invalid skill bytes');
+  }
+  const extra: Pick<CatalogSkill, 'tools' | 'firstrun_path' | 'sha256' | 'bytes'> = {};
+  if (tools !== undefined) extra.tools = tools;
+  if (firstrunPath !== undefined) extra.firstrun_path = firstrunPath;
+  if (sha256 !== undefined) extra.sha256 = sha256;
+  if (bytes !== undefined) extra.bytes = bytes;
+  if (persona !== undefined && persona !== null) {
+    return { version, firstrun, related_skills: related, persona, ...extra };
+  }
+  return { version, firstrun, related_skills: related, ...extra };
 }
 
 function catalogSkillFromData(value: unknown): CatalogSkill {

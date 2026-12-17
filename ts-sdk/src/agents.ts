@@ -1083,10 +1083,18 @@ export interface AgentIntegrationMeta {
   enabled?: boolean | null;
 }
 
-/** Canonical stored SOUL, distinct from PersonasAPI.resolve's effective persona. */
-export function canonicalSoul(meta: AgentMeta | null | undefined): string {
-  if (meta?.soul !== undefined) return typeof meta.soul === 'string' ? meta.soul : '';
-  return typeof meta?.ui?.soul === 'string' ? meta.ui.soul : '';
+/**
+ * Canonical stored SOUL, distinct from PersonasAPI.resolve's effective persona:
+ * `meta.soul` when present, else `meta.ui.soul` when present, else null (no
+ * SOUL was ever authored). An empty string is an authored-empty SOUL; a
+ * present value that is neither a string nor null is malformed.
+ */
+export function canonicalSoul(meta: AgentMeta | null | undefined): string | null {
+  const source = meta?.soul !== undefined ? meta : meta?.ui;
+  const value = source?.soul;
+  if (value === undefined) return null;
+  if (value === null || typeof value === 'string') return value;
+  throw new Error('Invalid stored SOUL value');
 }
 
 export interface AgentMeta {

@@ -146,7 +146,7 @@ function resolutionText(resolution: PersonaResolution): string {
         ? ` | related_skills: ${resolution.relatedSkills.join(', ')}`
         : '')
     : 'canonical default';
-  return `${separatedDocument('--- USER ---', resolution.user)}\n${separatedDocument(`--- SOUL: ${selection} ---`, resolution.soul)}`;
+  return `${separatedDocument('--- USER ---', resolution.user)}\n${separatedDocument(`--- SOUL: ${selection} ---`, resolution.soul ?? '')}`;
 }
 
 async function cmdResolve(ctx: CommandContext, args: string[]): Promise<void> {

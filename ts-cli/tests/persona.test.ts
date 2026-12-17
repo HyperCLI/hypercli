@@ -230,6 +230,18 @@ describe('hyper persona resolve', () => {
     });
   });
 
+  it('resolves a never-authored SOUL as null and renders it as an empty document', async () => {
+    const { client, personas } = clientFixture();
+    personas.resolve.mockResolvedValue(resolution({
+      soul: null, personaId: null, revision: null, digest: null,
+      version: null, firstrun: null, relatedSkills: null, source: 'canonical',
+    }));
+    const json = await invoke(['resolve', '--json'], client);
+    expect(JSON.parse(json.stdout).soul).toBeNull();
+    const human = await invoke(['resolve'], client);
+    expect(human.stdout).toContain('--- SOUL: canonical default ---\n');
+  });
+
   it('renders both documents in human mode with compact persona metadata without replacing either', async () => {
     const { client } = clientFixture();
     const result = await invoke(['resolve'], client);

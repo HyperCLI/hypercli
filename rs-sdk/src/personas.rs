@@ -176,8 +176,9 @@ pub struct PersonaResolution {
     /// string.
     pub user: String,
     /// Selected assembled INDEX.md, or canonical Agent SOUL when selection
-    /// is absent.
-    pub soul: String,
+    /// is absent: `None` when no SOUL was ever authored, `Some("")` when one
+    /// was authored empty.
+    pub soul: Option<String>,
     pub persona_id: Option<String>,
     /// Current catalog revision for a selected persona; None for canonical.
     pub revision: Option<String>,
@@ -502,10 +503,17 @@ pub fn persona_resolution_from_value(
             "Backend persona resolution must contain string USER and SOUL",
         ));
     };
-    let Some(soul) = field(data, "soul").as_str() else {
-        return Err(persona_error(
-            "Backend persona resolution must contain string USER and SOUL",
-        ));
+    // `soul` is null when no canonical SOUL was ever authored and a string
+    // (possibly empty) otherwise; anything else is malformed.
+    let soul_value = field(data, "soul");
+    let soul = match soul_value {
+        Value::String(text) => Some(text.to_owned()),
+        Value::Null => None,
+        _ => {
+            return Err(persona_error(
+                "Backend persona resolution must contain string or null SOUL",
+            ));
+        }
     };
     let persona_value = field(data, "persona");
     if persona_value.is_null() {
@@ -513,7 +521,7 @@ pub fn persona_resolution_from_value(
             agent_id,
             user_id,
             user: profile.to_owned(),
-            soul: soul.to_owned(),
+            soul,
             persona_id: None,
             revision: None,
             digest: None,
@@ -541,7 +549,7 @@ pub fn persona_resolution_from_value(
         agent_id,
         user_id,
         user: profile.to_owned(),
-        soul: soul.to_owned(),
+        soul,
         persona_id: Some(persona_id),
         revision: Some(required_revision(
             field(receipt, "revision"),
@@ -559,20 +567,26 @@ pub fn persona_resolution_from_value(
 }
 
 /// Read stored canonical SOUL from deployment metadata, never the effective
-/// selected persona: `meta.soul` when present, else `meta.ui.soul`, else "".
-pub fn canonical_soul(meta: Option<&Value>) -> String {
+/// selected persona: `meta.soul` when present (null = never authored or
+/// cleared), else `meta.ui.soul` when present, else `None`. A present value
+/// that is neither a string nor null is malformed.
+pub fn canonical_soul(meta: Option<&Value>) -> Result<Option<String>, PersonaError> {
     let Some(meta) = meta.and_then(Value::as_object) else {
-        return String::new();
+        return Ok(None);
     };
-    let value = match meta.get("soul") {
-        Some(value) if meta.contains_key("soul") => value,
-        _ => meta
-            .get("ui")
-            .and_then(Value::as_object)
-            .and_then(|ui| ui.get("soul"))
-            .unwrap_or(&Value::Null),
+    let value = if meta.contains_key("soul") {
+        meta.get("soul").unwrap_or(&Value::Null)
+    } else {
+        match meta.get("ui").and_then(Value::as_object) {
+            Some(ui) if ui.contains_key("soul") => ui.get("soul").unwrap_or(&Value::Null),
+            _ => return Ok(None),
+        }
     };
-    value.as_str().unwrap_or_default().to_owned()
+    match value {
+        Value::String(text) => Ok(Some(text.clone())),
+        Value::Null => Ok(None),
+        _ => Err(persona_error("stored SOUL value is malformed")),
+    }
 }
 
 /// Blocking persona client over the agents base.
@@ -954,7 +968,7 @@ mod tests {
         let resolved = api.resolve(None).unwrap();
         assert_eq!(resolved.agent_id, AGENT_ID);
         assert_eq!(resolved.user, "# Canonical USER\n");
-        assert_eq!(resolved.soul, MARKDOWN);
+        assert_eq!(resolved.soul.as_deref(), Some(MARKDOWN));
         assert_eq!(resolved.persona_id.as_deref(), Some("atlas"));
         assert_eq!(resolved.version, Some(1));
         assert_eq!(resolved.firstrun, Some(false));
@@ -1000,7 +1014,39 @@ mod tests {
         assert_eq!(resolved.source, PersonaResolutionSource::Canonical);
         // Intentional empty strings stay strings, never substituted.
         assert_eq!(resolved.user, "");
-        assert_eq!(resolved.soul, "");
+        assert_eq!(resolved.soul.as_deref(), Some(""));
+        resolver.assert();
+    }
+
+    #[test]
+    fn never_authored_soul_resolves_to_none() {
+        let mut server = Server::new();
+        let resolver = server
+            .mock("GET", "/agents/personas/resolve")
+            .match_query(mockito::Matcher::UrlEncoded(
+                "agent_id".into(),
+                AGENT_ID.into(),
+            ))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "agent_id": AGENT_ID,
+                    "user": {"id": "user-1", "profile": ""},
+                    "soul": null,
+                    "persona": null,
+                })
+                .to_string(),
+            )
+            .expect(1)
+            .create();
+        let resolved = client(&server)
+            .personas()
+            .resolve_for_agent(AGENT_ID)
+            .unwrap();
+        // null means no canonical SOUL was ever authored; "" (the test above)
+        // means one was authored empty. The two never collapse.
+        assert_eq!(resolved.soul, None);
         resolver.assert();
     }
 
@@ -1075,21 +1121,29 @@ mod tests {
 
     #[test]
     fn canonical_soul_reads_stored_metadata_only() {
-        assert_eq!(canonical_soul(Some(&json!({"soul": "stored"}))), "stored");
         assert_eq!(
-            canonical_soul(Some(&json!({"ui": {"soul": "nested"}}))),
-            "nested"
+            canonical_soul(Some(&json!({"soul": "stored"}))).unwrap(),
+            Some("stored".to_string())
+        );
+        assert_eq!(
+            canonical_soul(Some(&json!({"ui": {"soul": "nested"}}))).unwrap(),
+            Some("nested".to_string())
         );
         // An explicit soul key wins even when ui also carries one.
         assert_eq!(
-            canonical_soul(Some(&json!({"soul": "top", "ui": {"soul": "nested"}}))),
-            "top"
+            canonical_soul(Some(&json!({"soul": "top", "ui": {"soul": "nested"}}))).unwrap(),
+            Some("top".to_string())
         );
-        // Non-string or absent values read as the canonical empty string,
-        // never the effective selected persona.
-        assert_eq!(canonical_soul(Some(&json!({"soul": 42}))), "");
-        assert_eq!(canonical_soul(None), "");
-        assert_eq!(canonical_soul(Some(&json!({}))), "");
+        // A present null is a cleared canonical SOUL and suppresses the
+        // legacy fallback; absence reads as never-authored (None).
+        assert_eq!(
+            canonical_soul(Some(&json!({"soul": null, "ui": {"soul": "legacy"}}))).unwrap(),
+            None
+        );
+        assert_eq!(canonical_soul(None).unwrap(), None);
+        assert_eq!(canonical_soul(Some(&json!({}))).unwrap(), None);
+        // A present value that is neither a string nor null is malformed.
+        assert!(canonical_soul(Some(&json!({"soul": 42}))).is_err());
     }
 
     #[test]

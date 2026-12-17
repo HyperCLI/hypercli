@@ -61,7 +61,7 @@ fn shared_session_context_dtos() {
         let request = get("persona", &data["persona"], 200);
         let persona = sessions.get_session_persona(sid).await.unwrap();
         assert_eq!(persona.persona_id.as_deref(), Some("reviewer"));
-        assert_eq!(persona.soul, data["persona"]["soul"]);
+        assert_eq!(persona.soul.as_deref(), data["persona"]["soul"].as_str());
         request.assert();
         assert!(sessions.get_room_participants("..").await.is_err());
         let request = get("room/participants", &data["roster"], 200);
@@ -119,7 +119,7 @@ fn session_context_is_authenticated_and_exact() {
         let resolution = sessions.get_session_persona(sid).await.unwrap();
         assert_eq!(resolution.agent_id, other);
         assert_eq!(resolution.user, " user ");
-        assert_eq!(resolution.soul, "");
+        assert_eq!(resolution.soul.as_deref(), Some(""));
         request.assert();
         let request = get("room/prompt", json!({"prompt": null}), 200);
         assert!(sessions.get_room_prompt(sid).await.is_err());

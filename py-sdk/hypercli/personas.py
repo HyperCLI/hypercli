@@ -110,8 +110,9 @@ class PersonaResolution:
     user_id: str
     # Canonical User.meta.profile Markdown, including an intentional empty string.
     user: str
-    # Selected assembled INDEX.md, or canonical Agent SOUL when selection is absent.
-    soul: str
+    # Selected assembled INDEX.md, or canonical Agent SOUL when selection is
+    # absent: None when no SOUL was ever authored, "" when one was authored empty.
+    soul: str | None
     persona_id: str | None
     # Current catalog revision for a selected persona; None for canonical SOUL.
     revision: str | None
@@ -123,11 +124,22 @@ class PersonaResolution:
     related_skills: list[str] | None = None
 
 
-def canonical_soul(meta: dict | None) -> str:
-    """Read stored canonical SOUL, never the effective selected persona."""
+def canonical_soul(meta: dict | None) -> str | None:
+    """Read stored canonical SOUL, never the effective selected persona.
+
+    ``meta.soul`` present wins (None = never authored or cleared); else the
+    legacy ``meta.ui.soul`` when present; else None. A present value that is
+    neither a string nor None is malformed.
+    """
     meta = meta or {}
-    value = meta.get("soul") if "soul" in meta else (meta.get("ui") or {}).get("soul")
-    return value if isinstance(value, str) else ""
+    if "soul" in meta:
+        value = meta["soul"]
+    else:
+        ui = meta.get("ui")
+        value = ui["soul"] if isinstance(ui, dict) and "soul" in ui else None
+    if value is not None and not isinstance(value, str):
+        raise ValueError("Invalid stored SOUL value")
+    return value
 
 
 def _persona_metadata(data: dict[str, Any], label: str) -> tuple[int, bool, list[str]]:
@@ -266,9 +278,9 @@ def _persona_resolution_from_data(value: Any, requested_agent_id: str | None) ->
     user_id = _required_string((raw_user or {}).get("id"), "persona_invalid", "resolution.user.id")
     profile = (raw_user or {}).get("profile")
     soul = data.get("soul")
-    if not isinstance(profile, str) or not isinstance(soul, str):
+    if not isinstance(profile, str) or not (soul is None or isinstance(soul, str)):
         raise PersonaError("persona_invalid",
-                           "Backend persona resolution must contain string USER and SOUL")
+                           "Backend persona resolution must contain string or null SOUL and string USER")
     raw_persona = data.get("persona")
     if raw_persona is None:
         return PersonaResolution(agent_id=agent_id, user_id=user_id, user=profile,

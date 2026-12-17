@@ -3,7 +3,8 @@
  *
  *   hyper skills                  inventory table: name, description, commands
  *   hyper skills list | ls        alias of bare `hyper skills`
- *   hyper skills <name-or-prefix> print the skill body markdown (like cat)
+ *   hyper skills <name-or-prefix> print the skill body markdown (like cat);
+ *                               more positionals read more skills in one command
  *   hyper skills get <name-or-prefix> <artifact-path> [--dest PATH]
  *                               fetch one declared artifact (live, sha256-verified)
  *   hyper skills export <dir>     write every bundled skill as <dir>/<name>/SKILL.md
@@ -65,7 +66,7 @@ export const summary = 'List and inspect live skills, or export and install the 
 export const usage = [
   'hyper skills [--persona <id>] [--json]',
   'hyper skills ls|list [--persona <id>] [--json]',
-  'hyper skills <name-or-prefix> [--json]',
+  'hyper skills <name-or-prefix> [<name-or-prefix>…] [--json]',
   'hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]',
   'hyper skills export <dir> [--json]',
   'hyper skills install <agent-id> [--dir PATH] [--json]',
@@ -591,11 +592,10 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
   const [target, ...extra] = parsed.positionals;
   const personaOption = str(parsed, 'persona');
 
-  if (extra.length > 0) {
-    throw new UsageError(`usage: ${usage[0]}\n       ${usage[1]}\n       ${usage[2]}`);
-  }
-
   if (!target || target === 'list' || target === 'ls') {
+    if (extra.length > 0) {
+      throw new UsageError(`unexpected extra arguments: ${extra.join(' ')}`);
+    }
     let persona: string | undefined;
     if (personaOption !== undefined) {
       try {
@@ -628,6 +628,10 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
         firstrun: s.firstrun,
         related_skills: s.related_skills,
         ...(s.persona !== undefined ? { persona: s.persona } : {}),
+        ...(s.tools !== undefined ? { tools: s.tools } : {}),
+        ...(s.firstrun_path !== undefined ? { firstrun_path: s.firstrun_path } : {}),
+        ...(s.sha256 !== undefined ? { sha256: s.sha256 } : {}),
+        ...(s.bytes !== undefined ? { bytes: s.bytes } : {}),
       })),
       {
         columns: ['NAME', 'DESCRIPTION', 'COMMANDS'],
@@ -645,19 +649,33 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
     throw new UsageError('--persona is only supported when listing skills');
   }
 
-  const skill = await api('inspect skill', async () => (await ctx.client()).skills.get(target));
-  ctx.output.result(
-    {
-      name: skill.name,
-      description: skill.description,
-      commands: skill.commands,
-      version: skill.version,
-      firstrun: skill.firstrun,
-      related_skills: skill.related_skills,
-      ...(skill.persona !== undefined ? { persona: skill.persona } : {}),
-      markdown: skill.markdown,
-      ...(skill.artifacts && skill.artifacts.length > 0 ? { artifacts: skill.artifacts } : {}),
-    },
-    `${skillMetadataHeader(skill)}${displayMarkdown(skill.markdown)}`,
-  );
+  // One or more skill reads in one command: sequential live reads, the same
+  // record shape per skill as the single-name form (the batch is the CLI
+  // twin of the MCP `names` read).
+  const documents: CatalogSkillDocument[] = [];
+  for (const ref of [target, ...extra]) {
+    documents.push(await api('inspect skill', async () => (await ctx.client()).skills.get(ref)));
+  }
+  const recordJson = (skill: CatalogSkillDocument) => ({
+    name: skill.name,
+    description: skill.description,
+    commands: skill.commands,
+    version: skill.version,
+    firstrun: skill.firstrun,
+    related_skills: skill.related_skills,
+    ...(skill.persona !== undefined ? { persona: skill.persona } : {}),
+    ...(skill.tools !== undefined ? { tools: skill.tools } : {}),
+    ...(skill.firstrun_path !== undefined ? { firstrun_path: skill.firstrun_path } : {}),
+    ...(skill.sha256 !== undefined ? { sha256: skill.sha256 } : {}),
+    ...(skill.bytes !== undefined ? { bytes: skill.bytes } : {}),
+    markdown: skill.markdown,
+    ...(skill.artifacts && skill.artifacts.length > 0 ? { artifacts: skill.artifacts } : {}),
+  });
+  const display = (skill: CatalogSkillDocument): string =>
+    `${skillMetadataHeader(skill)}${displayMarkdown(skill.markdown)}`;
+  if (documents.length === 1) {
+    ctx.output.result(recordJson(documents[0]), display(documents[0]));
+    return;
+  }
+  ctx.output.result(documents.map(recordJson), documents.map(display).join('\n'));
 }

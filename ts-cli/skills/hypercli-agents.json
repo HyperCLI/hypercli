@@ -27,5 +27,8 @@
     "hypercli-account",
     "hypercli-auth",
     "hypercli-host"
-  ]
+  ],
+  "firstrun_path": ".hypercli/skills/hypercli-agents/.firstrun",
+  "sha256": "91bd5a3ed47851a34cb769dc61c36a74a3c65b689bf8b0ddde5274b7aaf114c4",
+  "bytes": 24384
 }

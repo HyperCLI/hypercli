@@ -13,7 +13,7 @@ describe('Deployments.update', () => {
     await deployments.update(id, { persona: null });
     expect(patch).toHaveBeenLastCalledWith(`/deployments/${id}`, { persona: null });
     expect(canonicalSoul({ soul: '', ui: { soul: 'legacy' } })).toBe('');
-    expect(canonicalSoul({ soul: null, ui: { soul: 'legacy' } })).toBe('');
+    expect(canonicalSoul({ soul: null, ui: { soul: 'legacy' } })).toBe(null);
     expect(canonicalSoul({ ui: { soul: 'legacy' } })).toBe('legacy');
   });
   it('passes canonical soul and role through create and PATCH, including explicit null clears', async () => {

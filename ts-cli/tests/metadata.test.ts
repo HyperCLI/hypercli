@@ -150,6 +150,21 @@ describe('canonical and shorthand soul', () => {
     expect((await invoke(soul, [], client)).stdout).toBe('');
   });
 
+  it('reads a never-authored canonical soul as null and keeps it distinct from empty', async () => {
+    const { client, api } = fixture();
+    // No canonical key and no legacy key: null, never an empty string.
+    api.get.mockResolvedValue({ id: ID, meta: {} });
+    expect(JSON.parse((await invoke(soul, ['--json'], client)).stdout)).toEqual({ agent_id: ID, soul: null });
+    expect((await invoke(soul, [], client)).stdout).toBe('');
+    // A present null is a cleared canonical SOUL and suppresses the legacy
+    // fallback, the same rule the Backend resolver applies.
+    api.get.mockResolvedValue({ id: ID, meta: { soul: null, ui: { soul: 'stale' } } });
+    expect(JSON.parse((await invoke(soul, ['--json'], client)).stdout)).toEqual({ agent_id: ID, soul: null });
+    // Malformed stored values are an error, never a silent empty string.
+    api.get.mockResolvedValue({ id: ID, meta: { soul: 4 } });
+    await expect(invoke(soul, [], client)).rejects.toThrow('Invalid stored SOUL value');
+  });
+
   it('resolves shorthand through Backend identity, or an explicit --agent without listing', async () => {
     const { client, api } = fixture();
     await invoke(soul, [], client);

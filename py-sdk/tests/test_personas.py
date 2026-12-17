@@ -53,6 +53,7 @@ def resolve_payload(soul="bound", persona=None, agent_id=UUID):
     ("list", (), "/agents/personas", {}, catalog_payload()),
     ("get", ("researcher",), "/agents/personas/researcher", {}, artifact_payload()),
     ("resolve", (), "/agents/personas/resolve", {}, resolve_payload(soul="bound")),
+    ("resolve", (), "/agents/personas/resolve", {}, resolve_payload(soul=None)),
     ("resolve", (UUID,), "/agents/personas/resolve",
      {"agent_id": UUID}, resolve_payload(soul="explicit")),
 ])
@@ -202,7 +203,7 @@ def test_resolution_decodes_canonical_and_selected_personas():
         _persona_resolution_from_data(resolve_payload(agent_id="not-a-uuid"), None)
     with pytest.raises(PersonaError, match="for exact request"):
         _persona_resolution_from_data(resolve_payload(), "other-agent-id")
-    with pytest.raises(PersonaError, match="string USER and SOUL"):
+    with pytest.raises(PersonaError, match="string or null SOUL and string USER"):
         _persona_resolution_from_data({"agent_id": UUID, "user": {"id": "u", "profile": 5},
                                        "soul": "SOUL", "persona": None}, None)
 
@@ -216,9 +217,17 @@ def test_assert_persona_id_used_by_get():
 
 def test_canonical_soul_does_not_resolve_persona_or_override_clear():
     assert canonical_soul({"soul": "stored", "persona": "researcher"}) == "stored"
-    for value in [None, ""]:
-        assert canonical_soul({"soul": value, "ui": {"soul": "legacy"}}) == ""
+    # A present canonical value wins over the legacy alias whatever it is:
+    # null is never-authored/cleared and "" is authored-empty, and the two
+    # never collapse. Absent canonical and legacy keys read as None.
+    assert canonical_soul({"soul": None, "ui": {"soul": "legacy"}}) is None
+    assert canonical_soul({"soul": "", "ui": {"soul": "legacy"}}) == ""
     assert canonical_soul({"ui": {"soul": "legacy"}}) == "legacy"
+    assert canonical_soul({"ui": {"soul": None}}) is None
+    assert canonical_soul({}) is None
+    assert canonical_soul(None) is None
+    with pytest.raises(ValueError):
+        canonical_soul({"soul": 4})
 
 
 def test_profile_uses_agents_endpoint_not_product_or_files():

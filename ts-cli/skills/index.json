@@ -14,7 +14,10 @@
       "firstrun": false,
       "related_skills": [
         "hypercli-auth"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli/.firstrun",
+      "sha256": "935beb91f03248a8937b3ccacd655d220536791e4657d80f808e9e330a5b96dd",
+      "bytes": 5666
     },
     {
       "name": "generate-artifact",
@@ -27,7 +30,10 @@
       "related_skills": [
         "hypercli-agents",
         "hypercli-auth"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/generate-artifact/.firstrun",
+      "sha256": "dbe103c798eee2398bbe39f70cb8e613eadfa97c4a83bcb47ed58db9084c4175",
+      "bytes": 25803
     },
     {
       "name": "hypercli-account",
@@ -48,7 +54,10 @@
       "related_skills": [
         "hypercli-agents",
         "hypercli-auth"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-account/.firstrun",
+      "sha256": "9f6982898e4aef9729b4ce98e9e459c6d42465595f6a14fa6a238066fa694f8c",
+      "bytes": 5281
     },
     {
       "name": "hypercli-agents",
@@ -78,7 +87,10 @@
         "hypercli-account",
         "hypercli-auth",
         "hypercli-host"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-agents/.firstrun",
+      "sha256": "91bd5a3ed47851a34cb769dc61c36a74a3c65b689bf8b0ddde5274b7aaf114c4",
+      "bytes": 24384
     },
     {
       "name": "hypercli-auth",
@@ -93,7 +105,10 @@
       "firstrun": false,
       "related_skills": [
         "hypercli-agents"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-auth/.firstrun",
+      "sha256": "c1e3f6a730e13d72e6249832dce60ba5c9893c14a9ecd3cde2102443f72f2140",
+      "bytes": 9330
     },
     {
       "name": "hypercli-compute",
@@ -115,7 +130,10 @@
       "related_skills": [
         "generate-artifact",
         "hypercli-auth"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-compute/.firstrun",
+      "sha256": "d5e558df43209be5429a897489a97d03abd3c23f0fea51b1730db99cba673a5a",
+      "bytes": 3770
     },
     {
       "name": "hypercli-flows",
@@ -137,7 +155,10 @@
       "related_skills": [
         "hypercli-auth",
         "hypercli-knowledge"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-flows/.firstrun",
+      "sha256": "274a20a5ccbe5b23e257fa460357039921922943efa477f952b9dc7562278dc6",
+      "bytes": 4717
     },
     {
       "name": "hypercli-host",
@@ -155,7 +176,10 @@
         "hypercli-agents",
         "hypercli-host-connect",
         "hypercli-host-exec"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-host/.firstrun",
+      "sha256": "dcf8a9b03e2029478404685ded0bd052332e1ed0573c4f6134c877f691fe96fa",
+      "bytes": 8120
     },
     {
       "name": "hypercli-host-connect",
@@ -170,7 +194,10 @@
         "hypercli-agents",
         "hypercli-host",
         "hypercli-host-exec"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-host-connect/.firstrun",
+      "sha256": "17dbecb49b6e1aeef6301ac3cc58c2372683d8dd945633dbd4c831681bb9e6fb",
+      "bytes": 2778
     },
     {
       "name": "hypercli-host-exec",
@@ -185,7 +212,10 @@
         "hypercli-agents",
         "hypercli-host",
         "hypercli-host-connect"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-host-exec/.firstrun",
+      "sha256": "48910b8675aa892294dc290a5c4065ac8bf1227df61095188f804354a9d3aca9",
+      "bytes": 1998
     },
     {
       "name": "hypercli-knowledge",
@@ -210,7 +240,10 @@
       "related_skills": [
         "hypercli-auth",
         "hypercli-flows"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-knowledge/.firstrun",
+      "sha256": "de001368aa26d8385455abf3c110ef2c34ea2ac81ba4a97faa8925fa6d33e4fc",
+      "bytes": 10965
     },
     {
       "name": "hypercli-voice",
@@ -226,7 +259,10 @@
       "firstrun": false,
       "related_skills": [
         "hypercli-auth"
-      ]
+      ],
+      "firstrun_path": ".hypercli/skills/hypercli-voice/.firstrun",
+      "sha256": "499cd0528a5dfe33ac63c3796c8789569e983e5833fed7a46cd70ff77d7923c2",
+      "bytes": 2552
     }
   ]
 }

@@ -15,5 +15,8 @@
     "hypercli-agents",
     "hypercli-host-connect",
     "hypercli-host-exec"
-  ]
+  ],
+  "firstrun_path": ".hypercli/skills/hypercli-host/.firstrun",
+  "sha256": "dcf8a9b03e2029478404685ded0bd052332e1ed0573c4f6134c877f691fe96fa",
+  "bytes": 8120
 }

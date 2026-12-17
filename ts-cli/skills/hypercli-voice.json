@@ -13,5 +13,8 @@
   "firstrun": false,
   "related_skills": [
     "hypercli-auth"
-  ]
+  ],
+  "firstrun_path": ".hypercli/skills/hypercli-voice/.firstrun",
+  "sha256": "499cd0528a5dfe33ac63c3796c8789569e983e5833fed7a46cd70ff77d7923c2",
+  "bytes": 2552
 }

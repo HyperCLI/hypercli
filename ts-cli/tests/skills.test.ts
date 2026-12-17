@@ -142,8 +142,39 @@ describe('live skill reads', () => {
     await expect(invoke(['list'])).rejects.toThrow('Product API key required');
   });
 
-  it('rejects extra arguments before requesting the catalog', async () => {
-    await expect(invoke(['auth', 'extra'])).rejects.toBeInstanceOf(UsageError);
+  it('rejects extra arguments on the listing forms before requesting the catalog', async () => {
+    await expect(invoke(['list', 'extra'])).rejects.toBeInstanceOf(UsageError);
+    await expect(invoke(['ls', 'extra'])).rejects.toBeInstanceOf(UsageError);
+  });
+
+  it('reads several skills in one command as sequential live reads', async () => {
+    const docs: Record<string, Record<string, unknown>> = {
+      'live-only': { ...live, markdown: '# Live body\n' },
+      'atlas-ops': { ...live, name: 'atlas-ops', persona: 'atlas', markdown: '# Atlas body\n' },
+    };
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seen.push(url);
+      return Response.json(docs[url.split('/').pop() ?? '']);
+    }));
+    const human = (await invoke(['live-only', 'atlas-ops'])).stdout;
+    expect(human).toBe(
+      '[version: 1 | firstrun: false]\n\n# Live body\n'
+      + '\n[version: 1 | firstrun: false | persona: atlas]\n\n# Atlas body\n',
+    );
+    const parsed = JSON.parse((await invoke(['live-only', 'atlas-ops', '--json'])).stdout);
+    // The batch result is an array of the same per-skill records the
+    // single-name form prints; one positional keeps today's exact shape.
+    expect(parsed).toEqual([docs['live-only'], docs['atlas-ops']]);
+    expect(JSON.parse((await invoke(['live-only', '--json'])).stdout)).toEqual(docs['live-only']);
+    expect(seen).toEqual([
+      'https://skills.test/agents/skills/live-only',
+      'https://skills.test/agents/skills/atlas-ops',
+      'https://skills.test/agents/skills/live-only',
+      'https://skills.test/agents/skills/atlas-ops',
+      'https://skills.test/agents/skills/live-only',
+    ]);
   });
 });
 

@@ -72,7 +72,9 @@ def test_authenticated_session_context(monkeypatch):
     agent = "11111111-1111-4111-8111-111111111111"
     text = "  調査\r\n  "
     persona = {"agent_id": agent, "user": {"id": "owner", "profile": " user "}, "soul": "", "persona": None}
-    replies = [{"prompt": ""}, {"prompt": text}, persona, {"prompt": None}, dict(persona, soul=None)]
+    # The malformed-resolution case: a present soul that is neither a string
+    # nor null (null itself is the valid never-authored resolution now).
+    replies = [{"prompt": ""}, {"prompt": text}, persona, {"prompt": None}, dict(persona, soul=4)]
     paths = []
 
     def send(self, request, **kwargs):

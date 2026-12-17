@@ -10,5 +10,8 @@
   "related_skills": [
     "hypercli-agents",
     "hypercli-auth"
-  ]
+  ],
+  "firstrun_path": ".hypercli/skills/generate-artifact/.firstrun",
+  "sha256": "dbe103c798eee2398bbe39f70cb8e613eadfa97c4a83bcb47ed58db9084c4175",
+  "bytes": 25803
 }

@@ -10,7 +10,8 @@ import { resolveAgentRef } from './agents.js';
 
 interface SoulResult {
   agent_id: string;
-  soul: string;
+  /** Canonical stored SOUL: null when never authored, '' when authored empty. */
+  soul: string | null;
 }
 
 interface RoleResult {
@@ -81,7 +82,7 @@ async function runSoul(
     ? await api.get(id)
     : await api.update(id, { soul: content });
   const result = soulResult(agent);
-  ctx.output.result(result, result.soul);
+  ctx.output.result(result, result.soul ?? '');
 }
 
 async function runRole(

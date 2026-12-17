@@ -40,13 +40,14 @@ The v1 command tree is deliberately small:
 - `hyper me`: identity, capabilities, and entitlements for the active key.
 - `hyper configure`: write the local product API key to
   `~/.hypercli/config`.
-- `hyper skills`: the catalog reader, in five forms. Confirm the current
+- `hyper skills`: the catalog reader, in six forms. Confirm the current
   one with `hyper skills --help`.
 
 | Need | Command | Reads |
 | --- | --- | --- |
 | List the catalog the key may see | `hyper skills [--json]`, `hyper skills ls` (alias `hyper skills list`) | Live served catalog |
 | Read one skill | `hyper skills <name-or-prefix> [--json]` | Live served catalog |
+| Read several skills in one command | `hyper skills <name-or-prefix> [<name-or-prefix>…] [--json]` | Live served catalog |
 | Fetch a skill's artifact file | `hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]` | Live served catalog; a sha256-verified file, by default under `/tmp/hypercli-skills/` |
 | Write every bundled skill to a directory | `hyper skills export <dir> [--json]` | Offline: the CLI's bundled snapshot |
 | Copy the bundled skills into an agent | `hyper skills install <agent-id> [--dir PATH] [--json]` | Offline snapshot, pushed into the agent |

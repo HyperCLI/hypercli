@@ -67,8 +67,10 @@ export interface PersonaResolution {
   userId: string;
   /** Canonical User.meta.profile Markdown, including an intentional empty string. */
   user: string;
-  /** Selected assembled INDEX.md, or canonical Agent SOUL when selection is absent. */
-  soul: string;
+  /** Selected assembled INDEX.md, or canonical Agent SOUL when selection is
+   *  absent: null when no SOUL was ever authored, an empty string when one
+   *  was authored empty. */
+  soul: string | null;
   personaId: string | null;
   /** Current catalog revision for a selected persona; null for canonical SOUL. */
   revision: string | null;
@@ -286,8 +288,8 @@ export function personaResolutionFromData(value: unknown, requestedAgentId?: str
   const userId = requiredString(rawUser?.id, 'resolution.user.id');
   const profile = rawUser?.profile;
   const soul = data.soul;
-  if (typeof profile !== 'string' || typeof soul !== 'string') {
-    throw new PersonaError('persona_invalid', 'Backend persona resolution must contain string USER and SOUL');
+  if (typeof profile !== 'string' || (soul !== null && typeof soul !== 'string')) {
+    throw new PersonaError('persona_invalid', 'Backend persona resolution must contain string or null SOUL and string USER');
   }
 
   const rawPersona = data.persona;

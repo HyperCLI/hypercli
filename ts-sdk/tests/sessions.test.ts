@@ -73,7 +73,9 @@ describe('authenticated session context', () => {
     const client = new SessionsAPI({ get });
     await expect(client.getRoomPrompt('..')).rejects.toThrow();
     expect(get).not.toHaveBeenCalled();
-    get.mockResolvedValueOnce({ prompt: null }).mockResolvedValueOnce({ ...persona, soul: null });
+    // The malformed-resolution case: a present soul that is neither a string
+    // nor null (null itself is the valid never-authored resolution now).
+    get.mockResolvedValueOnce({ prompt: null }).mockResolvedValueOnce({ ...persona, soul: 4 });
     await expect(client.getRoomPrompt(id)).rejects.toThrow();
     await expect(client.getSessionPersona(id)).rejects.toThrow();
     get.mockRejectedValueOnce(new APIError(403, 'denied'));

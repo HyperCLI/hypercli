@@ -22,5 +22,8 @@
   "related_skills": [
     "hypercli-auth",
     "hypercli-flows"
-  ]
+  ],
+  "firstrun_path": ".hypercli/skills/hypercli-knowledge/.firstrun",
+  "sha256": "de001368aa26d8385455abf3c110ef2c34ea2ac81ba4a97faa8925fa6d33e4fc",
+  "bytes": 10965
 }
