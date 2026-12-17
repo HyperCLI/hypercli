@@ -323,6 +323,20 @@ def test_update_room_sends_empty_patch_when_nothing_supplied(monkeypatch):
     assert json.loads(requests[0].content) == {}
 
 
+def test_delete_room_exact_wire_and_tombstone_receipt(monkeypatch):
+    requests = patch_transport(
+        monkeypatch,
+        {("DELETE", f"/agents/rooms/{OWNER_ID}"): parent_row(status="deleted")},
+    )
+    room = make_api().delete_room(OWNER_ID)
+    assert len(requests) == 1
+    request = requests[0]
+    assert str(request.url) == f"https://example.com/agents/rooms/{OWNER_ID}"
+    assert request.method == "DELETE" and request.content == b""
+    assert request.headers["Authorization"] == "Bearer caller-key"
+    assert room["status"] == "deleted"
+
+
 def test_create_room_message_exact_wire_and_readback(monkeypatch):
     requests = patch_transport(
         monkeypatch, {("POST", f"/agents/sessions/{ROOM_ID}/room/messages"): message_row(reply_to="msg-0")},

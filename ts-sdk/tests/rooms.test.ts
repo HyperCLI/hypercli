@@ -236,6 +236,16 @@ describe('explicit room creation and readback', () => {
     expect(http.patch).not.toHaveBeenCalled();
   });
 
+  it('deletes a room to its terminal tombstone and requires a writable client', async () => {
+    const row = { id: OWNER_ID, session_id: null, token_limit: null, agent_turn_limit: null, status: 'deleted' };
+    const del = vi.fn().mockResolvedValue(row);
+    const api = new SessionsAPI({ get: vi.fn(), delete: del });
+    const room = await api.deleteRoom(ROOM_ID);
+    expect(room.status).toBe('deleted');
+    expect(del).toHaveBeenCalledExactlyOnceWith(`/rooms/${ROOM_ID}`);
+    await expect(new SessionsAPI({ get: vi.fn() }).deleteRoom(ROOM_ID)).rejects.toThrow('writable');
+  });
+
   it('posts the documented create body and reads the default policy back', async () => {
     const receipt = {token_limit:null,agent_turn_limit:null,id: OWNER_ID, session_id: ROOM_ID, title: "Build triage", purpose:"Investigate CI failures.", rules:[], style:"", status:"live", created_at:"2026-11-12T10:00:00Z"};
     const fetch = vi.fn(async () => new Response(JSON.stringify(receipt), { status: 201 }));

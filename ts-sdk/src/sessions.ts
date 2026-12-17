@@ -1388,6 +1388,18 @@ export class SessionsAPI {
   }
 
   /**
+   * Owner-delete a room (`DELETE /rooms/{room_id}`): a terminal tombstone with
+   * retained history, never row removal. The room becomes status 'deleted';
+   * retained child history stays readable while new admission, edits and
+   * budget writes refuse. Idempotent: a repeat call returns the same receipt.
+   */
+  async deleteRoom(roomId: string): Promise<RoomParent> {
+    if (!this.http.delete) throw new Error('Room deletion requires a writable HTTP client');
+    const row = await this.http.delete<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`);
+    return roomParentFromWire(checkedLimits(row));
+  }
+
+  /**
    * Commit one authenticated human room message
    * (`POST /sessions/{session_id}/room/messages`). Fanout stays backend-owned: the reply
    * carries the canonical message identity, its epoch, and the per-agent

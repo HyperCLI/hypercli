@@ -4642,6 +4642,15 @@ class Deployments:
         row = self._patch(f"/rooms/{quote(room_id, safe='')}", json=body)
         return cast(RoomParent, _room_brief_from_wire(row))
 
+    def delete_room(self, room_id: str) -> RoomParent:
+        """Owner-delete a room: a terminal tombstone with retained history.
+
+        The room becomes status ``deleted`` (never removed); retained child
+        history stays readable while new admission, edits and budget writes
+        refuse. Idempotent: a repeat call returns the same receipt.
+        """
+        return cast(RoomParent, _room_brief_from_wire(self._delete(f"/rooms/{quote(room_id, safe='')}")))
+
     def create_room_message(
         self, session_id: str, body: str, *, reply_to: str | None = None, message_id: str | None = None,
         mentions: Sequence[str] | None = None, attachment_ids: Sequence[str] | None = None,
