@@ -51,6 +51,7 @@ import {
   PersonaError,
   assertPersonaId,
   type Agent,
+  type CatalogSkill,
   type CatalogSkillDocument,
   type Deployments,
 } from '@hypercli.com/sdk';
@@ -577,6 +578,22 @@ function skillMetadataHeader(skill: CatalogSkillDocument): string {
   return `[${parts.join(' | ')}]\n\n`;
 }
 
+function skillMetadataJson(skill: CatalogSkill) {
+  return {
+    name: skill.name,
+    description: skill.description,
+    commands: skill.commands,
+    version: skill.version,
+    firstrun: skill.firstrun,
+    related_skills: skill.related_skills,
+    ...(skill.persona !== undefined ? { persona: skill.persona } : {}),
+    ...(skill.tools !== undefined ? { tools: skill.tools } : {}),
+    ...(skill.firstrun_path !== undefined ? { firstrun_path: skill.firstrun_path } : {}),
+    ...(skill.sha256 !== undefined ? { sha256: skill.sha256 } : {}),
+    ...(skill.bytes !== undefined ? { bytes: skill.bytes } : {}),
+  };
+}
+
 export async function run(ctx: CommandContext, args: string[], options: RunOptions = {}): Promise<void> {
   const [subcommand, ...rest] = args;
   if (subcommand === 'export') return cmdExport(ctx, rest);
@@ -620,19 +637,7 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
     }
     const commandCells = skills.map((s) => truncate(s.commands.join(', '), commandsWidth));
     ctx.output.result(
-      skills.map((s) => ({
-        name: s.name,
-        description: s.description,
-        commands: s.commands,
-        version: s.version,
-        firstrun: s.firstrun,
-        related_skills: s.related_skills,
-        ...(s.persona !== undefined ? { persona: s.persona } : {}),
-        ...(s.tools !== undefined ? { tools: s.tools } : {}),
-        ...(s.firstrun_path !== undefined ? { firstrun_path: s.firstrun_path } : {}),
-        ...(s.sha256 !== undefined ? { sha256: s.sha256 } : {}),
-        ...(s.bytes !== undefined ? { bytes: s.bytes } : {}),
-      })),
+      skills.map(skillMetadataJson),
       {
         columns: ['NAME', 'DESCRIPTION', 'COMMANDS'],
         rows: skills.map((s, i) => [
@@ -650,24 +655,14 @@ export async function run(ctx: CommandContext, args: string[], options: RunOptio
   }
 
   // One or more skill reads in one command: sequential live reads, the same
-  // record shape per skill as the single-name form (the batch is the CLI
-  // twin of the MCP `names` read).
+  // record shape per skill as the single-name form (unlike the MCP `names`
+  // read there is no name cap, and the command fails on the first failure).
   const documents: CatalogSkillDocument[] = [];
   for (const ref of [target, ...extra]) {
     documents.push(await api('inspect skill', async () => (await ctx.client()).skills.get(ref)));
   }
   const recordJson = (skill: CatalogSkillDocument) => ({
-    name: skill.name,
-    description: skill.description,
-    commands: skill.commands,
-    version: skill.version,
-    firstrun: skill.firstrun,
-    related_skills: skill.related_skills,
-    ...(skill.persona !== undefined ? { persona: skill.persona } : {}),
-    ...(skill.tools !== undefined ? { tools: skill.tools } : {}),
-    ...(skill.firstrun_path !== undefined ? { firstrun_path: skill.firstrun_path } : {}),
-    ...(skill.sha256 !== undefined ? { sha256: skill.sha256 } : {}),
-    ...(skill.bytes !== undefined ? { bytes: skill.bytes } : {}),
+    ...skillMetadataJson(skill),
     markdown: skill.markdown,
     ...(skill.artifacts && skill.artifacts.length > 0 ? { artifacts: skill.artifacts } : {}),
   });

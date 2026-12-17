@@ -14818,8 +14818,7 @@
           "firstrun_path": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 256
+                "type": "string"
               },
               {
                 "type": "null"
@@ -14927,8 +14926,7 @@
           "firstrun_path": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 256
+                "type": "string"
               },
               {
                 "type": "null"
