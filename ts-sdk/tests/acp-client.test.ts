@@ -180,6 +180,35 @@ it('adds only approved opening metadata to new and its deliberate prompt, never 
   expect(f.calls('session/resume')[0].params).toEqual({ sessionId, cwd: '/platform', mcpServers: [] });
 });
 
+it('carries the encrypted-leg record on prompt under the ratified meta key and nothing else', async () => {
+  const f = await fixture(), client = await f.connect();
+  const { sessionId } = await client.newSession();
+  const leg = { v: 1, epoch: 1, sender: 'c2VuZGVy', idx: 1, n: 'bm9uY2U' };
+  await client.prompt(sessionId, [{ type: 'text', text: 'ciphertext-body' }], { encryptedLeg: leg });
+  const params = f.calls('session/prompt')[0].params as Record<string, any>;
+  expect(params._meta).toEqual({ 'com.hypercli/encrypted-leg': leg });
+  // Without the option: exactly today's shape (no invented meta).
+  await client.prompt(sessionId, 'plain turn');
+  expect((f.calls('session/prompt')[1].params as Record<string, any>)._meta).toBeUndefined();
+});
+
+it('surfaces the frame-level encrypted-leg record to update listeners as an optional second argument', async () => {
+  const f = await fixture(), client = await f.connect();
+  const { sessionId } = await client.newSession();
+  const seen: Array<[unknown, unknown]> = [];
+  client.addUpdateListener((notification, legMeta) => { seen.push([notification, legMeta]); });
+  const leg = { v: 1, epoch: 1, sender: 'c2VuZGVy', idx: 1, n: 'bm9uY2U' };
+  f.send(f.peers[0], { jsonrpc: '2.0', method: 'session/update',
+    params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', enc: 'Yg' } },
+    _meta: { 'com.hypercli/encrypted-leg': leg } });
+  f.send(f.peers[0], { jsonrpc: '2.0', method: 'session/update',
+    params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'plain' } } } });
+  await vi.waitFor(() => expect(seen.length).toBe(2));
+  expect((seen[0][1] as unknown)).toEqual(leg);
+  expect(seen[1][1]).toBeUndefined();
+  expect((seen[0][0] as { update: { enc: string } }).update.enc).toBe('Yg');
+});
+
 it('keeps source in the platform query only', async () => {
   const f = await fixture(), client = await f.connect({ source: 'future client/slack' });
   await client.newSession();

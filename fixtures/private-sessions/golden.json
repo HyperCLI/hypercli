@@ -1,0 +1,66 @@
+{
+  "bag": {
+    "sender_subkey": "f6c760a92cbf436227e7e33a6ac70d97c66fe00804ac90dff0d7937f32f8cdc6",
+    "stanza": {
+      "ct": "tEb5a1dOtp5YcAzYt4PiSefUhl6e16lisF_DK2x3PLnX2Md5DVv5MfKsRBcnyWQJ",
+      "enc": "AAFWZHcUXraLwz9wFO7K1bnHiVC6tky629DPF_3O_iI",
+      "kem": "x25519",
+      "recipient_kid": "tI3ywvKSvK0GbEHusKHPg-xlYk9DseKf_vNqGe4pO2s",
+      "sig": "0INvg9d9usCYZ93vDrmO3G_mLoMdAGHlaFUyM0JmK6mPiV09km88Kzw9-cCDkk80gGKQqA5mDMGVwEx6-c-DCw",
+      "wrapped_at": 1700000000,
+      "wrapped_by": "Rw73QLnReul8iXO_Y8wgJZ5D7mWfoJ6oZP-uBlOd7b8"
+    },
+    "wrap_aad": "016879706572636c692f6b65796261672f763100000102030405060708090a0b0c0d0e0f0000000120b48df2c2f292bcad066c41eeb0a1cf83ec65624f43b1e29ffef36a19ee293b6b"
+  },
+  "dek": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8",
+  "keys": {
+    "recipient": {
+      "public": {
+        "sig_kid": "Ro6bNOVQqO2nE7MUDFWRpKGuX5P5eX2eXcQzloD-0qs",
+        "sig_pk": "Zs1gi5KLiOUODv6qM_rxxDzv4HKUsLh-n-CrpqPPdjM",
+        "wrap_kid": "tI3ywvKSvK0GbEHusKHPg-xlYk9DseKf_vNqGe4pO2s",
+        "wrap_pk": "GKb4waf93yK9QQE4959ymM040dClQtQmbVVr6GCdiGI"
+      }
+    },
+    "wrapper": {
+      "public": {
+        "sig_kid": "Rw73QLnReul8iXO_Y8wgJZ5D7mWfoJ6oZP-uBlOd7b8",
+        "sig_pk": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "wrap_kid": "-RlDwFTLD19Idbqvln_GFNk5k3yvwHoC3rBokErQQ70",
+        "wrap_pk": "BSpQdzrI2Rdz8tyWYuEvDe_pFeQVuKHI4gpaPWqyuEM"
+      }
+    }
+  },
+  "meta_key": "com.hypercli/encrypted-leg",
+  "records": {
+    "prompt": {
+      "aad": "026879706572636c692f656e632f76310000000001000102030405060708090a0b0c0d0e0f0013676f6c64656e2d776972652d73657373696f6e0000000120470ef740b9d17ae97c8973bf63cc20259e43ee659fa09ea864ffae06539dedbf00000000000000013131313131313131313131313131313131313131313131310110000c676f6c64656e2d6167656e74",
+      "sealed": {
+        "ciphertext": "JSDG-8f4DQvmyxwYn1wRIf_bA2LZEr9l2Lrm9NZPDK6SSNsMWnBeb9vH2a7NWZsWr7M",
+        "leg": {
+          "epoch": 1,
+          "idx": 1,
+          "n": "MTExMTExMTExMTExMTExMTExMTExMTEx",
+          "sender": "Rw73QLnReul8iXO_Y8wgJZ5D7mWfoJ6oZP-uBlOd7b8",
+          "v": 1
+        }
+      }
+    },
+    "update": {
+      "aad": "026879706572636c692f656e632f76310000000001000102030405060708090a0b0c0d0e0f0013676f6c64656e2d776972652d73657373696f6e0000000120470ef740b9d17ae97c8973bf63cc20259e43ee659fa09ea864ffae06539dedbf00000000000000023232323232323232323232323232323232323232323232320203136167656e745f6d6573736167655f6368756e6b000a676f6c64656e2d72756e",
+      "sealed": {
+        "ciphertext": "Zkgh-6ViQoJgCgio64kopSpxwFBjp6XTkqocYHfvUdKGJl1MCVy1tLyv",
+        "leg": {
+          "epoch": 1,
+          "idx": 2,
+          "n": "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy",
+          "sender": "Rw73QLnReul8iXO_Y8wgJZ5D7mWfoJ6oZP-uBlOd7b8",
+          "v": 1
+        }
+      }
+    }
+  },
+  "session_uuid": "000102030405060708090a0b0c0d0e0f",
+  "version": 1,
+  "wire_session_id": "golden-wire-session"
+}

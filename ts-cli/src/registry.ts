@@ -15,6 +15,7 @@ import * as flow from './commands/flow.js';
 import * as host from './commands/host.js';
 import * as integrations from './commands/integrations.js';
 import * as credentials from './commands/credentials.js';
+import * as privateKeys from './commands/private-keys.js';
 import * as jobs from './commands/jobs.js';
 import * as me from './commands/me.js';
 import * as memory from './commands/memory.js';
@@ -52,6 +53,7 @@ export const GROUPS: readonly CommandGroup[] = [
   workspaces,
   integrations,
   credentials,
+  privateKeys,
   voice,
   websearch,
 ];

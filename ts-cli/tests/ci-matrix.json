@@ -1,321 +1,1368 @@
 {
-  "$comment": "Single source of truth for .github/workflows/cli.yml. Every command group's public subcommands (usage lines) + hidden subcommands (HIDDEN lists in src/commands) must appear here; tests/ci-matrix.test.ts fails CI when code and manifest drift apart. smokes[].argv excludes the group token; the CI smoke appends nothing extra — entries already end in --help. The bare ['--help'] entry per group runs in the group gate ('cli / <group>'); every other entry is a matrix check ('cli / <group> / <sub>'). hidden: true = works but absent from the group's help listing. alias: true = alternate spelling of another entry. windows: true = also exercised on windows-latest.",
+  "$comment": "Single source of truth for .github/workflows/cli.yml. Every command group's public subcommands (usage lines) + hidden subcommands (HIDDEN lists in src/commands) must appear here; tests/ci-matrix.test.ts fails CI when code and manifest drift apart. smokes[].argv excludes the group token; the CI smoke appends nothing extra \u2014 entries already end in --help. The bare ['--help'] entry per group runs in the group gate ('cli / <group>'); every other entry is a matrix check ('cli / <group> / <sub>'). hidden: true = works but absent from the group's help listing. alias: true = alternate spelling of another entry. windows: true = also exercised on windows-latest.",
   "version": 1,
   "groups": {
     "acp": {
-      "tests": ["acp"],
-      "windows": true,
-      "smokes": [{ "argv": ["--help"] }, { "argv": ["attach", "--help"] }]
-    },
-    "core": {
-      "tests": ["argv", "help", "table", "ci-matrix", "version", "docs-contract"],
+      "tests": [
+        "acp"
+      ],
       "windows": true,
       "smokes": [
-        { "argv": [] },
-        { "argv": ["--help"] },
-        { "argv": ["--version"] }
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "attach",
+            "--help"
+          ]
+        }
       ]
     },
-    "me": {
-      "tests": ["me"],
+    "agent": {
+      "tests": [
+        "metadata"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "agent-id",
+            "soul",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "agent-id",
+            "persona",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "agent-id",
+            "role",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "agents": {
+      "tests": [
+        "agents",
+        "agents.chat",
+        "agents.chat.acp",
+        "agents.logs",
+        "captured-logs",
+        "agent-login"
+      ],
       "windows": false,
-      "smokes": [{ "argv": ["--help"] }]
-    },
-    "role": {
-      "tests": ["metadata"],
-      "windows": true,
-      "smokes": [{ "argv": ["--help"] }]
-    },
-    "soul": {
-      "tests": ["metadata"],
-      "windows": true,
-      "smokes": [{ "argv": ["--help"] }]
-    },
-    "user": {
-      "tests": ["metadata"],
-      "windows": true,
-      "smokes": [{ "argv": ["--help"] }]
-    },
-    "persona": {
-      "tests": ["persona"],
-      "windows": true,
       "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["ls", "--help"] },
-        { "argv": ["get", "--help"] },
-        { "argv": ["resolve", "--help"] }
-      ]
-    },
-    "memory": {
-      "tests": ["memory"],
-      "windows": true,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["search", "--help"] },
-        { "argv": ["summary", "--help"] },
-        { "argv": ["chunks", "--help"] },
-        { "argv": ["tail", "--help"] },
-        { "argv": ["rebuild", "--help"] }
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ],
+          "alias": true
+        },
+        {
+          "argv": [
+            "status",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "wait",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "start",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "set",
+            "runtime",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "chat",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "messages",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "stop",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "delete",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "exec",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "login",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "shell",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "logs",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "cp",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "activate",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "routines",
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "routines",
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "routines",
+            "delete",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "inference",
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "inference",
+            "set",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "inference",
+            "remove",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "routines",
+            "update",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "archive",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "restore",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "token",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "config",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "config",
+            "get",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "models",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "routes",
+            "list",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "routes",
+            "add",
+            "--help"
+          ],
+          "hidden": true
+        },
+        {
+          "argv": [
+            "routes",
+            "remove",
+            "--help"
+          ],
+          "hidden": true
+        }
       ]
     },
     "configure": {
       "tests": [],
       "windows": false,
-      "smokes": [{ "argv": ["--help"] }]
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        }
+      ]
     },
-    "host": {
-      "tests": ["host"],
+    "core": {
+      "tests": [
+        "argv",
+        "help",
+        "table",
+        "ci-matrix",
+        "version",
+        "docs-contract"
+      ],
       "windows": true,
       "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["ls", "--help"] },
-        { "argv": ["publish", "connect", "--help"] },
-        { "argv": ["publish", "exec", "--help"] },
-        { "argv": ["connect", "--help"] },
-        { "argv": ["exec", "--help"] }
-      ]
-    },
-    "skills": {
-      "tests": ["skills", "skills-runtime", "skills.install"],
-      "windows": true,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["ls", "--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["export", "--help"] },
-        { "argv": ["install", "--help"] },
-        { "argv": ["get", "--help"] }
-      ]
-    },
-    "agents": {
-      "tests": ["agents", "agents.chat", "agents.chat.acp", "agents.logs", "captured-logs", "agent-login"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["ls", "--help"] },
-        { "argv": ["list", "--help"], "alias": true },
-        { "argv": ["status", "--help"] },
-        { "argv": ["wait", "--help"] },
-        { "argv": ["create", "--help"] },
-        { "argv": ["start", "--help"] },
-        { "argv": ["set", "runtime", "--help"] },
-        { "argv": ["chat", "--help"] },
-        { "argv": ["messages", "--help"] },
-        { "argv": ["stop", "--help"] },
-        { "argv": ["delete", "--help"] },
-        { "argv": ["exec", "--help"] },
-        { "argv": ["login", "--help"] },
-        { "argv": ["shell", "--help"] },
-        { "argv": ["logs", "--help"] },
-        { "argv": ["cp", "--help"] },
-        { "argv": ["activate", "--help"] },
-        { "argv": ["routines", "list", "--help"] },
-        { "argv": ["routines", "create", "--help"] },
-        { "argv": ["routines", "delete", "--help"] },
-        { "argv": ["inference", "list", "--help"] },
-        { "argv": ["inference", "set", "--help"] },
-        { "argv": ["inference", "remove", "--help"] },
-        { "argv": ["routines", "update", "--help"], "hidden": true },
-        { "argv": ["archive", "--help"], "hidden": true },
-        { "argv": ["restore", "--help"], "hidden": true },
-        { "argv": ["token", "--help"], "hidden": true },
-        { "argv": ["config", "--help"], "hidden": true },
-        { "argv": ["config", "get", "--help"], "hidden": true },
-        { "argv": ["models", "--help"], "hidden": true },
-        { "argv": ["routes", "list", "--help"], "hidden": true },
-        { "argv": ["routes", "add", "--help"], "hidden": true },
-        { "argv": ["routes", "remove", "--help"], "hidden": true }
-      ]
-    },
-    "agent": {
-      "tests": ["metadata"],
-      "windows": true,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["agent-id", "soul", "--help"] },
-        { "argv": ["agent-id", "persona", "--help"] },
-        { "argv": ["agent-id", "role", "--help"] }
-      ]
-    },
-    "routines": {
-      "tests": ["routines"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["ls", "--help"], "alias": true },
-        { "argv": ["get", "--help"] },
-        { "argv": ["create", "--help"] },
-        { "argv": ["run", "--help"] },
-        { "argv": ["delete", "--help"] }
-      ]
-    },
-    "webhooks": {
-      "tests": ["webhooks"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["register", "--help"] },
-        { "argv": ["revoke", "--help"] },
-        { "argv": ["results", "--help"] }
-      ]
-    },
-    "rooms": {
-      "tests": ["rooms"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["create", "--help"] },
-        { "argv": ["get", "--help"] },
-        { "argv": ["prompt", "--help"] },
-        { "argv": ["participants", "--help"] },
-        { "argv": ["grants", "--help"] },
-        { "argv": ["grant", "--help"] },
-        { "argv": ["revoke", "--help"] },
-        { "argv": ["children", "--help"] },
-        { "argv": ["child-create", "--help"] },
-        { "argv": ["invite", "--help"] },
-        { "argv": ["invitations", "--help"] },
-        { "argv": ["invitation", "--help"] },
-        { "argv": ["accept-invite", "--help"] },
-        { "argv": ["decline-invite", "--help"] },
-        { "argv": ["cancel-invite", "--help"] },
-        { "argv": ["resend-invite", "--help"] },
-        { "argv": ["participant", "--help"] },
-        { "argv": ["session-budget", "--help"] },
-        { "argv": ["update", "--help"] },
-        { "argv": ["message", "--help"] }
-      ]
-    },
-    "jobs": {
-      "tests": ["jobs"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["gpus", "--help"] },
-        { "argv": ["create", "--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["get", "--help"] },
-        { "argv": ["token", "--help"] },
-        { "argv": ["logs", "--help"] },
-        { "argv": ["exec", "--help"] },
-        { "argv": ["cancel", "--help"] },
-        { "argv": ["ls", "--help"], "alias": true },
-        { "argv": ["extend", "--help"], "hidden": true }
-      ]
-    },
-    "flow": {
-      "tests": ["flow"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["catalog", "--help"] },
-        { "argv": ["describe", "--help"] },
-        { "argv": ["submit", "--help"] },
-        { "argv": ["create", "--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["status", "--help"] },
-        { "argv": ["wait", "--help"] },
-        { "argv": ["cancel", "--help"] }
-      ]
-    },
-    "files": {
-      "tests": ["files"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["upload", "--help"] },
-        { "argv": ["get", "--help"] },
-        { "argv": ["download-url", "--help"] },
-        { "argv": ["delete", "--help"] }
-      ]
-    },
-    "workspaces": {
-      "tests": ["workspaces"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["list", "--help"] },
-        { "argv": ["get", "--help"] },
-        { "argv": ["search", "--help"] },
-        { "argv": ["create", "--help"] },
-        { "argv": ["ensure", "--help"] },
-        { "argv": ["update", "--help"] },
-        { "argv": ["delete", "--help"] },
-        { "argv": ["grant", "--help"] },
-        { "argv": ["grants", "--help"] },
-        { "argv": ["update-grant", "--help"] },
-        { "argv": ["revoke", "--help"] },
-        { "argv": ["accept-invite", "--help"] },
-        { "argv": ["access", "--help"] },
-        { "argv": ["agents", "--help"] },
-        { "argv": ["display", "--help"] },
-        { "argv": ["manifest", "--help"] },
-        { "argv": ["sync", "--help"] },
-        { "argv": ["download", "--help"] },
-        { "argv": ["download-url", "--help"] },
-        { "argv": ["wait", "--help"] },
-        { "argv": ["files", "list", "--help"] },
-        { "argv": ["files", "get", "--help"] },
-        { "argv": ["files", "update", "--help"] },
-        { "argv": ["files", "upload", "--help"] },
-        { "argv": ["files", "search", "--help"] },
-        { "argv": ["files", "regenerate", "--help"] },
-        { "argv": ["files", "meta", "--help"] },
-        { "argv": ["files", "markdown", "--help"] },
-        { "argv": ["files", "delete", "--help"] }
-      ]
-    },
-    "integrations": {
-      "tests": ["integrations", "integrations-mcp", "integrations-contract"],
-      "windows": false,
-      "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["providers", "--help"] },
-        { "argv": ["connections", "--help"] },
-        { "argv": ["search", "--help"] },
-        { "argv": ["resolve", "--help"] },
-        { "argv": ["update", "--help"] },
-        { "argv": ["status", "--help"] },
-        { "argv": ["connect", "--help"] },
-        { "argv": ["disconnect", "--help"] },
-        { "argv": ["enable", "--help"] },
-        { "argv": ["disable", "--help"] },
-        { "argv": ["unset", "--help"] },
-        { "argv": ["token", "--help"] },
-        { "argv": ["credentials", "--help"] },
-        { "argv": ["import", "--help"] },
-        { "argv": ["call", "--help"] }
+        {
+          "argv": []
+        },
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "--version"
+          ]
+        }
       ]
     },
     "credentials": {
-      "tests": ["credentials"],
+      "tests": [
+        "credentials"
+      ],
       "windows": false,
       "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["ls", "--help"] },
-        { "argv": ["search", "--help"] },
-        { "argv": ["stat", "--help"] },
-        { "argv": ["get", "--help"] },
-        { "argv": ["set", "--help"] }
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "search",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "stat",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "set",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "files": {
+      "tests": [
+        "files"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "upload",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "download-url",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "delete",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "flow": {
+      "tests": [
+        "flow"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "catalog",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "describe",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "submit",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "status",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "wait",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "cancel",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "host": {
+      "tests": [
+        "host"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "publish",
+            "connect",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "publish",
+            "exec",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "connect",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "exec",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "integrations": {
+      "tests": [
+        "integrations",
+        "integrations-mcp",
+        "integrations-contract"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "providers",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "connections",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "search",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "resolve",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "update",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "status",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "connect",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "disconnect",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "enable",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "disable",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "unset",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "token",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "credentials",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "import",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "call",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "jobs": {
+      "tests": [
+        "jobs"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "gpus",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "token",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "logs",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "exec",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "cancel",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ],
+          "alias": true
+        },
+        {
+          "argv": [
+            "extend",
+            "--help"
+          ],
+          "hidden": true
+        }
+      ]
+    },
+    "me": {
+      "tests": [
+        "me"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        }
+      ]
+    },
+    "memory": {
+      "tests": [
+        "memory"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "search",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "summary",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "chunks",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "tail",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "rebuild",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "persona": {
+      "tests": [
+        "persona"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "resolve",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "private-keys": {
+      "tests": [
+        "ci-matrix"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "mint",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "show",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "open",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "pair",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "role": {
+      "tests": [
+        "metadata"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        }
+      ]
+    },
+    "rooms": {
+      "tests": [
+        "rooms"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "prompt",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "participants",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "grants",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "grant",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "revoke",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "children",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "child-create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "invite",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "invitations",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "invitation",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "accept-invite",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "decline-invite",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "cancel-invite",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "resend-invite",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "participant",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "session-budget",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "update",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "message",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "routines": {
+      "tests": [
+        "routines"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ],
+          "alias": true
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "run",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "delete",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "skills": {
+      "tests": [
+        "skills",
+        "skills-runtime",
+        "skills.install"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "export",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "install",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "soul": {
+      "tests": [
+        "metadata"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        }
+      ]
+    },
+    "user": {
+      "tests": [
+        "metadata"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        }
       ]
     },
     "voice": {
-      "tests": ["voice"],
+      "tests": [
+        "voice"
+      ],
       "windows": false,
       "smokes": [
-        { "argv": ["--help"] },
-        { "argv": ["clone", "--help"] },
-        { "argv": ["transcribe", "--help"] }
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "clone",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "transcribe",
+            "--help"
+          ]
+        }
+      ]
+    },
+    "webhooks": {
+      "tests": [
+        "webhooks"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "register",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "revoke",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "results",
+            "--help"
+          ]
+        }
       ]
     },
     "websearch": {
-      "tests": ["websearch"],
+      "tests": [
+        "websearch"
+      ],
       "windows": false,
       "smokes": [
-        { "argv": ["--help"] }
+        {
+          "argv": [
+            "--help"
+          ]
+        }
+      ]
+    },
+    "workspaces": {
+      "tests": [
+        "workspaces"
+      ],
+      "windows": false,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "search",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "create",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "ensure",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "update",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "delete",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "grant",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "grants",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "update-grant",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "revoke",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "accept-invite",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "access",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "agents",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "display",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "manifest",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "sync",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "download",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "download-url",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "wait",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "list",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "get",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "update",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "upload",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "search",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "regenerate",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "meta",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "markdown",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "files",
+            "delete",
+            "--help"
+          ]
+        }
       ]
     }
   }

@@ -9,6 +9,11 @@ export type { SessionOpeningMeta, SessionOpeningMetadata } from './session-openi
 export type { ContentBlock, SessionNotification, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 export type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk';
 export type CodingAgentAcpProtocolVersion = 1;
+
+/** The second ratified `_meta` exception's wire key (the encrypted-leg
+ *  record). The SDK passes the record through opaquely in both directions
+ *  and never inspects it. */
+export const ENCRYPTED_LEG_META_KEY = 'com.hypercli/encrypted-leg';
 export type CodingAgentAcpPromptResult = acp.PromptResponse;
 export type CodingAgentAcpTransport = 'proxy' | 'direct';
 export const ACP_RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
@@ -125,8 +130,12 @@ function diagnosticError(error: unknown, depth = 0): CodingAgentAcpDiagnosticErr
 type PermissionHandler = (params: acp.RequestPermissionRequest, signal?: AbortSignal) => acp.MaybePromise<acp.RequestPermissionResponse>;
 type ElicitationHandler = (params: acp.CreateElicitationRequest, signal?: AbortSignal) => acp.MaybePromise<acp.CreateElicitationResponse>;
 /** Observers never own protocol settlement, including accidentally async observers. */
-function callObserver<T>(observer: ((value: T) => void) | undefined, value: T): void {
-  try { void Promise.resolve(observer?.(value)).catch(() => {}); } catch { /* Isolate consumer observers. */ }
+function callObserver<T>(observer: ((value: T, extra?: unknown) => void) | undefined, value: T, extra?: unknown): void {
+  // The second argument rides ONLY when present: the historical one-arg
+  // call shape (and its argument-count assertions) is unchanged when no
+  // leg record exists.
+  const invoke = extra === undefined ? () => observer?.(value) : () => observer?.(value, extra);
+  try { void Promise.resolve(invoke()).catch(() => {}); } catch { /* Isolate consumer observers. */ }
 }
 export interface CodingAgentAcpConnectOptions {
   /** Disable automatic reconnect/resume for explicitly opened app attachments. */
@@ -237,7 +246,7 @@ export class CodingAgentAcpClient {
   sessionConfigOptions(sessionId: string): readonly acp.SessionConfigOption[] {
     return this.sessionConfig.get(sessionId) ?? [];
   }
-  addUpdateListener(listener: (notification: acp.SessionNotification) => void): () => void {
+  addUpdateListener(listener: (notification: acp.SessionNotification, legMeta?: unknown) => void): () => void {
     this.updateListeners.add(listener); return () => { this.updateListeners.delete(listener); };
   }
   /** Product evidence for this exact delivered notification, including buffered listeners. */
@@ -368,7 +377,7 @@ export class CodingAgentAcpClient {
     return result;
   }
   async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[],
-    options: { sessionOpening?: SessionOpeningMetadata } = {}): Promise<acp.PromptResponse> {
+    options: { sessionOpening?: SessionOpeningMetadata; encryptedLeg?: unknown } = {}): Promise<acp.PromptResponse> {
     const pending = { sessionId, controller: new AbortController() };
     this.pendingPrompts.add(pending);
     try {
@@ -377,7 +386,12 @@ export class CodingAgentAcpClient {
     } finally { this.pendingPrompts.delete(pending); }
     const blocks = typeof prompt === 'string' ? [{ type: 'text' as const, text: prompt }] : Array.isArray(prompt) ? prompt : [prompt];
     return this.observe('prompt', () => this.request<acp.PromptResponse>('session/prompt', {
-      sessionId, prompt: blocks, ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
+      sessionId, prompt: blocks,
+      ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
+      // The second ratified `_meta` exception (the encrypted-leg record),
+      // passed through opaquely — the SDK places it under the wire key and
+      // never inspects it, exactly as the backend and hyper-acp preserve it.
+      ...(options.encryptedLeg !== undefined ? { _meta: { [ENCRYPTED_LEG_META_KEY]: options.encryptedLeg } } : {}),
     }));
   }
   async cancel(sessionId: string): Promise<void> {
@@ -526,13 +540,13 @@ export class CodingAgentAcpClient {
       const handler = this.permissionHandler ?? this.options.onPermissionRequest;
       return handler ? handler(context.params, context.signal) : { outcome: { outcome: 'cancelled' as const } };
     });
-    const sessionUpdate = (notification: acp.SessionNotification) => {
+    const sessionUpdate = (notification: acp.SessionNotification, legMeta?: unknown) => {
       if (this.closedFlag || generation !== this.generation) return;
       if (notification.update.sessionUpdate === 'config_option_update') {
         this.sessionConfig.set(notification.sessionId, notification.update.configOptions);
       }
       for (const listener of [this.options.onUpdate, ...this.updateListeners]) {
-        callObserver(listener, notification);
+        callObserver(listener, notification, legMeta);
       }
     };
     const productAttachment = (attachment: SessionAttachment) => {
@@ -622,7 +636,11 @@ export class CodingAgentAcpClient {
             const notification = frame.params as acp.SessionNotification;
             if (opening && notification.sessionId === opening.sessionId && notification.update?.sessionUpdate === 'agent_message_chunk'
                 && notification.update.content.type === 'text') openings.set(notification, opening);
-            sessionUpdate(notification);
+            // The frame-level `_meta` leg record rides to the listener as an
+            // optional second argument (the historical one-arg contract is
+            // unchanged for listeners that ignore it).
+            const legMeta = (frame as { _meta?: Record<string, unknown> })._meta?.[ENCRYPTED_LEG_META_KEY];
+            sessionUpdate(notification, legMeta);
           } else controller.enqueue(frame);
         } })),
       });
