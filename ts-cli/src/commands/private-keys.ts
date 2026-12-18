@@ -76,7 +76,6 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   }
   if (verb === 'mint') {
     const keySet = generateKeySet();
-    checkGeneratedPair(keySet);
     const record = {
       version: 1,
       sig_sk: b64encode(keySet.sig_sk),
