@@ -21,8 +21,15 @@ nostr.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true
+# Self-update: channel version ordering (already present in the lock as a
+# transitive dependency; promoted to direct when self_update landed).
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
+# Self-update: release asset digest verification (already present in the
+# lock as a transitive dependency; promoted to direct when self_update
+# landed).
+sha2 = "0.10"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 tokio-tungstenite.workspace = true

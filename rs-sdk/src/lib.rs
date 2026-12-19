@@ -42,6 +42,8 @@ pub use rooms::invitations::{
 mod routines;
 mod runners;
 mod runtime_auth;
+/// Download, verify, and atomically replace a standalone release binary.
+pub mod self_update;
 mod session_observer;
 mod session_opening;
 mod sessions;
@@ -185,6 +187,7 @@ pub use sessions::{
     SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit, SessionSearchOptions,
     SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
 };
+pub use self_update::{ReleaseTag, SelfUpdateError, SelfUpdateReport, SelfUpdateSpec};
 pub use skills_catalog::{
     CatalogArtifactBody, CatalogSkill, CatalogSkillArtifact, CatalogSkillDocument,
     CatalogSkillList, SkillCatalogClient,

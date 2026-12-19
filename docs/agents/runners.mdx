@@ -42,6 +42,12 @@ no inbound port or pairing code is needed. Keep its state directory (default
 `~/.hypercli/runner`) between starts so it
 reuses the same runner ID. Installing the binaries alone does not start a service.
 
+To update the runner to the latest release, run `hyper-runner --update`. To pin
+to a specific version, run `hyper-runner --update --update-version <version>`.
+The update downloads the same release channel and verifies the same published
+checksums as the installer, then replaces the binary in place. Restart the
+runner to activate it.
+
 ## Check readiness and get the ID
 
 Use the runner inventory in the desktop app, or list your runners with the
