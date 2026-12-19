@@ -1,0 +1,318 @@
+/**
+ * The private-sessions keychain surface (087): the typed, construction-only
+ * client lane over the Backend's verifier-and-store routes. The Backend never
+ * holds a wrap private key; nothing here derives, wraps, or decrypts — the
+ * crypto lives in `private/` and in the holders' own processes.
+ *
+ * Surfaces: `POST /keys/register` (a public key set with its proof of
+ * possession), `GET /keys` (the audit view, public halves included so a
+ * first bag-writer can discover recipients), `GET|PUT
+ * /sessions/{id}/keybag[/{epoch}]` (the client-lane bag read and write).
+ *
+ * Admission is DERIVED, never stored on this client: `pendingAdmissions`
+ * composes the audit view with a session's bag on demand — there is no
+ * durable client-side admission queue.
+ */
+import type { HTTPClient } from './http.js';
+
+/** One bag stanza exactly as the Backend serves and stores it (all ciphertext). */
+export interface KeychainStanza {
+  recipient_kid: string;
+  kem: string;
+  enc: string;
+  ct: string;
+  wrapped_by: string;
+  wrapped_at: number;
+  sig: string;
+}
+
+/** The stanza write shape (the sig is the wrapper's stanza-bytes signature). */
+export interface KeychainStanzaWrite {
+  recipient_kid: string;
+  kem: string;
+  enc: string;
+  ct: string;
+  wrapped_by: string;
+  sig: string;
+}
+
+/** One registered key-set row of the audit view. The public halves are
+ * public-key material only; private halves never leave the holder. */
+export interface KeychainKeySetView {
+  key_set_id: string;
+  kind: 'recovery' | 'app' | 'cli' | 'runner' | (string & {});
+  label: string;
+  sig_kid: string;
+  sig_pk: string;
+  wrap_kid: string;
+  wrap_pk: string;
+  runner_id: string | null;
+  created_at: string;
+  revoked_at: string | null;
+  p0: boolean;
+  p0_generation: number;
+}
+
+/** One generation anchor of the user's keychain. */
+export interface KeychainGenerationView {
+  generation: number;
+  uid: string;
+  created_at: string;
+  invalidated_at: string | null;
+}
+
+/** One recorded pairing admission (consumed at the applicant's register). */
+export interface KeychainPairingAdmissionView {
+  pairing_id: string;
+  admitter_sig_kid: string;
+  applicant_sig_kid: string;
+  applicant_wrap_kid: string;
+  sas_digits: string;
+  created_at: string;
+  consumed_at: string | null;
+}
+
+/** `GET /keys` — the roster, the generations, the pairing admissions. */
+export interface KeychainAuditView {
+  key_sets: KeychainKeySetView[];
+  generations: KeychainGenerationView[];
+  pairing_admissions: KeychainPairingAdmissionView[];
+}
+
+/** `POST /keys/register` body inputs. `admissionSig` is the Ed25519 proof of
+ * possession over `"hypercli/pop/v1" ‖ sig_pk ‖ wrap_pk` (see
+ * `private_`'s `proofOfPossession`). */
+export interface KeychainRegisterOptions {
+  kind: 'app' | 'cli' | 'runner' | (string & {});
+  label: string;
+  sig_kid: string;
+  sig_pk: string;
+  wrap_kid: string;
+  wrap_pk: string;
+  admission_sig: string;
+  runner_id?: string;
+  pairing_id?: string;
+}
+
+/** `POST /keys/register` response. */
+export interface KeychainRegisterResult {
+  key_set_id: string;
+  generation: number;
+  p0: boolean;
+  p0_generation: number;
+  superseded: string[];
+}
+
+/**
+ * `GET /sessions/{id}/keybag` — the session's current bag. `state` is the
+ * honest `key_missing` marker when no bag exists yet (the session waits for
+ * an admission wrap; never a silent empty).
+ */
+export interface KeychainKeybag {
+  sessionId: string;
+  epoch: number;
+  state?: 'key_missing';
+  enc_v: number;
+  stanzas: KeychainStanza[];
+}
+
+/** `PUT /sessions/{id}/keybag/{epoch}` body. */
+export interface KeychainKeybagWrite {
+  enc_v?: number;
+  stanzas: KeychainStanzaWrite[];
+}
+
+/** One derived pending admission: an active registered key set that holds no
+ * stanza in the given session's current bag. Derived on demand from the
+ * audit view (plus the bag, when a session is named) — never a stored queue,
+ * never agent state.
+ */
+export interface KeychainPendingAdmission {
+  key_set_id: string;
+  kind: string;
+  label: string;
+  sig_kid: string;
+  sig_pk: string;
+  wrap_kid: string;
+  wrap_pk: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+function stringField(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  return typeof value === 'string' ? value : '';
+}
+
+function timestampField(row: Record<string, unknown>, key: string): string | null {
+  const value = row[key];
+  return typeof value === 'string' ? value : null;
+}
+
+function keySetFromWire(data: unknown): KeychainKeySetView {
+  const row = asRecord(data);
+  return {
+    key_set_id: stringField(row, 'key_set_id'),
+    kind: stringField(row, 'kind'),
+    label: stringField(row, 'label'),
+    sig_kid: stringField(row, 'sig_kid'),
+    sig_pk: stringField(row, 'sig_pk'),
+    wrap_kid: stringField(row, 'wrap_kid'),
+    wrap_pk: stringField(row, 'wrap_pk'),
+    runner_id: stringField(row, 'runner_id') || null,
+    created_at: stringField(row, 'created_at'),
+    revoked_at: timestampField(row, 'revoked_at'),
+    p0: row.p0 === true,
+    p0_generation: Number.isSafeInteger(row.p0_generation) ? row.p0_generation as number : 0,
+  };
+}
+
+function stanzaFromWire(data: unknown): KeychainStanza {
+  const row = asRecord(data);
+  return {
+    recipient_kid: stringField(row, 'recipient_kid'),
+    kem: stringField(row, 'kem'),
+    enc: stringField(row, 'enc'),
+    ct: stringField(row, 'ct'),
+    wrapped_by: stringField(row, 'wrapped_by'),
+    wrapped_at: Number.isFinite(row.wrapped_at) ? row.wrapped_at as number : 0,
+    sig: stringField(row, 'sig'),
+  };
+}
+
+function keybagFromWire(data: unknown): KeychainKeybag {
+  const row = asRecord(data);
+  const stanzas = Array.isArray(row.stanzas) ? row.stanzas.map(stanzaFromWire) : [];
+  return {
+    sessionId: stringField(row, 'sessionId'),
+    epoch: Number.isSafeInteger(row.epoch) ? row.epoch as number : 0,
+    ...(row.state === 'key_missing' ? { state: 'key_missing' as const } : {}),
+    enc_v: Number.isSafeInteger(row.enc_v) ? row.enc_v as number : 0,
+    stanzas,
+  };
+}
+
+export class KeychainAPI {
+  constructor(private http: HTTPClient) {}
+
+  /**
+   * Register a public key set with its proof of possession. Construction
+   * only: the SDK builds the request; validation, generation anchoring and
+   * placement supersession stay with the Backend.
+   */
+  async register(options: KeychainRegisterOptions): Promise<KeychainRegisterResult> {
+    const payload: Record<string, unknown> = {
+      kind: options.kind,
+      label: options.label,
+      sig_kid: options.sig_kid,
+      sig_pk: options.sig_pk,
+      wrap_kid: options.wrap_kid,
+      wrap_pk: options.wrap_pk,
+      admission_sig: options.admission_sig,
+    };
+    if (options.runner_id !== undefined) payload.runner_id = options.runner_id;
+    if (options.pairing_id !== undefined) payload.pairing_id = options.pairing_id;
+    const data = await this.http.post('/keys/register', payload);
+    const row = asRecord(data);
+    return {
+      key_set_id: stringField(row, 'key_set_id'),
+      generation: Number.isSafeInteger(row.generation) ? row.generation as number : 0,
+      p0: row.p0 === true,
+      p0_generation: Number.isSafeInteger(row.p0_generation) ? row.p0_generation as number : 0,
+      superseded: Array.isArray(row.superseded) ? row.superseded.map(String) : [],
+    };
+  }
+
+  /**
+   * The audit view: who is registered (with the public halves, so a first
+   * bag-writer can discover recipients in one read), the generation
+   * anchors, and the recorded pairing admissions.
+   */
+  async auditView(): Promise<KeychainAuditView> {
+    const data = await this.http.get('/keys');
+    const row = asRecord(data);
+    const keySets = Array.isArray(row.key_sets) ? row.key_sets.map(keySetFromWire) : [];
+    const generations = Array.isArray(row.generations)
+      ? row.generations.map((item): KeychainGenerationView => {
+          const entry = asRecord(item);
+          return {
+            generation: Number.isSafeInteger(entry.generation) ? entry.generation as number : 0,
+            uid: stringField(entry, 'uid'),
+            created_at: stringField(entry, 'created_at'),
+            invalidated_at: timestampField(entry, 'invalidated_at'),
+          };
+        })
+      : [];
+    const admissions = Array.isArray(row.pairing_admissions)
+      ? row.pairing_admissions.map((item): KeychainPairingAdmissionView => {
+          const entry = asRecord(item);
+          return {
+            pairing_id: stringField(entry, 'pairing_id'),
+            admitter_sig_kid: stringField(entry, 'admitter_sig_kid'),
+            applicant_sig_kid: stringField(entry, 'applicant_sig_kid'),
+            applicant_wrap_kid: stringField(entry, 'applicant_wrap_kid'),
+            sas_digits: stringField(entry, 'sas_digits'),
+            created_at: stringField(entry, 'created_at'),
+            consumed_at: timestampField(entry, 'consumed_at'),
+          };
+        })
+      : [];
+    return { key_sets: keySets, generations, pairing_admissions: admissions };
+  }
+
+  /**
+   * Pending admission requests, derived on demand (never stored, never
+   * queued client-side): the ACTIVE registered key sets — minus the ones
+   * already holding a stanza in the given session's current bag when a
+   * `sessionId` is named. The already-admitted client (the desktop app)
+   * reads this on startup to decide admissions; a registered key set that
+   * is not yet wrapped anywhere is simply an honest not-admitted-yet row.
+   */
+  async pendingAdmissions(options: { sessionId?: string } = {}): Promise<KeychainPendingAdmission[]> {
+    const view = await this.auditView();
+    const active = view.key_sets.filter(keySet => keySet.revoked_at === null);
+    if (options.sessionId === undefined) {
+      return active.map(({ key_set_id, kind, label, sig_kid, sig_pk, wrap_kid, wrap_pk }) => ({
+        key_set_id, kind, label, sig_kid, sig_pk, wrap_kid, wrap_pk,
+      }));
+    }
+    const bag = await this.getKeybag(options.sessionId);
+    const wrapped = new Set(bag.stanzas.map(stanza => stanza.recipient_kid));
+    return active
+      .filter(keySet => !wrapped.has(keySet.wrap_kid))
+      .map(({ key_set_id, kind, label, sig_kid, sig_pk, wrap_kid, wrap_pk }) => ({
+        key_set_id, kind, label, sig_kid, sig_pk, wrap_kid, wrap_pk,
+      }));
+  }
+
+  /**
+   * The session's current bag over the client lane (the owner's
+   * credential). The honest `key_missing` state (no bag yet — the turn
+   * waits for an admission) is returned, never raised and never an empty
+   * stand-in.
+   */
+  async getKeybag(sessionId: string): Promise<KeychainKeybag> {
+    const data = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/keybag`);
+    return keybagFromWire(data);
+  }
+
+  /**
+   * The bag write: creation-time wraps, admission re-wraps, heal wraps, and
+   * the epoch re-key. The stanzas are ciphertext with the wrapper's
+   * signature; the Backend verifies-and-stores only.
+   */
+  async putKeybag(sessionId: string, epoch: number, body: KeychainKeybagWrite): Promise<{ stored: boolean; epoch: number }> {
+    const data = await this.http.put(`/sessions/${encodeURIComponent(sessionId)}/keybag/${encodeURIComponent(String(epoch))}`, {
+      ...(body.enc_v !== undefined ? { enc_v: body.enc_v } : {}),
+      stanzas: body.stanzas,
+    });
+    const row = asRecord(data);
+    return {
+      stored: row.stored === true,
+      epoch: Number.isSafeInteger(row.epoch) ? row.epoch as number : epoch,
+    };
+  }
+}

@@ -610,6 +610,20 @@ export {
   type RoomUser,
 } from './sessions.js';
 export {
+  KeychainAPI,
+  type KeychainStanza,
+  type KeychainStanzaWrite,
+  type KeychainKeySetView,
+  type KeychainGenerationView,
+  type KeychainPairingAdmissionView,
+  type KeychainAuditView,
+  type KeychainRegisterOptions,
+  type KeychainRegisterResult,
+  type KeychainKeybag,
+  type KeychainKeybagWrite,
+  type KeychainPendingAdmission,
+} from './keychain.js';
+export {
   MemoryAPI,
   type MemorySummary,
   type MemoryChunk,

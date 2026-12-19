@@ -1198,6 +1198,13 @@ export interface CreateAgentOptions extends BuildAgentConfigOptions {
   runner?: RunnerTargetOptions | null;
   dryRun?: boolean;
   runtime?: ManagedAgentRuntime;
+  /**
+   * Private sessions (087): the creation-only, immutable agent marker. Its
+   * sessions are end-to-end encrypted through the wire-level leg; the
+   * platform never holds the key. Omit (or false) for today's public
+   * behavior; there is no post-creation switch in either direction.
+   */
+  private?: boolean;
 }
 
 export interface StartAgentOptions {
@@ -4033,6 +4040,9 @@ export class Deployments {
       };
     }
     if (options.runtime) body.runtime = options.runtime;
+    // The creation-only private marker (087): rides the create body exactly
+    // once at creation; a public create sends nothing (the Backend default).
+    if (options.private === true) body.private = true;
 
     const data = await this.agentHttp.post<AgentHydrationData>(
       DEPLOYMENTS_API_PREFIX,

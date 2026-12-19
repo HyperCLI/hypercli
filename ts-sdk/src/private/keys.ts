@@ -104,6 +104,26 @@ export function validatePublicKeySet(sigPkText: string, wrapPkText: string): [st
 
 const L = 2n ** 252n + 27742317777372353535851937790883648493n;
 
+// --- The registration proof of possession (087) ---
+
+const POP_LABEL = new TextEncoder().encode("hypercli/pop/v1");
+
+/** The proof-of-possession message (the backend's `_verify_pop` mirror —
+ * byte-identical): `"hypercli/pop/v1" ‖ sig_pk ‖ wrap_pk`. The registered
+ * material attests its own private half at registration time, binding both
+ * halves so a minted set cannot piggyback on another holder's proof. */
+export function popMessage(sigPk: Uint8Array, wrapPk: Uint8Array): Uint8Array {
+  return concat(POP_LABEL, sigPk, wrapPk);
+}
+
+/** Sign the registration proof of possession for a key set's own public
+ * halves (the `admission_sig` of `POST /keys/register`). */
+export function signProofOfPossession(keySet: KeySetPrivate): string {
+  const sigPk = ed25519.getPublicKey(keySet.sig_sk);
+  const wrapPk = x25519.getPublicKey(keySet.wrap_sk);
+  return b64encode(sign(keySet.sig_sk, popMessage(sigPk, wrapPk)));
+}
+
 /** The canonical-S check is OURS: reject S >= L (the `(R,S+L)` twin fails). */
 export function verifyStrict(publicKey: Uint8Array, signature: Uint8Array, message: Uint8Array): boolean {
   const sBytes = signature.subarray(32, 64);

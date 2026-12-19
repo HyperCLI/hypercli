@@ -1,0 +1,68 @@
+---
+title: hyper private-keys
+description: TypeScript CLI reference for the private-sessions key holder: mint, register, show, pair and open key material.
+---
+
+`hyper private-keys` holds this machine's private-sessions key material (087):
+the key set whose private halves stay in one 0600 custody file, and the pairing
+ceremony a human runs to admit a new key set.
+
+## Custody
+
+The default custody file is `$HYPER_HOME/private-keys.json`
+(`~/.hypercli/private-keys.json` when `HYPER_HOME` is unset), written with mode
+0600. `hyper private-keys register` creates it when absent and reuses it when
+present; `show` and `open` read it by default. DEKs — the per-session
+encryption keys — are never written to disk: they exist only in memory for the
+duration of one command.
+
+## Commands
+
+| `<command>` | What it does | Effect | In help |
+| --- | --- | --- | --- |
+| `mint [--out FILE]` | Mint a key set and write its custody. | Writes the 0600 file | Yes |
+| `register [--key-file FILE] [--label TEXT] [--pairing-id UUID]` | Register this machine's key set with the platform. | Durable (a registry row) | Yes |
+| `show [FILE]` | Print a custody file's public half. | Read | Yes |
+| `pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]` | Run the committed-DH pairing ceremony. | Local + a signed admission body | Yes |
+| `open --bag JSON --session HEX [--key-file FILE]` | Open one's own stanza from a fetched bag. | Read | Yes |
+
+## Register
+
+```bash
+hyper private-keys register --label laptop
+```
+
+`register` mints the custody file if it does not exist, then registers the key
+set's public half with a proof of possession. The label identifies the machine
+in the account's key roster; it defaults to `cli@<hostname>`.
+`--pairing-id` consumes a recorded pairing admission when the ceremony ran
+first.
+
+The command's output is deliberately honest about the two different states:
+
+- `registered: true` — the public half is in the account's key registry.
+- `admitted: false` — no session key is wrapped for this key yet.
+
+Registration never admits. Until an already-admitted client — the desktop app —
+wraps a session's key for this key, private `agents chat` refuses with the
+explicit not-admitted error and sends nothing. The CLI never admits itself and
+never sends plaintext. A refused registration (for example the key is already
+registered) leaves the local custody file untouched.
+
+## Pair and open
+
+`pair` is the committed-DH ceremony: both sides print an exchange line, the
+human ferries each line to the other side's stdin, and both print the same
+16-digit SAS to compare. With `--admit-file` (the admitter's custody) it also
+prints the signed admission body to post to `POST /keys/pairing`; with
+`--key-file` this side's key set rides the exchange line as the applicant.
+
+`open` reads a bag (the JSON served by the session's keybag endpoint) and opens
+this holder's own stanza, reporting the epoch and the DEK's length — held in
+memory only. It is the diagnostic for "is this key admitted to this session
+yet".
+
+<Note>
+The private halves never leave the custody file. `show` prints only the public
+half; `register` sends only the public half plus its proof of possession.
+</Note>

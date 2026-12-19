@@ -161,7 +161,13 @@ export interface CodingAgentAcpConnectOptions {
   /** Receive product ordering evidence for fresh DM introductions. */
   openingChunks?: boolean;
   source?: string | null;
-  onUpdate?: (notification: acp.SessionNotification) => void;
+  /**
+   * Session-update listener. A private-sessions (087) frame arrives with the
+   * leg record as an optional second argument (the historical one-arg call
+   * shape is unchanged when no leg record exists); the record is opaque
+   * carriage data the SDK never inspects.
+   */
+  onUpdate?: (notification: acp.SessionNotification, legMeta?: unknown) => void;
   onPermissionRequest?: PermissionHandler;
   onElicitationRequest?: ElicitationHandler;
   onError?: (error: Error) => void;

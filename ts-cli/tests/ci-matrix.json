@@ -809,6 +809,12 @@
         },
         {
           "argv": [
+            "register",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
             "show",
             "--help"
           ]

@@ -98,6 +98,7 @@ Pass credentials as `--secret KEY=VALUE`: their values are not returned by
 | `--registry-url U`, `--registry-username U`, `--registry-password P` | Pull a private `--image`. | Username and password together. |
 | `--restart`, `--no-restart` | Restart policy. | One of the two. |
 | `--runner-tags a,b`, `--runner-id UUID`, `--executor process` or `docker`, `--cwd PATH` | Self-hosted runner placement: tags that all must match, a pinned runner, its executor, and its working directory. | See [runners](/agents/runners#create-and-start-an-agent). |
+| `--private` | Private sessions (087): the agent's turns are end-to-end encrypted; the platform never holds the key. | Creation-only and immutable; no post-creation switch in either direction. |
 | `--dry-run` | Print the request and call nothing. | No key needed. |
 
 ## Start, wait, and stop
@@ -155,6 +156,36 @@ If omitted, it reads `HYPER_SESSION_ID`. This is paginated history.
 `nextCursor` of `--json` output. `--follow` (or `-f`) reprints the snapshot when
 it changes, until Ctrl+C. The table lists sequence, message id, role and
 reactions; the text is in the `acp` field of `--json` output.
+
+### Private agents
+
+An agent created with `--private` runs the same `chat` command, but the lane is
+sealed end to end: the prompt is encrypted before it leaves this machine, the
+reply is decrypted from the legged updates, and the platform only ever relays
+ciphertext. Nothing changes about the flags — the CLI detects the private
+marker.
+
+```bash
+hyper private-keys register --label laptop
+hyper agents create quiet-demo --runtime opencode --private
+hyper agents start quiet-demo
+hyper agents chat quiet-demo "Summarize the project" --permissions auto
+hyper agents chat quiet-demo "Continue" --session <session_id>
+```
+
+The one-time setup is `hyper private-keys register`: it mints this machine's
+key set into `$HYPER_HOME/private-keys.json` (mode 0600, never inside `.hyper`
+or the agent's sync root) and registers its public half. Registration is not
+admission: until an already-admitted client — the desktop app — wraps the
+session key for this key, `chat` refuses with the explicit not-admitted error
+and sends nothing. The CLI never admits itself and never falls back to
+plaintext.
+
+`--session` resumes a private session exactly as a public one, and the
+per-session message counter is persisted under `$HYPER_HOME` so a resumed turn
+never replays a position the runtime already saw. `--first-message` is refused
+on a private agent: the deferred opening cannot be sealed by this path. See
+[`hyper private-keys`](/cli/commands/private-keys).
 
 ## Logs, commands, and files
 

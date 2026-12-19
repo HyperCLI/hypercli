@@ -642,6 +642,16 @@ describe('hyper agents create', () => {
     }));
     expect(await runErr(ctx, ['create', 'hosted', '--runtime', 'codex', '--cwd', '/remote'])).toBeInstanceOf(UsageError);
   });
+
+  it('--private rides the creation-only marker and omission sends none', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+    await agents.run(ctx, ['create', 'px', '--runtime', 'codex', '--private']);
+    expect(d.createAgent).toHaveBeenCalledWith('codex', expect.objectContaining({ private: true }));
+    await agents.run(ctx, ['create', 'qx', '--runtime', 'codex']);
+    const second = (d.createAgent as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1] as Record<string, unknown>;
+    expect(second.private).toBeUndefined();
+  });
   it('--dry-run prints the resolved payload JSON and performs zero SDK calls', async () => {
     const d = createMockDeploymentsApi([agentFixture()]);
     const client = fakeClient({ deployments: d });

@@ -17,7 +17,7 @@
  *     field, so repeated --scope values are joined into the key name.
  */
 
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import type { ParseArgsOptionsConfig } from 'node:util';
@@ -49,6 +49,10 @@ import {
 } from '@hypercli.com/sdk';
 import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
+import {
+  cliPrivateKeysPath, ensurePrivateCustody, loadNextSenderIdx, PrivateChatLane,
+  PrivateNotAdmittedError, saveNextSenderIdx,
+} from '../core/private-sessions.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
 import { CliError, UsageError } from '../core/errors.js';
@@ -62,7 +66,7 @@ export const usage = [
   'hyper agents ls [--state X]',
   'hyper agents status <id> [--verbose]',
   'hyper agents wait <id> [--state X] [--timeout S] [--interval S]',
-  'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--dry-run] [-- CMD [ARGS...]]',
+  'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--private] [--dry-run] [-- CMD [ARGS...]]',
   'hyper agents start <id>',
   'hyper agents set runtime <id> <runtime>  (resets the launch image to the runtime default)',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
@@ -600,6 +604,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     executor: { type: 'string' },
     cwd: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
+    private: { type: 'boolean', default: false },
   });
   if (parsed.help) return printHelp();
   // `hyper agents create <name> [flags] [-- CMD [ARGS...]]` — the argv after
@@ -674,6 +679,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     );
   }
   const launch = launchOptionsFromCreateFlags(parsed, commandArgv);
+  const privateAgent = parsed.values.private === true;
   const payload: Record<string, unknown> = {
     name: agentName,
     ...(size ? { size } : {}),
@@ -681,6 +687,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     ...(runner ? { runner } : {}),
     ...(executor ? { executor } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
+    ...(privateAgent ? { private: true } : {}),
     ...launch,
     ...(Object.keys(mergedEnv).length > 0 ? { env: mergedEnv } : {}),
     ...(Object.keys(configBag).length > 0 ? { config: configBag } : {}),
@@ -704,6 +711,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
       ['name', created.displayName ?? created.name ?? ''],
       ['runtime', created.runtime ?? runtime],
       ['state', created.state],
+      ...(created.private ? ([['private', 'true']] as const) : []),
     ]),
   );
   ctx.output.info(`start it with: hyper agents start ${shortId(created.id)}`);
@@ -1641,7 +1649,7 @@ async function cmdModels(ctx: CommandContext, args: string[]): Promise<void> {
 // session/resume without history (the NAME is the ACP session id).
 // ---------------------------------------------------------------------------
 
-type ChatStage = 'start' | 'wait' | 'policy' | CodingAgentAcpStage;
+type ChatStage = 'start' | 'wait' | 'policy' | 'unlock' | CodingAgentAcpStage;
 
 function requireChatRuntime(runtime: string): string {
   const normalized = canonicalRuntimeName(runtime);
@@ -1734,6 +1742,14 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
   const { client, d } = await adopt(ctx);
   const resolved = await api('get agent', async () => d.get(await resolveAgentRef(d, ref)));
   requireChatRuntime(resolved.runtime ?? '');
+  // Private sessions (087): the lane is sealed end to end. A private agent's
+  // prompts are never sent in plaintext, so the deferred-opening first
+  // message (which rides outside the sealed prompt path) is refused here
+  // rather than silently downgraded.
+  const privateAgent = resolved.private === true;
+  if (privateAgent && firstMessage !== undefined) {
+    throw new UsageError('--first-message is not supported on a private agent: the CLI seals every prompt and cannot arm the deferred opening');
+  }
 
   let stage: ChatStage = 'start';
   let lastCompletedStage: ChatStage | undefined;
@@ -1852,6 +1868,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     // non-ACP label throws rather than dialing). The dial rides the backend
     // session proxy (/ws/acp) by default; --session awaits native v1 resume
     // inside acpConnect. A refusal fails attachment without a replacement.
+    let privateLane: PrivateChatLane | undefined;
     const acp = await atStage('connect', () =>
       agent.acpConnect({
         ...(cwd !== undefined ? { cwd } : {}),
@@ -1869,12 +1886,40 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
           return { outcome: { outcome: 'cancelled' } };
         },
         ...(sessionName !== undefined ? { sessionId: sessionName } : {}),
-        onUpdate: (notification) => {
+        onUpdate: (notification, legMeta) => {
           if (terminalError || terminalPermissionError) return;
-          const update = notification.update as unknown as {
+          let update = notification.update as unknown as {
             sessionUpdate?: string;
             content?: unknown;
+            enc?: unknown;
           };
+          // The private lane (087): a legged update decrypts BEFORE the fold
+          // — detection keys solely on the leg record's presence, and
+          // ciphertext never renders. The bookkeeping sub-stream rides
+          // outside the leg and passes through untouched.
+          if (privateLane) {
+            const legged = legMeta && typeof legMeta === 'object'
+              ? legMeta as { v: number; epoch: number; sender: string; idx: number; n: string }
+              : undefined;
+            if (legged) {
+              if (typeof update.enc !== 'string') {
+                stop(new CliError('chat: a legged session/update carries no ciphertext body; it is undecryptable, never rendered as plaintext'));
+                return;
+              }
+              let decrypted: unknown;
+              try {
+                decrypted = privateLane.decryptUpdate(legged, update);
+              } catch (error) {
+                stop(new CliError(`chat: the legged session/update failed to decrypt (${describeFailure(error)})`));
+                return;
+              }
+              update = decrypted as typeof update;
+            } else if (typeof update.enc === 'string') {
+              // P4: a stripped leg record is undecryptable, never plaintext.
+              stop(new CliError('chat: a private session/update arrived without its leg record; it is undecryptable, never rendered as plaintext'));
+              return;
+            }
+          }
           if (update.sessionUpdate !== 'agent_message_chunk') return;
           const text = acpContentText(update.content);
           if (!text) return;
@@ -1889,6 +1934,28 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
         firstMessage !== undefined ? acp.newSession({ firstMessage }) : acp.newSession())).sessionId;
       sessionResumed = sessionName !== undefined;
       ctx.output.info(`session opened ${sessionId}`);
+      if (privateAgent) {
+        // The private unlock: the CLI's custody + the session's bag → the
+        // DEK for this invocation (never persisted). The explicit honest
+        // states surface here — no custody, no bag, or no stanza for this
+        // key — and the prompt below is never sent in plaintext.
+        privateLane = await atStage('unlock', async () => {
+          const custodyPath = cliPrivateKeysPath();
+          if (!existsSync(custodyPath)) {
+            throw new CliError(`no private-keys custody at ${custodyPath}; run: hyper private-keys register`);
+          }
+          const { custody } = ensurePrivateCustody(custodyPath);
+          const bag = await api('fetch keybag', () => client.keychain.getKeybag(sessionId));
+          try {
+            return PrivateChatLane.open(sessionId, custody, bag);
+          } catch (error) {
+            if (error instanceof PrivateNotAdmittedError) {
+              throw new CliError(`chat: private session ${sessionId}: ${error.message}`);
+            }
+            throw error;
+          }
+        });
+      }
       if (permissions !== undefined) {
         await atStage('policy', () => client.sessions.setMode(sessionId, permissions, { signal: controller.signal }));
       }
@@ -1896,7 +1963,20 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
         // Only this command's submitted prompt makes it eligible to cancel.
         // Attaching or waiting for policy does not confer turn ownership.
         cancelActive = () => acp.cancel(sessionId);
-        await atStage('prompt', () => acp.prompt(sessionId, promptText));
+        if (privateLane) {
+          // The sealed turn: the prompt blocks become one ciphertext body +
+          // the leg record under the ratified `_meta` key. The idx is
+          // reserved BEFORE the frame is issued — the receiver's
+          // strictly-greater rule makes reuse a replay, so a failed send
+          // surfaces as a gap instead.
+          const idx = loadNextSenderIdx(sessionId, privateLane.epoch);
+          const sealed = privateLane.sealPrompt(promptText, idx);
+          saveNextSenderIdx(sessionId, privateLane.epoch, idx + 1);
+          await atStage('prompt', () => acp.prompt(sessionId,
+            [{ type: 'text', text: sealed.ciphertext }], { encryptedLeg: sealed.leg }));
+        } else {
+          await atStage('prompt', () => acp.prompt(sessionId, promptText));
+        }
         cancelActive = undefined;
       } catch (error) {
         if (terminalPermissionError) {

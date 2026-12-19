@@ -259,6 +259,7 @@
               "cli/commands/llm",
               "cli/commands/memory",
               "cli/commands/persona",
+              "cli/commands/private-keys",
               "cli/commands/renders",
               "cli/commands/role",
               "cli/commands/routines",
