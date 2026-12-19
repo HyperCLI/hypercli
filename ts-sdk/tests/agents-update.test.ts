@@ -50,6 +50,38 @@ describe('Deployments.update', () => {
     expect(patch).toHaveBeenCalledWith(`/deployments/${id}`, { ui: { description: null } });
     expect(agent.meta?.ui).toEqual({ description: null, avatar: { icon_index: 2 } });
   });
+  it('passes exact per-runtime model UI choices through PATCH and preserves returned namespaces', async () => {
+    const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
+    const meta = {
+      internal: { keep: true },
+      ui: {
+        description: 'kept',
+        meta: {
+          future: { keep: true },
+          models: {
+            opencode: { selected: 'native/exact:?', included: [], future: { keep: true } },
+            'claude-code': { selected: 'native/claude', included: ['native/claude'] },
+          },
+        },
+      },
+    };
+    const patch = vi.fn().mockResolvedValue({ id, meta });
+    const deployments = new Deployments({ patch } as unknown as HTTPClient, 'test', 'https://api.test/agents');
+    const agent = await deployments.update(id, {
+      ui: { meta: { models: { opencode: { selected: 'native/exact:?', included: [] } } } },
+    });
+    expect(patch).toHaveBeenCalledExactlyOnceWith(`/deployments/${id}`, {
+      ui: { meta: { models: { opencode: { selected: 'native/exact:?', included: [] } } } },
+    });
+    expect(agent.meta).toEqual(meta);
+    await deployments.update(id, {
+      ui: { meta: { models: { opencode: { selected: null, included: null } } } },
+    });
+    expect(patch).toHaveBeenLastCalledWith(`/deployments/${id}`, {
+      ui: { meta: { models: { opencode: { selected: null, included: null } } } },
+    });
+  });
+
   it('sends ui.intro and ui.suggestions through PATCH and reads them back from the agent record', async () => {
     const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
     const patch = vi.fn().mockResolvedValue({

@@ -10,6 +10,7 @@ import json
 import unittest
 
 import _agents_openapi
+from export_agents_deployments_openapi import deployment_path
 from export_agents_rooms_openapi import room_path
 from export_agents_skills_openapi import skills_path
 from export_agents_webhooks_openapi import webhooks_path
@@ -109,6 +110,19 @@ def committed():
             "securitySchemes": {"AgentKey": {"type": "http", "scheme": "bearer"}},
         },
     }
+
+
+class DeploymentPath(unittest.TestCase):
+    def test_selects_only_create_and_item_routes(self):
+        for path in ("/agents/deployments", "/agents/deployments/{agent_id}"):
+            self.assertTrue(deployment_path(path))
+        for path in (
+            "/agents/deployments/{agent_id}/start",
+            "/agents/deployments/{agent_id}/routes",
+            "/agents/deployments/{agent_id}/webhooks",
+            "/agents/sessions/{session_id}",
+        ):
+            self.assertFalse(deployment_path(path))
 
 
 class SurfaceMerge(unittest.TestCase):

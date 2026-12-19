@@ -9445,6 +9445,18 @@
             ],
             "title": "Role"
           },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          },
           "ui": {
             "anyOf": [
               {
@@ -9791,6 +9803,16 @@
               }
             ]
           },
+          "meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentUiMetadataMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -9860,6 +9882,19 @@
       },
       "AgentUiUpdate": {
         "properties": {
+          "avatar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentUiAvatarUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/AgentUiMetadataMeta"
+          },
           "description": {
             "anyOf": [
               {
@@ -10501,6 +10536,12 @@
               }
             ],
             "title": "Workspaces Sync"
+          },
+          "private": {
+            "type": "boolean",
+            "title": "Private",
+            "description": "Private sessions: the agent's sessions are end-to-end encrypted; creation-only",
+            "default": false
           },
           "executor": {
             "anyOf": [
@@ -13003,6 +13044,18 @@
             ],
             "title": "Role"
           },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          },
           "ui": {
             "anyOf": [
               {
@@ -13094,7 +13147,7 @@
           "reset_image": {
             "type": "boolean",
             "title": "Reset Image",
-            "description": "DEPRECATED, ignored: changing `runtime` always resets the launch image to the new runtime's platform default",
+            "description": "Deprecated no-op retained for client compatibility; runtime changes and launch_config={} resets restore the runtime's platform default image.",
             "default": false
           },
           "launch_config": {
@@ -15364,6 +15417,77 @@
         "additionalProperties": false,
         "type": "object",
         "title": "InvitationRequest"
+      },
+      "AgentUiMetadataMeta": {
+        "properties": {
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentUiRuntimeModelsMeta"
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Models"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AgentUiMetadataMeta"
+      },
+      "AgentUiRuntimeModelsMeta": {
+        "properties": {
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "included": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Included"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AgentUiRuntimeModelsMeta",
+        "description": "UI-only model choices for one exact runtime; absent inclusion means all."
+      },
+      "AgentUiAvatarUpdate": {
+        "properties": {
+          "icon_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "icon_index"
+        ],
+        "title": "AgentUiAvatarUpdate"
       }
     },
     "securitySchemes": {

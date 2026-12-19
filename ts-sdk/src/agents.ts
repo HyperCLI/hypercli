@@ -1055,6 +1055,18 @@ export interface AgentUiAvatarMeta {
   icon_index?: number | null;
 }
 
+export interface AgentUiRuntimeModelsMeta {
+  /** Exact native model value chosen in the UI; not evidence of native acknowledgement. */
+  selected?: string | null;
+  /** Absent/null means all advertised models; an empty array explicitly includes none. */
+  included?: string[] | null;
+}
+
+export interface AgentUiMetadataMeta {
+  /** UI model preferences keyed by the exact runtime identifier. */
+  models?: Record<string, AgentUiRuntimeModelsMeta>;
+}
+
 export interface AgentUiMeta {
   description?: string | null;
   /**
@@ -1068,6 +1080,8 @@ export interface AgentUiMeta {
    */
   suggestions?: string[] | null;
   avatar?: AgentUiAvatarMeta | null;
+  /** Product UI metadata; unrelated stored namespaces are preserved on nested writes. */
+  meta?: AgentUiMetadataMeta | null;
   /** @deprecated Legacy read/write alias; canonical soul is AgentMeta.soul. */
   soul?: string | null;
   user?: string | null;
@@ -1224,6 +1238,17 @@ export interface LifecycleActionOptions {
   dryRun?: boolean;
 }
 
+export interface AgentUiUpdate {
+  description?: string | null;
+  intro?: string | null;
+  suggestions?: string[] | null;
+  soul?: string | null;
+  user?: string | null;
+  avatar?: { icon_index: number | null } | null;
+  /** Nested per-runtime/per-field merge; null selected/included fields clear only that field. */
+  meta?: AgentUiMetadataMeta;
+}
+
 export interface UpdateAgentOptions {
   /** Backend requires agents:* owner access; runtime self-writes are denied. Null clears. */
   soul?: string | null;
@@ -1231,7 +1256,7 @@ export interface UpdateAgentOptions {
   persona?: string | null;
   /** Omit to preserve; a nonblank string <=64 chars replaces verbatim; null clears. */
   role?: string | null;
-  ui?: Pick<AgentUiMeta, 'description' | 'intro' | 'suggestions' | 'soul' | 'user'>;
+  ui?: AgentUiUpdate;
   name?: string;
   handle?: string | null;
   size?: string;
