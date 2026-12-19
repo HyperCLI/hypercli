@@ -1810,6 +1810,12 @@ export interface AgentStateFields {
   memory: number;
   requestedSize?: DeploymentSize | null;
   slotType?: 'atlas' | null;
+  /**
+   * Private sessions (087): the creation-only, immutable agent marker. A
+   * session's privacy is derived from it (enc_epoch), never chosen. Older
+   * Backends without the field hydrate as `false` — never a silent absence.
+   */
+  private: boolean;
   hostname?: string | null;
   tags?: string[];
   jwtToken?: string | null;
@@ -1862,6 +1868,8 @@ export interface AgentHydrationData {
   memory?: number;
   requested_size?: unknown;
   slot_type?: unknown;
+  /** Private sessions (087): creation-only marker; absent on an older Backend hydrates as false. */
+  private?: boolean;
   hostname?: string | null;
   tags?: string[] | null;
   jwt_token?: string | null;
@@ -2344,6 +2352,8 @@ function agentStateFromDict(data: AgentHydrationData): AgentStateFields {
     memory: data.memory ?? 0,
     requestedSize: parseDeploymentSize(data.requested_size),
     slotType: data.slot_type === 'atlas' ? 'atlas' : null,
+    // Absent on an older Backend: only an explicit true is private.
+    private: data.private === true,
     hostname: data.hostname ?? null,
     tags: Array.isArray(data.tags) ? data.tags : [],
     jwtToken: data.jwt_token ?? null,
@@ -2828,6 +2838,8 @@ export class Agent {
   public readonly memory: number;
   public readonly requestedSize: DeploymentSize | null;
   public readonly slotType: 'atlas' | null;
+  /** Private sessions (087): the creation-only marker; false on an older Backend. */
+  public readonly private: boolean;
   public readonly hostname: string | null;
   public readonly tags: string[];
   public jwtToken: string | null;
@@ -2873,6 +2885,7 @@ export class Agent {
     this.memory = fields.memory;
     this.requestedSize = fields.requestedSize ?? null;
     this.slotType = fields.slotType ?? null;
+    this.private = fields.private;
     this.hostname = fields.hostname ?? null;
     this.tags = [...(fields.tags ?? [])];
     this.jwtToken = fields.jwtToken ?? null;

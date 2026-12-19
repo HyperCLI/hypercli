@@ -82,6 +82,14 @@ export interface AcpSessionRecord {
   summaryKeywords: string[];
   participants: AcpSessionParticipant[];
   importOutcome?: SessionImportOutcome | null;
+  /**
+   * Private sessions (087): the explicit marker, derived by the Backend from
+   * enc_epoch (a session is private if and only if its agent is — the same
+   * creation-only truth, projected onto the row so consumers never join to
+   * the agent). Older Backends without the field hydrate as `false` — never
+   * a silent absence.
+   */
+  private: boolean;
 }
 
 /**
@@ -533,6 +541,8 @@ function sessionFromWire(row: Record<string, unknown>): AcpSessionRecord {
     participants: Array.isArray(participants)
       ? participants.filter((participant) => participant && typeof participant === 'object').map(participantFromWire)
       : [],
+    // Absent on an older Backend: only an explicit true is private.
+    private: row.private === true,
   };
 }
 

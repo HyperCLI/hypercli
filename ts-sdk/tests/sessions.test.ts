@@ -1175,6 +1175,7 @@ describe('session detail HTTP contract', () => {
         { kind: 'agent', participantId: AGENT_ID, internalSessionId: 'claude-session-9f2e', cursorPos: 14 },
         { kind: 'user', participantId: USER_ID, internalSessionId: null, cursorPos: 14 },
       ],
+      private: false,
     };
     // sessionRow carries no state fields, like a pre-state backend: absent means empty.
     expect(detail).toEqual({ ...record, lastMessageId: null, messageCount: 0, headSeq: 0, receipts: [], agentState: null });
@@ -1199,6 +1200,7 @@ describe('session detail HTTP contract', () => {
       id: SESSION_ID, source: null, summaryText: null, summaryKeywords: [],
       createdAt: sessionRow.created_at, updatedAt: sessionRow.updated_at, participants: [],
       lastMessageId: null, messageCount: 0, headSeq: 0, receipts: [], agentState: null,
+      private: false,
     });
   });
 
@@ -1393,7 +1395,21 @@ describe('SessionsAPI (§15)', () => {
           cursorPos: 14,
         },
       ],
+      private: false,
     });
+  });
+
+  it('carries the private marker through catalog and detail; absent means false', async () => {
+    const http = fakeHttp({ items: [{ ...sessionRow, private: true }, sessionRow], has_more: false });
+    const api = new SessionsAPI(http as never);
+
+    const page = await api.listSessions();
+
+    expect(page.items[0].private).toBe(true);
+    // An older Backend without the field hydrates as false, never undefined.
+    expect(page.items[1].private).toBe(false);
+    const detailApi = new SessionsAPI({ get: vi.fn().mockResolvedValue({ ...sessionRow, private: true }) });
+    expect((await detailApi.getSession(SESSION_ID)).private).toBe(true);
   });
 
   it('omits cursor/limit params when not given (first page)', async () => {

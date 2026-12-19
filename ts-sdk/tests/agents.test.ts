@@ -50,6 +50,12 @@ describe('Agents SDK', () => {
       .toThrow('small, medium, large');
   });
 
+  it('hydrates the private marker; only an explicit true is private', () => {
+    expect(Agent.fromDict({ id: 'agent-1', state: 'RUNNING', private: true }).private).toBe(true);
+    // An older Backend without the field hydrates as false, never undefined.
+    expect(Agent.fromDict({ id: 'agent-2', state: 'RUNNING' }).private).toBe(false);
+  });
+
   it('reads Atlas in lists and details without granting an ordinary slot', async () => {
     const atlas = {
       id: 'agent-123', state: 'STOPPED', requested_size: 'atlas', slot_type: 'atlas',
