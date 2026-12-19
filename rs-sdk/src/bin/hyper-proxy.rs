@@ -21,6 +21,16 @@ fn reserved(word: &str) -> bool {
     RESERVED.contains(&word)
 }
 
+/// The loud failure both reserved-handle guards share: a host handle equal
+/// to a hyper-proxy verb would be misparsed as a mode, so it is rejected
+/// instead.
+fn reserved_handle(word: &str) -> Box<dyn std::error::Error> {
+    format!(
+        "host handle '{word}' is reserved: it collides with a hyper-proxy verb; rename the device handle"
+    )
+    .into()
+}
+
 fn endpoint() -> Result<OwnerControl, Box<dyn std::error::Error>> {
     match std::env::var("HYPER_OWNER_CONTROL_INSTANCE") {
         Ok(id) => Ok(OwnerControl::named(id.parse()?)),
@@ -293,7 +303,8 @@ async fn client_exec(args: &[String]) -> Result<i32, Box<dyn std::error::Error>>
     }
 }
 
-/// Mirror of `host_list`: the owner's online publishers. Listing approves nothing.
+/// Mirror of `HostRuntime::list_hosts` (the `hyper host ls` surface): the
+/// owner's online publishers. Listing approves nothing.
 async fn client_ls() -> Result<i32, Box<dyn std::error::Error>> {
     let runtime = hosted_runtime()?;
     let hosts = match runtime.list_hosts().await {
@@ -371,10 +382,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [cmd, host] if cmd == "serve" => {
             if reserved(host.as_str()) {
-                return Err(format!(
-                    "host handle '{host}' is reserved: it collides with a hyper-proxy verb; rename the device handle"
-                )
-                .into());
+                return Err(reserved_handle(host));
             }
             let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let mut publisher = HostPublisher::register_with_helper(
@@ -402,13 +410,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() >= 3
         && args[1].parse::<Uuid>().is_ok()
         && matches!(args[2].as_str(), "connect" | "exec")
-        && args.first().is_some_and(|word| reserved(word.as_str()))
+        && reserved(args[0].as_str())
     {
-        let word = args[0].as_str();
-        return Err(format!(
-            "host handle '{word}' is reserved: it collides with a hyper-proxy verb; rename the device handle"
-        )
-        .into());
+        return Err(reserved_handle(args[0].as_str()));
     }
     if let Some(code) = client_mode(&args).await? {
         if code != 0 {

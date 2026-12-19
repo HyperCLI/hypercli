@@ -640,3 +640,53 @@ async fn connect_client_turn(signal: i32, expected: i32) {
     assert_eq!(status.code(), Some(expected));
     relay.await.unwrap();
 }
+
+/// Relay fixture for the ls client mode: answers the control `"list"` hello
+/// with the hosts envelope `HostRuntime::list_hosts` consumes.
+fn ls_relay(listener: TcpListener, hosts: Value) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut control = accept_hdr_async(stream, path_ok("/ws/hosts/control"))
+            .await
+            .unwrap();
+        let hello = next_json(&mut control).await;
+        assert_eq!(hello["role"], "runtime");
+        assert_eq!(hello["bearer"], BEARER);
+        assert_eq!(hello["proof"], PROOF);
+        assert_eq!(hello["type"], "list");
+        send_json(&mut control, json!({"type":"hosts","hosts":hosts})).await;
+    })
+}
+
+#[tokio::test]
+async fn ls_client_mode_prints_the_terminal_safe_hosts_envelope() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let relay = ls_relay(
+        listener,
+        json!([
+            {"handle":"workstation","accepts_requests":true},
+            {"handle":"wörkstation"}
+        ]),
+    );
+    let output = Command::new(BIN)
+        .arg("ls")
+        .env("HYPER_AGENTS_API_KEY", BEARER)
+        .env("HYPER_HOST_RUNTIME_PROOF", PROOF)
+        .env(
+            "HYPER_ACP_WS_URL",
+            format!("ws://127.0.0.1:{port}/ws?token=acp-only#attachment"),
+        )
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // terminal_safe escapes non-ASCII (so untrusted handles cannot inject C1
+    // or bidi controls into a terminal); ASCII handles print verbatim and a
+    // missing accepts_request serializes as null.
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "{\"hosts\":[{\"handle\":\"workstation\",\"accepts_requests\":true},{\"handle\":\"w\\u00f6rkstation\",\"accepts_requests\":null}]}"
+    );
+    relay.await.unwrap();
+}
