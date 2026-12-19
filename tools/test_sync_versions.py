@@ -167,6 +167,24 @@ class ParentCheckoutContract(unittest.TestCase):
                 for path, content in before.items():
                     self.assertEqual(path.read_bytes(), content)
 
+    def test_nested_parent_checks_each_gitlink(self):
+        wrapper = self.parent / "wrapper"
+        wrapper.mkdir()
+        self.sdk = self.sdk.rename(wrapper / "hypercli")
+        subprocess.run(["git", "init", "-q"], cwd=wrapper, check=True)
+        subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{self.sha},hypercli"],
+                       cwd=wrapper, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qm", "pin"], cwd=wrapper, check=True)
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=wrapper, text=True).strip()
+        (self.parent / "version-ownership.json").write_text(json.dumps({
+            "sdkPath": "wrapper/hypercli", "manifests": {}, "projections": [],
+        }))
+        for expected, code in [(sha, 0), ("1" * 40, 1)]:
+            subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{expected},wrapper"],
+                           cwd=self.parent, check=True)
+            self.assertEqual(self.invoke(check=True)[0], code)
+
     def test_aligned_checkout_allows_dirty_version_authority(self):
         (self.sdk / "versions.json").write_text('{"appVersion":"0.8.4"}\n')
         self.assertEqual(self.invoke()[0], 0)

@@ -20,25 +20,38 @@ MANIFESTS = {"package.json", "Cargo.toml", "pyproject.toml"}
 
 def check_parent_checkout(parent: Path, public: Path) -> None:
     """Use the indexed gitlink, including an intentionally staged SDK update."""
-    if public.resolve() != (parent / "hypercli").resolve():
-        raise ValueError("--parent must contain this SDK checkout at hypercli/")
+    ownership = json.loads((parent / "version-ownership.json").read_text())
+    path = Path(ownership.get("sdkPath", "hypercli"))
+    if path.is_absolute() or ".." in path.parts or path.name != "hypercli":
+        raise ValueError("sdkPath must be a relative submodule chain ending in hypercli")
+    if public.resolve() != (parent / path).resolve():
+        raise ValueError(f"--parent must contain this SDK checkout at {path}/")
+    for name in path.parts:
+        child = parent / name
+        if child.is_symlink() or not (child / ".git").exists():
+            raise ValueError(f"Expected an initialized submodule at {child}")
+        check_link(parent, name)
+        parent = child
+
+
+def check_link(parent: Path, name: str) -> None:
     entry = subprocess.check_output(
-        ["git", "ls-files", "--stage", "--", "hypercli"], cwd=parent, text=True,
+        ["git", "ls-files", "--stage", "--", name], cwd=parent, text=True,
     ).strip().split()
-    if len(entry) != 4 or entry[0] != "160000" or entry[2] != "0":
-        raise ValueError("parent must record an unconflicted hypercli submodule gitlink")
+    if len(entry) != 4 or entry[0] != "160000" or entry[2:] != ["0", name]:
+        raise ValueError(f"parent must record an unconflicted {name} submodule gitlink")
     expected = entry[1]
     actual = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=public, text=True,
+        ["git", "rev-parse", "HEAD"], cwd=parent / name, text=True,
     ).strip()
     if actual != expected:
         raise ValueError(
-            f"SDK checkout mismatch: parent records {expected}, hypercli HEAD is {actual}. "
-            "No version files were updated. Align hypercli with the recorded commit "
+            f"SDK checkout mismatch: parent records {expected}, {name} HEAD is {actual}. "
+            f"No version files were updated. Align {name} with the recorded commit "
             "before synchronizing; for a clean, behind SDK branch use "
-            f"`git -C hypercli fetch origin` then `git -C hypercli merge --ff-only {expected}`. "
+            f"`git -C {name} fetch origin` then `git -C {name} merge --ff-only {expected}`. "
             "If this is an intentional SDK update, stage its parent gitlink with "
-            "`git add hypercli` first. Keep Cargo --locked."
+            f"`git add {name}` first. Keep Cargo --locked."
         )
 
 
@@ -180,7 +193,7 @@ def local_sdk_errors(root: Path, ownership: dict) -> list[str]:
         dep = tomllib.loads(path.read_text()).get("dependencies", {}).get("hypercli-sdk")
         if (not isinstance(dep, dict) or not isinstance(dep.get("path"), str)
                 or Path(dep["path"]).is_absolute() or {"git", "registry", "package"} & dep.keys()
-                or (path.parent / dep["path"]).resolve() != (root / "hypercli/rs-sdk").resolve()):
+                or (path.parent / dep["path"]).resolve() != (root / ownership.get("sdkPath", "hypercli") / "rs-sdk").resolve()):
             errors.append(f"{manifest}: hypercli-sdk must use the local hypercli/rs-sdk path")
         packages = tomllib.loads((root / lock).read_text())["package"]
         sdk = [p for p in packages if p["name"] == "hypercli-sdk"]
