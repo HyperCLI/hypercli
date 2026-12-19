@@ -154,8 +154,44 @@ def inventory(root: Path, ownership: dict) -> list[str]:
     return errors
 
 
-def synchronize(root: Path, ownership: dict, version: str, check: bool) -> list[str]:
+def local_sdk_errors(root: Path, ownership: dict) -> list[str]:
+    """Opted-in parents build each listed Cargo consumer from the SDK gitlink."""
+    if "localSdk" not in ownership:
+        return []
+    consumers = ownership["localSdk"]
+    if not isinstance(consumers, dict) or not consumers:
+        return ["localSdk must map Cargo consumers to their lockfiles"]
+    errors = []
+    locks = {rule["path"]: rule["names"] for rule in ownership["projections"]
+             if rule["kind"] == "cargo-lock"}
+    for name in ownership["manifests"]:
+        if name.endswith("Cargo.toml") and name not in consumers:
+            data = tomllib.loads((root / name).read_text())
+            if "hypercli-sdk" in data.get("dependencies", {}):
+                errors.append(f"{name}: missing localSdk registration")
+    for manifest, lock in consumers.items():
+        if manifest not in ownership["manifests"] or "hypercli-sdk" not in locks.get(lock, []):
+            errors.append(f"{manifest}: register manifest and hypercli-sdk in {lock}")
+            continue
+        path = root / manifest
+        if not (root / lock).resolve().is_relative_to(root.resolve()):
+            errors.append(f"SDK lock escapes repository: {lock}")
+            continue
+        dep = tomllib.loads(path.read_text()).get("dependencies", {}).get("hypercli-sdk")
+        if (not isinstance(dep, dict) or not isinstance(dep.get("path"), str)
+                or Path(dep["path"]).is_absolute() or {"git", "registry", "package"} & dep.keys()
+                or (path.parent / dep["path"]).resolve() != (root / "hypercli/rs-sdk").resolve()):
+            errors.append(f"{manifest}: hypercli-sdk must use the local hypercli/rs-sdk path")
+        packages = tomllib.loads((root / lock).read_text())["package"]
+        sdk = [p for p in packages if p["name"] == "hypercli-sdk"]
+        if len(sdk) != 1 or "source" in sdk[0]:
+            errors.append(f"{lock}: expected exactly one local hypercli-sdk package")
+    return errors
+
+
+def plan(root: Path, ownership: dict, version: str) -> tuple[list[str], dict[Path, str]]:
     errors = inventory(root, ownership)
+    errors.extend(local_sdk_errors(root, ownership))
     changes: dict[Path, str] = {}
     for rule in ownership["projections"]:
         path = root / rule["path"]
@@ -171,20 +207,30 @@ def synchronize(root: Path, ownership: dict, version: str, check: bool) -> list[
                 changes[path] = expected
         except (ValueError, KeyError, OSError) as exc:
             errors.append(f"{rule['path']}: {exc}")
+    return errors, changes
+
+
+def apply(root: Path, changes: dict[Path, str]) -> None:
+    for path, text in changes.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        print(f"updated {path.relative_to(root)}")
+
+
+def synchronize(root: Path, ownership: dict, version: str, check: bool) -> list[str]:
+    """Single-scope entry point used by parent contract tests."""
+    errors, changes = plan(root, ownership, version)
     if check:
         errors += [f"version drift: {p.relative_to(root)}" for p in changes]
     elif not errors:
-        for path, text in changes.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-            print(f"updated {path.relative_to(root)}")
+        apply(root, changes)
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="report drift without writing")
-    parser.add_argument("--parent", type=Path, help="also project a mono checkout using version-ownership.json")
+    parser.add_argument("--parent", type=Path, help="also project a parent checkout using version-ownership.json")
     args = parser.parse_args()
     try:
         if args.parent:
@@ -194,12 +240,20 @@ def main() -> int:
         if args.parent:
             scopes.append((args.parent.resolve(), args.parent / "version-ownership.json"))
         errors = []
+        plans = []
         for root, manifest in scopes:
             ownership = json.loads(manifest.read_text())
-            errors.extend(f"{root.name}: {error}" for error in synchronize(root, ownership, version, args.check))
+            problems, changes = plan(root, ownership, version)
+            errors.extend(f"{root.name}: {error}" for error in problems)
+            if args.check:
+                errors.extend(f"{root.name}: version drift: {p.relative_to(root)}" for p in changes)
+            plans.append((root, changes))
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
+        if not args.check:
+            for root, changes in plans:
+                apply(root, changes)
         print(f"appVersion {version}: {'checked' if args.check else 'synchronized'}")
         return 0
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:

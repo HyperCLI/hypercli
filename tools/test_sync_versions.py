@@ -173,6 +173,49 @@ class ParentCheckoutContract(unittest.TestCase):
         self.assertEqual(json.loads((self.sdk / "package.json").read_text())["version"], "0.8.4")
         self.assertEqual(self.invoke(check=True)[0], 0)
 
+    def test_invalid_parent_does_not_partially_update_sdk(self):
+        (self.sdk / "versions.json").write_text('{"appVersion":"0.8.4"}\n')
+        (self.parent / "package.json").write_text("{}")
+        before = (self.sdk / "package.json").read_bytes()
+        code, message = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertIn("unclassified manifest", message)
+        self.assertEqual((self.sdk / "package.json").read_bytes(), before)
+
+    def test_local_sdk_source_and_lock_registration(self):
+        ownership = {
+            "localSdk": {"Cargo.toml": "Cargo.lock"},
+            "manifests": {"Cargo.toml": "app"},
+            "projections": [
+                {"path": "Cargo.toml", "kind": "toml", "table": "package"},
+                {"path": "Cargo.lock", "kind": "cargo-lock", "names": ["hypercli-sdk"]},
+            ],
+        }
+        manifest = self.parent / "Cargo.toml"
+        lock = self.parent / "Cargo.lock"
+        config = self.parent / "version-ownership.json"
+        config.write_text(json.dumps(ownership))
+        local = '[package]\nversion = "0.8.3"\n[dependencies]\nhypercli-sdk = { path = "hypercli/rs-sdk" }\n'
+        package = '[[package]]\nname = "hypercli-sdk"\nversion = "0.8.3"\n'
+        manifest.write_text(local)
+        lock.write_text(package)
+        self.assertEqual(self.invoke(check=True)[0], 0)
+        for wrong in ('git = "https://example.invalid/sdk"', 'path = "../other"', 'version = "0.8.3"'):
+            manifest.write_text(local.replace('path = "hypercli/rs-sdk"', wrong))
+            self.assertIn("must use the local", self.invoke()[1])
+        manifest.write_text(local)
+        lock.write_text(package + 'source = "git+https://example.invalid/sdk"\n')
+        self.assertIn("expected exactly one local", self.invoke()[1])
+        lock.write_text(package.replace("0.8.3", "0.7.0"))
+        self.assertIn("version drift: Cargo.lock", self.invoke(check=True)[1])
+        ownership["projections"][1]["names"] = []
+        config.write_text(json.dumps(ownership))
+        self.assertIn("register manifest and hypercli-sdk", self.invoke()[1])
+        # A stale local package is also rejected if the consumer mapping is lost.
+        ownership["localSdk"] = {}
+        config.write_text(json.dumps(ownership))
+        self.assertIn("localSdk must map", self.invoke()[1])
+
     def test_intentional_sdk_commit_requires_staging_parent_gitlink(self):
         (self.sdk / "versions.json").write_text('{"appVersion":"0.8.4"}\n')
         subprocess.run(["git", "add", "versions.json"], cwd=self.sdk, check=True)
