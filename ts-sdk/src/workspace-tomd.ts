@@ -76,6 +76,119 @@ const KNOWN_KEYS: Record<string, keyof WorkspaceTomdFrontmatter> = {
 
 const GENERATED_SECTION_TITLES = new Set(['keywords', 'summary', 'long summary', 'section summaries']);
 
+function isLineTerminator(character: string): boolean {
+  return character === '\n' || character === '\r' || character === '\u2028' || character === '\u2029';
+}
+
+// `/^(```+|~~~+)/` on a trimmed line: a run of at least three backticks or
+// tildes at the start, normalized to three of the same character.
+function tomdFence(strippedLine: string): string | null {
+  const fenceChar = strippedLine[0];
+  if (fenceChar !== '`' && fenceChar !== '~') return null;
+  let run = 0;
+  while (strippedLine[run] === fenceChar) run += 1;
+  if (run < 3) return null;
+  return fenceChar.repeat(3);
+}
+
+// `/^(#{1,6})\s+(.*?)\s*#*\s*$/`: one to six hashes, whitespace, then the
+// title with its trailing whitespace, one hash run, and more whitespace
+// removed. A title may not contain a line terminator.
+function tomdHeading(line: string): [number, string] | null {
+  if (line[0] !== '#') return null;
+  let level = 0;
+  while (level < 6 && line[level] === '#') level += 1;
+  if (level === 0 || line[level] === undefined || line[level].trim() !== '') return null;
+  let i = level;
+  while (i < line.length && line[i].trim() === '') i += 1;
+  let title = line.slice(i).trimEnd();
+  if (title.endsWith('#')) {
+    let cut = title.length;
+    while (cut > 0 && title[cut - 1] === '#') cut -= 1;
+    title = title.slice(0, cut).trimEnd();
+  }
+  for (const character of title) {
+    if (isLineTerminator(character)) return null;
+  }
+  return [level, title];
+}
+
+// `/^\s*-\s+(.*)$/`: leading whitespace, a dash, at least one whitespace
+// character, then the rest of the line (which may not contain a line
+// terminator, so CRLF tails do not parse as list items).
+function tomdListItem(line: string): string | null {
+  let i = 0;
+  while (i < line.length && line[i].trim() === '') i += 1;
+  if (line[i] !== '-') return null;
+  i += 1;
+  if (line[i] === undefined || line[i].trim() !== '') return null;
+  while (i < line.length && line[i].trim() === '') i += 1;
+  const rest = line.slice(i);
+  for (const character of rest) {
+    if (isLineTerminator(character)) return null;
+  }
+  return rest;
+}
+
+// `/-?\d+(\.\d+)?/` anchored: an optional minus, ASCII digits, an optional
+// dot and more ASCII digits.
+function isTomdNumber(value: string): boolean {
+  const body = value.startsWith('-') ? value.slice(1) : value;
+  if (!body) return false;
+  const isDigits = (part: string) => {
+    if (!part) return false;
+    for (const character of part) {
+      if (character < '0' || character > '9') return false;
+    }
+    return true;
+  };
+  const dot = body.indexOf('.');
+  if (dot === -1) return isDigits(body);
+  return dot > 0 && isDigits(body.slice(0, dot)) && isDigits(body.slice(dot + 1));
+}
+
+// `/^["']|["']$/g`: at most one leading and one trailing quote character.
+function stripOneQuotePair(value: string): string {
+  let start = 0;
+  let end = value.length;
+  if (start < end && (value[start] === '"' || value[start] === "'")) start += 1;
+  if (end > start && (value[end - 1] === '"' || value[end - 1] === "'")) end -= 1;
+  return value.slice(start, end);
+}
+
+// `/\n{3,}/g`: every run of three or more newlines becomes one blank line.
+function collapseNewlineRuns(value: string): string {
+  let out = '';
+  let i = 0;
+  while (i < value.length) {
+    if (value[i] === '\n') {
+      let runEnd = i;
+      while (value[runEnd] === '\n') runEnd += 1;
+      out += runEnd - i >= 3 ? '\n\n' : value.slice(i, runEnd);
+      i = runEnd;
+      continue;
+    }
+    out += value[i];
+    i += 1;
+  }
+  return out;
+}
+
+function stripTrailingCarriageReturn(line: string): string {
+  return line.endsWith('\r') ? line.slice(0, -1) : line;
+}
+
+// `/^(\r?\n)+/`: the leading run of CRLF or LF newlines.
+function stripLeadingNewlines(value: string): string {
+  let i = 0;
+  while (i < value.length) {
+    if (value[i] === '\r' && value[i + 1] === '\n') i += 2;
+    else if (value[i] === '\n') i += 1;
+    else break;
+  }
+  return value.slice(i);
+}
+
 /**
  * Split a `/tomd` Markdown document into typed frontmatter and body.
  * Missing or unterminated frontmatter is not an error: the whole input is
@@ -101,34 +214,34 @@ export function stripWorkspaceTomdGeneratedSections(body: string): string {
   let skipping = false;
   let fence: string | null = null;
   for (const line of lines) {
-    const fenceMatch = /^(```+|~~~+)/.exec(line.trim());
-    if (fenceMatch) {
-      fence = fence === null ? fenceMatch[1][0].repeat(3) : fence === fenceMatch[1][0].repeat(3) ? null : fence;
+    const fenceMatch = tomdFence(line.trim());
+    if (fenceMatch !== null) {
+      fence = fence === null ? fenceMatch : fence === fenceMatch ? null : fence;
     }
     if (fence === null) {
-      const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
-      if (heading && heading[1].length <= 2) {
-        skipping = GENERATED_SECTION_TITLES.has(heading[2].toLowerCase());
+      const heading = tomdHeading(line);
+      if (heading && heading[0] <= 2) {
+        skipping = GENERATED_SECTION_TITLES.has(heading[1].toLowerCase());
       }
     }
     if (!skipping) out.push(line);
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return collapseNewlineRuns(out.join('\n')).trim();
 }
 
 function splitFrontmatter(markdown: string): { data: Record<string, unknown>; body: string } {
   const empty = { data: {}, body: markdown };
   const firstBreak = markdown.indexOf('\n');
-  const firstLine = (firstBreak === -1 ? markdown : markdown.slice(0, firstBreak)).replace(/\r$/, '');
+  const firstLine = stripTrailingCarriageReturn(firstBreak === -1 ? markdown : markdown.slice(0, firstBreak));
   if (firstLine.trim() !== '---') return empty;
   let pos = firstBreak + 1;
   while (pos < markdown.length) {
     const nextBreak = markdown.indexOf('\n', pos);
-    const line = (nextBreak === -1 ? markdown.slice(pos) : markdown.slice(pos, nextBreak)).replace(/\r$/, '');
+    const line = stripTrailingCarriageReturn(nextBreak === -1 ? markdown.slice(pos) : markdown.slice(pos, nextBreak));
     if (line.trim() === '---') {
       const raw = markdown.slice(firstBreak + 1, pos);
       const rest = nextBreak === -1 ? '' : markdown.slice(nextBreak + 1);
-      return { data: parseFrontmatterBlock(raw), body: rest.replace(/^(\r?\n)+/, '') };
+      return { data: parseFrontmatterBlock(raw), body: stripLeadingNewlines(rest) };
     }
     if (nextBreak === -1) break;
     pos = nextBreak + 1;
@@ -142,10 +255,10 @@ function parseFrontmatterBlock(raw: string): Record<string, unknown> {
   let listKey: string | null = null;
   for (const line of raw.split('\n')) {
     if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const listItem = /^\s*-\s+(.*)$/.exec(line);
-    if (listItem && listKey) {
+    const listItem = tomdListItem(line);
+    if (listItem !== null && listKey) {
       const items = Array.isArray(data[listKey]) ? (data[listKey] as unknown[]) : [];
-      items.push(parseFrontmatterScalar(listItem[1].trim()));
+      items.push(parseFrontmatterScalar(listItem.trim()));
       data[listKey] = items;
       continue;
     }
@@ -184,7 +297,7 @@ function parseFrontmatterScalar(value: string): unknown {
         return value
           .slice(1, -1)
           .split(',')
-          .map((item) => item.trim().replace(/^["']|["']$/g, ''))
+          .map((item) => stripOneQuotePair(item.trim()))
           .filter(Boolean);
       }
       return value;
@@ -194,7 +307,7 @@ function parseFrontmatterScalar(value: string): unknown {
   if (lowered === 'true') return true;
   if (lowered === 'false') return false;
   if (lowered === 'null') return null;
-  if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+  if (isTomdNumber(value)) return Number(value);
   return value;
 }
 

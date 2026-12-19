@@ -1436,6 +1436,39 @@ describe('parseWorkspaceTomd', () => {
     expect(contentBody).toContain('## Summary');
     expect(contentBody).toContain('## Full Text');
   });
+
+  it('parses block list items under an empty-valued key as whole item strings', () => {
+    const markdown = [
+      '---',
+      'file_id: "file-9"',
+      'keywords:',
+      '  - alpha',
+      '  - beta',
+      '---',
+      '',
+      '## Full Text',
+      '',
+      'Body text.',
+      '',
+    ].join('\n');
+    const { frontmatter } = parseWorkspaceTomd(markdown);
+    expect(frontmatter.keywords).toEqual(['alpha', 'beta']);
+  });
+
+  it('parses a one-character list item and ignores a bare dash without throwing', () => {
+    const markdown = [
+      '---',
+      'keywords:',
+      '  - a',
+      '-',
+      '  - beta',
+      '---',
+      '',
+      'Body.',
+    ].join('\n');
+    const { frontmatter } = parseWorkspaceTomd(markdown);
+    expect(frontmatter.keywords).toEqual(['a', 'beta']);
+  });
 });
 
 describe('WorkspacesAPI.tomdDocument', () => {

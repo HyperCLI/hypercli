@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
-import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -51,6 +50,93 @@ KNOWN_TOMD_KEYS = {
 _TOMD_GENERATED_SECTIONS = frozenset(
     {"keywords", "summary", "long summary", "section summaries"})
 _FRONTMATTER_FENCE = "---"
+
+
+def _is_tomd_number(value: str) -> bool:
+    """``-?\\d+(\\.\\d+)?`` as string operations; ``\\d`` is a Unicode
+    decimal digit, so `str.isdecimal` is the exact per-character check."""
+    body = value[1:] if value.startswith("-") else value
+    if not body:
+        return False
+    dot = body.find(".")
+    if dot == -1:
+        return all(char.isdecimal() for char in body)
+    fraction = body[dot + 1:]
+    return dot > 0 and all(char.isdecimal() for char in body[:dot]) and bool(fraction) and all(char.isdecimal() for char in fraction)
+
+
+def _tomd_list_item(line: str) -> str | None:
+    """``\\s*-\\s+(.*)`` as string operations: leading whitespace, a dash,
+    at least one whitespace character, then the rest of the line."""
+    i = 0
+    while i < len(line) and line[i].isspace():
+        i += 1
+    if not line.startswith("-", i):
+        return None
+    i += 1
+    if i >= len(line) or not line[i].isspace():
+        return None
+    while i < len(line) and line[i].isspace():
+        i += 1
+    return line[i:].split("\n", 1)[0]
+
+
+def _tomd_fence(stripped_line: str) -> str | None:
+    """A ```` ``` ````/```` ~~~ ```` fence prefix: three or more backticks or
+    tildes starting the (already stripped) line, normalized to three."""
+    fence_char = stripped_line[:1]
+    if fence_char not in ("`", "~"):
+        return None
+    run = 0
+    while run < len(stripped_line) and stripped_line[run] == fence_char:
+        run += 1
+    if run < 3:
+        return None
+    return fence_char * 3
+
+
+def _tomd_heading(line: str) -> tuple[int, str] | None:
+    """``^(#{1,6})\\s+(.*?)\\s*#*\\s*$`` as string operations: one to six
+    hashes, whitespace, then the title with its trailing whitespace, one
+    hash run, and more whitespace removed."""
+    if not line.startswith("#"):
+        return None
+    level = 0
+    while level < 6 and level < len(line) and line[level] == "#":
+        level += 1
+    if level == 0 or level >= len(line) or not line[level].isspace():
+        return None
+    i = level
+    while i < len(line) and line[i].isspace():
+        i += 1
+    title = line[i:].rstrip()
+    if title.endswith("#"):
+        cut = len(title)
+        while cut > 0 and title[cut - 1] == "#":
+            cut -= 1
+        title = title[:cut].rstrip()
+    if "\n" in title:
+        return None
+    return level, title
+
+
+def _collapse_newline_runs(body: str) -> str:
+    """``\\n{3,}`` collapsed to ``\\n\\n``: every run of three or more
+    newlines becomes exactly one blank line."""
+    out: list[str] = []
+    i = 0
+    length = len(body)
+    while i < length:
+        if body[i] == "\n":
+            run_end = i
+            while run_end < length and body[run_end] == "\n":
+                run_end += 1
+            out.append("\n\n" if run_end - i >= 3 else body[i:run_end])
+            i = run_end
+            continue
+        out.append(body[i])
+        i += 1
+    return "".join(out)
 
 
 @dataclass
@@ -100,7 +186,7 @@ def _parse_frontmatter_scalar(value: str):
         return False
     if lowered == "null":
         return None
-    if re.fullmatch(r"-?\d+(\.\d+)?", value):
+    if _is_tomd_number(value):
         number = float(value)
         return int(number) if number.is_integer() else number
     return value
@@ -120,12 +206,12 @@ def _split_tomd_frontmatter(markdown: str) -> tuple[dict, str]:
             return data, "\n".join(lines[index + 1:]).lstrip("\r\n")
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        list_item = re.match(r"\s*-\s+(.*)", line)
+        list_item = _tomd_list_item(line)
         if list_item is not None and list_key is not None:
             items = data.get(list_key)
             if not isinstance(items, list):
                 items = []
-            items.append(_parse_frontmatter_scalar(list_item.group(1).strip()))
+            items.append(_parse_frontmatter_scalar(list_item.strip()))
             data[list_key] = items
             continue
         separator = line.find(":")
@@ -152,20 +238,20 @@ def strip_workspace_tomd_generated_sections(body: str) -> str:
     skipping = False
     fence: str | None = None
     for line in body.split("\n"):
-        fence_match = re.match(r"^(```+|~~~+)", line.strip())
+        fence_match = _tomd_fence(line.strip())
         if fence_match is not None:
-            normalized = fence_match.group(1)[:3]
+            normalized = fence_match
             if fence is None:
                 fence = normalized
             elif fence == normalized:
                 fence = None
         if fence is None:
-            heading = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
-            if heading is not None and len(heading.group(1)) <= 2:
-                skipping = heading.group(2).lower() in _TOMD_GENERATED_SECTIONS
+            heading = _tomd_heading(line)
+            if heading is not None and heading[0] <= 2:
+                skipping = heading[1].lower() in _TOMD_GENERATED_SECTIONS
         if not skipping:
             out.append(line)
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return _collapse_newline_runs("\n".join(out)).strip()
 
 
 def parse_workspace_tomd(markdown: str) -> WorkspaceTomdDocument:
