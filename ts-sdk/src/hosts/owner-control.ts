@@ -243,7 +243,7 @@ export class OwnerControl {
     });
   }
 
-  /** Serve `hyper-proxy requests`/`allow` style clients for one publisher.
+  /** Serve `hyper-proxy requests`/`approve` style clients for one publisher.
    * Binds asynchronously: a live publisher owning the endpoint rejects. */
   async serve(handlers: OwnerControlHandlers): Promise<{ close(): void }> {
     if (process.platform === 'win32') {

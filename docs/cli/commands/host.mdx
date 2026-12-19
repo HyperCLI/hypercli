@@ -146,12 +146,14 @@ helper that ships with the desktop app:
 ```bash
 hyper-proxy serve workstation
 hyper-proxy requests
-hyper-proxy allow --request <id>
+hyper-proxy approve --request <id>
 ```
 
 The first command starts an interactive publisher on your machine. Run the
 other two in a second terminal under the same OS user. Check the agent id and
-the exact port or literal command, then pass the listed `id` verbatim. The
+the exact port or literal command, then pass the listed `id` verbatim (the
+short flag `-r <id>` works too; `allow --request` remains a hidden compat
+alias). The
 second process talks to the running publisher over local IPC and needs no API
 key. `approved` confirms your decision, not a successful connection or
 execution. A duplicate or stale id fails. Do not start a second publisher for

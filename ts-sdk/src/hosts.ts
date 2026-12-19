@@ -193,7 +193,7 @@ export class HostPublisher {
     } catch (e) { channel.close(); throw e; }
   }
 
-  /** Listener for `hyper-proxy requests`/`allow` style same-user control. */
+  /** Listener for `hyper-proxy requests`/`approve` style same-user control. */
   async enableOwnerControl(endpoint: OwnerControl): Promise<void> {
     if (!this.registration.acceptsRequests) throw new Error('Interactive publisher required');
     if (this.ownerControlServer) throw new Error('Owner control already enabled');

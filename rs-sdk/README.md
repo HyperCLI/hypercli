@@ -80,7 +80,8 @@ sharing off, logs out, or changes accounts.
 To let another process under the same OS user review these requests, call
 `publisher.enable_owner_control(OwnerControl::default())` on the mutable
 interactive publisher. This is the endpoint used by `hyper-proxy requests`
-and `hyper-proxy allow --request ID`. An embedded Rust caller can use
+and `hyper-proxy approve --request ID` (short `-r ID`; `allow --request`
+remains a hidden compat alias). An embedded Rust caller can use
 `endpoint.requests().await` on the selected `OwnerControl` instance and pass the
 returned `PendingApproval.id` to its `allow(id).await`. This review ID is
 distinct from the DM request ID. For independent publishers, use

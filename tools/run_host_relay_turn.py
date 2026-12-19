@@ -90,6 +90,36 @@ async def turn(port, sdk):
     return await process.wait()
 
 
+async def proxy_turn(port, proxy):
+    """The Rust binary on both sides: the legacy positional publisher consumed
+    by the new exec client mode, through the same fixture relay."""
+    with tempfile.TemporaryDirectory() as home:
+        env = {"HOME": home, "PATH": os.environ["PATH"],
+               "HYPER_AGENTS_API_BASE": f"http://127.0.0.1:{port}/agents"}
+        publisher = await asyncio.create_subprocess_exec(
+            str(proxy), "workstation", "470a6379-999d-4108-98ce-4016e4c34cf6",
+            "exec", "--", sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff'); sys.exit(7)",
+            env={**env, "HYPER_API_KEY": "test-owner"}, stdout=asyncio.subprocess.PIPE,
+            stdin=asyncio.subprocess.DEVNULL)
+        try:
+            # The legacy positional publisher prints the bare exposure UUID.
+            exposure = (await asyncio.wait_for(publisher.stdout.readline(), 10)).decode().strip()
+            consumer = await asyncio.create_subprocess_exec(
+                str(proxy), "exec", exposure, "--json",
+                env={**env, "HYPER_ACP_WS_URL": f"ws://127.0.0.1:{port}/ws?token=acp-only#attachment",
+                     "HYPER_AGENTS_API_KEY": "test-runtime", "HYPER_HOST_RUNTIME_PROOF": "test-proof"},
+                stdout=asyncio.subprocess.PIPE)
+            out, _ = await asyncio.wait_for(consumer.communicate(), 20)
+            assert consumer.returncode == 7 and json.loads(out) == {
+                "exitCode": 7, "stdoutBase64": "/w==", "stderrBase64": ""}, (consumer.returncode, out)
+        finally:
+            if publisher.returncode is None:
+                publisher.terminate()
+                await asyncio.wait_for(publisher.wait(), 10)
+    print("hyper-proxy: legacy publisher + exec client mode, stdout=ff exit=7")
+    return 0
+
+
 async def fixture(sdk, cli=None):
     from host_relay_fixture import Fixture
     from websockets.asyncio.server import serve
@@ -98,6 +128,11 @@ async def fixture(sdk, cli=None):
     async with serve(peer.handle, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         status = await cli_turn(cli, port) if cli else await turn(port, sdk)
+        proxy = Path(__file__).resolve().parents[1] / "target" / "debug" / "hyper-proxy"
+        if proxy.is_file():
+            status = (await proxy_turn(port, proxy)) or status
+        else:
+            print(f"hyper-proxy client turn skipped: {proxy} is not built")
     if peer.errors:
         raise peer.errors[0]
     return status

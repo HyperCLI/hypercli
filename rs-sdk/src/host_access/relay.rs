@@ -340,7 +340,7 @@ impl HostPublisher {
         })
     }
 
-    /// Serve `hyper-proxy requests` and `allow` for this authenticated publisher.
+    /// Serve `hyper-proxy requests` and `approve` for this authenticated publisher.
     /// The listener is restricted to this OS user and ends with the publisher.
     /// Binding fails if another publisher owns the same endpoint.
     pub fn enable_owner_control(&mut self, endpoint: OwnerControl) -> Result<()> {
