@@ -141,10 +141,44 @@ const FORBIDDEN_URL_KEYS = new Set([
   'jwt', 'apikey', 'key', 'auth', 'authorization', 'signature', 'xamzsignature', 'sig', 'ticket', 'proof',
 ]);
 
+function isAsciiAlphanumericLower(character: string): boolean {
+  return (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9');
+}
+
+// `replace(/[^a-z0-9]/g, '')`: keep only lowercase ASCII letters and digits.
+function keepAlphanumeric(value: string): string {
+  let out = '';
+  for (const character of value) {
+    if (isAsciiAlphanumericLower(character)) out += character;
+  }
+  return out;
+}
+
+// `split(/[^a-z0-9]+/)`: maximal separator runs split the value, with empty
+// leading/trailing parts for runs at either edge.
+function splitAlphanumericRuns(value: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < value.length) {
+    if (isAsciiAlphanumericLower(value[i])) {
+      i += 1;
+      continue;
+    }
+    let runEnd = i;
+    while (runEnd < value.length && !isAsciiAlphanumericLower(value[runEnd])) runEnd += 1;
+    parts.push(value.slice(start, i));
+    start = runEnd;
+    i = runEnd;
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
 function forbiddenUrlKey(key: string): boolean {
   const lower = key.toLowerCase();
-  const normalized = lower.replace(/[^a-z0-9]/g, '');
-  return FORBIDDEN_URL_KEYS.has(normalized) || lower.split(/[^a-z0-9]+/).some(part => FORBIDDEN_URL_KEYS.has(part));
+  const normalized = keepAlphanumeric(lower);
+  return FORBIDDEN_URL_KEYS.has(normalized) || splitAlphanumericRuns(lower).some(part => FORBIDDEN_URL_KEYS.has(part));
 }
 
 function httpsUrl(value: unknown, detail: string): string {
@@ -156,7 +190,7 @@ function httpsUrl(value: unknown, detail: string): string {
     return invalid(detail);
   }
   if (destination.protocol !== 'https:' || destination.username || destination.password) invalid(detail);
-  const parameters = [new URLSearchParams(destination.search), new URLSearchParams(destination.hash.replace(/^#/, ''))];
+  const parameters = [new URLSearchParams(destination.search), new URLSearchParams(destination.hash.startsWith('#') ? destination.hash.slice(1) : destination.hash)];
   if (parameters.some(query => [...query.keys()].some(forbiddenUrlKey))) {
     invalid(`${detail}: credential, grant, session, callback, and transport parameters are forbidden`);
   }
@@ -2065,17 +2099,47 @@ export interface LinkTextDerivationOptions {
   readonly observations?: Readonly<Record<string, ObservedLinkMetadata>>;
 }
 
-const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif)$/i;
-const VIDEO_PATH = /\.(?:mp4|webm|mov)$/i;
-const PDF_PATH = /\.pdf$/i;
+const IMAGE_EXTENSIONS: ReadonlyArray<string> = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'];
+const VIDEO_EXTENSIONS: ReadonlyArray<string> = ['mp4', 'webm', 'mov'];
 const CONTENT_TYPE: Readonly<Record<string, 'image' | 'video' | 'pdf' | 'website'>> = Object.freeze({
   'image/png': 'image', 'image/jpeg': 'image', 'image/gif': 'image', 'image/webp': 'image', 'image/avif': 'image',
   'video/mp4': 'video', 'video/webm': 'video', 'video/quicktime': 'video',
   'application/pdf': 'pdf', 'text/html': 'website', 'application/xhtml+xml': 'website',
 });
 
+// `/\.(?:png|jpe?g|…)$/i`: the path ends in a dot and the extension, case
+// insensitively per character (a character matches when it equals the
+// extension letter or its uppercase form).
+function hasPathExtension(path: string, extensions: ReadonlyArray<string>): boolean {
+  for (const extension of extensions) {
+    if (path.length < extension.length + 1) continue;
+    if (path[path.length - extension.length - 1] !== '.') continue;
+    let matched = true;
+    for (let k = 0; k < extension.length; k += 1) {
+      const character = path[path.length - extension.length + k];
+      if (character !== extension[k] && character !== extension[k].toUpperCase()) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+function pathArtifactKind(path: string): 'image' | 'video' | 'pdf' | undefined {
+  if (hasPathExtension(path, IMAGE_EXTENSIONS)) return 'image';
+  if (hasPathExtension(path, VIDEO_EXTENSIONS)) return 'video';
+  if (hasPathExtension(path, ['pdf'])) return 'pdf';
+  return undefined;
+}
+
+const TRAILING_PUNCTUATION = new Set(['.', ',', ';', ':', '!', '?']);
+
 function trimLinkPunctuation(value: string): string {
-  let result = value.replace(/[.,;:!?]+$/g, '');
+  let end = value.length;
+  while (end > 0 && TRAILING_PUNCTUATION.has(value[end - 1])) end -= 1;
+  let result = value.slice(0, end);
   for (const [closing, opening] of [[')', '('], [']', '['], ['}', '{']] as const) {
     while (result.endsWith(closing) && [...result].filter(character => character === closing).length >
         [...result].filter(character => character === opening).length) result = result.slice(0, -1);
@@ -2101,7 +2165,7 @@ export function deriveLinkArtifact(value: string, observed: ObservedLinkMetadata
     return null;
   }
   const path = url.pathname;
-  const kind = IMAGE_PATH.test(path) ? 'image' : VIDEO_PATH.test(path) ? 'video' : PDF_PATH.test(path) ? 'pdf' : undefined;
+  const kind = pathArtifactKind(path);
   const hypercliHost = url.hostname === 'hypercli.app' || url.hostname.endsWith('.hypercli.app');
   if (!kind && !hypercliHost) return null;
   // Only non-obvious hypercli.app links may use already-observed content metadata.
@@ -2135,14 +2199,58 @@ export function deriveLinkArtifact(value: string, observed: ObservedLinkMetadata
   };
 }
 
+function isUrlDelimiter(character: string): boolean {
+  return character.trim() === '' || character === '<' || character === '>' || character === '"' || character === "'";
+}
+
+// `https://` matched case-insensitively per character (a character matches
+// when it equals the literal letter or its uppercase form).
+function matchesHttpsPrefix(text: string, at: number): boolean {
+  const literal = 'https://';
+  for (let k = 0; k < literal.length; k += 1) {
+    const character = text[at + k];
+    if (character !== literal[k] && character !== literal[k].toUpperCase()) return false;
+  }
+  return true;
+}
+
+// All `https://…` links, left to right, non-overlapping — the
+// string-operation form of `/https:\/\/[^\s<>"']+/gi`: the prefix is case
+// insensitive, and the link body is the run of characters after it that are
+// neither whitespace nor `<`, `>`, `"`, `'`. A prefix whose body is empty
+// does not match; the scan resumes one character past it.
+function findHttpsLinks(text: string): string[] {
+  const links: string[] = [];
+  const prefixLength = 'https://'.length;
+  let scan = 0;
+  while (scan + prefixLength <= text.length) {
+    let hit = -1;
+    for (let at = scan; at + prefixLength <= text.length; at += 1) {
+      if (matchesHttpsPrefix(text, at)) {
+        hit = at;
+        break;
+      }
+    }
+    if (hit === -1) return links;
+    let end = hit + prefixLength;
+    while (end < text.length && !isUrlDelimiter(text[end])) end += 1;
+    if (end === hit + prefixLength) {
+      scan = hit + 1;
+      continue;
+    }
+    links.push(text.slice(hit, end));
+    scan = end;
+  }
+  return links;
+}
+
 /** Parse at most four safe unique links in first-observed order, preserving the first authored spelling. */
 export function deriveLinkArtifactsFromText(text: string, options: LinkTextDerivationOptions = {}): LinkDerivation[] {
   if (typeof text !== 'string') return [];
   const results: LinkDerivation[] = [];
   const seen = new Set<string>();
-  const matcher = /https:\/\/[^\s<>"']+/gi;
-  for (const match of text.matchAll(matcher)) {
-    const authored = trimLinkPunctuation(match[0]);
+  for (const link of findHttpsLinks(text)) {
+    const authored = trimLinkPunctuation(link);
     let canonical: string;
     try {
       canonical = new URL(authored).href;
