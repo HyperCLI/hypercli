@@ -48,8 +48,11 @@
         "hyper-proxy-port-forward"
       ],
       "firstrun_path": ".hypercli/skills/hyper-proxy-browser-use/.firstrun",
-      "sha256": "7e354177743333a8ba8e2532ad31b01b8f75835d605516c74eb3c71b2439a155",
-      "bytes": 3095
+      "sha256": "4d1ce49654b967159c30a0aa16ac9a5685f8f638c3f4f6339023c10f5ae988f3",
+      "bytes": 3022,
+      "tools": [
+        "host_connect"
+      ]
     },
     {
       "name": "hyper-proxy-host-exec",
@@ -71,8 +74,8 @@
         "hyper-proxy-browser-use"
       ],
       "firstrun_path": ".hypercli/skills/hyper-proxy-host-exec/.firstrun",
-      "sha256": "0c29f2c6146d8c9b52f886879ea0069dd2ffcdf426dde4dd4672da83e7f621b7",
-      "bytes": 11449,
+      "sha256": "ecee70741afd348c20f8b45107eeb94930c81076400e3dffbcc3deda7751c390",
+      "bytes": 11334,
       "tools": [
         "host_exec",
         "host_request",
@@ -94,8 +97,8 @@
         "hypercli-agents"
       ],
       "firstrun_path": ".hypercli/skills/hyper-proxy-port-forward/.firstrun",
-      "sha256": "92a1bd68516c33981bc9e551d603f7f581c6f952e573a8f76ee11748c3bf551c",
-      "bytes": 2524,
+      "sha256": "6c4926765dca43fc341e47e597be3709f11256144dcd5213bcecdc6b736ed7bd",
+      "bytes": 2409,
       "tools": [
         "host_connect"
       ]
@@ -151,11 +154,11 @@
         "generate-artifact",
         "hypercli-account",
         "hypercli-auth",
-        "hypercli-host"
+        "hyper-proxy-host-exec"
       ],
       "firstrun_path": ".hypercli/skills/hypercli-agents/.firstrun",
-      "sha256": "fa178e3e546f4f92cb3c33609e8ae695ab2453d38a60a7bab98c8237f40e6225",
-      "bytes": 23324
+      "sha256": "b6feb700eeb51bb9c01b1db0764b5d9d0c399a23badecfabcc614a35708b97d2",
+      "bytes": 23340
     },
     {
       "name": "hypercli-auth",

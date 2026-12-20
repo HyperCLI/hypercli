@@ -28,9 +28,7 @@ This skill owns one lane of the host-access family: the persistent port
 forward. For the owner approval flow, device discovery, the `host_request`
 card contract, and owner controls, load `hyper-proxy-host-exec`; it owns the
 family's doctrine. For browser or Chrome debugging endpoints reached through
-a forward, load `hyper-proxy-browser-use`. The in-cluster WARP SOCKS egress
-alias `hyper-proxy:8080` serves browser internet egress; it is never host
-access.
+a forward, load `hyper-proxy-browser-use`.
 
 Identify the owner's host handle, the receiving agent, and the port on which
 the owner's service already listens. For example, to read a preview served on

@@ -2,6 +2,8 @@
 name: hyper-proxy-browser-use
 version: 1
 firstrun: false
+tools:
+  - host_connect
 related_skills:
   - hyper-proxy-host-exec
   - hyper-proxy-port-forward
@@ -28,7 +30,6 @@ flow, device discovery, the `host_request` card contract, and owner controls,
 load `hyper-proxy-host-exec`; it owns the family's doctrine. For an ordinary
 service forward, load `hyper-proxy-port-forward`. Acting in an existing
 browser tab over CDP is a separate workflow and stays outside this skill.
-The in-cluster WARP SOCKS egress alias `hyper-proxy:8080` serves browser
 internet egress; it is never host access.
 
 ## Forward the debugging endpoint

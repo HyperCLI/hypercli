@@ -41,8 +41,7 @@ discovery, the `host_request` card contract, owner controls, the complete
 `hyper host` CLI map, and the one exact host command with its exit receipt.
 For a persistent port forward and destination check, load
 `hyper-proxy-port-forward`. For browser and Chrome debugging endpoints, load
-`hyper-proxy-browser-use`. The in-cluster WARP SOCKS egress alias
-`hyper-proxy:8080` serves browser internet egress; it is never host access.
+`hyper-proxy-browser-use`.
 
 Host access is disconnected by default. The agent decides whether an exact
 connect or exec operation is needed and whether to request it. Loading this

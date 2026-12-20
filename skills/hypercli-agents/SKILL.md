@@ -6,7 +6,7 @@ related_skills:
   - generate-artifact
   - hypercli-account
   - hypercli-auth
-  - hypercli-host
+  - hyper-proxy-host-exec
 description: >
   Create, run, inspect, and control managed HyperCLI agents. Use for
   `hyper agents` lifecycle and wait, one-shot prompts and session history
@@ -94,7 +94,7 @@ live on the separate `hypercli` server, with documentation on `hypercli-docs`.
   turn. Load `generate-artifact` before authoring anything for
   `materialize_artifact`; never infer an artifact shape from a prototype.
 - `host_list` only reports online publishers and whether they accept requests.
-  Load `hypercli-host` before `host_request`, `host_connect`, or `host_exec`;
+  Load `hyper-proxy-host-exec` before `host_request`, `host_connect`, or `host_exec`;
   it owns the complete approval, scope, and consumption contract.
 
 The local server is not a skill installer, agent creator, profile editor,
@@ -250,7 +250,7 @@ contract. Do not hand-assemble an untyped dictionary, infer fields from prototyp
 controls, or use raw renderer internals in place of a real SDK model. If the
 required typed artifact path is unavailable, use text and report the limitation.
 
-Keep host access on the `hypercli-host` flow: call `host_request` with the exact
+Keep host access on the `hyper-proxy-host-exec` flow: call `host_request` with the exact
 session, request ID, host, and operation. Hyper-ACP constructs and publishes the
 matching `hypercli.host-request` card without `interaction`; agents never call
 `materialize_artifact` for it. The owner's host choice comes from `host_request`,
