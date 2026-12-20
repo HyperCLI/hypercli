@@ -174,7 +174,7 @@ supports it. Existing supported V1 configuration remains compatible.
 The image-owned native V2 OpenCode config seed exposes only `default` and
 `coding`. Their `modelID` values select the bare `default` and `coding`
 aliases through OpenAI Chat Completions — the container default wire — using
-the `@opencode/ai/providers/openai` package; no Anthropic provider is seeded.
+the `@opencode/ai/providers/openai/chat` package (the chat-completions API); no Anthropic provider is seeded.
 `default` targets GLM Flash with a 1,048,576-token context, while `coding`
 carries a 262,144-token context. This follows the gateway's
 `model_group_aliases` and serving `context_length`/`--max-model-len` in the

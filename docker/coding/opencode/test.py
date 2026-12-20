@@ -85,7 +85,7 @@ seeded = json.loads((Path(os.environ['OPENCODE_CONFIG_DIR']) / 'opencode.json').
 assert seeded == baked
 assert seeded['model'] == 'hypercli/default'
 provider = seeded['providers']['hypercli']
-assert provider['package'] == '@opencode/ai/providers/openai'
+assert provider['package'] == '@opencode/ai/providers/openai/chat'
 models = provider['models']
 expected = {
     'default': (1048576, 'default'),
