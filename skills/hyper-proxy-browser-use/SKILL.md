@@ -30,7 +30,6 @@ flow, device discovery, the `host_request` card contract, and owner controls,
 load `hyper-proxy-host-exec`; it owns the family's doctrine. For an ordinary
 service forward, load `hyper-proxy-port-forward`. Acting in an existing
 browser tab over CDP is a separate workflow and stays outside this skill.
-internet egress; it is never host access.
 
 ## Forward the debugging endpoint
 

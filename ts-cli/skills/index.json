@@ -48,8 +48,8 @@
         "hyper-proxy-port-forward"
       ],
       "firstrun_path": ".hypercli/skills/hyper-proxy-browser-use/.firstrun",
-      "sha256": "4d1ce49654b967159c30a0aa16ac9a5685f8f638c3f4f6339023c10f5ae988f3",
-      "bytes": 3022,
+      "sha256": "0f712ced383305d2872c689e81e11242173af8bf0970094a410ee29edf9056e6",
+      "bytes": 2980,
       "tools": [
         "host_connect"
       ]
