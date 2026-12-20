@@ -1831,6 +1831,12 @@ export interface RoomCreatedEvent {
 export interface RoomInvitationsChangedEvent { type: 'roomInvitationsChanged' }
 /** Invalidate room access projections; read current state over REST. */
 export interface RoomAccessChangedEvent { type: 'roomAccessChanged' }
+/** A committed child-title fill; read the current child catalog over REST. */
+export interface RoomSessionTitleChangedEvent {
+  type: 'roomSessionTitleChanged';
+  room_id: string;
+  session_id: string;
+}
 
 const KEYS_CHANGED_EVENT_FIELDS: Record<string, 'string' | 'string[]' | 'number' | 'boolean'> = {
   registered: 'string',
@@ -1865,7 +1871,7 @@ function isKeysChangedFrame(frame: Record<string, unknown>): boolean {
   return payload > 0;
 }
 
-export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
+export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | RoomSessionTitleChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
 
 export interface DeploymentSubscribeOptions {
   signal?: AbortSignal;
@@ -4572,6 +4578,11 @@ export class Deployments {
                   frame.type === 'keys.changed' && isKeysChangedFrame(frame)
                 ) || (
                   (frame.type === 'roomInvitationsChanged' || frame.type === 'roomAccessChanged') && Object.keys(frame).length === 1
+                ) || (
+                  frame.type === 'roomSessionTitleChanged'
+                  && Object.keys(frame).length === 3
+                  && typeof frame.room_id === 'string' && frame.room_id.length > 0
+                  && typeof frame.session_id === 'string' && frame.session_id.length > 0
                 ) || (
                   frame.type === 'roomCreated'
                   && typeof frame.room_id === 'string' && frame.room_id.length > 0

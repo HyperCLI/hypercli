@@ -2081,6 +2081,13 @@ pub struct RoomCreatedEvent {
     pub title: Option<String>,
 }
 
+/// A committed child-title fill (`roomSessionTitleChanged`). Read the title over REST.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RoomSessionTitleChangedEvent {
+    pub room_id: String,
+    pub session_id: String,
+}
+
 /// One frame from the `/ws/deployments` product stream, typed per event kind.
 /// Frames the stream can carry but this enum does not model yet are ignored,
 /// never fatal; unknown product frames never terminate a subscription.
@@ -2098,6 +2105,8 @@ pub enum DeploymentEvent {
     RoomInvitationsChanged,
     /// Payload-free invalidation; refresh room access over REST.
     RoomAccessChanged,
+    /// A committed native title filled one Room child.
+    RoomSessionTitleChanged(RoomSessionTitleChangedEvent),
     /// Reaction snapshot tick for one room message.
     ReactionTick(crate::reactions::RoomReactionTick),
     /// A reaction was added to a session message.
@@ -2116,6 +2125,7 @@ impl DeploymentEvent {
             Self::RoomCreated(_) => "roomCreated",
             Self::RoomInvitationsChanged => "roomInvitationsChanged",
             Self::RoomAccessChanged => "roomAccessChanged",
+            Self::RoomSessionTitleChanged(_) => "roomSessionTitleChanged",
             Self::ReactionTick(_) => "roomReaction",
             Self::AddReaction(_) => "addReaction",
             Self::RemoveReaction(_) => "removeReaction",
@@ -2197,6 +2207,17 @@ pub fn deployment_event_from_wire(
             Ok(Some(DeploymentEvent::RoomInvitationsChanged))
         }
         "roomAccessChanged" if record.len() == 1 => Ok(Some(DeploymentEvent::RoomAccessChanged)),
+        "roomSessionTitleChanged" if record.len() == 3 => {
+            if string_field("room_id").is_none_or(str::is_empty)
+                || string_field("session_id").is_none_or(str::is_empty)
+            {
+                return Ok(None);
+            }
+            match serde_json::from_value::<RoomSessionTitleChangedEvent>(value.clone()) {
+                Ok(tick) => Ok(Some(DeploymentEvent::RoomSessionTitleChanged(tick))),
+                Err(_) => Ok(None),
+            }
+        }
         "roomCreated" => {
             if string_field("room_id").is_none_or(str::is_empty) {
                 return Ok(None);

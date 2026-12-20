@@ -611,7 +611,7 @@ describe('Agents SDK', () => {
     });
   });
 
-  it('delivers room creation and payload-free invitation invalidations after ready', async () => {
+  it('delivers closed room creation, title, and invitation invalidations after ready', async () => {
     const post = vi.fn().mockResolvedValue({ token: 'event-token', ws_url: 'wss://events.test/ws/deployments' });
     const deployments = new Deployments({ post } as unknown as HTTPClient, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
     const controller = new AbortController();
@@ -632,6 +632,9 @@ describe('Agents SDK', () => {
           { type: 'roomAccessChanged', session_id: 'unexpected' },
           { type: 'roomAccessChanged' },
           { type: 'roomCreated', room_id: 'parent', session_id: 'child', title: 'Web research' },
+          { type: 'roomSessionTitleChanged', room_id: 'parent', session_id: 'child', title: 'not on the wire' },
+          { type: 'roomSessionTitleChanged', room_id: 'parent' },
+          { type: 'roomSessionTitleChanged', room_id: 'parent', session_id: 'child' },
         ]) {
           queueMicrotask(() => {
             const event = new Event('message');
@@ -646,7 +649,7 @@ describe('Agents SDK', () => {
 
     await deployments.subscribe(event => {
       received.push(event);
-      if (received.length === 4) controller.abort();
+      if (received.length === 5) controller.abort();
     }, { signal: controller.signal });
 
     expect(received).toEqual([
@@ -654,6 +657,7 @@ describe('Agents SDK', () => {
       { type: 'roomInvitationsChanged' },
       { type: 'roomAccessChanged' },
       { type: 'roomCreated', room_id: 'parent', session_id: 'child', title: 'Web research' },
+      { type: 'roomSessionTitleChanged', room_id: 'parent', session_id: 'child' },
     ]);
   });
 

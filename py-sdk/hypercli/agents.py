@@ -1816,6 +1816,19 @@ class RoomAccessChangedEvent:
         return None
 
 
+@dataclass(frozen=True)
+class RoomSessionTitleChangedEvent:
+    """Committed child-title fill; refresh the exact child catalog over REST."""
+
+    type: Literal["roomSessionTitleChanged"] = "roomSessionTitleChanged"
+    room_id: str = ""
+    session_id: str = ""
+
+    @property
+    def agent_id(self) -> None:
+        return None
+
+
 class DeploymentEventStreamError(ValueError):
     """A known product frame failed validation on the deployment event stream."""
 
@@ -2333,7 +2346,8 @@ def _deployment_event_frame(frame: Any):
     """Match, validate and project one deployment event-stream frame.
 
     Follows the product event wire: ``deployment.transition``/``import_status``
-    and the product frames (``roomCreated``, ``roomInvitationsChanged``, ``roomAccessChanged``, ``roomReaction``,
+    and the product frames (``roomCreated``, ``roomSessionTitleChanged``,
+    ``roomInvitationsChanged``, ``roomAccessChanged``, ``roomReaction``,
     ``addReaction``, ``removeReaction``, ``runner.presence``) validate and
     deliver; anything unknown is ignored without teardown. A matched reaction
     frame must carry a fully valid current metadata snapshot, so a malformed
@@ -2364,6 +2378,12 @@ def _deployment_event_frame(frame: Any):
         return RoomInvitationsChangedEvent() if len(frame) == 1 else None
     if frame_type == "roomAccessChanged":
         return RoomAccessChangedEvent() if len(frame) == 1 else None
+    if frame_type == "roomSessionTitleChanged":
+        room_id, session_id = frame.get("room_id"), frame.get("session_id")
+        if (len(frame) != 3 or not isinstance(room_id, str) or not room_id
+                or not isinstance(session_id, str) or not session_id):
+            return None
+        return RoomSessionTitleChangedEvent(room_id=room_id, session_id=session_id)
     if frame_type == "roomCreated":
         room_id = frame.get("room_id")
         session_id = frame.get("session_id")

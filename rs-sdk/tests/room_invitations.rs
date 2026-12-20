@@ -29,6 +29,27 @@ fn invitation_and_access_ticks_have_no_payload() {
 }
 
 #[test]
+fn room_title_tick_is_closed_and_carries_identity_only() {
+    let tick = json!({"type": "roomSessionTitleChanged", "room_id": ROOM, "session_id": CHILD});
+    let event = deployment_event_from_wire(&tick).unwrap().unwrap();
+    assert_eq!(event.event_type(), "roomSessionTitleChanged");
+    match event {
+        DeploymentEvent::RoomSessionTitleChanged(value) => {
+            assert_eq!(value.room_id, ROOM);
+            assert_eq!(value.session_id, CHILD);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    for malformed in [
+        json!({"type": "roomSessionTitleChanged", "room_id": ROOM}),
+        json!({"type": "roomSessionTitleChanged", "room_id": ROOM, "session_id": CHILD, "title": "excluded"}),
+        json!({"type": "roomSessionTitleChanged", "room_id": "", "session_id": CHILD}),
+    ] {
+        assert!(deployment_event_from_wire(&malformed).unwrap().is_none());
+    }
+}
+
+#[test]
 fn invitations_require_explicit_recipient_decisions() {
     let mut server = mockito::Server::new();
     let client = HyperCliClient::new(ClientConfig {

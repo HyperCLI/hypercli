@@ -19,6 +19,7 @@ from hypercli.agents import (
     RoomCreatedEvent,
     RoomInvitationsChangedEvent,
     RoomAccessChangedEvent,
+    RoomSessionTitleChangedEvent,
     RunnerPresenceEvent,
 )
 from hypercli.sessions import (
@@ -390,6 +391,7 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
     presence = {"type": "runner.presence", "runner_id": "runner-1", "presence": "connected",
                 "at": "2026-10-17T12:00:00Z"}
     room = {"type": "roomCreated", "room_id": "room-1", "session_id": "session-1", "title": "T"}
+    title_tick = {"type": "roomSessionTitleChanged", "room_id": "room-1", "session_id": "session-1"}
     tick = {"type": "roomReaction", "session_id": "session-1", "message_id": "message-1",
             "meta": ROOM_META}
     frames = [
@@ -409,12 +411,16 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
         {"type": "roomInvitationsChanged"},
         {"type": "roomAccessChanged", "session_id": "unexpected"},
         {"type": "roomAccessChanged"},
+        {"type": "roomSessionTitleChanged", "room_id": "room-1", "session_id": "session-1", "title": "excluded"},
+        {"type": "roomSessionTitleChanged", "room_id": "room-1"},
+        title_tick,
     ]
     events = await run_event_stream(frames)
     by_type = [getattr(event, "type", None) for event in events]
     assert by_type == [
         "deployment.transition", "runner.presence", "roomCreated",
         "addReaction", "removeReaction", "roomReaction", "roomInvitationsChanged", "roomAccessChanged",
+        "roomSessionTitleChanged",
     ]
     assert isinstance(events[1], RunnerPresenceEvent) and events[1].runner_id == "runner-1"
     assert isinstance(events[2], RoomCreatedEvent) and events[2].room_id == "room-1"
@@ -424,6 +430,7 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
     assert events[5].meta.reactions["unicode:👍"].count == 1
     assert events[6] == RoomInvitationsChangedEvent()
     assert events[7] == RoomAccessChangedEvent()
+    assert events[8] == RoomSessionTitleChangedEvent(room_id="room-1", session_id="session-1")
 
 
 @pytest.mark.asyncio
