@@ -1800,6 +1800,26 @@ export interface RunnerPresenceEvent {
   at: string;
 }
 
+/** The keychain registry's `keys.changed` tick (087): a refresh trigger for
+ * keychain-derived state. The payload names what changed — a registration
+ * (with its superseded placement keys), key 0, a revocation, a session bag
+ * write, a recorded pairing admission, or a generation reset. Consumers
+ * re-read current state over REST; nothing here is applied directly. */
+export interface KeysChangedEvent {
+  type: 'keys.changed';
+  registered?: string;
+  superseded?: string[];
+  key0?: string;
+  p0_generation?: number;
+  revoked?: string;
+  bag?: string;
+  epoch?: number;
+  pairing?: string;
+  reset?: boolean;
+  invalidated_generation?: number;
+  next_generation?: number;
+}
+
 export interface RoomCreatedEvent {
   type: 'roomCreated';
   room_id: string;
@@ -1812,7 +1832,40 @@ export interface RoomInvitationsChangedEvent { type: 'roomInvitationsChanged' }
 /** Invalidate room access projections; read current state over REST. */
 export interface RoomAccessChangedEvent { type: 'roomAccessChanged' }
 
-export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
+const KEYS_CHANGED_EVENT_FIELDS: Record<string, 'string' | 'string[]' | 'number' | 'boolean'> = {
+  registered: 'string',
+  superseded: 'string[]',
+  key0: 'string',
+  p0_generation: 'number',
+  revoked: 'string',
+  bag: 'string',
+  epoch: 'number',
+  pairing: 'string',
+  reset: 'boolean',
+  invalidated_generation: 'number',
+  next_generation: 'number',
+};
+
+/** The closed `keys.changed` wire frame: every payload key is a known field
+ * with its exact type, and at least one payload field is present (the
+ * backend's tick never travels bare). */
+function isKeysChangedFrame(frame: Record<string, unknown>): boolean {
+  let payload = 0;
+  for (const [key, value] of Object.entries(frame)) {
+    if (key === 'type') continue;
+    const kind = KEYS_CHANGED_EVENT_FIELDS[key];
+    if (kind === undefined) return false;
+    if (kind === 'string[]') {
+      if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return false;
+    } else if (typeof value !== kind) {
+      return false;
+    }
+    payload += 1;
+  }
+  return payload > 0;
+}
+
+export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
 
 export interface DeploymentSubscribeOptions {
   signal?: AbortSignal;
@@ -4525,6 +4578,8 @@ export class Deployments {
                   frame.type === 'runner.presence'
                   && typeof frame.runner_id === 'string'
                   && frame.runner_id.length > 0
+                ) || (
+                  frame.type === 'keys.changed' && isKeysChangedFrame(frame)
                 ) || (
                   (frame.type === 'roomInvitationsChanged' || frame.type === 'roomAccessChanged') && Object.keys(frame).length === 1
                 ) || (

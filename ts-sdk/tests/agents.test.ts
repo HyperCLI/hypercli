@@ -657,6 +657,54 @@ describe('Agents SDK', () => {
     ]);
   });
 
+  it('delivers keysChanged ticks and drops unknown or payload-free ones', async () => {
+    const post = vi.fn().mockResolvedValue({ token: 'event-token', ws_url: 'wss://events.test/ws/deployments' });
+    const deployments = new Deployments({ post } as unknown as HTTPClient, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
+    const controller = new AbortController();
+    const received: DeploymentEvent[] = [];
+
+    class FakeWebSocket extends EventTarget {
+      static OPEN = 1;
+      readyState = FakeWebSocket.OPEN;
+      send = vi.fn();
+      constructor(public readonly url: string) {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+        for (const frame of [
+          { type: 'ready' },
+          { type: 'keys.changed', revoked: 'key-1' },
+          { type: 'keys.changed', bag: 'session-1', epoch: 2 },
+          // Fields outside the closed frame, a payload-free tick, and an
+          // unknown type all drop without breaking the stream...
+          { type: 'keys.changed', surprise: true },
+          { type: 'keys.changed' },
+          { type: 'keys.notchanged', revoked: 'key-9' },
+          // ...and the socket still delivers after the drops.
+          { type: 'keys.changed', registered: 'key-2', superseded: ['key-3'] },
+        ]) {
+          queueMicrotask(() => {
+            const event = new Event('message');
+            Object.defineProperty(event, 'data', { value: JSON.stringify(frame) });
+            this.dispatchEvent(event);
+          });
+        }
+      }
+      close() { this.dispatchEvent(new Event('close')); }
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+
+    await deployments.subscribe(event => {
+      received.push(event);
+      if (received.length === 3) controller.abort();
+    }, { signal: controller.signal });
+
+    expect(received).toEqual([
+      { type: 'keys.changed', revoked: 'key-1' },
+      { type: 'keys.changed', bag: 'session-1', epoch: 2 },
+      { type: 'keys.changed', registered: 'key-2', superseded: ['key-3'] },
+    ]);
+  });
+
   it('forwards runner.presence frames verbatim alongside deployment frames', async () => {
     const post = vi.fn().mockResolvedValue({
       token: 'event-token',
