@@ -29,6 +29,12 @@ function onePositional(parsed: ParsedCommand, what: string): string {
   return parsed.positionals[0];
 }
 
+/** Label/value block (ut-style): two columns, labels left-padded. */
+function recordLabelValue(rows: ReadonlyArray<readonly [string, string]>): string {
+  const width = Math.max(0, ...rows.map(([key]) => key.length));
+  return rows.map(([key, value]) => `${key.padEnd(width)}  ${value}`.trimEnd()).join('\n');
+}
+
 function printRedemption(ctx: CommandContext, result: TopUpCodeRedemption, code: string): void {
   const rows: Array<[string, string]> = [
     ['code', code],
@@ -37,12 +43,7 @@ function printRedemption(ctx: CommandContext, result: TopUpCodeRedemption, code:
     ['transaction', result.transactionId],
     ['new_balance', result.newBalance.total],
   ];
-  const width = Math.max(0, ...rows.map(([key]) => key.length));
-  const labels = rows
-    .filter(([, value]) => value !== '')
-    .map(([key, value]) => `  ${key.padEnd(width)}  ${value}`.trimEnd())
-    .join('\n');
-  ctx.output.result(result, `Top-up redeemed\n${labels}`);
+  ctx.output.result(result, `Top-up redeemed\n${recordLabelValue(rows.filter(([, value]) => value !== ''))}`);
 }
 
 async function cmdRedeem(ctx: CommandContext, args: string[]): Promise<void> {
