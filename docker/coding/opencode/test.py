@@ -68,10 +68,11 @@ hyper_acp = [
 ]
 assert set(hyper_acp) == {"hyper-acp/coding", "hyper-acp/default", "hyper-acp/decision"}
 
-# Default routes to 1M GLM Flash; coding routes to 256k Kimi. Check the actual
-# COPY and first-boot seed path, not just the source JSON. V2 modelID maps both
-# friendly names to Anthropic Messages aliases; no OpenAI provider is seeded.
-# These limits drive native context accounting/compaction before inference.
+# Default routes to 1M GLM Flash; coding routes to 256k. Check the actual
+# COPY and first-boot seed path, not just the source JSON. V2 modelID maps
+# both friendly names to the bare chat aliases; the container default wire
+# is OpenAI Chat Completions. These limits drive native context
+# accounting/compaction before inference.
 run(
     image,
     ["python3", "-c", """
@@ -84,11 +85,11 @@ seeded = json.loads((Path(os.environ['OPENCODE_CONFIG_DIR']) / 'opencode.json').
 assert seeded == baked
 assert seeded['model'] == 'hypercli/default'
 provider = seeded['providers']['hypercli']
-assert provider['package'] == '@opencode/ai/providers/anthropic'
+assert provider['package'] == '@opencode/ai/providers/openai'
 models = provider['models']
 expected = {
-    'default': (1048576, 'default-anthropic'),
-    'coding': (262144, 'coding-anthropic'),
+    'default': (1048576, 'default'),
+    'coding': (262144, 'coding'),
 }
 assert set(models) == set(expected)
 for alias, (context, upstream) in expected.items():

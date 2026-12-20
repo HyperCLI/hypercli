@@ -180,16 +180,15 @@ but SDK launch defaults exclude `shared/**` from Reef/S3 backup. Workspaces
 are boot-materialized and can drift during sessions; backing them up as normal
 home state makes restores stale and unnecessarily large.
 
-OpenClaw and Hermes seed the Anthropic-route HyperCLI aliases into their
-runtime config and boot with `default-anthropic`. That default is a stable
-container contract: the backend can retarget it without breaking existing
-containers. Today the image aliases resolve as:
+OpenClaw and Hermes seed the bare HyperCLI chat aliases into their runtime
+config and boot with `default` over OpenAI Chat Completions. That default is
+a stable container contract: the backend can retarget it without breaking
+existing containers. Today the image aliases resolve as:
 
 | Alias | Current target | Notes |
 | --- | --- | --- |
-| `default-anthropic` | `glm53-flash-anthropic` | Image default, Anthropic Messages route |
-| `coding-anthropic` | `kimi-k31-pro-anthropic` | Stable coding alias, Anthropic Messages route |
-| `kimi-k3-anthropic` | `kimi-k31-pro-anthropic` | Compatibility Kimi alias, Anthropic Messages route |
+| `default` | `glm53-flash` | Image default, OpenAI Chat Completions route |
+| `coding` | `glm53-flash` | Stable coding alias, OpenAI Chat Completions route |
 
 Model defaults are image-owned, not SDK-owned. The OpenClaw and Hermes
 Dockerfiles declare `ARG HYPER_MODELS` / `ARG HYPER_EMBEDDING_MODELS` and wire
@@ -197,7 +196,7 @@ them to `ENV` with no hardcoded model values; CI
 (`.github/workflows/agents-ci.yml`, global `AGENT_HYPER_MODELS` /
 `AGENT_HYPER_EMBEDDING_MODELS` with committed fallbacks) and
 `pulumi/pulumi-docker/Pulumi.prod.yaml` (per-image `build_args`) pass the
-values — `HYPER_MODELS=default-anthropic` (first and only entry) and
+values — `HYPER_MODELS=default` (first and only entry) and
 `HYPER_EMBEDDING_MODELS=qwen3-embedding-4b` — so every build of either image
 advertises the same defaults, and a rebuild with different args retargets both
 the advertised env and the seeded runtime config at boot. The TS, Python, and
@@ -212,15 +211,17 @@ The authoritative alias map lives in
 Image configs duplicate the public names so runtime UIs can list and select
 them before the first model request.
 
-For agent runtimes and tool-calling workloads, prefer `-anthropic` aliases.
-They use the Anthropic Messages route and are the expected surface for the best
-tool-calling behavior.
+The container default wire is OpenAI Chat Completions with the bare aliases.
+The `-anthropic` aliases remain the platform's native Anthropic Messages
+surface — served by the hosted `-anthropic` rows — and are the required wire
+for Messages-only clients; no chat-wire client references an `-anthropic`
+name.
 
 OpenCode boots with `hypercli/default`. Its native V2 seed exposes only
-`default` and `coding`; their `modelID` values select `default-anthropic` and
-`coding-anthropic`, so both use Anthropic Messages. The gateway retains its
+`default` and `coding`; their `modelID` values select the bare `default` and
+`coding` aliases, so both use OpenAI Chat Completions. The gateway retains its
 explicit protocol and compatibility aliases for other clients, but OpenCode
-does not seed an OpenAI provider or duplicate those rows in its selector.
+does not seed an Anthropic provider or duplicate those rows in its selector.
 
 The OpenCode, OpenClaw, and Hermes seeds additionally register the loopback
 `hyper-acp` provider surface: real provider entries pointing explicitly at
@@ -273,7 +274,7 @@ image bakes into the sealed upstream venv; the standalone plugin shares one
 process-wide local Qdrant backend across concurrent OSS sessions (refcounted
 close), so nothing patches it. The image ships a checked-in Mem0 config at
 `/home/hermes/.hermes/mem0.json`: Mem0 OSS mode, an OpenAI-style LLM provider
-set to `default-anthropic`, an OpenAI-style embedder set to
+set to `default`, an OpenAI-style embedder set to
 `qwen3-embedding-4b` with 2560-dimensional vectors, and local Qdrant storage
 under `/home/hermes/.hermes/mem0_qdrant`, rewritten at boot from
 `HYPER_INFERENCE_BASE` (mem0 prefers the config's `openai_base_url` over the

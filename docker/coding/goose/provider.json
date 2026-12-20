@@ -1,10 +1,10 @@
 {
   "name": "hypercli",
-  "engine": "anthropic",
+  "engine": "openai",
   "display_name": "HyperCLI",
-  "description": "HyperCLI native Anthropic Messages route",
+  "description": "HyperCLI OpenAI-compatible Chat Completions route",
   "api_key_env": "HYPER_RUNTIME_API_KEY",
-  "base_url": "${HYPER_API_BASE}",
+  "base_url": "${HYPER_API_BASE}/v1",
   "env_vars": [
     {
       "name": "HYPER_API_BASE",
@@ -15,27 +15,12 @@
   ],
   "models": [
     {
-      "name": "default-anthropic",
+      "name": "default",
       "context_limit": 1048576,
       "reasoning": true
     },
     {
-      "name": "default",
-      "context_limit": 262144,
-      "reasoning": true
-    },
-    {
-      "name": "coding-anthropic",
-      "context_limit": 262144,
-      "reasoning": true
-    },
-    {
       "name": "coding",
-      "context_limit": 262144,
-      "reasoning": true
-    },
-    {
-      "name": "kimi-k3-anthropic",
       "context_limit": 262144,
       "reasoning": true
     },

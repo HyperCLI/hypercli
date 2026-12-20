@@ -10,7 +10,7 @@ import uuid
 
 
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else "hypercli-hermes:local"
-MODEL = "default-anthropic"
+MODEL = "default"
 EMBEDDING_MODEL = "qwen3-embedding-4b"
 TEST_RUN_LABEL = "io.hypercli.hermes-test-run"
 TEST_RUN_ID = os.environ.get("HERMES_TEST_RUN_ID", f"local-{uuid.uuid4().hex}")
@@ -189,7 +189,7 @@ def main() -> None:
             "from pathlib import Path; print(Path('/home/hermes/.hermes/config.yaml').read_text())",
         ).stdout
         assert "key_env: HYPER_RUNTIME_API_KEY" in seeded
-        assert "api: ${env:HYPER_INFERENCE_BASE}" in seeded
+        assert "api: ${env:HYPER_INFERENCE_BASE}/v1" in seeded
         assert "hyper-acp:" in seeded
         assert "api: http://127.0.0.1:18522" in seeded
         assert "provider: custom:hypercli" in seeded
@@ -197,6 +197,10 @@ def main() -> None:
         assert "provider: mem0" in seeded
         assert "/opt/hypercli/skills" not in seeded
         assert f"default: {MODEL}" in seeded
+        # The container default wire is OpenAI Chat Completions (the hypercli
+        # provider); the hyper-acp loopback provider keeps the Anthropic
+        # Messages transport against the in-pod wire-agnostic listener.
+        assert "transport: chat_completions" in seeded
         assert "transport: anthropic_messages" in seeded
         assert "gateway:" not in seeded
         assert "_config_version: 57" in seeded
@@ -443,7 +447,7 @@ def main() -> None:
         # YAML rewriting may normalize formatting/comments, so preservation is
         # asserted on an unknown semantic field rather than literal commentary.
         assert marker in preserved
-        assert "default: default-anthropic" in preserved
+        assert "default: default" in preserved
     finally:
         run("docker", "volume", "rm", "-f", volume, check=False)
 

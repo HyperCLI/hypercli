@@ -172,10 +172,11 @@ initialize response advertises standard terminal authentication when the client
 supports it. Existing supported V1 configuration remains compatible.
 
 The image-owned native V2 OpenCode config seed exposes only `default` and
-`coding`. Their `modelID` values select `default-anthropic` and
-`coding-anthropic` through Anthropic Messages; no OpenAI provider is seeded.
+`coding`. Their `modelID` values select the bare `default` and `coding`
+aliases through OpenAI Chat Completions — the container default wire — using
+the `@opencode/ai/providers/openai` package; no Anthropic provider is seeded.
 `default` targets GLM Flash with a 1,048,576-token context, while `coding`
-targets Kimi with a 262,144-token context. This follows the gateway's
+carries a 262,144-token context. This follows the gateway's
 `model_group_aliases` and serving `context_length`/`--max-model-len` in the
 private mono's `pulumi/pulumi-agents-k8s/gpus.yaml`. The seed retains a
 65,536-token output budget. Update the seed and image contract test together
@@ -282,9 +283,9 @@ ACP runtime. The upstream Sprig multicall binary is kept at
 A deprecated compat symlink at `/usr/local/bin/acp` points to the same binary
 for launch configs not yet migrated.
 
-Goose ships a HyperCLI custom provider and advertises both OpenAI-compatible
-aliases (`default`, `coding`, `kimi-k3`) and the
-matching Anthropic Messages aliases. It boots on `default-anthropic`, enables
+Goose ships a HyperCLI custom provider on the OpenAI Chat Completions engine
+and advertises the bare aliases (`default`, `coding`, `kimi-k3`). It boots on
+`default`, enables
 Goose's built-in `developer` and `memory` extensions, and enables the native
 platform `skills` extension. Buzz Agent remains native Sprig: it uses
 upstream's OpenAI-compatible Chat Completions provider, receives a single bare
@@ -457,7 +458,7 @@ zero-login HyperCLI runtimes. The shared entrypoint maps native Buzz's values to
 upstream's OpenAI-compatible Chat Completions env (`OPENAI_COMPAT_*`) without
 persisting the credential, preserving explicit overrides including empty values.
 Its image supplies `BUZZ_AGENT_PROVIDER=openai`,
-`BUZZ_AGENT_MODEL=default-anthropic`, and `OPENAI_COMPAT_API=chat`.
+`BUZZ_AGENT_MODEL=default`, and `OPENAI_COMPAT_API=chat`.
 Claude Code, Codex, and Kimi Code are native-first:
 missing `HYPERCLI_RUNTIME_INFERENCE` means the child receives no implicit
 HyperCLI model, URL, or credential overlay.

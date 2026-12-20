@@ -12,7 +12,7 @@
     },
     "llm": {
       "config": {
-        "model": "default-anthropic",
+        "model": "default",
         "openai_base_url": "https://api.hypercli.com/v1"
       },
       "provider": "openai"

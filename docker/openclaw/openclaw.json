@@ -3,14 +3,14 @@
     "mode": "merge",
     "providers": {
       "hypercli": {
-        "baseUrl": "${HYPER_INFERENCE_BASE}",
+        "baseUrl": "${HYPER_INFERENCE_BASE}/v1",
         "apiKey": "${HYPER_RUNTIME_API_KEY}",
-        "api": "anthropic-messages",
+        "api": "openai-completions",
         "authHeader": true,
         "models": [
           {
-            "id": "default-anthropic",
-            "name": "default-anthropic",
+            "id": "default",
+            "name": "default",
             "reasoning": true,
             "input": [
               "text",
@@ -77,11 +77,11 @@
     "defaults": {
       "workspace": "~/.openclaw/workspace",
       "model": {
-        "primary": "hypercli/default-anthropic"
+        "primary": "hypercli/default"
       },
       "models": {
-        "hypercli/default-anthropic": {
-          "alias": "default-anthropic"
+        "hypercli/default": {
+          "alias": "default"
         }
       }
     },

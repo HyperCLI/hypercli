@@ -164,32 +164,26 @@ print(json.dumps({
 """
 provider_contract = run_python(image, provider_probe, env=runtime_env)
 assert provider_contract["api_key_env"] == "HYPER_RUNTIME_API_KEY"
-assert provider_contract["base_url"] == "${HYPER_API_BASE}"
+assert provider_contract["base_url"] == "${HYPER_API_BASE}/v1"
 assert provider_contract["env_vars"] == [{
     "name": "HYPER_API_BASE", "required": False, "secret": False,
     "default": "https://api.hypercli.com",
 }]
 assert provider_contract["model_names"] == [
     "coding",
-    "coding-anthropic",
     "default",
-    "default-anthropic",
     "kimi-k3",
-    "kimi-k3-anthropic",
 ]
 assert provider_contract["context_limits"] == {
-    "default-anthropic": 1048576,
-    "default": 262144,
-    "coding-anthropic": 262144,
+    "default": 1048576,
     "coding": 262144,
-    "kimi-k3-anthropic": 262144,
     "kimi-k3": 262144,
 }
 assert set(provider_contract["reasoning"].values()) == {True}
 config_text = provider_contract["config_text"]
 for expected_config in [
     "active_provider: hypercli",
-    "model: default-anthropic",
+    "model: default",
     "  developer:",
     "    type: builtin",
     "  memory:",
@@ -211,7 +205,7 @@ assert_user_config_preserved(
 assert_user_config_preserved(
     image,
     relative_path=".goose/config/custom_providers/hypercli.json",
-    generated_contains='"engine": "anthropic"',
+    generated_contains='"engine": "openai"',
     user_content='{"user_managed": true}\n',
     env=runtime_env,
 )
