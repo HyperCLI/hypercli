@@ -35,6 +35,10 @@
   },
   "redirects": [
     {
+      "source": "/examples/vela3-mini",
+      "destination": "/examples/d3-mini"
+    },
+    {
       "source": "/inference/tiers",
       "destination": "/inference/pricing"
     },
@@ -74,7 +78,7 @@
               "examples/glm-5.3-rtx-pro-6000",
               "examples/kimi-k3.1-pro",
               "examples/kimi-k2.6",
-              "examples/vela3-mini",
+              "examples/d3-mini",
               "examples/speaches",
               "examples/whisper",
               "examples/qwen3-tts",
