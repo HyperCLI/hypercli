@@ -80,6 +80,7 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "RoomAccessChangedEvent",
         "RoomCreatedEvent",
         "RoomInvitationsChangedEvent",
+        "RoomSessionTitleChangedEvent",
         "RunnerPresenceEvent",
         "SessionMessageMeta",
         "SessionReactionError",

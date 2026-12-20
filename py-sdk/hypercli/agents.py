@@ -3576,7 +3576,7 @@ class Deployments:
     async def subscribe(
         self,
         handler: Callable[[DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
-                           | RunnerPresenceEvent | SessionReactionOperation], Any],
+                           | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation], Any],
         *,
         stop_event: asyncio.Event | None = None,
         on_ready: Callable[[], Any] | None = None,
@@ -3712,7 +3712,7 @@ class Deployments:
             return None
 
         def on_event(event: DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
-                     | RunnerPresenceEvent | SessionReactionOperation) -> None:
+                     | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation) -> None:
             if event.agent_id == agent_id:
                 wake.set()
 
