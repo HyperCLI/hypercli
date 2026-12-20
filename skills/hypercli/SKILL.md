@@ -28,9 +28,13 @@ generation load `hypercli-flows`. For files, workspaces, or session memory
 load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For managed
 runtimes load `hypercli-agents`. For every evidence, visualization, rich-media,
 or interactive DM artifact, load `generate-artifact` and use its complete SDK
-model inventory and construction path. For owner-approved host connections
-load `hypercli-host-connect`; for one-shot host commands load `hypercli-host-exec`.
-Both use `hypercli-host` for the owner approval flow. For voice synthesis and
+model inventory and construction path. For owner-approved host access load
+the `hyper-proxy-host-exec` owner skill: device discovery, the request card,
+owner controls, and one exact host command. For a persistent port forward
+load `hyper-proxy-port-forward`; for browser and Chrome debugging endpoints
+load `hyper-proxy-browser-use`. The `hypercli-host`, `hypercli-host-connect`,
+and `hypercli-host-exec` guides remain published alongside them for one
+catalog cycle. For voice synthesis and
 transcription load `hypercli-voice`.
 
 ## Root surface

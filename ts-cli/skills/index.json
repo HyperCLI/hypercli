@@ -16,8 +16,8 @@
         "hypercli-auth"
       ],
       "firstrun_path": ".hypercli/skills/hypercli/.firstrun",
-      "sha256": "935beb91f03248a8937b3ccacd655d220536791e4657d80f808e9e330a5b96dd",
-      "bytes": 5666
+      "sha256": "49937568d04bbde48355aaf7b74c3cc60a8f7964d66efb0abafcd27d0cabecae",
+      "bytes": 5920
     },
     {
       "name": "generate-artifact",
@@ -34,6 +34,71 @@
       "firstrun_path": ".hypercli/skills/generate-artifact/.firstrun",
       "sha256": "dbe103c798eee2398bbe39f70cb8e613eadfa97c4a83bcb47ed58db9084c4175",
       "bytes": 25803
+    },
+    {
+      "name": "hyper-proxy-browser-use",
+      "description": "Reach the owner's Chrome DevTools Protocol (CDP) debugging endpoint, such as port `9222`, through an owner-approved host port forward and connect a browser integration to it. Use for forwarding a debugging endpoint with `hyper host connect`; acting in an existing browser tab over CDP is a separate workflow, not this skill. Browser internet egress through the in-cluster WARP SOCKS alias `hyper-proxy:8080` is a separate operation, never host access. The forward's approval flow and card contract belong to `hyper-proxy-host-exec`; an ordinary service forward belongs to `hyper-proxy-port-forward`.",
+      "commands": [
+        "hyper host connect <host> <port> [local-port]"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hyper-proxy-host-exec",
+        "hyper-proxy-port-forward"
+      ],
+      "firstrun_path": ".hypercli/skills/hyper-proxy-browser-use/.firstrun",
+      "sha256": "7e354177743333a8ba8e2532ad31b01b8f75835d605516c74eb3c71b2439a155",
+      "bytes": 3095
+    },
+    {
+      "name": "hyper-proxy-host-exec",
+      "description": "Run one exact owner-approved command on the owner's machine from a hosted agent and report the observed exit code and output; request owner-approved access to an exact host port or one-shot command and publish or consume host resources with `hyper host`. This skill owns the host-access approval flow — device discovery, the `host_request` card contract, owner controls, and the CLI map — with the `host_exec`, `host_request`, and `host_list` MCP tools. Use for a host-side result such as the checked-out Git revision, rather than a persistent shell. Browser internet egress through the in-cluster WARP SOCKS alias `hyper-proxy:8080` is a separate operation, never host access. A persistent port forward belongs to `hyper-proxy-port-forward`; browser and Chrome debugging endpoints belong to `hyper-proxy-browser-use`.",
+      "commands": [
+        "hyper host --help",
+        "hyper host ls",
+        "hyper host publish <host> <agent-id> connect <port>",
+        "hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]",
+        "hyper host connect <host> <port> [local-port]",
+        "hyper host exec <exposure-id> [--stdin]",
+        "hyper --json host exec <exposure-id>"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hypercli-agents",
+        "hyper-proxy-port-forward",
+        "hyper-proxy-browser-use"
+      ],
+      "firstrun_path": ".hypercli/skills/hyper-proxy-host-exec/.firstrun",
+      "sha256": "0c29f2c6146d8c9b52f886879ea0069dd2ffcdf426dde4dd4672da83e7f621b7",
+      "bytes": 11449,
+      "tools": [
+        "host_exec",
+        "host_request",
+        "host_list"
+      ]
+    },
+    {
+      "name": "hyper-proxy-port-forward",
+      "description": "Forward one owner-approved TCP port from the owner's computer into a hosted agent with `hyper host connect` or the `host_connect` MCP tool. Use for a local dev server, preview, or service behind a host proxy forward. Browser internet egress through the in-cluster WARP SOCKS alias `hyper-proxy:8080` is a separate operation, never host access. Browser and Chrome debugging endpoints belong to `hyper-proxy-browser-use`; one exact host command belongs to `hyper-proxy-host-exec`.",
+      "commands": [
+        "hyper host publish <host> <agent-id> connect <port>",
+        "hyper host connect <host> <port> [local-port]"
+      ],
+      "version": 1,
+      "firstrun": false,
+      "related_skills": [
+        "hyper-proxy-host-exec",
+        "hyper-proxy-browser-use",
+        "hypercli-agents"
+      ],
+      "firstrun_path": ".hypercli/skills/hyper-proxy-port-forward/.firstrun",
+      "sha256": "92a1bd68516c33981bc9e551d603f7f581c6f952e573a8f76ee11748c3bf551c",
+      "bytes": 2524,
+      "tools": [
+        "host_connect"
+      ]
     },
     {
       "name": "hypercli-account",

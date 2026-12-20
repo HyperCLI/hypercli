@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const source = readFileSync(join(ROOT, 'skills/hypercli-host-connect/SKILL.md'), 'utf8');
-const generated = JSON.parse(readFileSync(join(ROOT, 'ts-cli/skills/hypercli-host-connect.json'), 'utf8')) as { markdown: string };
+const source = readFileSync(join(ROOT, 'skills/hyper-proxy-browser-use/SKILL.md'), 'utf8');
+const generated = JSON.parse(readFileSync(join(ROOT, 'ts-cli/skills/hyper-proxy-browser-use.json'), 'utf8')) as { markdown: string };
 
 /** The Markdown body of a SKILL.md source, without its YAML frontmatter block.
  * The bundled projection publishes exactly this body; the frontmatter's

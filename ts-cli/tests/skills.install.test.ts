@@ -20,6 +20,9 @@ const ID_A = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const ALL_NAMES = [
   'hypercli',
   'generate-artifact',
+  'hyper-proxy-browser-use',
+  'hyper-proxy-host-exec',
+  'hyper-proxy-port-forward',
   'hypercli-account',
   'hypercli-agents',
   'hypercli-auth',

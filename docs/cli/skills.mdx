@@ -154,6 +154,9 @@ list for your key.
 | Skill | Purpose | Command documentation | Canonical source |
 | --- | --- | --- | --- |
 | `hypercli` | Route common work to the domain skills. | [CLI overview](/cli/index), [Inference APIs](/inference/quickstart) | [`skills/hypercli/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli/SKILL.md) |
+| `hyper-proxy-browser-use` | Forward the owner's Chrome DevTools Protocol debugging endpoint into a hosted agent through an owner-approved forward. | [`hyper host`](/cli/commands/host) | [`skills/hyper-proxy-browser-use/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hyper-proxy-browser-use/SKILL.md) |
+| `hyper-proxy-host-exec` | Own the host-access approval flow: device discovery, the request card, owner controls, and one exact owner-approved command on your computer. | [`hyper host`](/cli/commands/host) | [`skills/hyper-proxy-host-exec/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hyper-proxy-host-exec/SKILL.md) |
+| `hyper-proxy-port-forward` | Forward one owner-approved TCP port from your computer into a hosted agent. | [`hyper host`](/cli/commands/host) | [`skills/hyper-proxy-port-forward/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hyper-proxy-port-forward/SKILL.md) |
 | `hypercli-account` | Account identity, profiles, and entitlements. | [`hyper me`](/cli/configuration), [persona](/cli/commands/persona), [`hyper user`](/cli/commands/user), [soul](/cli/commands/soul), [`hyper agent`](/cli/commands/agent) | [`skills/hypercli-account/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-account/SKILL.md) |
 | `hypercli-agents` | Manage agent lifecycle, runtime-bound `self` operations, dynamic HTTPS routes, access, logs, Slack, and troubleshooting. | [`hyper agents`](/cli/commands/agents), [`hyper agent`](/cli/commands/agent), [Workspace SDK](/sdk/workspaces) | [`skills/hypercli-agents/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-agents/SKILL.md) |
 | `hypercli-auth` | Select, configure, and diagnose credentials for product APIs, agent APIs, and hosted coding runtimes. | [configuration and credential precedence](/cli/configuration), [Keys SDK](/sdk/keys), [`hyper agent`](/cli/commands/agent) | [`skills/hypercli-auth/SKILL.md`](https://github.com/HyperCLI/hypercli/blob/main/skills/hypercli-auth/SKILL.md) |
@@ -173,7 +176,9 @@ inference also have SDK/API interfaces linked from their reference pages.
 Local memory import and the retired embedding commands are not CLI features.
 
 The repository paths above are canonical. Do not maintain separate copies of
-a skill body in a runtime-specific directory.
+a skill body in a runtime-specific directory. The legacy `hypercli-host`,
+`hypercli-host-connect`, and `hypercli-host-exec` guides coexist with their
+`hyper-proxy-*` replacements for one catalog cycle.
 
 ## When to stop
 
