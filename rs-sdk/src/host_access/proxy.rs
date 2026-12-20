@@ -7,9 +7,43 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 
 // Header on the inherited pipe: one bounded Resource, then fixed-size rendezvous
 // records. No bearer, relay URL, host proof or relay ticket crosses this boundary.
-const MAX_RESOURCE: usize = 256 * 1024;
+pub(super) const MAX_RESOURCE: usize = 256 * 1024;
+pub(super) const WORKER_SHARE_MODE: &str = "--share-stdio";
+pub(super) const WORKER_COMPUTER_MODE: &str = "--computer-stdio";
 #[derive(Clone)]
 pub(super) struct ProxyInput(Arc<Mutex<ChildStdin>>);
+
+/// The worker mode for one operation: computer exposures get their own
+/// `--computer-stdio` worker; connect and exec keep the generic share worker.
+pub(super) fn worker_mode(operation: &Resource) -> &'static str {
+    match operation {
+        Resource::Computer { .. } => WORKER_COMPUTER_MODE,
+        _ => WORKER_SHARE_MODE,
+    }
+}
+
+/// Connect one rendezvous record's local stream and complete the paired
+/// proof exchange. Shared by the share worker and the computer worker.
+pub(super) async fn connect_rendezvous(record: &[u8; 42]) -> io::Result<TcpStream> {
+    let port = u16::from_be_bytes([record[0], record[1]]);
+    timeout(HANDSHAKE, async {
+        let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        stream.set_nodelay(true)?;
+        stream.write_all(&record[2..18]).await?;
+        let mut proof = [0u8; 16];
+        stream.read_exact(&mut proof).await?;
+        let deadline = u64::from_be_bytes(record[34..].try_into().unwrap());
+        let expired = UNIX_EPOCH
+            .checked_add(Duration::from_millis(deadline))
+            .is_none_or(|end| SystemTime::now() >= end);
+        if proof != record[18..34] || expired {
+            return Err(io::Error::other("stream not paired"));
+        }
+        Ok(stream)
+    })
+    .await
+    .map_err(|_| io::Error::other("stream not paired"))?
+}
 
 pub(super) struct Worker {
     pub input: ProxyInput,
@@ -29,7 +63,7 @@ impl Worker {
             return Err(failed("share configuration too large"));
         }
         let mut cmd = Command::new(path);
-        cmd.arg("--share-stdio")
+        cmd.arg(worker_mode(operation))
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -44,7 +78,15 @@ impl Worker {
                 | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
         );
 
-        for key in ["PATH", "SystemRoot", "HOME", "TMPDIR", "TEMP", "RUST_LOG"] {
+        for key in [
+            "PATH",
+            "SystemRoot",
+            "HOME",
+            "TMPDIR",
+            "TEMP",
+            "RUST_LOG",
+            "HYPER_CUA_DRIVER",
+        ] {
             if let Some(value) = std::env::var_os(key) {
                 cmd.env(key, value);
             }
@@ -172,7 +214,7 @@ impl ProxyInput {
     }
 }
 
-async fn local_socket(stream: TcpStream, role: Role) -> Ws {
+pub(super) async fn local_socket(stream: TcpStream, role: Role) -> Ws {
     WebSocketStream::from_raw_socket(
         MaybeTlsStream::Plain(stream),
         role,
@@ -215,25 +257,7 @@ pub async fn run_share_worker() -> Result<()> {
         spent = matches!(operation, Resource::Exec { .. });
         let operation = operation.clone();
         legs.spawn(async move {
-            let port = u16::from_be_bytes([record[0], record[1]]);
-            let stream = timeout(HANDSHAKE, async {
-                let mut s = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-                s.set_nodelay(true)?;
-                s.write_all(&record[2..18]).await?;
-                let mut proof = [0; 16];
-                s.read_exact(&mut proof).await?;
-                let deadline = u64::from_be_bytes(record[34..].try_into().unwrap());
-                let expired = UNIX_EPOCH
-                    .checked_add(Duration::from_millis(deadline))
-                    .is_none_or(|end| SystemTime::now() >= end);
-                if proof != record[18..34] || expired {
-                    return Err(io::Error::other("stream not paired"));
-                }
-                Ok(s)
-            })
-            .await
-            .map_err(failed)?
-            .map_err(failed)?;
+            let stream = connect_rendezvous(&record).await.map_err(failed)?;
             tracing::info!(target: "hyper_proxy", "share stream paired");
             let result =
                 serve_paired(local_socket(stream, Role::Client).await, operation, true).await;

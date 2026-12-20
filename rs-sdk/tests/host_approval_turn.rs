@@ -229,6 +229,9 @@ async fn exercise() {
                         }
                     );
                 }
+                // The observe-only slice has no inline consumption beyond the
+                // carriage; this approval turn never publishes a computer op.
+                Resource::Computer { .. } => unreachable!("no computer publication here"),
             }
         }
         refused(&ws, hello).await;

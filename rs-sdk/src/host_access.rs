@@ -4,13 +4,14 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use std::{future::Future, net::SocketAddr, num::NonZeroU16};
+use std::num::{NonZeroU16, NonZeroU32};
+use std::{future::Future, net::SocketAddr};
 use uuid::Uuid;
 
 mod relay;
 pub use relay::{
-    prepare_operation, run_share_worker, Forward, HostPublisher, HostRuntime, OwnerControl,
-    PendingApproval, Publication,
+    prepare_operation, run_computer_worker, run_share_worker, ComputerObserve, Forward,
+    HostPublisher, HostRuntime, OwnerControl, PendingApproval, Publication,
 };
 
 /// Resource authorized by the owner. No consumer port or stdin bytes belong here.
@@ -29,10 +30,121 @@ pub enum Resource {
         #[serde(default)]
         piped_stdin: bool,
     },
+    Computer {
+        /// Closed observe-only verb set; the worker clamps to exactly these.
+        verbs: Vec<ComputerVerb>,
+        scope: ComputerScope,
+        /// Observation window; a longer window requires a fresh grant.
+        duration_seconds: NonZeroU16,
+        /// Action budget counted worker-side; the driver has none.
+        max_actions: NonZeroU32,
+        #[serde(default)]
+        screenshots: bool,
+    },
+}
+
+/// One observe-only computer verb. The closed set this slice grants; any other
+/// name fails deserialization before it can reach a host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerVerb {
+    GetWindowState,
+    ListWindows,
+    ListApps,
+    VerifyState,
+}
+
+/// The granted observation scope. `desktop` admits display-class observation
+/// in the generated driver manifest; `window` and `app` name the target class
+/// without concrete identities, so exact-target observation is refused by the
+/// driver's bounded manifest and surfaced verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerScope {
+    Window,
+    App,
+    Desktop,
+}
+
+impl ComputerVerb {
+    pub const ALL: [ComputerVerb; 4] = [
+        ComputerVerb::GetWindowState,
+        ComputerVerb::ListWindows,
+        ComputerVerb::ListApps,
+        ComputerVerb::VerifyState,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ComputerVerb::GetWindowState => "get_window_state",
+            ComputerVerb::ListWindows => "list_windows",
+            ComputerVerb::ListApps => "list_apps",
+            ComputerVerb::VerifyState => "verify_state",
+        }
+    }
+}
+
+impl std::str::FromStr for ComputerVerb {
+    type Err = ();
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        ComputerVerb::ALL
+            .into_iter()
+            .find(|verb| verb.as_str() == value)
+            .ok_or(())
+    }
+}
+
+impl ComputerScope {
+    pub const ALL: [ComputerScope; 3] = [
+        ComputerScope::Window,
+        ComputerScope::App,
+        ComputerScope::Desktop,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ComputerScope::Window => "window",
+            ComputerScope::App => "app",
+            ComputerScope::Desktop => "desktop",
+        }
+    }
+}
+
+impl std::str::FromStr for ComputerScope {
+    type Err = ();
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        ComputerScope::ALL
+            .into_iter()
+            .find(|scope| scope.as_str() == value)
+            .ok_or(())
+    }
 }
 
 fn default_timeout() -> NonZeroU16 {
     NonZeroU16::new(30).unwrap()
+}
+
+/// Validate a computer grant's range limits. Serde enforces the closed verb
+/// and scope sets; the ≤300 s window and the uniqueness of verbs are checked
+/// here so every producer (owner review, publication, claim) sees one rule.
+pub fn validate_computer(
+    verbs: &[ComputerVerb],
+    duration_seconds: NonZeroU16,
+    max_actions: NonZeroU32,
+) -> Result<(), &'static str> {
+    if verbs.is_empty() || verbs.len() > ComputerVerb::ALL.len() {
+        return Err("invalid computer verbs");
+    }
+    for (index, verb) in verbs.iter().enumerate() {
+        if !ComputerVerb::ALL.contains(verb) || verbs[..index].contains(verb) {
+            return Err("invalid computer verbs");
+        }
+    }
+    if duration_seconds.get() > 300 {
+        return Err("computer duration exceeds 300 seconds");
+    }
+    let _ = max_actions;
+    Ok(())
 }
 
 /// An agent-originated request for one owner decision. This grants no access by
@@ -169,6 +281,13 @@ pub struct ExecRequest {
     pub stdin: Option<Binary>,
 }
 
+/// Claim an approved computer exposure and speak its observe carriage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerRequest {
+    pub exposure: Uuid,
+}
+
 /// Control frames for the host relay protocol.
 pub mod wire {
     use super::*;
@@ -220,6 +339,11 @@ pub mod wire {
             exposure: Uuid,
             kind: ExecKind,
         },
+        ExactComputer {
+            request_id: Uuid,
+            exposure: Uuid,
+            kind: ComputerKind,
+        },
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +351,14 @@ pub mod wire {
     pub enum ExecKind {
         Exec,
         ExecWithStdin,
+    }
+
+    /// Claim kind tag for the computer lookup: the relay compares it with the
+    /// published operation kind before creating any grant.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ComputerKind {
+        Computer,
     }
 
     impl ConnectRequest {
@@ -249,6 +381,16 @@ pub mod wire {
                 } else {
                     ExecKind::Exec
                 },
+            }
+        }
+    }
+
+    impl ComputerRequest {
+        pub fn lookup(&self, request_id: Uuid) -> Lookup {
+            Lookup::ExactComputer {
+                request_id,
+                exposure: self.exposure,
+                kind: ComputerKind::Computer,
             }
         }
     }

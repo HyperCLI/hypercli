@@ -1,20 +1,21 @@
 use hypercli_sdk::host_access::{
-    run_share_worker, Binary, ConnectRequest, ExecFailure, ExecRequest, ExecResult, HostPublisher,
-    HostPublisherEvent, HostRuntime, OwnerControl, Resource,
+    run_computer_worker, run_share_worker, Binary, ComputerRequest, ComputerScope, ComputerVerb,
+    ConnectRequest, ExecFailure, ExecRequest, ExecResult, HostPublisher, HostPublisherEvent,
+    HostRuntime, OwnerControl, Resource,
 };
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use tracing_subscriber::{filter::filter_fn, prelude::*, EnvFilter};
 use url::Url;
 use uuid::Uuid;
 
-const USAGE: &str = "hyper-proxy serve HOST\nhyper-proxy requests\nhyper-proxy approve --request ID | -r ID\nhyper-proxy connect HANDLE PORT [LOCAL-PORT]\nhyper-proxy exec EXPOSURE [--stdin] [--json]\nhyper-proxy ls\nhyper-proxy HOST AGENT_UUID connect PORT\nhyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]";
+const USAGE: &str = "hyper-proxy serve HOST\nhyper-proxy requests\nhyper-proxy approve --request ID | -r ID\nhyper-proxy connect HANDLE PORT [LOCAL-PORT]\nhyper-proxy exec EXPOSURE [--stdin] [--json]\nhyper-proxy computer EXPOSURE --verb VERB [--arguments JSON]\nhyper-proxy ls\nhyper-proxy HOST AGENT_UUID connect PORT\nhyper-proxy HOST AGENT_UUID exec [--cwd DIR] [--timeout SECONDS] [--stdin] -- PROGRAM [ARG...]\nhyper-proxy HOST AGENT_UUID computer --verbs VERB[,VERB...] [--scope window|app|desktop] [--duration SECONDS] --max-actions N [--screenshots]";
 
 /// Verbs that name a mode, including reserved future modes (`cdp`, `update`).
 /// Dispatch is verb-first, so a host handle equal to one of these words can
 /// never be published; the guard rejects it loudly instead.
 const RESERVED: &[&str] = &[
-    "serve", "requests", "approve", "allow", "publish", "connect", "exec", "cdp", "ls", "update",
-    "help", "version",
+    "serve", "requests", "approve", "allow", "publish", "connect", "exec", "computer", "cdp", "ls",
+    "update", "help", "version",
 ];
 
 fn reserved(word: &str) -> bool {
@@ -46,6 +47,58 @@ fn operation(args: &[String]) -> Result<Resource, &'static str> {
                 port: port.parse().map_err(|_| USAGE)?,
             });
         }
+    }
+    if args.first().map(String::as_str) == Some("computer") {
+        let mut args = args[1..].iter();
+        let mut verbs: Option<Vec<ComputerVerb>> = None;
+        let mut scope = ComputerScope::Desktop;
+        let mut duration_seconds = NonZeroU16::new(300).unwrap();
+        let mut max_actions: Option<u32> = None;
+        let mut screenshots = false;
+        loop {
+            match args.next().map(String::as_str) {
+                Some("--verbs") => {
+                    let raw = args.next().ok_or(USAGE)?;
+                    verbs = Some(
+                        raw.split(',')
+                            .map(|verb| verb.trim().parse::<ComputerVerb>())
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|_| USAGE)?,
+                    );
+                }
+                Some("--scope") => {
+                    scope = args.next().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+                }
+                Some("--duration") => {
+                    duration_seconds = args
+                        .next()
+                        .ok_or(USAGE)?
+                        .parse::<NonZeroU16>()
+                        .map_err(|_| USAGE)?;
+                }
+                Some("--max-actions") => {
+                    max_actions = Some(args.next().ok_or(USAGE)?.parse().map_err(|_| USAGE)?);
+                }
+                Some("--screenshots") => screenshots = true,
+                Some(_other) => return Err(USAGE),
+                None => break,
+            }
+        }
+        let verbs = verbs.ok_or(USAGE)?;
+        let max_actions = max_actions.ok_or(USAGE)?;
+        let max_actions = NonZeroU32::new(max_actions).ok_or(USAGE)?;
+        if duration_seconds.get() > 300 {
+            return Err(USAGE);
+        }
+        hypercli_sdk::host_access::validate_computer(&verbs, duration_seconds, max_actions)
+            .map_err(|_| USAGE)?;
+        return Ok(Resource::Computer {
+            verbs,
+            scope,
+            duration_seconds,
+            max_actions,
+            screenshots,
+        });
     }
     if args.first().map(String::as_str) != Some("exec") {
         return Err(USAGE);
@@ -303,6 +356,77 @@ async fn client_exec(args: &[String]) -> Result<i32, Box<dyn std::error::Error>>
     }
 }
 
+/// One-shot observe consumption, exec-shaped: claim, pair, one observe, the
+/// carriage reply as JSON on stdout, then exit. Terminal failures exit 1
+/// after a stderr reason.
+async fn client_computer(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+    let mut exposure: Option<Uuid> = None;
+    let mut verb: Option<ComputerVerb> = None;
+    let mut arguments = serde_json::Value::Null;
+    let mut rest = args[1..].iter();
+    while let Some(argument) = rest.next() {
+        match argument.as_str() {
+            "--verb" => {
+                verb = Some(rest.next().ok_or(USAGE)?.parse().map_err(
+                    |_| "unknown observe verb: use get_window_state, list_windows, list_apps or verify_state",
+                )?);
+            }
+            "--arguments" => {
+                arguments = serde_json::from_str(rest.next().ok_or(USAGE)?)
+                    .map_err(|_| "observe arguments must be a JSON object")?;
+                if !arguments.is_null() && !arguments.is_object() {
+                    return Err("observe arguments must be a JSON object".into());
+                }
+            }
+            raw => {
+                let id: Uuid = raw.parse().map_err(|_| USAGE)?;
+                if exposure.replace(id).is_some() {
+                    return Err(USAGE.into());
+                }
+            }
+        }
+    }
+    let exposure = exposure.ok_or(USAGE)?;
+    let runtime = hosted_runtime()?;
+    let verb = verb.ok_or("computer observe requires --verb")?;
+    let mut consumption = tokio::spawn(async move {
+        match runtime.computer(ComputerRequest { exposure }).await {
+            Err(error) => (Err(error), true),
+            Ok(mut session) => (session.observe(verb, &arguments).await, false),
+        }
+    });
+    let result = tokio::select! {
+        interrupted = wait_for_shutdown() => {
+            consumption.abort();
+            let _ = consumption.await;
+            return Ok(if interrupted { 130 } else { 0 });
+        }
+        result = &mut consumption => match result {
+            Ok(result) => result,
+            Err(error) => return Err(format!("host computer: {error}").into()),
+        },
+    };
+    match result {
+        (Ok(reply), _) => {
+            println!("{}", reply);
+            Ok(
+                if reply.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+                    0
+                } else {
+                    1
+                },
+            )
+        }
+        (Err(error), claim_failed) => {
+            eprintln!("host computer: {error}");
+            if claim_failed {
+                eprintln!("host computer: the computer grant is unavailable or already consumed");
+            }
+            Ok(1)
+        }
+    }
+}
+
 /// Mirror of `HostRuntime::list_hosts` (the `hyper host ls` surface): the
 /// owner's online publishers. Listing approves nothing.
 async fn client_ls() -> Result<i32, Box<dyn std::error::Error>> {
@@ -326,6 +450,7 @@ async fn client_mode(args: &[String]) -> Result<Option<i32>, Box<dyn std::error:
             Ok(Some(client_connect(args).await?))
         }
         Some("exec") => Ok(Some(client_exec(args).await?)),
+        Some("computer") => Ok(Some(client_computer(args).await?)),
         Some("ls") if args.len() == 1 => Ok(Some(client_ls().await?)),
         _ => Ok(None),
     }
@@ -360,6 +485,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::debug!("share worker started");
         let result = run_share_worker().await;
         tracing::info!(success = result.is_ok(), "share worker stopped");
+        result?;
+        return Ok(());
+    }
+    if args == ["--computer-stdio"] {
+        tracing::debug!("computer worker started");
+        let result = run_computer_worker().await;
+        tracing::info!(success = result.is_ok(), "computer worker stopped");
         result?;
         return Ok(());
     }
@@ -405,11 +537,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => (),
     }
-    // The legacy positional publish form is `HOST AGENT_UUID connect|exec …`.
+    // The legacy positional publish form is `HOST AGENT_UUID connect|exec|computer …`.
     // A HOST equal to a reserved verb would be misread as a mode: fail loudly.
     if args.len() >= 3
         && args[1].parse::<Uuid>().is_ok()
-        && matches!(args[2].as_str(), "connect" | "exec")
+        && matches!(args[2].as_str(), "connect" | "exec" | "computer")
         && reserved(args[0].as_str())
     {
         return Err(reserved_handle(args[0].as_str()));
@@ -433,6 +565,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kind = match &resource {
         Resource::Connect { .. } => "connect",
         Resource::Exec { .. } => "exec",
+        Resource::Computer { .. } => "computer",
     };
     let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
     tracing::info!(%agent, "connecting publisher");

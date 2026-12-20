@@ -18,7 +18,7 @@ use tokio::{
     process::Command,
     sync::{mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
-    time::{interval, timeout},
+    time::{interval, timeout, timeout_at},
 };
 use tokio_tungstenite::{
     connect_async_with_config,
@@ -32,14 +32,17 @@ use url::Url;
 
 #[path = "approval.rs"]
 mod approval;
+#[path = "computer.rs"]
+mod computer;
 #[path = "owner_control.rs"]
 mod owner_control;
 #[path = "proxy.rs"]
 mod proxy;
+pub use computer::run_computer_worker;
 pub use owner_control::{OwnerControl, PendingApproval};
 pub use proxy::run_share_worker;
 
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(super) type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Result<T> = std::result::Result<T, HostError>;
 // A downstream release_max_level_* can override our ordinary max_level_info.
 // Check the resolved logging level in the consuming build, not only in tests.
@@ -47,8 +50,8 @@ const _: () = assert!(
     (log::STATIC_MAX_LEVEL as usize) <= (log::LevelFilter::Info as usize),
     "host relay requires log level Info or lower to protect WebSocket credentials"
 );
-const HANDSHAKE: Duration = Duration::from_secs(5);
-fn failed(e: impl std::fmt::Display) -> HostError {
+pub(super) const HANDSHAKE: Duration = Duration::from_secs(5);
+pub(super) fn failed(e: impl std::fmt::Display) -> HostError {
     HostError::Transport(e.to_string())
 }
 
@@ -216,6 +219,9 @@ enum WithdrawAck {
 struct Offer {
     approval: Option<approval::Grant>,
     worker: Option<proxy::Worker>,
+    /// Inline computer session (no helper): the publisher owns the driver
+    /// child directly; with a helper the `--computer-stdio` worker owns it.
+    computer: Option<Arc<tokio::sync::Mutex<computer::ComputerSession>>>,
     fence: watch::Receiver<bool>,
     owner_fence: Option<watch::Sender<bool>>,
     operation: Resource,
@@ -236,11 +242,38 @@ impl Offer {
             }
             None => None,
         };
+        let computer = match (&worker, &operation) {
+            (
+                None,
+                Resource::Computer {
+                    verbs,
+                    scope,
+                    duration_seconds,
+                    max_actions,
+                    screenshots,
+                },
+            ) => {
+                validate_computer(verbs, *duration_seconds, *max_actions).map_err(failed)?;
+                let session = computer::ComputerSession::start(
+                    verbs,
+                    *scope,
+                    *duration_seconds,
+                    max_actions.get(),
+                    *screenshots,
+                    false,
+                    &|name| std::env::var(name).ok(),
+                )
+                .await?;
+                Some(Arc::new(tokio::sync::Mutex::new(session)))
+            }
+            _ => None,
+        };
         let (fence, receiver) = watch::channel(false);
         Ok((
             Self {
                 approval: None,
                 worker,
+                computer,
                 fence: receiver,
                 owner_fence: None,
                 operation,
@@ -490,6 +523,15 @@ pub fn prepare_operation(mut operation: Resource) -> Result<Resource> {
                 .map_err(|_| failed("non-Unicode working directory"))?,
         );
     }
+    if let Resource::Computer {
+        verbs,
+        duration_seconds,
+        max_actions,
+        ..
+    } = &operation
+    {
+        validate_computer(verbs, *duration_seconds, *max_actions).map_err(failed)?;
+    }
     Ok(operation)
 }
 
@@ -525,6 +567,15 @@ fn resolve_publication(mut operation: Resource) -> Result<Resource> {
                 .into_string()
                 .map_err(|_| failed("non-Unicode working directory"))?,
         );
+    }
+    if let Resource::Computer {
+        verbs,
+        duration_seconds,
+        max_actions,
+        ..
+    } = &operation
+    {
+        validate_computer(verbs, *duration_seconds, *max_actions).map_err(failed)?;
     }
     Ok(operation)
 }
@@ -806,12 +857,13 @@ async fn publisher_loop(
                         let identity = identity.clone();
                         let op = offer.operation.clone();
                         let worker = offer.worker.as_ref().map(|worker| worker.input.clone());
+                        let computer = offer.computer.clone();
                         let mut fence = offer.fence.clone();
                         offer.legs.spawn(async move {
                             tokio::select! {
                                 biased;
                                 _ = fence.wait_for(|closed| *closed) => Ok(()),
-                                result = serve_offer(identity, ticket, expiry, op, worker) => result,
+                                result = serve_offer(identity, ticket, expiry, op, worker, computer) => result,
                             }
                         });
                     }
@@ -833,6 +885,7 @@ async fn serve_offer(
     expiry: SystemTime,
     operation: Resource,
     worker: Option<proxy::ProxyInput>,
+    computer: Option<Arc<tokio::sync::Mutex<computer::ComputerSession>>>,
 ) -> Result<()> {
     let ws = identity.pair(&ticket).await?;
     if SystemTime::now() >= expiry {
@@ -840,6 +893,9 @@ async fn serve_offer(
     }
     if let Some(worker) = worker {
         return worker.route(ws, expiry).await;
+    }
+    if let Some(computer) = computer {
+        return computer::serve_computer(ws, computer).await;
     }
     serve_paired(ws, operation, false).await
 }
@@ -858,6 +914,9 @@ async fn serve_paired(ws: Ws, operation: Resource, in_worker: bool) -> Result<()
             timeout_seconds,
             piped_stdin,
         } => run_process(ws, argv, cwd, timeout_seconds, piped_stdin, in_worker).await,
+        // A computer exposure is served by its dedicated worker session, which
+        // the offer always starts; this arm is unreachable defense in depth.
+        Resource::Computer { .. } => Err(failed("computer exposure requires its worker session")),
     }
 }
 
@@ -1295,6 +1354,9 @@ impl HostRuntime {
                 Lookup::ExactExec { exposure, .. } => {
                     grants.get(exposure).map(|g| (*exposure, g.clone()))
                 }
+                Lookup::ExactComputer { exposure, .. } => {
+                    grants.get(exposure).map(|g| (*exposure, g.clone()))
+                }
                 Lookup::Named {
                     name,
                     operation: op @ Resource::Connect { .. },
@@ -1441,6 +1503,52 @@ impl HostRuntime {
         .await
     }
 
+    /// Claim one approved computer exposure and open its paired observe
+    /// carriage. The exposure is consumed by this claim; dropping the
+    /// returned session closes the claim.
+    pub async fn computer(&self, request: ComputerRequest) -> Result<ComputerObserve> {
+        let (mut control, op) = self.claim(request.lookup(Uuid::new_v4())).await?;
+        let Resource::Computer {
+            duration_seconds, ..
+        } = op
+        else {
+            return Err(failed("not a computer grant"));
+        };
+        let client_id = Uuid::new_v4().to_string();
+        send(&mut control, json!({"type":"open","client_id":client_id})).await?;
+        let open = timeout(HANDSHAKE, event(&mut control))
+            .await
+            .map_err(failed)??;
+        if open["type"] != "open" || open["client_id"] != json!(client_id) {
+            return Err(failed("unexpected computer stream reply"));
+        }
+        let ws = self.identity.pair(field(&open, "ticket")?).await?;
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_secs(u64::from(duration_seconds.get()) + 12);
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                send(&mut control, json!({"type":"ping"})).await?;
+                if event(&mut control).await?["type"] != "pong" {
+                    return Err(failed("unexpected control event"));
+                }
+            }
+        });
+        Ok(ComputerObserve::new(ws, deadline, heartbeat))
+    }
+
+    /// The deadline of one still-live cached grant, for removal timing on the
+    /// consumer side. Reading grants no access and never extends a deadline.
+    pub fn grant_deadline(&self, exposure: &Uuid) -> Option<tokio::time::Instant> {
+        let now = tokio::time::Instant::now();
+        self.grants
+            .lock()
+            .unwrap()
+            .get(exposure)
+            .filter(|grant| grant.deadline > now)
+            .map(|grant| grant.deadline)
+    }
+
     async fn exec_lookup(&self, lookup: Lookup, stdin: Option<Binary>) -> Result<ExecResult> {
         let expected = match &lookup {
             Lookup::Named { operation, .. } => Some(operation.clone()),
@@ -1566,5 +1674,42 @@ impl Forward {
 impl Drop for Forward {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+/// The claimed computer carriage: one paired stream speaking the
+/// endpoint-owned length-prefixed JSON grammar for the grant's window.
+/// Dropping it closes the claim's control connection.
+pub struct ComputerObserve {
+    client: computer::CarriageClient,
+    deadline: tokio::time::Instant,
+    control: JoinHandle<Result<()>>,
+}
+impl ComputerObserve {
+    pub(super) fn new(
+        ws: Ws,
+        deadline: tokio::time::Instant,
+        control: JoinHandle<Result<()>>,
+    ) -> Self {
+        Self {
+            client: computer::CarriageClient::new(ws),
+            deadline,
+            control,
+        }
+    }
+
+    /// One observe request. The reply is the host endpoint's carriage
+    /// document verbatim: the driver's structured result, or its honest
+    /// refusal, correlated by id. A request past the grant window fails.
+    pub async fn observe(&mut self, verb: ComputerVerb, arguments: &Value) -> Result<Value> {
+        match timeout_at(self.deadline, self.client.observe(verb, arguments)).await {
+            Ok(result) => result,
+            Err(_) => Err(failed("computer observe window elapsed")),
+        }
+    }
+}
+impl Drop for ComputerObserve {
+    fn drop(&mut self) {
+        self.control.abort();
     }
 }
