@@ -8,13 +8,7 @@ use super::{failed, Ws, HANDSHAKE};
 use crate::host_access::{validate_computer, ComputerScope, ComputerVerb, HostError, Resource};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::{
-    io,
-    num::{NonZeroU16, NonZeroU32},
-    path::PathBuf,
-    process::Stdio,
-    sync::Arc,
-};
+use std::{io, num::NonZeroU16, path::PathBuf, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -234,12 +228,7 @@ impl ComputerSession {
         in_worker: bool,
         read_env: &(dyn Fn(&str) -> Option<String> + Sync),
     ) -> Result<Self> {
-        validate_computer(
-            verbs,
-            duration_seconds,
-            NonZeroU32::new(max_actions.max(1)).unwrap(),
-        )
-        .map_err(failed)?;
+        validate_computer(verbs, duration_seconds).map_err(failed)?;
         let driver = resolve_driver(read_env)?;
         verify_driver_contract(&driver).await?;
         let manifest = capability_manifest(verbs, scope, duration_seconds);

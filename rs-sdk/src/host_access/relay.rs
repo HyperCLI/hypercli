@@ -253,7 +253,7 @@ impl Offer {
                     screenshots,
                 },
             ) => {
-                validate_computer(verbs, *duration_seconds, *max_actions).map_err(failed)?;
+                validate_computer(verbs, *duration_seconds).map_err(failed)?;
                 let session = computer::ComputerSession::start(
                     verbs,
                     *scope,
@@ -526,11 +526,10 @@ pub fn prepare_operation(mut operation: Resource) -> Result<Resource> {
     if let Resource::Computer {
         verbs,
         duration_seconds,
-        max_actions,
         ..
     } = &operation
     {
-        validate_computer(verbs, *duration_seconds, *max_actions).map_err(failed)?;
+        validate_computer(verbs, *duration_seconds).map_err(failed)?;
     }
     Ok(operation)
 }
@@ -571,11 +570,10 @@ fn resolve_publication(mut operation: Resource) -> Result<Resource> {
     if let Resource::Computer {
         verbs,
         duration_seconds,
-        max_actions,
         ..
     } = &operation
     {
-        validate_computer(verbs, *duration_seconds, *max_actions).map_err(failed)?;
+        validate_computer(verbs, *duration_seconds).map_err(failed)?;
     }
     Ok(operation)
 }

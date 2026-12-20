@@ -130,20 +130,18 @@ fn default_timeout() -> NonZeroU16 {
 pub fn validate_computer(
     verbs: &[ComputerVerb],
     duration_seconds: NonZeroU16,
-    max_actions: NonZeroU32,
 ) -> Result<(), &'static str> {
-    if verbs.is_empty() || verbs.len() > ComputerVerb::ALL.len() {
+    if verbs.is_empty() {
         return Err("invalid computer verbs");
     }
     for (index, verb) in verbs.iter().enumerate() {
-        if !ComputerVerb::ALL.contains(verb) || verbs[..index].contains(verb) {
+        if verbs[..index].contains(verb) {
             return Err("invalid computer verbs");
         }
     }
     if duration_seconds.get() > 300 {
         return Err("computer duration exceeds 300 seconds");
     }
-    let _ = max_actions;
     Ok(())
 }
 

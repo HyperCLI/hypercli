@@ -87,10 +87,7 @@ fn operation(args: &[String]) -> Result<Resource, &'static str> {
         let verbs = verbs.ok_or(USAGE)?;
         let max_actions = max_actions.ok_or(USAGE)?;
         let max_actions = NonZeroU32::new(max_actions).ok_or(USAGE)?;
-        if duration_seconds.get() > 300 {
-            return Err(USAGE);
-        }
-        hypercli_sdk::host_access::validate_computer(&verbs, duration_seconds, max_actions)
+        hypercli_sdk::host_access::validate_computer(&verbs, duration_seconds)
             .map_err(|_| USAGE)?;
         return Ok(Resource::Computer {
             verbs,
