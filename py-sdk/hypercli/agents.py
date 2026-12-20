@@ -2571,34 +2571,6 @@ def is_agent_delete_offerable(agent: object) -> bool:
     return since_seconds is not None and since_seconds >= AGENT_STOPPING_DELETE_OFFER_SECONDS
 
 
-@dataclass(frozen=True)
-class _RuntimeResetPlan:
-    """Per-runtime best-effort reset actions a deployment reset performs."""
-
-    reset_files: tuple[str, ...] = ()
-    reset_dirs: tuple[str, ...] = ()
-    openclaw_control_ui: bool = False
-
-
-# The runtime's own config files; the image reseeds its defaults on boot.
-_RESET_RUNTIME_PLANS: dict[str, _RuntimeResetPlan] = {
-    "openclaw_acp": _RuntimeResetPlan(
-        # openclaw.json reseeds on boot; the openclaw.sqlite trio clears
-        # stale pairing rows. Legacy inert per-device pairing records
-        # (.openclaw/devices) are unknown names, so the whole directory goes.
-        reset_files=(
-            ".openclaw/openclaw.json",
-            ".openclaw/state/openclaw.sqlite",
-            ".openclaw/state/openclaw.sqlite-wal",
-            ".openclaw/state/openclaw.sqlite-shm",
-        ),
-        reset_dirs=(".openclaw/devices",),
-        openclaw_control_ui=True,
-    ),
-    "hermes_acp": _RuntimeResetPlan(reset_files=(".hermes/config.yaml", ".hermes/mem0.json")),
-}
-
-
 def _dropped_launch_config_keys(data: object) -> list[str]:
     """Unsupplied launch keys the backend reported as dropped (ts agent tables)."""
     warnings = data.get("warnings") if isinstance(data, dict) else None
@@ -4060,37 +4032,22 @@ class Deployments:
     def reset_runtime_defaults(self, agent_id_or_name: str, runtime: str) -> dict:
         """Reset a deployment back to this runtime's platform defaults.
 
-        The empty launch_config is intentional: Backend treats ``{}`` as
-        "clear every mutable launch setting" while preserving protected launch
-        identity and retained-storage fields. Upstream-reported dropped keys
-        are returned as ``dropped_launch_keys``; runtime-specific files are
-        deleted best-effort so the image can reseed its own config on the
-        next boot.
+        Thin trigger: the Backend owns reset semantics per agent class
+        (normal, atlas, runner-agent) — image re-seed, the runner process
+        argv re-seed, and the refusals. The empty launch_config is the reset
+        marker; ``reset_image`` is gone from the wire because the Backend
+        treats it as a deprecated no-op. Upstream-reported dropped keys are
+        returned as ``dropped_launch_keys``.
         """
         agent_id = self.resolve_agent_id(agent_id_or_name)
         reset_data = self._patch(f"{AGENTS_API_PREFIX}/{agent_id}", json={
             "runtime": runtime,
-            "reset_image": True,
             "launch_config": {},
         })
-        dropped_launch_keys = _dropped_launch_config_keys(reset_data)
-        plan = _RESET_RUNTIME_PLANS.get(runtime)
-        if plan is not None:
-            if plan.openclaw_control_ui:
-                self.set_env(agent_id, "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN", "*")
-            for file in plan.reset_files:
-                try:
-                    self.file_delete(agent_id, file)
-                except Exception:
-                    pass  # Best-effort: a missing file must not fail the reset.
-            for directory in plan.reset_dirs:
-                # Runner transport forbids recursive deletes; on reef it
-                # lands, elsewhere best-effort.
-                try:
-                    self.file_delete(agent_id, directory, recursive=True)
-                except Exception:
-                    pass
-        return {"agent": self.get(agent_id), "dropped_launch_keys": dropped_launch_keys}
+        return {
+            "agent": self.get(agent_id),
+            "dropped_launch_keys": _dropped_launch_config_keys(reset_data),
+        }
 
     def desktop_url(self, agent_id_or_name: str, *, redirect: str | None = None,
                     resize: str | None = None) -> dict:

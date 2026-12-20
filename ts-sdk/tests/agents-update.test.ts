@@ -174,7 +174,7 @@ describe('Deployments.update', () => {
     expect(body).toEqual({ runtime: 'openclaw', reset_image: true });
   });
 
-  it('resets OpenClaw runtime defaults with the backend empty-launch-config contract', async () => {
+  it('resets runtime defaults as a thin backend trigger (no client-side reset construction)', async () => {
     const agentId = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
     const patch = vi.fn().mockResolvedValue({
       id: agentId,
@@ -189,41 +189,29 @@ describe('Deployments.update', () => {
       'hyper_api_test',
       'https://api.test.hypercli.com/agents',
     );
-    const fileDelete = vi.spyOn(deployments, 'fileDelete').mockRejectedValue(new Error('not found'));
+    const fileDelete = vi.spyOn(deployments, 'fileDelete');
+    const setEnv = vi.spyOn(deployments, 'setEnv');
 
     const result = await deployments.resetRuntimeDefaults(agentId, { runtime: 'openclaw_acp' });
 
+    // The {} launch_config IS the backend reset trigger; reset_image is gone
+    // from the wire (the backend treats it as a deprecated no-op). Image,
+    // routes, credentials, and the runner process argv are the backend's to
+    // re-seed or refuse — the client constructs nothing.
+    expect(patch).toHaveBeenCalledTimes(1);
     expect(patch).toHaveBeenCalledWith(`/deployments/${agentId}`, {
       runtime: 'openclaw_acp',
-      reset_image: true,
       launch_config: {},
     });
-    // No public openclaw route exists post-cut: reset re-adds no route.
-    expect(put).not.toHaveBeenCalledWith(
-      expect.stringContaining('/routes/'),
-      expect.anything(),
-    );
-    expect(patch).toHaveBeenCalledWith(
-      `/deployments/${agentId}/env/OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN`,
-      { value: '*' },
-    );
-    // Paired-device state is cleared too: a stale operator.pairing-only row in
-    // openclaw.sqlite otherwise survives the reset and FORBIDs the re-paired
-    // in-pod ACP client on operator.read/write. Legacy per-device records are
-    // removed recursively as a directory (reef transport; runner forbids).
-    expect(fileDelete.mock.calls.map(([, path, options]) => [path, options])).toEqual([
-      ['.openclaw/openclaw.json', undefined],
-      ['.openclaw/state/openclaw.sqlite', undefined],
-      ['.openclaw/state/openclaw.sqlite-wal', undefined],
-      ['.openclaw/state/openclaw.sqlite-shm', undefined],
-      ['.openclaw/devices', { recursive: true }],
-    ]);
+    expect(put).not.toHaveBeenCalled();
+    expect(setEnv).not.toHaveBeenCalled();
+    expect(fileDelete).not.toHaveBeenCalled();
     expect(get).toHaveBeenCalledWith(`/deployments/${agentId}`);
     expect(result.droppedLaunchKeys).toEqual(['config']);
     expect(result.agent.id).toBe(agentId);
   });
 
-  it('resets Hermes runtime defaults without touching the whole .hermes directory', async () => {
+  it('resets Hermes runtime defaults the same thin way', async () => {
     const agentId = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
     const patch = vi.fn().mockResolvedValue({ id: agentId, runtime: 'hermes-agent', state: 'STOPPED' });
     const put = vi.fn().mockResolvedValue({ routes: {} });
@@ -239,14 +227,10 @@ describe('Deployments.update', () => {
 
     expect(patch).toHaveBeenCalledWith(`/deployments/${agentId}`, {
       runtime: 'hermes_acp',
-      reset_image: true,
       launch_config: {},
     });
     expect(put).not.toHaveBeenCalled();
-    expect(fileDelete.mock.calls.map(([, path]) => path)).toEqual([
-      '.hermes/config.yaml',
-      '.hermes/mem0.json',
-    ]);
+    expect(fileDelete).not.toHaveBeenCalled();
     expect(result.droppedLaunchKeys).toEqual([]);
   });
 });

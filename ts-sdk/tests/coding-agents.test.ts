@@ -1020,6 +1020,40 @@ describe('runner process executor', () => {
     expect(body).not.toHaveProperty('executor');
     expect(body).not.toHaveProperty('runner');
   });
+
+  it('constructs the fixture-pinned standard argv for every runtime (backend reset parity)', async () => {
+    // Cross-language parity, the buzz-launch-contract pattern: the backend
+    // re-seeds the same argv on a {} launch-config reset of a runner-placed
+    // process row from its own catalog
+    // (agents/backend/agents/launch_contract.py), pinned against this
+    // create-time construction by the shared fixture. Every runtime in the
+    // fixture must construct exactly the fixture's argv, and the
+    // workspaces-sync family env must match its flag.
+    const fixture = JSON.parse(readFileSync(
+      new URL('../../rs-sdk/tests/fixtures/runtime-agent-commands.json', import.meta.url),
+      'utf8',
+    )) as {
+      runtimes: Record<string, { agent_command: string[]; process_argv: string[]; workspaces_sync_env: boolean }>;
+    };
+    expect(Object.keys(fixture.runtimes).sort()).toEqual([
+      'buzz-agent', 'claude-code', 'codex', 'goose', 'hermes_acp', 'kimi-code', 'openclaw_acp', 'opencode', 'pi',
+    ]);
+
+    for (const [runtime, expected] of Object.entries(fixture.runtimes)) {
+      const post = vi.fn().mockResolvedValue(runnerResponse(runtime));
+      await runnerDeployments(post).createAgent(
+        runtime as Parameters<Deployments['createAgent']>[0],
+        { executor: 'process', runner: { runnerId: 'runner-1' } },
+      );
+      const body = post.mock.calls[0][1];
+      expect(body.command, runtime).toEqual(expected.process_argv);
+      if (expected.workspaces_sync_env) {
+        expect(body.env.HYPER_WORKSPACES_DIR, runtime).toBe('/home/node/shared');
+      } else {
+        expect(body.env.HYPER_WORKSPACES_DIR, runtime).toBeUndefined();
+      }
+    }
+  });
 });
 
 describe('deprecated facades delegate to createAgent', () => {

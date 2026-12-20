@@ -322,22 +322,20 @@ def test_agent_hydration_carries_since_seconds_and_avatar_audio_url():
     assert agent.is_delete_offerable() is False  # RUNNING is never offered
 
 
-def test_reset_runtime_defaults_patches_and_cleans(monkeypatch):
+def test_reset_runtime_defaults_is_a_thin_backend_trigger(monkeypatch):
+    # Backend owns reset semantics per agent class (normal, atlas,
+    # runner-agent); the client only sends the {} reset marker and never
+    # constructs image, routes, credentials, env repairs, or file deletes.
     seen = {"patch": [], "env": [], "deleted": []}
 
     def patch(self, path, json=None):
         seen["patch"].append((path, json))
-
-        def responds():
-            if json is not None and "runtime" in json:
-                return {"id": "agent-1", "user_id": "user-1", "state": "STOPPED",
-                        "warnings": [{"code": "unsupported_launch_config_keys_dropped",
-                                       "dropped_keys": ["env.FUN", "docker"]}],
-                        "runtime": "openclaw_acp"}
-            return {"key": "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN", "value": "*",
-                    "launch_epoch": 2, "agent_id": "agent-1"}
-
-        return responds()
+        return {
+            "id": "agent-1", "user_id": "user-1", "state": "STOPPED",
+            "warnings": [{"code": "unsupported_launch_config_keys_dropped",
+                           "dropped_keys": ["env.FUN", "docker"]}],
+            "runtime": "openclaw_acp",
+        }
 
     def get(self, path, params=None):
         return agent_row(state="STOPPED")
@@ -350,40 +348,32 @@ def test_reset_runtime_defaults_patches_and_cleans(monkeypatch):
     monkeypatch.setattr(Deployments, "_get", get)
     monkeypatch.setattr(Deployments, "set_env", env_call)
 
-    removed = []
     deployments = make_deployments()
 
     def file_delete(agent_id, path, recursive=False):
-        removed.append((path, recursive))
+        seen["deleted"].append((path, recursive))
         return {"status": "deleted"}
 
     monkeypatch.setattr(deployments, "file_delete", file_delete)
     monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
 
     result = deployments.reset_runtime_defaults("agent-1", "openclaw_acp")
-    assert seen["patch"][0] == (
-        "/deployments/agent-1",
-        {"runtime": "openclaw_acp", "reset_image": True, "launch_config": {}})
+    assert seen["patch"] == (
+        [("/deployments/agent-1",
+          {"runtime": "openclaw_acp", "launch_config": {}})]
+    )
     assert result["dropped_launch_keys"] == ["env.FUN", "docker"]
     assert result["agent"].id == "agent-1"
-    assert seen["env"] == [("agent-1", "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN", "*")]
-    # Every plain config file deletes non-recursively; only the legacy
-    # per-device pairing directory goes recursively.
-    assert sorted(removed) == sorted([
-        (".openclaw/openclaw.json", False),
-        (".openclaw/state/openclaw.sqlite", False),
-        (".openclaw/state/openclaw.sqlite-wal", False),
-        (".openclaw/state/openclaw.sqlite-shm", False),
-        (".openclaw/devices", True),
-    ])
+    # No client-side reset construction: no env repair, no file deletes.
+    assert seen["env"] == []
+    assert seen["deleted"] == []
 
 
-def test_reset_failure_to_delete_files_never_fails_the_reset(monkeypatch):
+def test_reset_runtime_defaults_hermes_uses_the_same_thin_trigger(monkeypatch):
     def patch(self, path, json=None):
-        if json is not None and "runtime" in json:
-            return {"id": "agent-1", "user_id": "user-1", "state": "STOPPED",
-                    "runtime": "hermes_acp"}
-        raise AssertionError("unexpected patch")
+        assert json == {"runtime": "hermes_acp", "launch_config": {}}
+        return {"id": "agent-1", "user_id": "user-1", "state": "STOPPED",
+                "runtime": "hermes_acp"}
 
     def get(self, path, params=None):
         return agent_row(state="STOPPED")
@@ -392,11 +382,8 @@ def test_reset_failure_to_delete_files_never_fails_the_reset(monkeypatch):
     monkeypatch.setattr(Deployments, "_get", get)
 
     deployments = make_deployments()
-
-    def file_delete(agent_id, path, recursive=False):
-        raise RuntimeError("runner refused")
-
-    monkeypatch.setattr(deployments, "file_delete", file_delete)
+    monkeypatch.setattr(deployments, "file_delete", lambda *args, **kwargs: (_ for _ in ()).throw(
+        AssertionError("the thin trigger never deletes files")))
     monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
     result = deployments.reset_runtime_defaults("agent-1", "hermes_acp")
     assert result["dropped_launch_keys"] == []

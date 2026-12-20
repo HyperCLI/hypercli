@@ -3702,10 +3702,6 @@ interface AcpRuntimeRow {
   openclawControlUi?: boolean;
   /** Memory-index env knobs (openclaw family). */
   openclawMemoryIndex?: boolean;
-  /** Best-effort file deletes on resetRuntimeDefaults. */
-  resetFiles?: readonly string[];
-  /** Best-effort recursive directory deletes on resetRuntimeDefaults (reef transport only; runner forbids recursive). */
-  resetDirs?: readonly string[];
 }
 const OPENCLAW_ACP_ROW: AcpRuntimeRow = {
   image: DEFAULT_OPENCLAW_IMAGE,
@@ -3728,15 +3724,8 @@ const OPENCLAW_ACP_ROW: AcpRuntimeRow = {
   // client re-pairs on loopback with silent auto-approve (operator.admin).
   // The sqlite holds only disposable metadata (audit/diagnostic events,
   // boot-reseeded cron, config tables); chat history lives in the agent db.
-  resetFiles: [
-    '.openclaw/openclaw.json',
-    '.openclaw/state/openclaw.sqlite',
-    '.openclaw/state/openclaw.sqlite-wal',
-    '.openclaw/state/openclaw.sqlite-shm',
-  ],
-  // Legacy inert per-device pairing records (devices/*.json*); unknown names,
-  // so the whole directory goes.
-  resetDirs: ['.openclaw/devices'],
+  // (Legacy per-device pairing records were inert and are gone with the
+  // reset-time client-side deletes.)
 };
 const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRuntimeRow> = {
   openclaw_acp: OPENCLAW_ACP_ROW,
@@ -3750,7 +3739,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     agentCommand: ['hermes-acp'],
     cronEnv: buildHermesCronEnv,
     syncExclude: DEFAULT_HERMES_AGENT_SYNC_EXCLUDE,
-    resetFiles: ['.hermes/config.yaml', '.hermes/mem0.json'],
   },
   'buzz-agent': {
     image: DEFAULT_BUZZ_AGENT_IMAGE,
@@ -4273,15 +4261,17 @@ export class Deployments {
         // `--agent-command <runtime agent command>` and one repeated
         // `--agent-arg` per extra agent argv element, mirroring the image's
         // HYPER_ACP_AGENT_COMMAND/HYPER_ACP_AGENT_ARGS env split. There is no
-        // HYPER_ACP_AGENT_COMMAND env injection anywhere and no backend
-        // command map or runner fallback. ACP_RUNTIME_TABLE.agentCommand
-        // covers every runtime the process executor admits, so a bare
-        // hyper-acp (which would spawn a guaranteed-dead child-less bridge)
-        // can never ship. A caller-provided `command` override still wins.
-        // Container launches are unchanged: the image ENV/CMD already
-        // carries the agent command (openclaw/hermes images need no explicit
-        // command), so only coding-harness containers keep the bare
-        // container-path hyper-acp binary.
+        // HYPER_ACP_AGENT_COMMAND env injection anywhere. The one backend
+        // command map is the reset re-seed catalog
+        // (agents/backend/agents/launch_contract.py), which restores this
+        // same standard argv on a {} launch-config reset of a runner-placed
+        // process row — pinned in parity by
+        // rs-sdk/tests/fixtures/runtime-agent-commands.json. A
+        // caller-provided `command` override still wins. Container launches
+        // are unchanged: the image ENV/CMD already carries the agent
+        // command (openclaw/hermes images need no explicit command), so
+        // only coding-harness containers keep the bare container-path
+        // hyper-acp binary.
         : options.command ?? (
           processExecutor
             ? [
@@ -4993,27 +4983,21 @@ export class Deployments {
     agentIdOrName: string,
     options: ResetRuntimeDefaultsOptions,
   ): Promise<ResetRuntimeDefaultsResult> {
+    // Thin trigger: the Backend owns reset semantics per agent class
+    // (normal, atlas, runner-agent) — image re-seed, the runner process
+    // argv re-seed, and the refusals. The client only sends the {} reset
+    // marker; reset_image is gone from the wire because the Backend has
+    // ignored it as a deprecated no-op since runtime changes took over
+    // image resets.
     const agentId = await this.resolveAgentId(agentIdOrName);
     const resetData = await this.agentHttp.patch<AgentHydrationData & { warnings?: unknown }>(
       `${DEPLOYMENTS_API_PREFIX}/${agentId}`,
       {
         runtime: options.runtime,
-        reset_image: true,
         launch_config: {},
       },
     );
     const droppedLaunchKeys = droppedLaunchConfigKeys(resetData);
-    const family = options.runtime === 'generic' ? undefined : ACP_RUNTIME_TABLE[options.runtime];
-    if (family?.openclawControlUi) {
-      await this.setEnv(agentId, 'OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN', '*');
-    }
-    for (const file of family?.resetFiles ?? []) {
-      await this.fileDelete(agentId, file).catch(() => undefined);
-    }
-    for (const dir of family?.resetDirs ?? []) {
-      // Runner transport forbids recursive deletes; on reef it lands, elsewhere best-effort.
-      await this.fileDelete(agentId, dir, { recursive: true }).catch(() => undefined);
-    }
     return { agent: await this.get(agentId), droppedLaunchKeys };
   }
 
