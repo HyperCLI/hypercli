@@ -18,6 +18,8 @@ pub struct RunnerRegisterRequest {
     pub tags: Vec<String>,
     pub version: String,
     pub platform: RunnerPlatform,
+    #[serde(default)]
+    pub private: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
