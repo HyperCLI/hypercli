@@ -15,7 +15,13 @@ In the mono checkout, also run with `--parent ..` to synchronize private package
 Protocol/schema/API/database format versions and external dependency pins are
 independent of the app release. See `docs/versioning.md` for scope and exclusions.
 
-## Push ownership
+## Delivery
+
+The parent or maintainer must promptly commit and push authorized changes
+directly to `main` first. A protection flag alone does not require a PR.
+Only if branch rules reject the direct push, open a PR targeting `main`.
+Never force-push or change branch protections.
 
 Subagents may commit assigned work locally and return the commit SHA and test
-results. Subagents must never push any ref. Only the parent or maintainer pushes.
+results. Subagents must never publish, including pushing any ref or opening or
+merging PRs.
