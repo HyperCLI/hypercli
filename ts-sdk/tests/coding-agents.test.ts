@@ -1056,6 +1056,61 @@ describe('runner process executor', () => {
   });
 });
 
+describe('backend reset repair parity (runtime-reset-repairs fixture)', () => {
+  // The same cross-language pattern, for the backend-owned {} reset repairs:
+  // the backend re-seeds exactly the create-time env presets this SDK writes
+  // at create (agents/backend/agents/launch_contract.py
+  // RUNTIME_RESET_ENV_PRESETS), pinned by the shared fixture. The fixture's
+  // reset_files half is backend-owned (the old client-side resetFiles
+  // repair, now server-side) and is pinned by the backend contract suite.
+  const fixture = JSON.parse(readFileSync(
+    new URL('../../rs-sdk/tests/fixtures/runtime-reset-repairs.json', import.meta.url),
+    'utf8',
+  )) as {
+    runtimes: Record<string, { reset_env: Record<string, string>; reset_files: string[] }>;
+  };
+
+  function runnerDeployments(post: ReturnType<typeof vi.fn>) {
+    return new Deployments(
+      { post } as unknown as HTTPClient,
+      'hyper_api_test',
+      'https://api.test.hypercli.com/agents',
+    );
+  }
+
+  it('create-time env presets are exactly what the backend reset re-seeds', async () => {
+    expect(Object.keys(fixture.runtimes).sort()).toEqual(['hermes_acp', 'openclaw_acp']);
+
+    for (const [runtime, expected] of Object.entries(fixture.runtimes)) {
+      const post = vi.fn().mockResolvedValue({
+        id: `${runtime}-runner-1`, user_id: 'user-1', state: 'RUNNING', runtime,
+      });
+      await runnerDeployments(post).createAgent(
+        runtime as Parameters<Deployments['createAgent']>[0],
+        { executor: 'process', runner: { runnerId: 'runner-1' } },
+      );
+      const body = post.mock.calls[0][1];
+      for (const [key, value] of Object.entries(expected.reset_env)) {
+        expect(body.env[key], `${runtime} ${key}`).toBe(value);
+      }
+    }
+  });
+
+  it('the fixture pins the reset repair halves as inseparable for openclaw', () => {
+    const openclaw = fixture.runtimes['openclaw_acp'];
+    expect(openclaw.reset_env['OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN']).toBe('*');
+    expect(openclaw.reset_files).toContain('.openclaw/openclaw.json');
+    // Never the healing credential, never memory, never recursive deletes.
+    for (const runtime of Object.values(fixture.runtimes)) {
+      for (const path of runtime.reset_files) {
+        expect(path.includes('credentials.sqlite'), path).toBe(false);
+        expect(path.includes('mem0_qdrant'), path).toBe(false);
+        expect(path.endsWith('/'), path).toBe(false);
+      }
+    }
+  });
+});
+
 describe('deprecated facades delegate to createAgent', () => {
   function aliasDeployments(runtime: string) {
     const post = vi.fn().mockResolvedValue({

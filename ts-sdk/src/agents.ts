@@ -4976,8 +4976,11 @@ export class Deployments {
    *
    * The empty launch_config is intentional: Backend treats `{}` as "clear every
    * mutable launch setting" while preserving protected launch identity and
-   * retained-storage fields. Runtime-specific files are deleted best-effort so
-   * the image can reseed its own config on the next boot.
+   * retained-storage fields. The backend also owns the per-runtime repairs on
+   * the same trigger: it re-seeds the create-time env presets (cron, the
+   * openclaw control-UI origin) and deletes the runtime's retained config
+   * files best-effort in the stopped reset window, so the image reseeds its
+   * own config on the next boot.
    */
   async resetRuntimeDefaults(
     agentIdOrName: string,

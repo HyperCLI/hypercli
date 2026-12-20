@@ -1,0 +1,53 @@
+{
+  "comment": [
+    "Cross-language parity pin for the backend-owned {} reset repairs.",
+    "reset_env: the create-time env presets the ts-sdk writes at create",
+    "(ts-sdk/src/agents.ts createAgent: family.cronEnv defaults + the",
+    "openclaw control-UI always-write). The backend re-seeds exactly this",
+    "env into launch_config.env after a {} reset wipes it",
+    "(agents/backend/agents/launch_contract.py RUNTIME_RESET_ENV_PRESETS),",
+    "so a reset restores the create-time contract instead of silently",
+    "flipping hosted cron and the openclaw control-UI origin off.",
+    "reset_files: sync-root-relative retained files the backend deletes",
+    "best-effort on a {} reset (RUNTIME_RESET_FILE_DELETES, executed by",
+    "agents/reset_repairs.py) so the image re-seeds its own defaults on",
+    "the next boot - the old client-side resetFiles/resetDirs repair, now",
+    "server-side. Exact files only, never recursive.",
+    ".openclaw/client/credentials.sqlite must NEVER appear here: the",
+    "retained client token's silent re-pair is the healing mechanism.",
+    "Hermes memory (.hermes/mem0_qdrant, .mem0) survives resets by design:",
+    "the repair removes provider config the image regenerates, never the",
+    "memory store. The openclaw halves are inseparable - deleting",
+    "openclaw.json without the OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN re-seed",
+    "would restore loopback-only origins, strictly worse than retaining",
+    "the file.",
+    "Consumed by backend tests/unit/test_agent_launch_contract.py and",
+    "ts-sdk/tests/coding-agents.test.ts (the runtime-agent-commands pattern)."
+  ],
+  "runtimes": {
+    "hermes_acp": {
+      "reset_env": {
+        "HERMES_CRON_ENABLED": "1"
+      },
+      "reset_files": [
+        ".hermes/config.yaml",
+        ".hermes/mem0.json"
+      ]
+    },
+    "openclaw_acp": {
+      "reset_env": {
+        "OPENCLAW_CRON_ENABLED": "1",
+        "OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN": "*"
+      },
+      "reset_files": [
+        ".openclaw/openclaw.json",
+        ".openclaw/state/openclaw.sqlite",
+        ".openclaw/state/openclaw.sqlite-wal",
+        ".openclaw/state/openclaw.sqlite-shm",
+        ".openclaw/devices/paired.json",
+        ".openclaw/devices/pending.json",
+        ".openclaw/devices/bootstrap.json"
+      ]
+    }
+  }
+}
