@@ -56,7 +56,7 @@ inference-target API to list, set, and remove them while the agent is stopped.
 ## Decision model
 
 HyperCLI uses **`decision`** as the public model name for structured decisions.
-It routes to [Vela 3 Mini](https://huggingface.co/vllm-sr/vela3-mini) and powers
+It routes to [d3-mini](https://huggingface.co/vllm-sr/d3-mini) and powers
 the hosted MCP tool [`decide`](/mcp-server/index#available-tools). Use it when
 you want a label and probabilities rather than a chat response. It can choose
 from text or image evidence; choosing an action does not execute it.
@@ -88,8 +88,6 @@ score, the same endpoint accepts `noul` and `score` questions. See the
 for their request shapes.
 
 For image choices through MCP, pass `image_file_id` to `decide` with a
-caller-owned PNG, JPEG, or WebP. Native bounding boxes require a different
-model, [Vela 3 Fast Vision](https://huggingface.co/vllm-sr/vela3-fast-vision),
-on a deployment that serves it.
+caller-owned PNG, JPEG, or WebP.
 
 See [Inference Overview](/inference/index) and [Agent Integrations](/agents/integrations).

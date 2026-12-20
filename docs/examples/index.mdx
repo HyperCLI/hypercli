@@ -6,8 +6,8 @@ description: Real-world deployment examples for GPU workloads on HyperCLI.
 # Examples
 
 Model launches use [hyper jobs](/cli/commands/jobs). Configure the CLI with
-`hyper configure`. Current SDK-specific exceptions are Vela's private
-[`registry_auth`](/sdk/jobs) and ComfyUI's [workflow helpers](/sdk/comfyui).
+`hyper configure`. The current SDK-specific exception is ComfyUI's
+[workflow helpers](/sdk/comfyui).
 
 ## Connect to a launched job
 
@@ -54,8 +54,8 @@ readiness. A running job can still be loading weights.
 
 ## Decision Models
 
-<Card title="Vela 3 Mini on L40S or RTX 4000 Ada" icon="microchip" href="/examples/vela3-mini">
-  Run structured decisions with labels and probabilities using the decision-model launch configuration.
+<Card title="d3-mini on L40S or RTX 4000 Ada" icon="microchip" href="/examples/vela3-mini">
+  Run structured decisions with labels and probabilities using stock vLLM and the decision-model launch configuration.
 </Card>
 
 ## Speech & Audio
