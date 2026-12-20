@@ -188,7 +188,9 @@
         "hyper jobs logs <job>",
         "hyper jobs extend <job> --seconds N",
         "hyper jobs exec <job> -- nvidia-smi",
-        "hyper jobs cancel <job> --yes"
+        "hyper jobs cancel <job> --yes",
+        "hyper topup --help",
+        "hyper topup redeem --help"
       ],
       "version": 1,
       "firstrun": false,
@@ -197,8 +199,8 @@
         "hypercli-auth"
       ],
       "firstrun_path": ".hypercli/skills/hypercli-compute/.firstrun",
-      "sha256": "d5e558df43209be5429a897489a97d03abd3c23f0fea51b1730db99cba673a5a",
-      "bytes": 3770
+      "sha256": "9a0e95b7ca1b15f05228bdd0e9c0463f6de1ed89d969c055a3233d259a785d66",
+      "bytes": 4004
     },
     {
       "name": "hypercli-flows",

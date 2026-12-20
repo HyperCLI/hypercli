@@ -22,6 +22,8 @@ commands:
   - hyper jobs extend <job> --seconds N
   - hyper jobs exec <job> -- nvidia-smi
   - hyper jobs cancel <job> --yes
+  - hyper topup --help
+  - hyper topup redeem --help
 ---
 
 # HyperCLI Compute
@@ -40,9 +42,14 @@ and pricing are live data: never quote remembered values.
 | Inspect | `hyper jobs list`, `hyper jobs ls`, `hyper jobs get`, `hyper jobs logs`, `hyper jobs token` |
 | Control | `hyper jobs cancel`, `hyper jobs extend` |
 | Debug | `hyper jobs exec` |
+| Balance | `hyper topup redeem` |
 
 `hyper jobs ls` and `hyper jobs list` are one command. Compute is `hyper jobs`
 only: the `hyper instances` group and the `hyper launch` shortcut are retired.
+
+Job charges draw the GPU balance. To credit a balance from a top-up code an
+operator issued, run `hyper topup redeem <code>` once; redemption is one-shot
+and the printed balance is the settled one.
 
 ## Preflight and submit
 
