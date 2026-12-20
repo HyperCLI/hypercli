@@ -47,6 +47,16 @@ export interface TopUpCheckoutSession {
   checkoutUrl: string;
 }
 
+export interface TopUpCodeRedemption {
+  userId: string;
+  transactionId: string;
+  amountUnits: number;
+  amountUsd: string;
+  rewards: boolean;
+  adjustmentCount: number;
+  newBalance: Balance;
+}
+
 function balanceFromDict(data: any): Balance {
   return {
     total: data.total_balance || '0',
@@ -139,6 +149,22 @@ export class Billing {
     return {
       sessionId: data.session_id || '',
       checkoutUrl: data.checkout_url || '',
+    };
+  }
+
+  /**
+   * Redeem a top-up code for the authenticated user's balance.
+   */
+  async redeemTopUpCode(code: string): Promise<TopUpCodeRedemption> {
+    const data = await this.http.post('/api/topup-codes/redeem', { code });
+    return {
+      userId: data.user_id || '',
+      transactionId: data.transaction_id || '',
+      amountUnits: data.amount_units ?? 0,
+      amountUsd: data.amount_usd || '',
+      rewards: data.rewards || false,
+      adjustmentCount: data.adjustment_count ?? 0,
+      newBalance: balanceFromDict(data.new_balance || {}),
     };
   }
 }

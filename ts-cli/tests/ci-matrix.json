@@ -1175,6 +1175,25 @@
         }
       ]
     },
+    "topup": {
+      "tests": [
+        "topup"
+      ],
+      "windows": true,
+      "smokes": [
+        {
+          "argv": [
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "redeem",
+            "--help"
+          ]
+        }
+      ]
+    },
     "workspaces": {
       "tests": [
         "workspaces"

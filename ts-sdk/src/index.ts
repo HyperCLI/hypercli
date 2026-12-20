@@ -47,7 +47,7 @@ export { APIError } from './errors.js';
 export { HTTPClient } from './http.js';
 
 // Billing API
-export { Billing, type Balance, type Transaction } from './billing.js';
+export { Billing, type Balance, type Transaction, type TopUpCodeRedemption } from './billing.js';
 
 // Jobs API
 export {

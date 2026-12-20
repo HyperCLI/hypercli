@@ -21,6 +21,7 @@ import * as me from './commands/me.js';
 import * as memory from './commands/memory.js';
 import persona from './commands/persona.js';
 import * as routines from './commands/routines.js';
+import * as topup from './commands/topup.js';
 import * as webhooks from './commands/webhooks.js';
 import * as rooms from './commands/rooms.js';
 import role from './commands/role.js';
@@ -56,6 +57,7 @@ export const GROUPS: readonly CommandGroup[] = [
   privateKeys,
   voice,
   websearch,
+  topup,
 ];
 
 export const REGISTRY: ReadonlyMap<string, CommandGroup> = new Map(
