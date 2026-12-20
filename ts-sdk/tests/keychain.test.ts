@@ -3,7 +3,7 @@ import { KeychainAPI } from '../src/keychain.js';
 import { keySetPublic, popMessage, signProofOfPossession, verifyStrict, b64decode, generateKeySet } from '../src/private/index.js';
 import type { HTTPClient } from '../src/http.js';
 
-function httpMock(handlers: Partial<Record<'get' | 'post' | 'put', ReturnType<typeof vi.fn>>>): HTTPClient {
+function httpMock(handlers: Partial<Record<'get' | 'post' | 'put' | 'delete', ReturnType<typeof vi.fn>>>): HTTPClient {
   return { ...handlers } as unknown as HTTPClient;
 }
 
@@ -205,6 +205,103 @@ describe('Keychain SDK', () => {
     await api.putKeybag('sid', 1, { enc_v: 1, stanzas: [] });
 
     expect(put.mock.calls[0][1]).toEqual({ enc_v: 1, stanzas: [] });
+  });
+});
+
+describe('the keychain registry mutations', () => {
+  const ADMISSION = {
+    pairing_id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    sas_code: '4812 0938 7741 2205',
+    admitter_sig_kid: 'sig-kid-0',
+    applicant: {
+      sig_kid: 'sig-kid-9', sig_pk: 'sig-pk-9',
+      wrap_kid: 'wrap-kid-9', wrap_pk: 'wrap-pk-9',
+    },
+    admission_sig: 'admission-sig',
+  };
+
+  it('revokes a key set over DELETE /keys/{key_set_id}', async () => {
+    const del = vi.fn().mockResolvedValue({ revoked: true });
+    const api = new KeychainAPI(httpMock({ delete: del }));
+
+    await expect(api.revoke('ks-1')).resolves.toBeUndefined();
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls[0]).toEqual(['/keys/ks-1']);
+  });
+
+  it('accepts the registry’s idempotent already-revoked receipt', async () => {
+    const del = vi.fn().mockResolvedValue({ revoked: true, already: true });
+    const api = new KeychainAPI(httpMock({ delete: del }));
+
+    await expect(api.revoke('ks-1')).resolves.toBeUndefined();
+  });
+
+  it('refuses a revocation receipt the registry did not confirm', async () => {
+    const del = vi.fn().mockResolvedValue({ revoked: false });
+    const api = new KeychainAPI(httpMock({ delete: del }));
+
+    await expect(api.revoke('ks-1')).rejects.toThrow('did not confirm this revocation');
+  });
+
+  it('resets the keychain over POST /keys/reset and returns the generation bump', async () => {
+    const post = vi.fn().mockResolvedValue({
+      reset: true, invalidated_generation: 2, next_generation: 3,
+    });
+    const api = new KeychainAPI(httpMock({ post }));
+
+    const result = await api.reset();
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]).toEqual(['/keys/reset', {}]);
+    expect(result).toEqual({ reset: true, invalidated_generation: 2, next_generation: 3 });
+  });
+
+  it('refuses a reset receipt the registry did not confirm', async () => {
+    const post = vi.fn().mockResolvedValue({
+      reset: false, invalidated_generation: 0, next_generation: 0,
+    });
+    const api = new KeychainAPI(httpMock({ post }));
+
+    await expect(api.reset()).rejects.toThrow('did not confirm the reset');
+  });
+
+  it('refuses a reset receipt whose generations are not numbers', async () => {
+    const post = vi.fn().mockResolvedValue({
+      reset: true, invalidated_generation: 'two', next_generation: 3,
+    });
+    const api = new KeychainAPI(httpMock({ post }));
+
+    await expect(api.reset()).rejects.toThrow('did not confirm the reset');
+  });
+
+  it('records the pairing admission verbatim over POST /keys/pairing', async () => {
+    const post = vi.fn().mockResolvedValue({ pairing_id: ADMISSION.pairing_id, consumed: false });
+    const api = new KeychainAPI(httpMock({ post }));
+
+    const receipt = await api.recordPairing(ADMISSION);
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]).toEqual(['/keys/pairing', ADMISSION]);
+    expect(receipt).toEqual({ pairing_id: ADMISSION.pairing_id, consumed: false });
+  });
+
+  it('matches the registry’s canonical pairing id case-insensitively', async () => {
+    const post = vi.fn().mockResolvedValue({ pairing_id: ADMISSION.pairing_id, consumed: false });
+    const api = new KeychainAPI(httpMock({ post }));
+
+    await expect(api.recordPairing({
+      ...ADMISSION, pairing_id: ADMISSION.pairing_id.toUpperCase(),
+    })).resolves.toEqual({ pairing_id: ADMISSION.pairing_id, consumed: false });
+  });
+
+  it('refuses a pairing receipt that does not confirm the posted pairing id', async () => {
+    const post = vi.fn().mockResolvedValue({
+      pairing_id: '00000000-0000-0000-0000-000000000000', consumed: false,
+    });
+    const api = new KeychainAPI(httpMock({ post }));
+
+    await expect(api.recordPairing(ADMISSION)).rejects.toThrow('did not confirm this pairing id');
   });
 });
 

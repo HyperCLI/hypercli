@@ -7,13 +7,18 @@
  * Surfaces: `POST /keys/register` (a public key set with its proof of
  * possession), `GET /keys` (the audit view, public halves included so a
  * first bag-writer can discover recipients), `GET|PUT
- * /sessions/{id}/keybag[/{epoch}]` (the client-lane bag read and write).
+ * /sessions/{id}/keybag[/{epoch}]` (the client-lane bag read and write),
+ * `DELETE /keys/{key_set_id}` (the per-key revocation), `POST /keys/reset`
+ * (the account-level generation burn), and `POST /keys/pairing` (the
+ * recorded pairing admission — the ceremony's signed body, posted verbatim
+ * and composed by nobody here).
  *
  * Admission is DERIVED, never stored on this client: `pendingAdmissions`
  * composes the audit view with a session's bag on demand — there is no
  * durable client-side admission queue.
  */
 import type { HTTPClient } from './http.js';
+import type { KeySetPublic } from './private/keys.js';
 
 /** One bag stanza exactly as the Backend serves and stores it (all ciphertext). */
 export interface KeychainStanza {
@@ -101,6 +106,33 @@ export interface KeychainRegisterResult {
   p0: boolean;
   p0_generation: number;
   superseded: string[];
+}
+
+/** `POST /keys/reset` receipt: the burned generation and the next one. */
+export interface KeychainResetResult {
+  reset: boolean;
+  invalidated_generation: number;
+  next_generation: number;
+}
+
+/** `POST /keys/pairing` body: the admitter's signed admission exactly as
+ * the ceremony produced it. The SAS is compared by the HUMANS running the
+ * two ceremony processes; the applicant material and the admission
+ * signature are composed by the admitter's ceremony — never here. */
+export interface KeychainPairingAdmissionWrite {
+  pairing_id: string;
+  sas_code: string;
+  admitter_sig_kid: string;
+  applicant: KeySetPublic;
+  admission_sig: string;
+}
+
+/** `POST /keys/pairing` response: the registry's receipt for the recorded
+ * admission (`consumed` stays false until the applicant's register
+ * consumes it). */
+export interface KeychainPairingRecordResult {
+  pairing_id: string;
+  consumed: boolean;
 }
 
 /**
@@ -314,5 +346,53 @@ export class KeychainAPI {
       stored: row.stored === true,
       epoch: Number.isSafeInteger(row.epoch) ? row.epoch as number : epoch,
     };
+  }
+
+  /**
+   * `DELETE /keys/{key_set_id}` — the per-key revocation: the row is marked
+   * revoked and the kid's stanzas leave every bag. Idempotent: the
+   * already-revoked receipt (`{revoked, already}`) confirms too. Anything
+   * else is refused, never silently accepted.
+   */
+  async revoke(keySetId: string): Promise<void> {
+    const data = await this.http.delete(`/keys/${encodeURIComponent(keySetId)}`);
+    const row = asRecord(data);
+    if (row.revoked !== true) {
+      throw new Error('The keychain registry did not confirm this revocation.');
+    }
+  }
+
+  /**
+   * `POST /keys/reset` — the account-level, generation-scoped reset: every
+   * key set in the live generation dies with it. The receipt must confirm
+   * the burn and carry the burned and the next generation; anything else
+   * is refused, never a fabricated receipt.
+   */
+  async reset(): Promise<KeychainResetResult> {
+    const data = await this.http.post('/keys/reset', {});
+    const row = asRecord(data);
+    const invalidated = row.invalidated_generation;
+    const next = row.next_generation;
+    if (row.reset !== true || typeof invalidated !== 'number' || typeof next !== 'number') {
+      throw new Error('The keychain registry did not confirm the reset.');
+    }
+    return { reset: true, invalidated_generation: invalidated, next_generation: next };
+  }
+
+  /**
+   * `POST /keys/pairing` — record the admitter's signed authorization of
+   * an applicant key set. The body is the ceremony's admission verbatim
+   * (the SAS comparison stays with the humans; nothing is composed here);
+   * the registry's receipt must confirm the posted pairing id, and
+   * anything else is refused.
+   */
+  async recordPairing(admission: KeychainPairingAdmissionWrite): Promise<KeychainPairingRecordResult> {
+    const data = await this.http.post('/keys/pairing', admission);
+    const row = asRecord(data);
+    const pairingId = stringField(row, 'pairing_id');
+    if (pairingId.toLowerCase() !== admission.pairing_id.toLowerCase()) {
+      throw new Error('The keychain registry did not confirm this pairing id.');
+    }
+    return { pairing_id: pairingId, consumed: row.consumed === true };
   }
 }
