@@ -430,9 +430,12 @@ pub struct AcpClient {
     initialize_started: AtomicBool,
     session_setups: Mutex<HashMap<String, (String, Vec<Value>)>>,
     /// Latest known config options per session, retained from the
-    /// session-detail payloads of `session/new`, `session/resume` and
-    /// `session/set_config_option` (mirrors the sibling SDKs).
-    session_config_options: Mutex<HashMap<String, Vec<SessionConfigOption>>>,
+    /// `configOptions` of `session/new`, `session/resume` and
+    /// `session/set_config_option` responses plus folded
+    /// `config_option_update` notifications (mirrors the sibling SDKs).
+    /// Shared with the reader so notification folds land here too;
+    /// `set_room_model`'s resolution reads it.
+    session_config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
     setup_context: Option<crate::sessions::SessionSetupContext>,
     updates: Mutex<Option<AcpUpdateReceiver>>,
     reader: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -497,12 +500,14 @@ impl AcpClient {
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
         let (updates_tx, updates_rx) = mpsc::unbounded_channel();
         let (sink, stream) = socket.split();
+        let session_config_options = Arc::new(Mutex::new(HashMap::new()));
         tokio::spawn(write_loop(outbound_rx, sink, Arc::clone(&state)));
         let reader = tokio::spawn(read_loop(
             stream,
             Arc::clone(&state),
             outbound_tx.clone(),
             updates_tx,
+            Arc::clone(&session_config_options),
         ));
         Ok(Self {
             state,
@@ -512,7 +517,7 @@ impl AcpClient {
             initialize_response: Mutex::new(Value::Null),
             initialize_started: AtomicBool::new(false),
             session_setups: Mutex::new(HashMap::new()),
-            session_config_options: Mutex::new(HashMap::new()),
+            session_config_options,
             setup_context: None,
             updates: Mutex::new(Some(updates_rx)),
             reader: Mutex::new(Some(reader)),
@@ -731,6 +736,17 @@ impl AcpClient {
         let response = self.request("session/resume", params).await?;
         if let Some(options) = response.get("configOptions") {
             self.retain_config_options(session_id, parse_config_options(options));
+        } else if !self
+            .session_config_options
+            .lock()
+            .unwrap()
+            .contains_key(session_id)
+        {
+            // `configOptions` is schema-optional on session/resume: retain an
+            // empty-catalog marker so a session read once never re-dials the
+            // resume on every later model lookup (the marker reads as "this
+            // connection has read the session; no catalog evidence").
+            self.retain_config_options(session_id, Vec::new());
         }
         self.session_setups
             .lock()
@@ -838,8 +854,8 @@ impl AcpClient {
         Ok(response)
     }
 
-    /// Retain one session's latest known config options, its typed
-    /// session-detail state.
+    /// Retain one session's latest known config options — the connection's
+    /// retained catalog, `set_room_model`'s resolution input.
     fn retain_config_options(&self, session_id: &str, options: Vec<SessionConfigOption>) {
         self.session_config_options
             .lock()
@@ -883,18 +899,20 @@ impl AcpClient {
     /// alone, so this helper never prompts or closes, and a refused resume
     /// stays a refusal.
     ///
-    /// The raw resume result is the session's current detail (`modes`,
-    /// `configOptions`); its config options are retained typed for
-    /// [`Self::get_room_model`] and [`Self::set_room_model`].
+    /// The raw resume payload carries the session's live catalog (`modes`,
+    /// `configOptions`); its config options are retained typed as the
+    /// connection's catalog for [`Self::set_room_model`]. It is not the
+    /// platform session detail — the persisted REST record that
+    /// [`Self::get_room_model`] reads.
     pub async fn resume_room_session(&self, room_session_id: &str) -> Result<Value, AcpError> {
         self.resume_session_stored(room_session_id).await
     }
 
     /// Set one room child session's model through the pinned v1
     /// `session/set_config_option`. The model-category option is located in
-    /// the session's retained detail — resuming first when this connection
-    /// has not read it yet, the model selector's connect+resume — and
-    /// `model_id` is sent as that option's value id. Returns the peer's
+    /// the connection's retained catalog — resuming first when this
+    /// connection has not read it yet, the model selector's connect+resume —
+    /// and `model_id` is sent as that option's value id. Returns the peer's
     /// full current option set, typed. A session that advertises no
     /// model-category option is refused locally as [`AcpError::Unavailable`];
     /// peer refusals — including the managed lane's `-32602` room guards —
@@ -917,24 +935,51 @@ impl AcpClient {
             .await
     }
 
-    /// Read one room child session's current model from its retained session
-    /// detail, resuming first when this connection has not read it yet.
-    /// `None` is the peer's honest answer — the session advertises no
-    /// model-category option, or its model option is not id-valued — never
-    /// a guess and never a placeholder.
+    /// Read one room child session's current model — the platform record's
+    /// native-confirmed value, like the sibling SDKs. On a platform-managed
+    /// connection ([`HyperCliClient::connect_acp`]) this reads the session
+    /// detail over REST and returns this connection's agent leg's
+    /// `native_config` model option's current value, so it stays current
+    /// across connections (another connection's `set_room_model` is visible
+    /// here) and answers for legs that are not attached. `None` is the
+    /// honest answer — the leg has no native evidence yet: no agent
+    /// participant for this connection's agent, no `native_config`, no
+    /// catalog, or no model entry — never a guess and never a placeholder.
+    /// A malformed platform envelope surfaces loudly instead of masquerading
+    /// as "no native confirmation". On a raw connection without the platform
+    /// handle there is no REST record to read: the connection's retained
+    /// catalog answers instead, with the documented retained-catalog
+    /// semantics (resume/set responses plus folded `config_option_update`
+    /// notifications, resuming first when unread).
     pub async fn get_room_model(&self, room_session_id: &str) -> Result<Option<String>, AcpError> {
+        if let Some(context) = &self.setup_context {
+            let detail = context.session_detail(room_session_id).await?;
+            let agent_id = context.agent_id();
+            let leg = detail.participants.iter().find(|participant| {
+                participant.kind == "agent" && participant.participant_id == agent_id
+            });
+            return Ok(leg
+                .and_then(|participant| participant.native_config.as_ref())
+                .and_then(|config| config.config_options.as_ref())
+                .and_then(|options| {
+                    options
+                        .iter()
+                        .find(|option| option.category() == Some("model"))
+                })
+                .and_then(|option| option.current_value_id())
+                .map(str::to_owned));
+        }
         Ok(self
             .room_model_option(room_session_id)
             .await?
             .and_then(|option| option.current_value_id().map(str::to_owned)))
     }
 
-    /// The session's model-category option from its retained config-option
-    /// detail. Over the managed lane the session detail read is
-    /// `session/resume` — its result carries `configOptions` — so a session
-    /// this connection has not read yet is resumed first and the retained
-    /// detail is reused afterwards. The first option tagged category
-    /// "model" wins.
+    /// The session's model-category option from the connection's retained
+    /// catalog — resume/set responses plus folded `config_option_update`
+    /// notifications. A session this connection has not read yet is resumed
+    /// first (the model selector's connect+resume) and the retained catalog
+    /// is reused afterwards. The first option tagged category "model" wins.
     async fn room_model_option(
         &self,
         room_session_id: &str,
@@ -1194,11 +1239,12 @@ async fn read_loop(
     state: Arc<ConnState>,
     outbound: mpsc::UnboundedSender<Message>,
     updates: mpsc::UnboundedSender<Value>,
+    config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
     let failure = loop {
         match stream.next().await {
             Some(Ok(Message::Text(text))) => match serde_json::from_str::<Value>(&text) {
-                Ok(frame) => dispatch_message(&frame, &state, &outbound, &updates),
+                Ok(frame) => dispatch_message(&frame, &state, &outbound, &updates, &config_options),
                 // One undecodable frame is outlier noise, not connection death:
                 // skip it and keep reading (mirrors the Python/TS clients).
                 // Pending calls stay pending until their real response or a
@@ -1211,7 +1257,9 @@ async fn read_loop(
             },
             Some(Ok(Message::Binary(bytes))) => {
                 match serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)) {
-                    Ok(frame) => dispatch_message(&frame, &state, &outbound, &updates),
+                    Ok(frame) => {
+                        dispatch_message(&frame, &state, &outbound, &updates, &config_options)
+                    }
                     Err(error) => {
                         eprintln!(
                             "hypercli-sdk: warning: skipping undecodable ACP binary frame: {error}"
@@ -1241,6 +1289,7 @@ fn dispatch_message(
     state: &ConnState,
     outbound: &mpsc::UnboundedSender<Message>,
     updates: &mpsc::UnboundedSender<Value>,
+    config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
     let frames = match message {
         Value::Array(frames) => frames.as_slice(),
@@ -1249,7 +1298,7 @@ fn dispatch_message(
     if message.is_array() {
         let (batch_outbound, mut replies) = mpsc::unbounded_channel();
         for frame in frames {
-            dispatch_frame(frame, state, &batch_outbound, updates);
+            dispatch_frame(frame, state, &batch_outbound, updates, config_options);
         }
         let mut responses = Vec::new();
         while let Ok(Message::Text(text)) = replies.try_recv() {
@@ -1260,7 +1309,7 @@ fn dispatch_message(
             let _ = outbound.send(Message::Text(Value::Array(responses).to_string().into()));
         }
     } else {
-        dispatch_frame(message, state, outbound, updates);
+        dispatch_frame(message, state, outbound, updates, config_options);
     }
 }
 
@@ -1269,6 +1318,7 @@ fn dispatch_frame(
     state: &ConnState,
     outbound: &mpsc::UnboundedSender<Message>,
     updates: &mpsc::UnboundedSender<Value>,
+    config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
     // Product session-startup refusal: the host reports capacity refusals as a
     // product frame echoing the request id, not a JSON-RPC response, and keeps
@@ -1309,6 +1359,30 @@ fn dispatch_frame(
     }
     let Some(id) = frame.get("id") else {
         if method == "session/update" {
+            // Parity with ts/py: a config_option_update refreshes the
+            // session's retained catalog — set_room_model's resolution
+            // input. Only the schema shape folds (a container that is not
+            // an array is ignored, nothing fabricated).
+            if let Some(params) = frame.get("params") {
+                let update = params.get("update");
+                if update
+                    .and_then(|update| update.get("sessionUpdate"))
+                    .and_then(Value::as_str)
+                    == Some("config_option_update")
+                {
+                    if let (Some(session_id), Some(options)) = (
+                        params.get("sessionId").and_then(Value::as_str),
+                        update
+                            .and_then(|update| update.get("configOptions"))
+                            .filter(|options| options.is_array()),
+                    ) {
+                        config_options
+                            .lock()
+                            .unwrap()
+                            .insert(session_id.to_owned(), parse_config_options(options));
+                    }
+                }
+            }
             let _ = updates.send(frame.get("params").cloned().unwrap_or(Value::Null));
         }
         return;
@@ -1769,6 +1843,7 @@ mod tests {
         };
         let (outbound, mut received) = mpsc::unbounded_channel();
         let (updates, _) = mpsc::unbounded_channel();
+        let config_options = Arc::new(Mutex::new(HashMap::new()));
         for id in [json!("permission-1"), json!(-17), Value::Null, json!(4)] {
             dispatch_frame(
                 &json!({"jsonrpc":"2.0", "id":id,
@@ -1776,6 +1851,7 @@ mod tests {
                 &state,
                 &outbound,
                 &updates,
+                &config_options,
             );
             let Message::Text(text) = received.try_recv().unwrap() else {
                 panic!("expected response")
@@ -1794,11 +1870,13 @@ mod tests {
         };
         let (outbound, mut received) = mpsc::unbounded_channel();
         let (updates, _) = mpsc::unbounded_channel();
+        let config_options = Arc::new(Mutex::new(HashMap::new()));
         dispatch_message(
             &json!([{"jsonrpc":"2.0","method":"unknown"}]),
             &state,
             &outbound,
             &updates,
+            &config_options,
         );
         assert!(received.try_recv().is_err());
         dispatch_message(
@@ -1810,6 +1888,7 @@ mod tests {
             &state,
             &outbound,
             &updates,
+            &config_options,
         );
         let Message::Text(text) = received.try_recv().unwrap() else {
             panic!("expected batch")
@@ -3308,6 +3387,330 @@ mod tests {
             }
             other => panic!("a session without a model option must refuse, got {other:?}"),
         }
+        assert_eq!(client.get_room_model("room-child").await.unwrap(), None);
+        client.close();
+        server.await.unwrap();
+    }
+
+    /// The platform session detail row for a room child: the agent leg's
+    /// persisted native_config (camelCase envelope, snake_case rows).
+    fn room_platform_detail(current_model: &str) -> String {
+        json!({
+            "id": "room-child",
+            "participants": [
+                {"kind": "user", "participant_id": "user-1", "internal_session_id": null,
+                 "cursor_pos": 0, "native_config": null},
+                {"kind": "agent", "participant_id": "agent-1", "internal_session_id": "native-room",
+                 "cursor_pos": 0, "native_config": {"configOptions": [
+                     {"type": "select", "id": "model-picker", "name": "Model", "category": "model",
+                      "currentValue": current_model,
+                      "options": [{"value": "old-model", "name": "Old"},
+                                  {"value": "new-model", "name": "New"}]}
+                 ], "modes": null}},
+            ],
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn dispatch_frame_folds_config_option_update_into_the_retained_catalog() {
+        let state = ConnState {
+            pending: Mutex::new(HashMap::new()),
+            dead: AtomicBool::new(false),
+        };
+        let (outbound, _) = mpsc::unbounded_channel();
+        let (updates, _) = mpsc::unbounded_channel();
+        let config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        dispatch_frame(
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
+                "update":{"sessionUpdate":"config_option_update","configOptions":[
+                    {"type":"select","id":"model-picker","name":"Model","category":"model",
+                     "currentValue":"new-model","options":[]}]}}}),
+            &state,
+            &outbound,
+            &updates,
+            &config_options,
+        );
+        let folded = config_options.lock().unwrap().get("s").cloned().unwrap();
+        assert_eq!(folded.len(), 1);
+        assert_eq!(folded[0].id(), "model-picker");
+        assert_eq!(folded[0].current_value_id(), Some("new-model"));
+        // A malformed container folds nothing and fabricates no catalog.
+        dispatch_frame(
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
+                "update":{"sessionUpdate":"config_option_update","configOptions":"nope"}}}),
+            &state,
+            &outbound,
+            &updates,
+            &config_options,
+        );
+        assert_eq!(config_options.lock().unwrap().get("s").unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn config_option_update_after_resume_refreshes_the_room_model_read() {
+        let catalog = room_resume_detail("old-model");
+        let updated = room_resume_detail("new-model");
+        let (url, server) = start_server(move |mut socket| {
+            let catalog = catalog.clone();
+            let updated = updated.clone();
+            async move {
+                let init = read_frame(&mut socket).await;
+                send_frame(
+                    &mut socket,
+                    respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+                )
+                .await;
+                let list = read_frame(&mut socket).await;
+                assert_eq!(list["method"], "session/list");
+                send_frame(
+                    &mut socket,
+                    respond(
+                        list["id"].as_u64().unwrap(),
+                        json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                    ),
+                )
+                .await;
+                let resume = read_frame(&mut socket).await;
+                assert_eq!(resume["method"], "session/resume");
+                send_frame(
+                    &mut socket,
+                    respond(resume["id"].as_u64().unwrap(), catalog),
+                )
+                .await;
+                // One client-initiated frame after the resume: it proves the
+                // resume's own catalog retain has completed, so the pushed
+                // notification cannot race it.
+                let follow = read_frame(&mut socket).await;
+                assert_eq!(follow["method"], "session/list");
+                send_frame(
+                    &mut socket,
+                    respond(follow["id"].as_u64().unwrap(), json!({"sessions":[]})),
+                )
+                .await;
+                // The runtime pushes a config_option_update after the
+                // resume: the retained catalog — set_room_model's resolution
+                // input and the raw-lane room-model read — must fold it,
+                // exactly like the ts/py clients.
+                send_frame(
+                    &mut socket,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {"sessionId": "room-child",
+                                   "update": {"sessionUpdate": "config_option_update",
+                                              "configOptions": updated["configOptions"]}},
+                    }),
+                )
+                .await;
+                expect_silence(&mut socket).await;
+            }
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        client.resume_room_session("room-child").await.unwrap();
+        // The retain above has completed before this frame is issued.
+        client.list_sessions(None, None).await.unwrap();
+        // The notification's dispatch folds the catalog before the update
+        // reaches the listener sink, so receiving it here orders the fold.
+        let mut updates = client.take_updates().expect("update sink");
+        let update = tokio::time::timeout(Duration::from_secs(5), updates.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(update["update"]["sessionUpdate"], "config_option_update");
+        // The read reports the folded catalog without another wire call
+        // (the server's silence assert above proves none was made).
+        let model = client.get_room_model("room-child").await.unwrap();
+        assert_eq!(model.as_deref(), Some("new-model"));
+        client.close();
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn get_room_model_reads_the_platform_record_across_connections() {
+        let detail_old = room_platform_detail("old-model");
+        let detail_new = room_platform_detail("new-model");
+        let mut http = mockito::Server::new();
+        let setup = http
+            .mock("GET", "/agents/sessions/room-child/setup")
+            .match_query(mockito::Matcher::UrlEncoded(
+                "agent_id".into(),
+                "agent-1".into(),
+            ))
+            .with_status(200)
+            .with_body(
+                r#"{"session_id":"room-child","agent_id":"agent-1","setup":{"cwd":"/room/work","mcpServers":[]}}"#,
+            )
+            .expect(2)
+            .create();
+        let body = Arc::new(Mutex::new(detail_old.clone()));
+        let served = Arc::clone(&body);
+        let detail = http
+            .mock("GET", "/agents/sessions/room-child")
+            .with_status(200)
+            .with_body_from_request(move |_| served.lock().unwrap().clone().into_bytes())
+            .expect(2)
+            .create();
+        let platform = HyperCliClient::with_http_clients(
+            crate::ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
+                api_key: secrecy::SecretString::from("test-key"),
+                trace_file: None,
+                timeout: None,
+            },
+            Url::parse(&http.url()).unwrap(),
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap(),
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+        )
+        .unwrap();
+
+        let wire_a = room_resume_detail("old-model");
+        let wire_old = room_resume_detail("old-model");
+        let wire_new = room_resume_detail("new-model");
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (url_a, server_a) = start_server(move |mut socket| {
+                let wire_a = wire_a.clone();
+                async move {
+                    let init = read_frame(&mut socket).await;
+                    send_frame(
+                        &mut socket,
+                        respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+                    )
+                    .await;
+                    // The stored-resume composition pages the standard
+                    // catalog for the original cwd; the setup REST read
+                    // supplies the server list.
+                    let list = read_frame(&mut socket).await;
+                    assert_eq!(list["method"], "session/list");
+                    send_frame(
+                        &mut socket,
+                        respond(
+                            list["id"].as_u64().unwrap(),
+                            json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                        ),
+                    )
+                    .await;
+                    let resume = read_frame(&mut socket).await;
+                    assert_eq!(resume["method"], "session/resume");
+                    assert_eq!(
+                        resume["params"],
+                        json!({"sessionId":"room-child","cwd":"/room/work","mcpServers":[]})
+                    );
+                    send_frame(&mut socket, respond(resume["id"].as_u64().unwrap(), wire_a)).await;
+                    expect_silence(&mut socket).await;
+                }
+            })
+            .await;
+            let (url_b, server_b) = start_server(move |mut socket| {
+                let wire_old = wire_old.clone();
+                let wire_new = wire_new.clone();
+                async move {
+                    let init = read_frame(&mut socket).await;
+                    send_frame(
+                        &mut socket,
+                        respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+                    )
+                    .await;
+                    let list = read_frame(&mut socket).await;
+                    assert_eq!(list["method"], "session/list");
+                    send_frame(
+                        &mut socket,
+                        respond(
+                            list["id"].as_u64().unwrap(),
+                            json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                        ),
+                    )
+                    .await;
+                    let resume = read_frame(&mut socket).await;
+                    assert_eq!(resume["method"], "session/resume");
+                    send_frame(&mut socket, respond(resume["id"].as_u64().unwrap(), wire_old)).await;
+                    let set = read_frame(&mut socket).await;
+                    assert_eq!(set["method"], "session/set_config_option");
+                    assert_eq!(
+                        set["params"],
+                        json!({"sessionId":"room-child","configId":"model-picker","value":"new-model"})
+                    );
+                    send_frame(&mut socket, respond(set["id"].as_u64().unwrap(), wire_new)).await;
+                    expect_silence(&mut socket).await;
+                }
+            })
+            .await;
+
+            let a = platform.connect_acp(&url_a, "", "agent-1").await.unwrap();
+            a.initialize().await.unwrap();
+            let b = platform.connect_acp(&url_b, "", "agent-1").await.unwrap();
+            b.initialize().await.unwrap();
+
+            a.resume_room_session("room-child").await.unwrap();
+            assert_eq!(
+                a.get_room_model("room-child").await.unwrap().as_deref(),
+                Some("old-model")
+            );
+            b.set_room_model("room-child", "new-model").await.unwrap();
+            // The platform record advanced: the backend persists the
+            // native set. A's own retained catalog is stale (old-model);
+            // the platform record read must see the set B's connection
+            // made.
+            *body.lock().unwrap() = detail_new.clone();
+            assert_eq!(
+                a.get_room_model("room-child").await.unwrap().as_deref(),
+                Some("new-model")
+            );
+            a.close();
+            b.close();
+            server_a.await.unwrap();
+            server_b.await.unwrap();
+        });
+        setup.assert();
+        detail.assert();
+    }
+
+    #[tokio::test]
+    async fn resume_without_config_options_does_not_re_dial_on_later_lookups() {
+        let (url, server) = start_server(|mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            let list = read_frame(&mut socket).await;
+            assert_eq!(list["method"], "session/list");
+            send_frame(
+                &mut socket,
+                respond(
+                    list["id"].as_u64().unwrap(),
+                    json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                ),
+            )
+            .await;
+            let resume = read_frame(&mut socket).await;
+            assert_eq!(resume["method"], "session/resume");
+            // configOptions is schema-optional on session/resume: this peer
+            // omits it entirely.
+            send_frame(
+                &mut socket,
+                respond(resume["id"].as_u64().unwrap(), json!({})),
+            )
+            .await;
+            // Nothing may follow: the session has been read once, so later
+            // model lookups must not re-dial the resume.
+            expect_silence(&mut socket).await;
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        client.resume_room_session("room-child").await.unwrap();
+        // The honest answer for a session with no catalog evidence is None,
+        // on every lookup, without another wire call.
+        assert_eq!(client.get_room_model("room-child").await.unwrap(), None);
         assert_eq!(client.get_room_model("room-child").await.unwrap(), None);
         client.close();
         server.await.unwrap();

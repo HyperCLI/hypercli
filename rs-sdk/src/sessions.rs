@@ -45,6 +45,10 @@ impl SessionSetupContext {
         }
     }
 
+    pub(crate) fn agent_id(&self) -> &str {
+        &self.agent_id
+    }
+
     pub(crate) async fn get(
         &self,
         session_id: &str,
@@ -75,6 +79,58 @@ impl SessionSetupContext {
         }
         Ok(response)
     }
+
+    /// Read the platform session detail — the persisted record of what each
+    /// leg's native runtime has confirmed. This is the REST record, never the
+    /// ACP wire: it stays current across connections and answers for legs
+    /// that are not attached right now.
+    pub(crate) async fn session_detail(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDetail, HyperCliError> {
+        if matches!(session_id, "" | "." | "..") {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid session path segment".into(),
+            ));
+        }
+        let mut url = self.base.clone();
+        url.set_query(None);
+        url.set_fragment(None);
+        url.path_segments_mut()
+            .map_err(|_| HyperCliError::InvalidResponse("invalid agents API base".into()))?
+            .pop_if_empty()
+            .extend(["sessions", session_id]);
+        SessionsClient::read(self.http.get(url).bearer_auth(self.key.expose_secret())).await
+    }
+}
+
+/// One session-detail participant row. `native_config` parses the backend's
+/// persisted envelope: absent or null reads as no native evidence, while a
+/// malformed envelope fails the read loudly — a platform contract change
+/// cannot masquerade as "no native confirmation".
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct SessionDetailParticipant {
+    pub kind: String,
+    pub participant_id: String,
+    #[serde(default)]
+    pub native_config: Option<SessionNativeConfig>,
+}
+
+/// The backend's persisted native-confirmed settings for one leg
+/// (`session_native_config.py`: `configOptions`/`modes`, camelCase keys).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SessionNativeConfig {
+    #[serde(default)]
+    pub config_options: Option<Vec<crate::acp::SessionConfigOption>>,
+    #[serde(default)]
+    pub modes: Option<serde_json::Map<String, Value>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct SessionDetail {
+    #[serde(default)]
+    pub participants: Vec<SessionDetailParticipant>,
 }
 
 fn null_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
