@@ -4666,7 +4666,10 @@ class Deployments:
         the native runtime has confirmed — and returns the model option's
         current value for the child's bound leg. ``None`` means no native
         model confirmation exists yet (no binding, no catalog, or no model
-        entry); it is never a guess from the live catalog.
+        entry); it is never a guess from the live catalog. A malformed
+        ``native_config`` envelope raises :class:`TypeError` — a platform
+        contract change cannot masquerade as "no native confirmation"
+        (the same loud failure as the ts SDK's nativeConfigFromWire).
         """
         leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
         record = await asyncio.to_thread(self.get_session, room_session_id)
@@ -4674,12 +4677,19 @@ class Deployments:
             if participant.get("kind") != "agent" or participant.get("participant_id") != leg:
                 continue
             config = participant.get("native_config")
-            options = config.get("configOptions") if isinstance(config, dict) else None
-            if not isinstance(options, list):
+            if config is None:
                 return None
-            for option in options:
+            if not isinstance(config, dict):
+                raise TypeError("Invalid native session config")
+            options = config.get("configOptions")
+            if options is not None and not isinstance(options, list):
+                raise TypeError("Invalid native session config")
+            modes = config.get("modes")
+            if modes is not None and not isinstance(modes, dict):
+                raise TypeError("Invalid native session config")
+            for option in options or []:
                 if isinstance(option, dict) and option.get("category") == "model":
-                    value = option.get("currentValue", option.get("value"))
+                    value = option.get("currentValue")
                     return value if isinstance(value, str) else None
             return None
         return None

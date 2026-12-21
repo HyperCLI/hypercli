@@ -311,9 +311,12 @@ async def test_set_room_model_propagates_the_wire_refusal_without_fallback(monke
 
 @pytest.mark.parametrize("native_config, expected", [
     ({"configOptions": [model_option(current="gpt-5")], "modes": None}, "gpt-5"),
-    # The backend's retained raw observation shape (configOptionId/value).
-    ({"configOptions": [{"configOptionId": "model", "category": "model",
-                         "value": "fixture-model"}]}, "fixture-model"),
+    # The backend's retained observation: a schema-shaped entry persisted
+    # verbatim (id/category/currentValue — see the backend's
+    # session_native_config.merge_native_config); the advertised option
+    # list is not required for the confirmed read.
+    ({"configOptions": [{"id": "model", "category": "model",
+                         "currentValue": "fixture-model"}]}, "fixture-model"),
     ({"configOptions": [thought_option()]}, None),
     ({"configOptions": []}, None),
     ({"modes": {"currentModeId": "ask"}}, None),
@@ -328,6 +331,24 @@ async def test_get_room_model_reads_native_config_from_the_session_detail(
     # session detail carries its native-confirmed catalog.
     assert ("GET", f"/agents/sessions/{CHILD}/room") in routes(requests)
     assert ("GET", f"/agents/sessions/{CHILD}") in routes(requests)
+
+
+@pytest.mark.parametrize("native_config", [
+    "broken-envelope",
+    ["not", "a", "mapping"],
+    {"configOptions": "nope"},
+    {"configOptions": None, "modes": "nope"},
+    {"modes": ["nope"]},
+])
+async def test_get_room_model_fails_loudly_on_a_malformed_native_config(
+        monkeypatch, native_config):
+    # A malformed envelope is a platform contract change: it must never
+    # masquerade as "no native confirmation" (mirrors ts's TypeError at
+    # sessions.ts nativeConfigFromWire).
+    rest(monkeypatch, room_agents=[bound_leg(AGENT_A)],
+         detail=session_detail_row(native_config))
+    with pytest.raises(TypeError, match="Invalid native session config"):
+        await make_api().get_room_model(CHILD)
 
 
 async def test_get_room_model_reads_the_named_leg_of_a_multi_agent_child(monkeypatch):
