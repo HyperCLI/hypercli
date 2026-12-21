@@ -611,7 +611,9 @@ export {
   type RoomRecord,
   type RoomUpdateOptions,
   type RoomUser,
+  type AcpSessionNativeConfig,
 } from './sessions.js';
+export { getRoomModel, resumeRoomSession, setRoomModel } from './room-config.js';
 export {
   KeychainAPI,
   type KeychainStanza,

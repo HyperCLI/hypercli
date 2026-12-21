@@ -13,7 +13,7 @@ import { checkRoomSettings, checkRoomText } from './room-prompt.js';
 import { personaResolutionFromData, type PersonaResolution } from './personas.js';
 import type { SessionSnapshot } from './acp.js';
 import type { TalkCause } from './voice-transcription-session.js';
-import type { McpServer } from '@agentclientprotocol/sdk';
+import type { McpServer, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk';
 import { isSupportedArtifactInteraction, type ArtifactInteractionDictionary } from './artifacts.js';
 
 /** Stored standard setup for one platform session's agent leg. */
@@ -54,6 +54,21 @@ export interface SessionImportOutcome {
   retained_rows: number;
 }
 
+/**
+ * Native-confirmed ACP config evidence persisted for one agent leg (backend
+ * `SessionParticipant.native_config`): what the runtime actually confirmed,
+ * projected from `session/resume`, `session/new`, `session/set_config_option`
+ * responses and `config_option_update` observations. Readable from the session
+ * detail without a live connection; a null field means the runtime confirmed
+ * nothing for it, not that the value is unknown to the platform.
+ */
+export interface AcpSessionNativeConfig {
+  /** The leg's native-confirmed option catalog (model/thought-level/mode categories on rooms). */
+  configOptions: SessionConfigOption[] | null;
+  /** The leg's native-confirmed mode state. */
+  modes: SessionModeState | null;
+}
+
 /** One `session_participants` row as embedded in the session catalog (backend `SessionParticipant`). */
 export interface AcpSessionParticipant {
   kind: 'user' | 'agent';
@@ -62,6 +77,8 @@ export interface AcpSessionParticipant {
   internalSessionId: string | null;
   /** Participant's durable delivery cursor (seq) in this session. */
   cursorPos: number;
+  /** The agent leg's native-confirmed config evidence; null for user participants, unbound legs and older servers. */
+  nativeConfig: AcpSessionNativeConfig | null;
 }
 
 /** One `agent_sessions` row as the catalog sees it (backend `SessionListItem`). summaryText doubles as the display title. */
@@ -513,6 +530,27 @@ function pick<T>(row: Record<string, unknown>, snake: string, camel: string): T 
   return value as T | undefined;
 }
 
+/**
+ * Parse the backend participant `native_config`. Absent (older servers) and
+ * null both read as null — never a silent absence of the leg's evidence; a
+ * malformed envelope is a contract change and fails loudly. Catalog entries
+ * pass through verbatim: they are native-owned ACP objects, exactly like the
+ * catalogs `session/resume` and `session/set_config_option` carry.
+ */
+function nativeConfigFromWire(value: unknown): AcpSessionNativeConfig | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid native session config');
+  const { configOptions, modes } = value as { configOptions?: unknown; modes?: unknown };
+  if (!(configOptions === undefined || configOptions === null || Array.isArray(configOptions))
+      || !(modes === undefined || modes === null || (typeof modes === 'object' && !Array.isArray(modes)))) {
+    throw new TypeError('Invalid native session config');
+  }
+  return {
+    configOptions: Array.isArray(configOptions) ? configOptions as SessionConfigOption[] : null,
+    modes: modes === undefined || modes === null ? null : modes as SessionModeState,
+  };
+}
+
 function participantFromWire(row: Record<string, unknown>): AcpSessionParticipant {
   const kind = row.kind;
   const cursorPos = pick<unknown>(row, 'cursor_pos', 'cursorPos');
@@ -521,6 +559,7 @@ function participantFromWire(row: Record<string, unknown>): AcpSessionParticipan
     participantId: String(pick<unknown>(row, 'participant_id', 'participantId') ?? ''),
     internalSessionId: pick<string>(row, 'internal_session_id', 'internalSessionId') ?? null,
     cursorPos: typeof cursorPos === 'number' ? cursorPos : Number(cursorPos ?? 0),
+    nativeConfig: nativeConfigFromWire(pick<unknown>(row, 'native_config', 'nativeConfig')),
   };
 }
 

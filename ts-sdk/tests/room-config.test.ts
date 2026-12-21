@@ -1,0 +1,182 @@
+/**
+ * Room model-selector helpers (src/room-config.ts): composition of the pooled
+ * client's existing primitives, honest refusal handling, and catalog flow. The
+ * loopback peer mirrors the Backend's managed-lane room surface (mono
+ * agents/backend commit d027afeeb): `session/resume` and
+ * `session/set_config_option` serve the model selector, `session/prompt` and
+ * `session/close` answer the room guard's -32602, and `session/cancel` is a
+ * notification the guard refuses server-side — no reply frame exists for it.
+ */
+import { afterEach, expect, it, vi } from 'vitest';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { AddressInfo } from 'node:net';
+import { CodingAgentAcpClient, CodingAgentAcpRequestError, CodingAgentAcpUnavailableError } from '../src/acp.js';
+import { SessionsAPI, type AcpSessionNativeConfig } from '../src/sessions.js';
+import { getRoomModel, resumeRoomSession, setRoomModel } from '../src/room-config.js';
+
+const ROOM_SESSION = 'b7a3d1e2-4f50-4c6a-9d2b-8c1f0a5e6d7b';
+const AGENT_A = '3f6c9a20-1b4d-4e5f-8a7c-2d0e9f1b3a45';
+const AGENT_B = '8d1f2b34-56a7-48b9-9c01-d23e4f5a6b7c';
+const OWNER = '81c2f4e6-7a8b-49c0-b1d2-3e4f5a6b7c8d';
+
+/** The catalog the native peer confirms on resume; the switch moves its current value. */
+const CATALOG = [{ id: 'native-model-selector', category: 'model', name: 'Model', type: 'select',
+  currentValue: 'first', options: [{ value: 'first', name: 'First' }, { value: 'next', name: 'Next' }] }];
+const SWITCHED = [{ ...CATALOG[0], currentValue: 'next' }];
+
+type Frame = { jsonrpc: string; id?: number | string; method?: string; params?: unknown };
+
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+
+/** Managed-lane peer for one room child: the model-selector surface stays; direct turns answer the guard. */
+async function roomLane() {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  cleanup.push(() => new Promise<void>(resolve => { server.clients.forEach(s => s.terminate()); server.close(() => resolve()); }));
+  const sockets: WebSocket[] = [], frames: Frame[] = [];
+  let catalog = CATALOG;
+  server.on('connection', socket => {
+    sockets.push(socket);
+    socket.on('message', bytes => {
+      const frame: Frame = JSON.parse(bytes.toString());
+      frames.push(frame);
+      // A notification has no reply frame — the room guard's cancel refusal
+      // cannot reach the client over the wire, and none is fabricated.
+      if (frame.id === undefined) return;
+      const reply = (payload: { result?: unknown; error?: unknown }) =>
+        socket.send(JSON.stringify({ jsonrpc: '2.0', id: frame.id, ...payload }));
+      switch (frame.method) {
+        case 'initialize': return reply({ result: { protocolVersion: 1, agentCapabilities: {} } });
+        case 'session/list': return reply({ result: { sessions: [{ sessionId: ROOM_SESSION, cwd: '/room/child' }] } });
+        case 'session/resume': return reply({ result: { configOptions: catalog } });
+        case 'session/set_config_option':
+          catalog = SWITCHED;
+          return reply({ result: { configOptions: SWITCHED } });
+        // The room guard: a room child's turns belong to the room path only.
+        case 'session/prompt':
+          return reply({ error: { code: -32602, message: 'Room sessions take input through the room' } });
+        case 'session/close':
+          return reply({ error: { code: -32602, message: 'Room sessions close through the room only' } });
+        default: return reply({ result: {} });
+      }
+    });
+  });
+  const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const client = await CodingAgentAcpClient.connect({ url, token: 'room-key' });
+  cleanup.push(() => client.close());
+  return { client, frames, sockets, calls: (method: string) => frames.filter(f => f.method === method) };
+}
+
+/** Session-detail row for the REST read, mirroring backend `SessionStateDetail.participants`. */
+function detailRow(nativeConfig: AcpSessionNativeConfig | null, agentId = AGENT_A, secondAgent = false) {
+  return {
+    id: ROOM_SESSION,
+    participants: [
+      { kind: 'agent', participant_id: agentId, internal_session_id: 'native-9f2e', cursor_pos: 14, native_config: nativeConfig },
+      ...(secondAgent ? [{ kind: 'agent', participant_id: AGENT_B, internal_session_id: 'native-b1', cursor_pos: 9, native_config: null }] : []),
+      { kind: 'user', participant_id: OWNER, internal_session_id: null, cursor_pos: 14 },
+    ],
+  };
+}
+
+it('composes resume hydration and the model switch for a room child over one connection', async () => {
+  const lane = await roomLane();
+  // Hydration: resumeRoomSession wraps resumeSession; the response carries the
+  // native catalog and the client serves it for the switch.
+  const resumed = await resumeRoomSession(lane.client, ROOM_SESSION);
+  expect(resumed.configOptions).toEqual(CATALOG);
+  expect(lane.calls('session/resume')).toHaveLength(1);
+  expect(lane.calls('session/resume')[0].params).toEqual({ sessionId: ROOM_SESSION, cwd: '/room/child', mcpServers: [] });
+  expect(lane.client.sessionConfigOptions(ROOM_SESSION)).toEqual(CATALOG);
+  // The switch: setRoomModel targets the hydrated catalog's model option.
+  const catalog = await setRoomModel(lane.client, ROOM_SESSION, 'next');
+  expect(catalog).toEqual(SWITCHED);
+  expect(lane.calls('session/set_config_option')).toHaveLength(1);
+  expect(lane.calls('session/set_config_option')[0].params).toEqual({
+    sessionId: ROOM_SESSION, configId: 'native-model-selector', value: 'next',
+  });
+  // The catalog flows through: the client's cache now serves the switched value.
+  expect(lane.client.sessionConfigOptions(ROOM_SESSION)).toEqual(SWITCHED);
+  expect(lane.sockets).toHaveLength(1);
+});
+
+it('surfaces the room guard honestly without recycling the connection', async () => {
+  const lane = await roomLane();
+  await resumeRoomSession(lane.client, ROOM_SESSION);
+  const capture = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);
+  // prompt: a room child's turns belong to the room path alone. The refusal
+  // is a terminal protocol failure — never retried, never an ambiguous turn.
+  const promptRefusal = await capture(lane.client.prompt(ROOM_SESSION, 'direct turn'));
+  expect(promptRefusal).toBeInstanceOf(CodingAgentAcpRequestError);
+  expect(promptRefusal).toMatchObject({ code: -32602, message: 'Room sessions take input through the room' });
+  expect((promptRefusal as CodingAgentAcpRequestError).isRetryable()).toBe(false);
+  expect((promptRefusal as CodingAgentAcpRequestError).isAmbiguousDelivery()).toBe(false);
+  // close: nothing but the room path may close a room leg; local tracking survives the refusal.
+  const closeRefusal = await capture(lane.client.closeSession(ROOM_SESSION));
+  expect(closeRefusal).toBeInstanceOf(CodingAgentAcpRequestError);
+  expect(closeRefusal).toMatchObject({ code: -32602, message: 'Room sessions close through the room only' });
+  expect(lane.client.sessionIds).toEqual([ROOM_SESSION]);
+  // cancel: the SDK sends a notification — the guard's refusal has no reply frame, so none is fabricated.
+  await expect(lane.client.cancel(ROOM_SESSION)).resolves.toBeUndefined();
+  await vi.waitFor(() => expect(lane.calls('session/cancel')).toHaveLength(1));
+  // Honest refusals never authorize socket recycling: same socket, still attached.
+  expect(lane.client.connected).toBe(true);
+  expect(lane.sockets).toHaveLength(1);
+  // The model-selector surface survives the guard refusals on the same connection.
+  expect((await resumeRoomSession(lane.client, ROOM_SESSION)).configOptions).toEqual(CATALOG);
+  expect((await setRoomModel(lane.client, ROOM_SESSION, 'next'))).toEqual(SWITCHED);
+  expect(lane.sockets).toHaveLength(1);
+});
+
+it('refuses the model switch honestly without a hydrated catalog and no wire frame', async () => {
+  const lane = await roomLane();
+  const refusal = await setRoomModel(lane.client, ROOM_SESSION, 'next').then(() => null, (error: unknown) => error);
+  expect(refusal).toBeInstanceOf(CodingAgentAcpUnavailableError);
+  expect(refusal).toMatchObject({ capability: 'session/set_config_option' });
+  expect((refusal as Error).message).toContain('no model configuration advertised');
+  expect(lane.calls('session/set_config_option')).toHaveLength(0);
+  expect(lane.calls('session/resume')).toHaveLength(0);
+  expect(lane.client.connected).toBe(true);
+});
+
+it('reads the native-confirmed model from the session detail', async () => {
+  const native: AcpSessionNativeConfig = { configOptions: CATALOG, modes: null };
+  const get = vi.fn().mockResolvedValueOnce(detailRow(native))
+    .mockResolvedValueOnce(detailRow(null))
+    // No model-category option confirmed yet: native evidence exists, the model does not.
+    .mockResolvedValueOnce(detailRow({ configOptions: [{ id: 'thought', category: 'thought_level', name: 'Thought', type: 'select', currentValue: 'high' }], modes: null }));
+  const sessions = new SessionsAPI({ get });
+  expect(await getRoomModel(sessions, ROOM_SESSION)).toBe('first');
+  expect(await getRoomModel(sessions, ROOM_SESSION)).toBeNull();
+  expect(await getRoomModel(sessions, ROOM_SESSION)).toBeNull();
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(get).toHaveBeenNthCalledWith(1, `/sessions/${ROOM_SESSION}`);
+});
+
+it('reads the catalog through the REST projection after the switch', async () => {
+  const get = vi.fn().mockResolvedValueOnce(detailRow({ configOptions: SWITCHED, modes: null }));
+  const sessions = new SessionsAPI({ get });
+  // The setter response the managed lane persisted: getRoomModel sees the switch.
+  expect(await getRoomModel(sessions, ROOM_SESSION)).toBe('next');
+});
+
+it('names the agent leg on multi-agent children and refuses unknown legs', async () => {
+  const native: AcpSessionNativeConfig = { configOptions: CATALOG, modes: null };
+  // Every read of this two-leg child serves the same detail row.
+  const get = vi.fn().mockResolvedValue(detailRow(native, AGENT_A, true));
+  const sessions = new SessionsAPI({ get });
+  expect(await getRoomModel(sessions, ROOM_SESSION, AGENT_A)).toBe('first');
+  expect(await getRoomModel(sessions, ROOM_SESSION, AGENT_B)).toBeNull();
+  await expect(getRoomModel(sessions, ROOM_SESSION, 'not-a-leg')).rejects.toThrow(
+    `No agent participant not-a-leg on session ${ROOM_SESSION}`);
+  // An unnamed read of several legs is ambiguous, not guessed.
+  await expect(getRoomModel(sessions, ROOM_SESSION)).rejects.toThrow('Name the agent');
+  expect(get).toHaveBeenCalledTimes(4);
+});
+
+it('returns null for a child with no agent leg', async () => {
+  const sessions = new SessionsAPI({ get: vi.fn().mockResolvedValue({
+    id: ROOM_SESSION, participants: [{ kind: 'user', participant_id: OWNER, internal_session_id: null, cursor_pos: 14 }] }) });
+  expect(await getRoomModel(sessions, ROOM_SESSION)).toBeNull();
+});

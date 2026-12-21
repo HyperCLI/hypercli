@@ -1172,8 +1172,8 @@ describe('session detail HTTP contract', () => {
       summaryText: sessionRow.summary_text, summaryKeywords: sessionRow.summary_keywords,
       createdAt: sessionRow.created_at, updatedAt: sessionRow.updated_at,
       participants: [
-        { kind: 'agent', participantId: AGENT_ID, internalSessionId: 'claude-session-9f2e', cursorPos: 14 },
-        { kind: 'user', participantId: USER_ID, internalSessionId: null, cursorPos: 14 },
+        { kind: 'agent', participantId: AGENT_ID, internalSessionId: 'claude-session-9f2e', cursorPos: 14, nativeConfig: null },
+        { kind: 'user', participantId: USER_ID, internalSessionId: null, cursorPos: 14, nativeConfig: null },
       ],
       private: false,
     };
@@ -1181,6 +1181,22 @@ describe('session detail HTTP contract', () => {
     expect(detail).toEqual({ ...record, lastMessageId: null, messageCount: 0, headSeq: 0, receipts: [], agentState: null });
     // The catalog read never carries state fields; only the detail read does.
     expect((await client.sessions.listSessions()).items[0]).toEqual(record);
+  });
+
+  it('parses the agent leg native_config and defaults absent or null evidence', async () => {
+    const native = {
+      configOptions: [{ id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: 'first' }],
+      modes: null,
+    };
+    const leg = sessionRow.participants[0] as Record<string, unknown>;
+    const withConfig = { ...sessionRow, participants: [{ ...leg, native_config: native }, sessionRow.participants[1]] };
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValueOnce(withConfig).mockResolvedValueOnce(sessionRow) });
+    expect((await api.getSession(SESSION_ID)).participants[0].nativeConfig).toEqual(native);
+    // Absent (older backend) is null, never a silent absence of the evidence.
+    expect((await api.getSession(SESSION_ID)).participants[0].nativeConfig).toBeNull();
+    const api2 = new SessionsAPI({ get: vi.fn().mockResolvedValueOnce(
+      { ...sessionRow, participants: [{ ...leg, native_config: 'garbage' }] }) });
+    await expect(api2.getSession(SESSION_ID)).rejects.toThrow(TypeError);
   });
 
   it('encodes the supplied platform ID without resolving runtime IDs and preserves null metadata', async () => {
@@ -1387,12 +1403,14 @@ describe('SessionsAPI (§15)', () => {
           participantId: AGENT_ID,
           internalSessionId: 'claude-session-9f2e',
           cursorPos: 14,
+          nativeConfig: null,
         },
         {
           kind: 'user',
           participantId: USER_ID,
           internalSessionId: null,
           cursorPos: 14,
+          nativeConfig: null,
         },
       ],
       private: false,
@@ -1509,6 +1527,7 @@ describe('SessionsAPI (§15)', () => {
         participantId: 'p',
         internalSessionId: null,
         cursorPos: 3,
+        nativeConfig: null,
       },
     ]);
   });
