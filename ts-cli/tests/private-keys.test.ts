@@ -14,6 +14,7 @@ import { APIError, private_, type HyperCLI, type KeychainRegisterOptions, type K
 import * as privateKeys from '../src/commands/private-keys.js';
 import { CliError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
+import { ensurePrivateCustody, sessionUuidBytes } from '../src/core/private-sessions.js';
 import type { CommandContext } from '../src/core/types.js';
 
 let stdoutChunks: string[];
@@ -61,6 +62,128 @@ const REGISTER_OK: KeychainRegisterResult = {
   p0_generation: 0,
   superseded: [],
 };
+
+describe('private-keys account and session operations', () => {
+  const session = '11111111-1111-4111-8111-111111111111';
+  const ownerId = REGISTER_OK.key_set_id;
+  const otherId = '22222222-2222-4222-8222-222222222222';
+  const uuid = sessionUuidBytes(session);
+
+  function fixture() {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const other = private_.generateKeySet();
+    const applicant = private_.keySetPublic(other);
+    const rows = [
+      { ...custody.public, key_set_id: ownerId, revoked_at: null },
+      { ...applicant, key_set_id: otherId, revoked_at: null },
+    ];
+    const dek = crypto.getRandomValues(new Uint8Array(32));
+    const own = private_.wrapDek(custody.keySet, custody.public.sig_kid, custody.public, uuid, 1, dek, 1);
+    const bag = { sessionId: session, epoch: 1, enc_v: 1, stanzas: [own] };
+    const keychain = {
+      auditView: vi.fn(async () => ({ key_sets: rows })),
+      getKeybag: vi.fn(async () => bag),
+      putKeybag: vi.fn(async (_id: string, epoch: number, _body: { stanzas: Omit<private_.Stanza, 'wrapped_at'>[] }) => ({ stored: true, epoch })),
+      recordPairing: vi.fn(async () => ({ pairing_id: session, consumed: false })),
+      requestHeal: vi.fn(async () => ({ session_id: session, asker_sig_kid: custody.public.sig_kid, refreshed: false })),
+      revoke: vi.fn(),
+    };
+    const ctx = makeCtx(vi.fn()).ctx;
+    ctx.client = async () => ({ keychain } as unknown as HyperCLI);
+    const run = (...args: string[]) => privateKeys.run(ctx, args);
+    return { ctx, run, custody, other, applicant, dek, bag, keychain, rows };
+  }
+
+  it('records only the confirmed signed pairing file and keeps the ceremony out of output', async () => {
+    const { run, applicant, custody, keychain } = fixture();
+    const file = join(home, 'admission.json');
+    const body = { pairing_id: session, applicant, admitter_sig_kid: custody.public.sig_kid,
+      admission_sig: 'signature', sas_code: 'ABCD-1234' };
+    writeFileSync(file, JSON.stringify(body));
+    await expect(run('authorize', '--file', file)).rejects.toThrow('--yes');
+    writeFileSync(file, JSON.stringify({ ...body, applicant: { ...applicant, sig_sk: 'secret' } }));
+    await expect(run('authorize', '--file', file, '--yes')).rejects.toThrow('signed pairing');
+    expect(keychain.recordPairing).not.toHaveBeenCalled();
+    writeFileSync(file, JSON.stringify(body));
+    await run('authorize', '--file', file, '--yes');
+    expect(keychain.recordPairing).toHaveBeenCalledWith(body);
+    expect(JSON.parse(stdout())).toEqual({ pairing_id: session, consumed: false });
+  });
+
+  it('reports a consumed pairing without directing the user to register again', async () => {
+    const { ctx, applicant, custody, keychain } = fixture();
+    const file = join(home, 'admission.json');
+    writeFileSync(file, JSON.stringify({ pairing_id: session, applicant, admitter_sig_kid: custody.public.sig_kid,
+      admission_sig: 'signature', sas_code: 'ABCD-1234' }));
+    keychain.recordPairing.mockResolvedValueOnce({ pairing_id: session, consumed: true });
+    await privateKeys.run({ ...ctx, output: createOutput('table'), format: 'table' }, ['authorize', '--file', file, '--yes']);
+    expect(stdout()).toContain('already consumed');
+    expect(stdout()).not.toMatch(/register/i);
+  });
+
+  it('adds only the selected wrap, preserving the existing epoch and key', async () => {
+    const { run, keychain, other, dek, custody, applicant } = fixture();
+    await run('admit', '--session', session, '--key-set', otherId);
+    const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
+    expect([sid, epoch, body.stanzas.length]).toEqual([session, 1, 1]);
+    expect(body.stanzas[0]).not.toHaveProperty('wrapped_at');
+    const stanza = { ...body.stanzas[0], wrapped_at: 1 };
+    private_.verifyStanza(private_.b64decode(custody.public.sig_pk), uuid, epoch, private_.b64decode(applicant.wrap_kid), stanza);
+    expect(private_.unwrapDek(stanza, other, uuid, epoch)).toEqual(dek);
+    expect(stdout()).not.toContain(stanza.ct);
+    expect(stdout()).not.toContain(private_.b64encode(dek));
+  });
+
+  it('rotates to a fresh key for exactly the selected holders', async () => {
+    const { run, keychain, custody, dek, bag, other, applicant } = fixture();
+    bag.stanzas.push(private_.wrapDek(custody.keySet, custody.public.sig_kid, applicant, uuid, 1, dek, 1));
+    await run('rotate', '--session', session, '--recipient', ownerId, '--recipient', otherId, '--yes');
+    const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
+    expect([sid, epoch, body.stanzas.length]).toEqual([session, 2, 2]);
+    const opened = body.stanzas.map((s, i) => private_.unwrapDek({ ...s, wrapped_at: 1 }, [custody.keySet, other][i], uuid, epoch));
+    expect(opened[0]).not.toEqual(dek);
+    expect(opened[1]).toEqual(opened[0]);
+    expect(stdout()).not.toContain(private_.b64encode(opened[0]));
+  });
+
+  it('refuses missing, duplicate, implicit, revoked and unconfirmed targets before writing', async () => {
+    const { run, keychain, bag, rows } = fixture();
+    await expect(run('rotate', '--session', session, '--recipient', ownerId)).rejects.toThrow('--yes');
+    await expect(run('rotate', '--session', session, '--yes')).rejects.toThrow('--recipient');
+    await expect(run('admit', '--session', session, '--key-set', ownerId, '--key-set', otherId)).rejects.toThrow('only once');
+    await expect(run('rotate', '--session', session, '--recipient', otherId, '--yes')).rejects.toThrow('own');
+    await expect(run('rotate', '--session', session, '--recipient', ownerId, '--recipient', ownerId, '--yes')).rejects.toThrow('duplicate');
+    await expect(run('admit', '--session', session, '--key-set', ownerId)).rejects.toThrow('already');
+    await expect(run('admit', '--session', session, '--key-set', session)).rejects.toThrow('active');
+    Object.assign(rows[1], { revoked_at: '2026-03-01' });
+    await expect(run('admit', '--session', session, '--key-set', otherId)).rejects.toThrow('active');
+    bag.stanzas = [];
+    await expect(run('admit', '--session', session, '--key-set', ownerId)).rejects.toThrow('current');
+    expect(keychain.putKeybag).not.toHaveBeenCalled();
+  });
+
+  it('does not report success or print payloads when the registry refuses a write', async () => {
+    const { run, keychain } = fixture();
+    keychain.putKeybag.mockResolvedValueOnce({ stored: false, epoch: 1 })
+      .mockRejectedValueOnce(new APIError(409, 'sensitive body'));
+    const admit = () => run('admit', '--session', session, '--key-set', otherId);
+    await expect(admit()).rejects.toThrow('did not confirm');
+    await expect(admit()).rejects.toThrow(/^private-keys admit failed \(HTTP 409\)$/);
+    expect(stdout() + stderr()).toBe('');
+  });
+
+  it('requests a heal as the local device and revokes only by confirmed exact ID', async () => {
+    const { run, keychain, custody } = fixture();
+    await run('heal', '--session', session);
+    expect(keychain.requestHeal).toHaveBeenCalledWith(session, custody.public.sig_kid);
+    await expect(run('revoke', '--key-set', otherId)).rejects.toThrow('--yes');
+    await expect(run('revoke', '--key-set', 'prefix', '--yes')).rejects.toThrow('UUID');
+    expect(keychain.revoke).not.toHaveBeenCalled();
+    await run('revoke', '--key-set', otherId, '--yes');
+    expect(keychain.revoke).toHaveBeenCalledWith(otherId);
+    expect(keychain.putKeybag).not.toHaveBeenCalled();
+  });
+});
 
 describe('hyper private-keys register', () => {
   it('mints the CLI-home custody (0600) and registers kind=cli with a verifiable PoP', async () => {

@@ -331,6 +331,18 @@ export class KeychainAPI {
     return keybagFromWire(data);
   }
 
+  /** Ask a current holder to restore this device's missing stanza. */
+  async requestHeal(sessionId: string, askerSigKid: string) {
+    const row = asRecord(await this.http.post(`/sessions/${encodeURIComponent(sessionId)}/keybag/heal`, {
+      asker_sig_kid: askerSigKid,
+    }));
+    if (row.session_id !== sessionId || row.asker_sig_kid !== askerSigKid ||
+        typeof row.refreshed !== 'boolean' || typeof row.expires_at !== 'string' || !row.expires_at) {
+      throw new Error('The keychain registry did not confirm this heal request.');
+    }
+    return { session_id: sessionId, asker_sig_kid: askerSigKid, refreshed: row.refreshed, expires_at: row.expires_at };
+  }
+
   /**
    * The bag write: creation-time wraps, admission re-wraps, heal wraps, and
    * the epoch re-key. The stanzas are ciphertext with the wrapper's
@@ -342,10 +354,8 @@ export class KeychainAPI {
       stanzas: body.stanzas,
     });
     const row = asRecord(data);
-    return {
-      stored: row.stored === true,
-      epoch: Number.isSafeInteger(row.epoch) ? row.epoch as number : epoch,
-    };
+    if (row.epoch !== epoch) throw new Error('The keychain registry did not confirm the requested epoch.');
+    return { stored: row.stored === true, epoch };
   }
 
   /**
@@ -393,6 +403,9 @@ export class KeychainAPI {
     if (pairingId.toLowerCase() !== admission.pairing_id.toLowerCase()) {
       throw new Error('The keychain registry did not confirm this pairing id.');
     }
-    return { pairing_id: pairingId, consumed: row.consumed === true };
+    if (typeof row.consumed !== 'boolean') {
+      throw new Error('The keychain registry did not confirm whether this pairing was consumed.');
+    }
+    return { pairing_id: pairingId, consumed: row.consumed };
   }
 }

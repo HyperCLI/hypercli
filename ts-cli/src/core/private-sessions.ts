@@ -40,7 +40,7 @@ export interface PrivateCustody {
   path: string;
 }
 
-function readCustody(path: string): PrivateCustody {
+export function readCustody(path: string): PrivateCustody {
   let record: CustodyRecord;
   try {
     record = JSON.parse(readFileSync(path, 'utf8')) as CustodyRecord;
@@ -155,7 +155,7 @@ export class PrivateNotAdmittedError extends Error {
   constructor(detail: string) {
     super(
       `this CLI key is registered but not admitted (${detail}). ` +
-      'An already-admitted client — the desktop app — must wrap the session DEK for this key; ' +
+      'A current holder must wrap the session DEK for this key with private-keys admit or the desktop app; ' +
       'the CLI never admits itself, and the turn is not sent in plaintext.',
     );
     this.name = 'PrivateNotAdmittedError';

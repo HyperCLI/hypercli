@@ -13,14 +13,14 @@
  * admitter's signed admission body.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { APIError, private_ } from '@hypercli.com/sdk';
+import { APIError, type KeychainAPI, private_ } from '@hypercli.com/sdk';
 import { CliError, UsageError } from '../core/errors.js';
-import { parseCommandArgs, parseUniversal } from '../core/argv.js';
+import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import type { CommandContext } from '../core/types.js';
 import { renderGroupHelp } from '../core/help.js';
-import { cliPrivateKeysPath, ensurePrivateCustody } from '../core/private-sessions.js';
+import { cliPrivateKeysPath, ensurePrivateCustody, readCustody, sessionUuidBytes } from '../core/private-sessions.js';
 const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode, unwrapDek,
         pairingSide, exchangeLine, ceremonySas, sasDigits, admissionMessage, sign,
         signProofOfPossession } = private_;
@@ -28,14 +28,129 @@ const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode, 
 interface Stanza { recipient_kid: string; kem: string; enc: string; ct: string; wrapped_by: string; wrapped_at: number; sig: string; }
 
 export const name = 'private-keys';
-export const summary = 'Private-sessions key holder: mint, register, show, pair and open key material (0600 custody).';
+export const summary = 'Manage private-session devices, pairing, access and session key rotation.';
 export const usage = [
   'hyper private-keys mint [--out FILE]',
   'hyper private-keys register [--key-file FILE] [--label TEXT] [--pairing-id UUID]',
   'hyper private-keys show [FILE]',
   'hyper private-keys pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
+  'hyper private-keys authorize --file SIGNED_PAIRING_JSON --yes',
+  'hyper private-keys admit --session UUID --key-set UUID [--key-file FILE]',
+  'hyper private-keys heal --session UUID [--key-file FILE]',
+  'hyper private-keys revoke --key-set UUID --yes',
+  'hyper private-keys rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
   'hyper private-keys open --key-file FILE --bag JSON --session HEX',
 ];
+
+function uuid(value: unknown, flag: string): string {
+  if (typeof value !== 'string' || !FULL_UUID.test(value)) throw new UsageError(`--${flag} requires a full UUID`);
+  return value.toLowerCase();
+}
+
+function signedPairing(file: unknown): Parameters<KeychainAPI['recordPairing']>[0] {
+  if (typeof file !== 'string') throw new UsageError('authorize requires --file');
+  // Never send arbitrary file contents (particularly a custody record) to the registry.
+  try {
+    const body = JSON.parse(readFileSync(file, 'utf8'));
+    const fields = (row: Record<string, unknown>, names: string[]) =>
+      Object.keys(row).length === names.length && names.every(key => typeof row[key] === 'string' && row[key]);
+    const { applicant, ...rest } = body;
+    if (fields(rest, ['pairing_id', 'sas_code', 'admitter_sig_kid', 'admission_sig']) &&
+        fields(applicant, ['sig_kid', 'sig_pk', 'wrap_kid', 'wrap_pk']) && FULL_UUID.test(body.pairing_id)) {
+      sasDigits(body.sas_code);
+      return body;
+    }
+  } catch { /* Do not echo the file or a parser excerpt. */ }
+  throw new UsageError('expected a signed pairing JSON body from private-keys pair');
+}
+
+async function manage(ctx: CommandContext, args: string[], verb: string) {
+  // Collect repeats so a second selector can never silently replace the first.
+  const strings = { type: 'string', multiple: true } as const;
+  const yes = { type: 'boolean' } as const;
+  const sessionOptions = { session: strings, 'key-file': strings };
+  const { values, positionals } = parseCommandArgs(args,
+    verb === 'authorize' ? { file: strings, yes } :
+    verb === 'revoke' ? { 'key-set': strings, yes } :
+    verb === 'rotate' ? { ...sessionOptions, recipient: strings, yes } :
+    verb === 'admit' ? { ...sessionOptions, 'key-set': strings } : sessionOptions);
+  if (positionals.length !== 1) throw new UsageError(`unexpected argument for ${verb}`);
+  const one = (flag: string) => {
+    const entries = values[flag] as string[] | undefined;
+    if (entries && entries.length !== 1) throw new UsageError(`specify --${flag} only once`);
+    return entries?.[0];
+  };
+  if (['authorize', 'revoke', 'rotate'].includes(verb) && !values.yes) {
+    throw new UsageError(`private-keys ${verb} requires --yes`);
+  }
+  if (verb === 'authorize') {
+    const body = signedPairing(one('file'));
+    const receipt = await (await ctx.client()).keychain.recordPairing(body);
+    ctx.output.result(receipt, receipt.consumed
+      ? `Pairing ${receipt.pairing_id} was already consumed.`
+      : `Recorded pairing ${receipt.pairing_id}. Register the device before admitting it to a session.`);
+    return;
+  }
+  if (verb === 'revoke') {
+    const id = uuid(one('key-set'), 'key-set');
+    await (await ctx.client()).keychain.revoke(id);
+    ctx.output.result({ revoked: true, key_set_id: id }, `Revoked ${id} account-wide. Rotate affected sessions to protect future turns.`);
+    return;
+  }
+  const sid = uuid(one('session'), 'session');
+  const rotating = verb === 'rotate';
+  const ids = rotating ? ((values.recipient ?? []) as string[]).map(id => uuid(id, 'recipient'))
+    : verb === 'admit' ? [uuid(one('key-set'), 'key-set')] : [];
+  if (rotating && !ids.length) throw new UsageError('rotate requires an explicit --recipient for every retained key set');
+  if (new Set(ids).size !== ids.length) throw new UsageError('duplicate --recipient');
+  const custody = readCustody(one('key-file') ?? cliPrivateKeysPath());
+  const { keychain } = await ctx.client();
+  if (verb === 'heal') {
+    const receipt = await keychain.requestHeal(sid, custody.public.sig_kid);
+    ctx.output.result(receipt, `Requested a new stanza for ${sid}. A current holder must admit this device.`);
+    return;
+  }
+
+  const [bag, view] = await Promise.all([keychain.getKeybag(sid), keychain.auditView()]);
+  const own = bag.stanzas.find(s => s.recipient_kid === custody.public.wrap_kid);
+  if (bag.sessionId !== sid || bag.state || bag.enc_v !== 1 || bag.epoch < 1 || !own ||
+      !view.key_sets.some(row => row.wrap_kid === custody.public.wrap_kid &&
+        row.sig_kid === custody.public.sig_kid && row.revoked_at === null)) {
+    throw new CliError('This device needs a current session stanza to admit or rotate.');
+  }
+  const targets = ids.map(id => {
+    const row = view.key_sets.find(key => key.key_set_id === id && key.revoked_at === null);
+    if (!row) throw new CliError(`No active key set ${id}`);
+    const [sig, wrap] = private_.validatePublicKeySet(row.sig_pk, row.wrap_pk);
+    if (sig !== row.sig_kid || wrap !== row.wrap_kid) throw new CliError('Inconsistent device identity');
+    return row;
+  });
+  if (rotating && !targets.some(row => row.wrap_kid === custody.public.wrap_kid)) {
+    throw new UsageError('include your own key set as a --recipient');
+  }
+  if (!rotating && bag.stanzas.some(s => s.recipient_kid === targets[0].wrap_kid)) {
+    throw new CliError('This key set already holds a current stanza.');
+  }
+  const bytes = sessionUuidBytes(sid);
+  const wrapper = view.key_sets.find(row => row.sig_kid === own.wrapped_by);
+  if (!wrapper) throw new CliError('Unknown signer of the current stanza');
+  private_.verifyStanza(b64decode(wrapper.sig_pk), bytes, bag.epoch, b64decode(own.recipient_kid), own);
+  const dek = unwrapDek(own, custody.keySet, bytes, bag.epoch);
+  const epoch = rotating ? bag.epoch + 1 : bag.epoch;
+  try {
+    if (rotating) crypto.getRandomValues(dek);
+    const stanzas = targets.map(row => {
+      const { wrapped_at, ...write } = private_.wrapDek(custody.keySet, custody.public.sig_kid, row, bytes, epoch, dek, 0);
+      return write;
+    });
+    const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 1, stanzas });
+    if (!receipt.stored || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
+    ctx.output.result({ session_id: sid, epoch, key_set_ids: ids, stored: true },
+      `${rotating ? 'Rotated' : 'Admitted to'} session ${sid} at epoch ${epoch}: ${ids.join(', ')}`);
+  } finally {
+    dek.fill(0);
+  }
+}
 
 /** One line from stdin (the ceremony's peer ferry). */
 function readStdinLine(): Promise<string> {
@@ -68,8 +183,21 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const scan = parseUniversal(args);
   const [verb] = scan.positionals;
   if (scan.help || !verb) {
-    process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
+    process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n\n` +
+      'Authorize only after comparing both pairing codes. Registering a device gives it no session access.\n' +
+      'A current holder uses admit to grant access or fulfill a heal request for one session.\n' +
+      'Revoke removes a device account-wide. Rotate each affected session for future turns;\n' +
+      'list every recipient explicitly, including your own key set and the runtime host.\n');
     return;
+  }
+  if (['authorize', 'admit', 'heal', 'revoke', 'rotate'].includes(verb)) {
+    try {
+      return await manage(ctx, args, verb);
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      const status = error instanceof APIError ? ` (HTTP ${error.statusCode})` : '';
+      throw new CliError(`private-keys ${verb} failed${status}`);
+    }
   }
   const parsed = parseCommandArgs(args, {
     out: { type: 'string' },
@@ -156,7 +284,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         ['sig_kid', custody.public.sig_kid],
         ['wrap_kid', custody.public.wrap_kid],
       ].map(([key, value]) => `${key.padEnd(11)}  ${value}`).join('\n')
-        + '\n\nregistered, NOT admitted: an already-admitted client (the desktop app)\n'
+        + '\n\nregistered, NOT admitted: an already-admitted client\n'
         + 'must wrap the session DEK for this key before private sessions work.\n'
         + 'The CLI never admits itself and never sends plaintext.',
     );
@@ -228,7 +356,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         admission_sig: signature,
       }, null, 2);
       ctx.output.result(JSON.parse(body) as object, body);
-      process.stderr.write('post this body to POST /keys/pairing\n');
+      process.stderr.write('After comparing the codes, save this body and run hyper private-keys authorize --file FILE --yes\n');
     }
     return;
   }

@@ -66,7 +66,7 @@ interface Exercise {
   keybagRequests: number;
 }
 
-async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'no-custody' | 'resume' = 'admitted'): Promise<Exercise> {
+async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted'): Promise<Exercise> {
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
   const requests: string[] = [];
@@ -91,6 +91,11 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'no-c
       keybagRequests += 1;
       if (mode === 'key-missing') {
         res.end(JSON.stringify({ sessionId: SID, epoch: 1, state: 'key_missing', enc_v: 1, stanzas: [] }));
+        return;
+      }
+      if (mode === 'stanza-missing') {
+        const stanza = wrapDek(wrapperKeys, wrapperPublic.sig_kid, wrapperPublic, SESSION_UUID, 2, DEK, 1_700_000_000);
+        res.end(JSON.stringify({ sessionId: SID, epoch: 2, enc_v: 1, stanzas: [stanza] }));
         return;
       }
       const stanza = stanzaForCli();
@@ -211,6 +216,14 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     expect(run.stderr).toContain('registered but not admitted');
     expect(run.stderr).toContain('the session has no keybag yet');
     // Nothing was ever sent: no plaintext, no sealed prompt.
+    expect(run.frames).toHaveLength(0);
+  });
+
+  it('sends no resumed prompt when only another device has a current stanza', async () => {
+    const run = await exercise(['--session', SID], 'stanza-missing');
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('the session keybag holds no stanza for this key');
     expect(run.frames).toHaveLength(0);
   });
 

@@ -159,27 +159,20 @@ reactions; the text is in the `acp` field of `--json` output.
 
 ### Private agents
 
-An agent created with `--private` runs the same `chat` command, but the lane is
-sealed end to end: the prompt is encrypted before it leaves this machine, the
-reply is decrypted from the legged updates, and the platform only ever relays
-ciphertext. Nothing changes about the flags — the CLI detects the private
-marker.
+For an agent created with `--private`, `chat` encrypts the prompt locally and
+decrypts the reply on this machine. Register this device first:
 
 ```bash
 hyper private-keys register --label laptop
-hyper agents create quiet-demo --runtime opencode --private
-hyper agents start quiet-demo
-hyper agents chat quiet-demo "Summarize the project" --permissions auto
-hyper agents chat quiet-demo "Continue" --session <session_id>
 ```
 
-The one-time setup is `hyper private-keys register`: it mints this machine's
-key set into `$HYPER_HOME/private-keys.json` (mode 0600, never inside `.hyper`
-or the agent's sync root) and registers its public half. Registration is not
-admission: until an already-admitted client — the desktop app — wraps the
-session key for this key, `chat` refuses with the explicit not-admitted error
-and sends nothing. The CLI never admits itself and never falls back to
-plaintext.
+On a device that already holds the session key, run
+`hyper private-keys admit --session UUID --key-set UUID` with the session ID
+and the new device's `key_set_id`. Then use
+`hyper agents chat AGENT_ID PROMPT --session UUID` on the new device.
+`chat` reads the default custody file under `$HYPER_HOME`. Without a current
+key for this device, it refuses the prompt. Creating a private agent alone
+doesn't set up a session key.
 
 `--session` resumes a private session exactly as a public one, and the
 per-session message counter is persisted under `$HYPER_HOME` so a resumed turn

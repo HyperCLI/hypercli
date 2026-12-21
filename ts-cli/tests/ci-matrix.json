@@ -792,7 +792,8 @@
     },
     "private-keys": {
       "tests": [
-        "ci-matrix"
+        "ci-matrix",
+        "private-keys"
       ],
       "windows": true,
       "smokes": [
@@ -830,7 +831,12 @@
             "pair",
             "--help"
           ]
-        }
+        },
+        { "argv": ["authorize", "--help"] },
+        { "argv": ["admit", "--help"] },
+        { "argv": ["heal", "--help"] },
+        { "argv": ["revoke", "--help"] },
+        { "argv": ["rotate", "--help"] }
       ]
     },
     "role": {

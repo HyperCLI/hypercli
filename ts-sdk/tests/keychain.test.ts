@@ -41,6 +41,15 @@ const AUDIT = {
 };
 
 describe('Keychain SDK', () => {
+  it('asks for a heal for exactly one session and signing identity', async () => {
+    const receipt = { session_id: 'sid', asker_sig_kid: 'kid', refreshed: false, expires_at: '2026-03-03T00:00:00Z' };
+    const post = vi.fn().mockResolvedValueOnce(receipt).mockResolvedValueOnce({ ...receipt, session_id: 'other' });
+    const api = new KeychainAPI(httpMock({ post }));
+    await expect(api.requestHeal('sid', 'kid')).resolves.toEqual(receipt);
+    expect(post).toHaveBeenCalledWith('/sessions/sid/keybag/heal', { asker_sig_kid: 'kid' });
+    await expect(api.requestHeal('sid', 'kid')).rejects.toThrow('did not confirm');
+  });
+
   it('registers a key set over POST /keys/register with the exact body', async () => {
     const post = vi.fn().mockResolvedValue({
       key_set_id: '55555555-5555-4555-8555-555555555555', generation: 2,
@@ -206,6 +215,13 @@ describe('Keychain SDK', () => {
 
     expect(put.mock.calls[0][1]).toEqual({ enc_v: 1, stanzas: [] });
   });
+
+  it('requires the registry to acknowledge the written epoch', async () => {
+    const put = vi.fn().mockResolvedValueOnce({ stored: true }).mockResolvedValueOnce({ stored: true, epoch: 1 });
+    const api = new KeychainAPI(httpMock({ put }));
+    await expect(api.putKeybag('sid', 2, { stanzas: [] })).rejects.toThrow('requested epoch');
+    await expect(api.putKeybag('sid', 2, { stanzas: [] })).rejects.toThrow('requested epoch');
+  });
 });
 
 describe('the keychain registry mutations', () => {
@@ -284,6 +300,19 @@ describe('the keychain registry mutations', () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]).toEqual(['/keys/pairing', ADMISSION]);
     expect(receipt).toEqual({ pairing_id: ADMISSION.pairing_id, consumed: false });
+  });
+
+  it.each([{}, { consumed: null }, { consumed: 0 }, { consumed: 'false' }])(
+    'rejects a pairing receipt without a boolean consumption state: %j', async fields => {
+      const post = vi.fn().mockResolvedValue({ pairing_id: ADMISSION.pairing_id, ...fields });
+      await expect(new KeychainAPI(httpMock({ post })).recordPairing(ADMISSION)).rejects.toThrow('consumed');
+    },
+  );
+
+  it('preserves a consumed pairing receipt', async () => {
+    const receipt = { pairing_id: ADMISSION.pairing_id, consumed: true };
+    const post = vi.fn().mockResolvedValue(receipt);
+    await expect(new KeychainAPI(httpMock({ post })).recordPairing(ADMISSION)).resolves.toEqual(receipt);
   });
 
   it('matches the registry’s canonical pairing id case-insensitively', async () => {
