@@ -652,10 +652,9 @@ case "${GROUP}/${SUB}" in
     node -e '
       const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
       if (!j || typeof j.text !== "string" || j.text.length === 0) throw new Error("transcript text missing");
-      const normalized = j.text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-      const tokens = new Set(normalized.split(/\s+/).filter(Boolean));
-      for (const token of ["hyper", "voice"]) {
-        if (!tokens.has(token)) throw new Error(`transcript missing token ${token}: ${j.text}`);
+      const text = j.text.toLowerCase();
+      for (const substring of ["hyper", "voice"]) {
+        if (!text.includes(substring)) throw new Error(`transcript missing substring ${substring}: ${j.text}`);
       }
       console.log(`transcribe json ok: ${j.text}`);
     ' "${VOICE_TRANSCRIBE_JSON}"

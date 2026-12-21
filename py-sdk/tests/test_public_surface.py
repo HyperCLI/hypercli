@@ -194,6 +194,7 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "RuntimeIdentity",
         "RuntimeLoginSession",
         "RoomAgent",
+        "RoomAgentReceipt",
         "RoomParticipant",
         "RoomParticipants",
         "RoomAttachment",
