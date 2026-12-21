@@ -212,7 +212,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     process.stderr.write('paste the peer\'s exchange line, then press enter:\n');
     const peerLine = await readStdinLine();
     const code = ceremonySas(side, admitter !== undefined, id, peerLine);
-    process.stderr.write('SAS: compare these 16 digits with the peer:\n');
+    process.stderr.write('SAS: compare this code with the peer:\n');
     ctx.output.result({ sas: code }, `SAS: ${code}`);
     if (admitter) {
       const peer = JSON.parse(peerLine) as { key_set?: { sig_pk: string; wrap_pk: string; sig_kid: string; wrap_kid: string } };

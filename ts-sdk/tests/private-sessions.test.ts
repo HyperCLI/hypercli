@@ -27,7 +27,14 @@ const FIXTURE = golden as {
     prompt: { aad: string; sealed: { ciphertext: string; leg: LegRecord } };
     update: { aad: string; sealed: { ciphertext: string; leg: LegRecord } };
   };
+  sas: { admitter_seed: string; applicant_seed: string; pairing_id: string; code: string; canonical: string };
 };
+
+/** The 32-character unambiguous SAS alphabet: 0-9 and A-Z minus I, L,
+ * O, U — the crate's `SAS_ALPHABET` twin, pinned as a literal so a
+ * drift in either stack fails here. */
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const GROUPED = new RegExp(`^[${ALPHABET}]{4}-[${ALPHABET}]{4}$`);
 
 const SESSION_UUID = hexToBytes("000102030405060708090a0b0c0d0e0f");
 const WRAPPER_SEED = new Uint8Array(32).fill(0x11);
@@ -242,7 +249,7 @@ describe("B6 — the pairing ceremony core (the exchange-line ferry)", () => {
     const admitterCode = ceremonySas(admitter, true, id, applicantLine);
     const applicantCode = ceremonySas(applicant, false, id, admitterLine);
     expect(admitterCode).toBe(applicantCode);
-    expect(admitterCode).toMatch(/^\d{4} \d{4} \d{4} \d{4}$/);
+    expect(admitterCode).toMatch(GROUPED);
     // A forged commitment in the peer line is refused.
     const forged = JSON.parse(applicantLine) as Record<string, string>;
     forged.commitment = b64encode(new Uint8Array(32).fill(9));
@@ -250,18 +257,98 @@ describe("B6 — the pairing ceremony core (the exchange-line ferry)", () => {
   });
   it("the admission message bytes match the crate's pin", () => {
     const id = new Uint8Array(16).fill(0x11);
-    const message = admissionMessage(id, "0123456789012345",
+    const message = admissionMessage(id, "83DCH5N9",
       new Uint8Array(32).fill(0x21), new Uint8Array(32).fill(0x22));
     const expected = new Uint8Array([
       ...new TextEncoder().encode("hypercli/pairing/v1"),
       ...id,
-      ...new TextEncoder().encode("0123456789012345"),
+      ...new TextEncoder().encode("83DCH5N9"),
       ...new Uint8Array(32).fill(0x21),
       ...new Uint8Array(32).fill(0x22),
     ]);
     expect(bytesToHex(message)).toBe(bytesToHex(expected));
-    expect(sasDigits("0123 4567 8901 2345")).toBe("0123456789012345");
-    expect(() => sasDigits("012345678901234")).toThrow();
+  });
+});
+
+describe("the v2 SAS format (the crate's twin, pinned identically)", () => {
+  it("the seeded golden ceremony is the cross-stack vector", () => {
+    // golden.json's `sas` section — the SAME vector the Rust golden test
+    // asserts and the Python mirror re-derives independently: the
+    // identical 8 characters, the grouped rendering.
+    const admitter = pairingSide(hexToBytes(FIXTURE.sas.admitter_seed));
+    const applicant = pairingSide(hexToBytes(FIXTURE.sas.applicant_seed));
+    const id = hexToBytes(FIXTURE.sas.pairing_id);
+    const applicantLine = exchangeLine(applicant);
+    const admitterLine = exchangeLine(admitter);
+    const admitterCode = ceremonySas(admitter, true, id, applicantLine);
+    const applicantCode = ceremonySas(applicant, false, id, admitterLine);
+    expect(admitterCode).toBe(applicantCode);
+    expect(admitterCode).toBe(FIXTURE.sas.code);
+    expect(FIXTURE.sas.code).toBe("83DC-H5N9");
+    expect(sasDigits(FIXTURE.sas.code)).toBe(FIXTURE.sas.canonical);
+    expect(FIXTURE.sas.canonical).toBe("83DCH5N9");
+    // The label pin: the commitment is exactly the documented v2
+    // preimage — a v1 regression fails here first.
+    expect(bytesToHex(admitter.commitment)).toBe(bytesToHex(new Uint8Array(sha256(
+      concat(new TextEncoder().encode("hypercli/sas/v2"), new TextEncoder().encode("commit"), admitter.public),
+    ))));
+  });
+  it("the code draws from the 32-character alphabet across seeded ceremonies", () => {
+    const seen = new Set<string>();
+    for (let seed = 0; seed < 64; seed++) {
+      const admitter = pairingSide(new Uint8Array(32).fill(seed));
+      const applicant = pairingSide(new Uint8Array(32).fill(seed ^ 0x5A));
+      const z = shared(admitter, applicant.public);
+      const code = sasCode(new TextEncoder().encode("distribution"), admitter.public, applicant.public, z);
+      expect(code).toMatch(GROUPED);
+      const canonical = sasDigits(code);
+      expect(canonical).toHaveLength(8);
+      for (const character of canonical) {
+        expect(ALPHABET).toContain(character);
+        seen.add(character);
+      }
+    }
+    expect(seen.size).toBe(32);
+  });
+  it("normalization accepts the one identical rule", () => {
+    // Hyphens strip wherever they appear — the separator is
+    // presentation only, so a stray position is never an error; the
+    // case fold is ASCII-scoped; whitespace is the crate's
+    // `is_ascii_whitespace` class.
+    expect(sasDigits("83DCH5N9")).toBe("83DCH5N9");
+    expect(sasDigits("83DC-H5N9")).toBe("83DCH5N9");
+    expect(sasDigits("83dc-h5n9")).toBe("83DCH5N9");
+    expect(sasDigits(" 83-DC H5\nN9\t")).toBe("83DCH5N9");
+    expect(sasDigits("8-3-D-C-H-5-N-9")).toBe("83DCH5N9");
+    expect(sasDigits("-83DCH5N9-")).toBe("83DCH5N9");
+    expect(sasDigits("83DC\fH5N9")).toBe("83DCH5N9");
+  });
+  it("normalization refuses loudly outside the alphabet", () => {
+    // Too short, too long, the excluded glyphs (case-folded included),
+    // punctuation, non-ASCII lookalikes, and the whitespace class's
+    // deliberate exclusion of the vertical tab.
+    for (const rejected of [
+      "83DCH5N", "83DCH5N90",
+      "83DC-H5NI", "83DC-H5NL", "83DC-H5NO", "83DC-H5NU", "83dc-h5ni",
+      "83DC_H5N9", "83DC.H5N9",
+      "83DCH5Nı", "83DCH5Nſ", "83DCH5NÉ",
+      "83DC\vH5N9",
+      "", "--------",
+    ]) {
+      expect(() => sasDigits(rejected)).toThrow(SasError);
+    }
+  });
+  it("the key set stays out of the preimage", () => {
+    // The owner's ruling pinned: the line may carry the applicant's key
+    // set (its persistent identity), and the code must not move — the
+    // SAS compares the channel, never the enrollee.
+    const admitter = pairingSide(hexToBytes(FIXTURE.sas.admitter_seed));
+    const applicant = pairingSide(hexToBytes(FIXTURE.sas.applicant_seed));
+    const id = hexToBytes(FIXTURE.sas.pairing_id);
+    const set = generateKeySet();
+    const bare = ceremonySas(admitter, true, id, exchangeLine(applicant));
+    const carried = ceremonySas(admitter, true, id, exchangeLine(applicant, keySetPublic(set)));
+    expect(carried).toBe(bare);
   });
 });
 
@@ -283,7 +370,7 @@ describe("F4 — the SAS channel with the small-order abort", () => {
     const z2 = shared(applicant, admitter.public);
     expect(bytesToHex(z1)).toBe(bytesToHex(z2));
     const code = sasCode(new TextEncoder().encode("pair-1"), admitter.public, applicant.public, z1);
-    expect(code).toMatch(/^\d{4} \d{4} \d{4} \d{4}$/);
+    expect(code).toMatch(GROUPED);
     expect(() => shared(admitter, new Uint8Array(32))).toThrow(SasError);
   });
 });

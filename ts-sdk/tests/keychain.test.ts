@@ -36,7 +36,7 @@ const AUDIT = {
     created_at: '2026-12-01T00:00:00Z', invalidated_at: null }],
   pairing_admissions: [{ pairing_id: '44444444-4444-4444-8444-444444444444',
     admitter_sig_kid: 'sig-kid-0', applicant_sig_kid: 'sig-kid-1',
-    applicant_wrap_kid: 'wrap-kid-1', sas_digits: '0123456789012345',
+    applicant_wrap_kid: 'wrap-kid-1', sas_digits: '83DCH5N9',
     created_at: '2026-12-01T00:00:00Z', consumed_at: '2026-12-01T01:00:00Z' }],
 };
 

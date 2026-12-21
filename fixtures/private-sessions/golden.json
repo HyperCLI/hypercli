@@ -60,6 +60,13 @@
       }
     }
   },
+  "sas": {
+    "admitter_seed": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "applicant_seed": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+    "canonical": "83DCH5N9",
+    "code": "83DC-H5N9",
+    "pairing_id": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+  },
   "session_uuid": "000102030405060708090a0b0c0d0e0f",
   "version": 1,
   "wire_session_id": "golden-wire-session"
