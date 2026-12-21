@@ -3100,9 +3100,11 @@ export class Agent {
    * session.
    *
    * `transport: 'direct'` dials the agent-keyed `/ws` bridge instead
-   * (`?agent_id&token`), the pre-proxy path. Infra/debug only: `/ws` is
-   * being hardened to runtime + backend-service identities, and combining
-   * it with `sessionId` throws (the bridge has no session binding).
+   * (`?agent_id&token`), the pre-proxy path. Infra/debug only: the raw
+   * `/ws` client lane serves the agent-owner class — the owner and
+   * owner-bound keys, entitlement-filtered by the per-session grant
+   * check — and combining it with `sessionId` throws (the bridge has no
+   * session binding).
    *
    * The ACP `initialize` handshake offers protocol version 1 only
    * (see `client.negotiatedProtocolVersion`). The proxy authority is
