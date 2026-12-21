@@ -80,7 +80,10 @@ fn additional_child_and_participant_settings() {
         ] {
             assert_eq!(result.prompt.as_deref(), Some(""));
             assert_eq!(result.prompt_conflict, Some(true));
-            assert_eq!(result.room.purpose, "old");
+            let hypercli_sdk::RoomParticipantReceipt::Joined(room) = result.room else {
+                panic!("expected the joined room")
+            };
+            assert_eq!(room.purpose, "old");
         }
     });
     for request in [child, legacy, participant] {
@@ -181,6 +184,7 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
                 "rules": ["be kind"], "status": "live",
                 "created_at": "2026-01-01T00:00:00Z",
                 "token_limit": null, "agent_turn_limit": 25,
+                "viewer_role": "owner",
                 "session_id": "99999999-9999-9999-9999-999999999999",
             })
             .to_string(),
@@ -220,6 +224,10 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
                     "id": "99999999-9999-9999-9999-999999999999",
                     "room_id": "11111111-2222-3333-4444-555555555555",
                     "title": "Ops", "token_limit": null, "agent_turn_limit": null,
+                }, {
+                    "id": "88888888-8888-8888-8888-888888888888",
+                    "room_id": "11111111-2222-3333-4444-555555555555",
+                    "title": "Triage", "has_access": false,
                 }],
                 "next_cursor": null,
             })
@@ -273,6 +281,7 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
             .unwrap();
         assert_eq!(created.parent.id, "11111111-2222-3333-4444-555555555555");
         assert_eq!(created.parent.agent_turn_limit, Some(25));
+        assert_eq!(created.parent.viewer_role.as_deref(), Some("owner"));
         assert_eq!(
             created.session_id.as_deref(),
             Some("99999999-9999-9999-9999-999999999999")
@@ -283,6 +292,7 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
             .await
             .unwrap();
         assert_eq!(detail.id, created.parent.id);
+        assert_eq!(detail.viewer_role, None);
         assert_eq!(detail.rules, vec!["be kind".to_owned()]);
         let page = client.rooms().list_rooms(Some("page-2")).await.unwrap();
         assert_eq!(page.items.len(), 1);
@@ -293,6 +303,10 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
             .await
             .unwrap();
         assert_eq!(children.items[0].id, "99999999-9999-9999-9999-999999999999");
+        assert_eq!(children.items[0].has_access, None);
+        assert_eq!(children.items[1].has_access, Some(false));
+        assert_eq!(children.items[1].title.as_deref(), Some("Triage"));
+        assert_eq!(children.items[1].agent_turn_limit, None);
         let record = client
             .rooms()
             .get_room_session("room session")
@@ -372,6 +386,16 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
         .match_body(Matcher::Json(body.clone()))
         .with_body(receipt.to_string())
         .create();
+    receipt["id"] = json!("member-2");
+    receipt["role"] = json!("member");
+    let demote = server
+        .mock("POST", "/agents/rooms/room-9/grants/member-2")
+        .match_body(Matcher::Json(json!({
+            "subject_type": "user", "subject_id": "user-1",
+            "member_grant_id": "admin-1", "role": "member",
+        })))
+        .with_body(receipt.to_string())
+        .create();
     let denied = server
         .mock("POST", "/agents/rooms/room-9/grants/admin-2")
         .match_body(Matcher::Json(body))
@@ -387,6 +411,12 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
         assert_eq!(grant.id, "admin-1");
         assert_eq!(grant.role, "admin");
         assert_eq!(grant.member_grant_id.as_deref(), Some("member-1"));
+        let member = rooms
+            .demote_room_admin("room-9", "member-2", "user-1", &grant.id)
+            .await
+            .unwrap();
+        assert_eq!(member.role, "member");
+        assert_eq!(member.member_grant_id.as_deref(), Some("member-1"));
         assert!(matches!(
             rooms
                 .issue_room_admin("room-9", "admin-2", "user-1", " ")
@@ -401,7 +431,133 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
         ));
     });
     appoint.assert();
+    demote.assert();
     denied.assert();
+}
+
+#[test]
+fn unjoined_admin_adds_a_member_without_receiving_the_roster() {
+    let mut server = mockito::Server::new();
+    let participant = server
+        .mock("POST", "/agents/sessions/child/room/participants")
+        .match_body(Matcher::Json(json!({
+            "user_id": "user-1", "member_grant_id": "admin-1"
+        })))
+        .with_body(
+            json!({"id":"child","room_id":"parent","title":"Triage","has_access":false})
+                .to_string(),
+        )
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let receipt = client
+            .rooms()
+            .add_room_participant(
+                "child",
+                &RoomMemberTarget::UserId("user-1".into()),
+                Some("admin-1"),
+            )
+            .await
+            .unwrap();
+        let hypercli_sdk::RoomParticipantReceipt::Unjoined(child) = receipt else {
+            panic!("expected an unjoined summary")
+        };
+        assert_eq!(child.has_access, Some(false));
+        assert_eq!(child.title.as_deref(), Some("Triage"));
+    });
+    participant.assert();
+}
+
+#[test]
+fn all_participant_methods_match_sparse_receipts_by_uuid() {
+    let mut server = mockito::Server::new();
+    let id = "2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31";
+    let upper = id.to_uppercase();
+    let compact = id.replace('-', "");
+    let post = server
+        .mock(
+            "POST",
+            Matcher::Regex("^/agents/sessions/[^/]+/room/participants$".into()),
+        )
+        .with_body(json!({"id":id,"room_id":"parent","title":null,"has_access":false}).to_string())
+        .expect(6)
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let rooms = client.rooms();
+        let by_id = rooms
+            .add_participant_with_prompt(&compact, "user", None)
+            .await
+            .unwrap();
+        let by_email = rooms
+            .add_participant_by_email_with_prompt(&upper, "u@example.org")
+            .await
+            .unwrap();
+        assert_eq!((by_id.prompt, by_email.prompt_conflict), (None, None));
+        for result in [
+            by_id.room,
+            by_email.room,
+            rooms.add_participant(&upper, "user", None).await.unwrap(),
+            rooms
+                .add_participant_by_email(&compact, "u@example.org")
+                .await
+                .unwrap(),
+            rooms
+                .add_room_participant(id, &RoomMemberTarget::UserId("user".into()), None)
+                .await
+                .unwrap(),
+        ] {
+            let hypercli_sdk::RoomParticipantReceipt::Unjoined(child) = result else {
+                panic!("expected a limited receipt")
+            };
+            assert_eq!(child.id, id);
+            assert_eq!(child.has_access, Some(false));
+        }
+        let other = "2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d32";
+        assert!(matches!(
+            rooms.add_participant(other, "user", None).await,
+            Err(hypercli_sdk::HyperCliError::InvalidResponse(_))
+        ));
+    });
+    post.assert();
+}
+
+#[test]
+fn agent_chat_join_checks_the_child_and_agent_receipt() {
+    let mut server = mockito::Server::new();
+    let session = "11111111-2222-3333-4444-555555555555";
+    let agent = "88888888-8888-8888-8888-888888888888";
+    let path = format!("/agents/sessions/{session}/room/agents");
+    let receipt = json!({
+        "session_id": session, "agent_id": agent,
+        "member_grant_id": "11111111-1111-1111-1111-111111111111",
+        "grant_id": "99999999-9999-9999-9999-999999999999",
+    });
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let rooms = client.rooms();
+        for field in ["", "session_id", "agent_id", "grant_id", "member_grant_id"] {
+            let mut response = receipt.clone();
+            if !field.is_empty() {
+                response[field] = json!("invalid");
+            }
+            let join = server
+                .mock("POST", path.as_str())
+                .match_body(Matcher::Json(json!({"agent_id": agent})))
+                .with_body(response.to_string())
+                .create();
+            let result = rooms.add_room_agent(session, agent).await;
+            join.assert();
+            if field.is_empty() {
+                assert_eq!(result.unwrap().grant_id, receipt["grant_id"]);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(hypercli_sdk::HyperCliError::InvalidResponse(_))
+                ));
+            }
+        }
+    });
 }
 
 #[test]
@@ -570,7 +726,10 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
             .add_participant("session-1", "user-1", Some("grant-1"))
             .await
             .unwrap();
-        assert_eq!(added.agent_turn_limit, 3);
+        let hypercli_sdk::RoomParticipantReceipt::Joined(room) = added else {
+            panic!("expected the joined room")
+        };
+        assert_eq!(room.agent_turn_limit, 3);
         client
             .rooms()
             .add_participant_by_email("session-1", " uma@example.test ")

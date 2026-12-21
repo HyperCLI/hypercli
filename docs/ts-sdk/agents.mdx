@@ -63,7 +63,36 @@ Rooms can start empty or with agent UUIDs owned by the authenticated user.
 A one-agent room is still a room; adding
 participants to a DM does not convert it into a room.
 
-To invite an existing account, call
+`getRoom(roomId)` reports `viewer_role`. `listRoomSessions(roomId)` includes
+live children an admin has yet to join. A summary with `has_access: false`
+contains only that flag, `id`, `room_id` and `title`. `addParticipant` and
+`addParticipantByEmail` also return this summary if you remain outside the
+child. Their return type is now `RoomRecord | UnjoinedChild`. Check
+`'has_access' in result` before reading the roster on the `RoomRecord` branch.
+Older servers omit both role and access fields.
+
+Owners and admins can promote accepted members. Only the owner can demote an
+admin with `role: 'member'`. Use the current Room grant's `id` from
+`listGrants('rooms', roomId)` for role changes and child grants. A receipt's
+`member_grant_id` can refer to the original admission.
+
+Run this example as the **Room owner**. Only the owner can add another admin
+to a child. Admins can add themselves or ordinary members.
+
+```ts
+const admin = await client.sessions.issueMember('rooms', roomId, crypto.randomUUID(), {
+  subject_type: 'user', subject_id: userId, member_grant_id: currentId, role: 'admin',
+});
+await client.sessions.issueMember('sessions', childId, crypto.randomUUID(), {
+  subject_type: 'user', subject_id: userId, member_grant_id: admin.id,
+});
+```
+
+For chat, call `client.sessions.addRoomAgent(childId, agentId)` with your own agent.
+Only the Room owner can issue generic agent grants. These allow observation
+without joining chat. See [Room permissions](/cli/commands/rooms#grant-and-revoke-access).
+
+To invite an existing account as owner or admin, call
 `client.sessions.inviteRoomMember(roomId, { email, session_ids: [childId] })`.
 Supply either `email` or `user_id`. Omitting `session_ids` selects no children.
 Pending invitations grant no access. Owners can use `listRoomInvitations(roomId)`,

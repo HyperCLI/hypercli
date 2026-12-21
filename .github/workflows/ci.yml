@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - name: Expand ts-cli/tests/ci-matrix.json into the group and smoke matrices
         id: matrices
         working-directory: ts-cli
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -157,7 +157,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -203,7 +203,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -259,6 +259,8 @@ jobs:
           pip install -e "py-sdk[dev]"
       - name: pytest (offline SDK subset)
         run: exec python3 tools/run_unit_tests.py -- python3 -m pytest -q --import-mode=importlib py-sdk/tests -k 'not integration' -m 'not integration'
+      - name: Public Agents OpenAPI contracts (offline)
+        run: exec python3 tools/run_unit_tests.py -- python3 -I -B -m pytest -q -p no:cacheprovider tools/test_agents_openapi.py
 
   # Exercise the same ts-cli in the existing CI image and as the bundled
   # runtime toolchain. No py-cli substitute or second container toolchain.

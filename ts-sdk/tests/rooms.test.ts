@@ -35,12 +35,47 @@ it('appoints a room admin only for a human member with the current period, and o
     admin({ role: 'admin', subject_type: 'agent' }),
     admin({ role: 'moderator' }),
     admin(),
-    admin({ role: 'member' }),
+    admin({ role: 'member', member_grant_id: undefined }),
   ]) {
     await expect(api.issueMember('rooms', ROOM_ID, AGENT_B, invalid as never)).rejects.toThrow(TypeError);
   }
   await expect(api.issueMember('sessions', ROOM_ID, AGENT_B, { ...admin(), role: 'admin' } as never)).rejects.toThrow('admin appointment');
   expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('uses the current room period for child access and demotion, preserving the admission binding', async () => {
+  const post = vi.fn().mockResolvedValue({ member_grant_id: OWNER_ID, role: 'member' });
+  const api = new SessionsAPI({ get: vi.fn(), post });
+  const subject = { subject_type: 'user', subject_id: USER_B, member_grant_id: AGENT_B } as const;
+  expect((await api.issueMember('sessions', USER_B, ROOM_ID, subject)).member_grant_id).toBe(OWNER_ID);
+  expect((await api.issueMember('rooms', ROOM_ID, AGENT_A, { ...subject, role: 'member' })).member_grant_id).toBe(OWNER_ID);
+  expect(post.mock.calls).toEqual([
+    [`/sessions/${USER_B}/grants/${ROOM_ID}`, subject],
+    [`/rooms/${ROOM_ID}/grants/${AGENT_A}`, { ...subject, role: 'member' }],
+  ]);
+});
+
+it('keeps unjoined child summaries separate from joined and legacy children', async () => {
+  const summary = { id: AGENT_A, room_id: ROOM_ID, title: 'Triage', has_access: false };
+  const legacy = { id: USER_B, room_id: ROOM_ID, title: null, token_limit: null, agent_turn_limit: 25 };
+  const page = { items: [summary, legacy, { ...legacy, id: AGENT_B, has_access: true }], next_cursor: null };
+  const get = vi.fn().mockResolvedValueOnce({ ...roomRow(), viewer_role: 'admin' }).mockResolvedValueOnce(page);
+  const api = new SessionsAPI({ get });
+  expect((await api.getRoom(ROOM_ID)).viewer_role).toBe('admin');
+  expect(await api.listRoomSessions(ROOM_ID)).toStrictEqual(page);
+});
+
+it('adds an agent through the chat route and rejects mismatched or incomplete receipts', async () => {
+  const receipt = { session_id: ROOM_ID, agent_id: AGENT_A, member_grant_id: OWNER_ID, grant_id: AGENT_B };
+  const post = vi.fn().mockResolvedValueOnce(receipt);
+  const api = new SessionsAPI({ get: vi.fn(), post });
+  expect(await api.addRoomAgent(ROOM_ID, AGENT_A)).toEqual(receipt);
+  expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/agents`, { agent_id: AGENT_A },
+    { retries: 1, redirect: 'error' });
+  for (const patch of [{ session_id: AGENT_B }, { agent_id: USER_B }, { grant_id: '' }, { member_grant_id: null }]) {
+    post.mockResolvedValueOnce({ ...receipt, ...patch });
+    await expect(api.addRoomAgent(ROOM_ID, AGENT_A)).rejects.toThrow('receipt');
+  }
 });
 
 /** Mirror of the backend `RoomRecord` (`agents/backend/agents/session_room_routes.py`). */
@@ -381,10 +416,24 @@ describe('room read and owner updates', () => {
     const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow()) };
     const room = await new SessionsAPI(http).addParticipant(ROOM_ID, USER_B);
     expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/participants`, { user_id: USER_B }, { retries: 1, redirect: 'error' });
-    expect(room.users).toEqual([
+    expect('users' in room && room.users).toEqual([
       { userId: OWNER_ID, name: 'Dmitry', role: 'owner' },
       { userId: USER_B, name: 'Grace Hopper', role: 'user' },
     ]);
+  });
+
+  it('accepts a limited participant receipt when an admin adds someone else without joining', async () => {
+    const row = { id: ROOM_ID, room_id: OWNER_ID, title: 'Triage', has_access: false };
+    const post = vi.fn().mockResolvedValue(row);
+    const api = new SessionsAPI({ get: vi.fn(), post });
+    for (const id of [ROOM_ID, ROOM_ID.toUpperCase(), ROOM_ID.replaceAll('-', '')]) {
+      expect(await api.addParticipant(id, USER_B, AGENT_B)).toStrictEqual(row);
+      expect(await api.addParticipantByEmail(id, 'person@example.org', AGENT_B)).toStrictEqual(row);
+    }
+    await expect(api.addParticipant(AGENT_A, USER_B)).rejects.toThrow('receipt');
+    await expect(api.addParticipantByEmail(AGENT_A, 'person@example.org')).rejects.toThrow('receipt');
+    post.mockResolvedValueOnce({ ...row, room_id: ROOM_ID.toUpperCase() });
+    await expect(api.addParticipant(ROOM_ID, USER_B)).rejects.toThrow('receipt');
   });
 
   const pending = { invitation_id: AGENT_A, room_id: OWNER_ID, session_ids: [ROOM_ID], status: 'pending',
@@ -485,7 +534,7 @@ describe('room read and owner updates', () => {
     const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow()) };
     const room = await new SessionsAPI(http).addParticipantByEmail(ROOM_ID, '  rae@example.com  ');
     expect(http.post).toHaveBeenCalledExactlyOnceWith(`/sessions/${ROOM_ID}/room/participants`, { email: 'rae@example.com' }, { retries: 1, redirect: 'error' });
-    expect(room.users).toEqual([
+    expect('users' in room && room.users).toEqual([
       { userId: OWNER_ID, name: 'Dmitry', role: 'owner' },
       { userId: USER_B, name: 'Grace Hopper', role: 'user' },
     ]);

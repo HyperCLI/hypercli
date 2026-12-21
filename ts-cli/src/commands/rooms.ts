@@ -29,8 +29,10 @@ export const usage = [
   'hyper rooms cancel-invite <room-id> <invitation-id> [--json]',
   'hyper rooms resend-invite <room-id> <invitation-id> [--json]',
   'hyper rooms participant <session-id> <email> [--member-grant-id ID] [--json]',
+  'hyper rooms add-agent <session-id> <agent-id> [--json] (add your agent as a chat participant)',
   'hyper rooms grants <rooms|sessions> <resource-id>',
-  'hyper rooms grant <rooms|sessions> <resource-id> <grant-id> <user|agent> <subject-id> [parent-member-period-id] [--role admin] (rooms: agent only, or an existing member with --role admin)',
+  'hyper rooms grant <rooms|sessions> <resource-id> <new-grant-id> <user|agent> <subject-id> [current-room-grant-id] [--role admin|member]',
+  '  Room role changes require an accepted user and their current grant ID. Agent grants are observation only.',
   'hyper rooms revoke <rooms|sessions> <resource-id> <grant-id>',
   'hyper rooms children <room-id> [--json]',
   'hyper rooms child-create <room-id> <agent-id...> [--title TITLE] [--first-message TEXT] [--json]',
@@ -68,6 +70,7 @@ const ALLOWED_FLAGS: Record<string, readonly string[]> = {
   invitations: [], invitation: [], 'accept-invite': [], 'decline-invite': [],
   'cancel-invite': [], 'resend-invite': [],
   participant: ['member-grant-id'],
+  'add-agent': [],
   grants: [], grant: ['role'], revoke: [],
   children: [],
   'session-budget': ['token-limit', 'agent-turn-limit'],
@@ -189,13 +192,15 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       throw new UsageError(`Invalid rooms ${command} IDs; see rooms --help`);
     }
   }
-  // Appointing a room admin is the one issuance a person receives through `grant`.
-  const role = optionalText(parsed.values.role);
-  if (role !== undefined && role !== 'admin') throw new UsageError('--role must be admin');
-  if (role === 'admin' && (command !== 'grant' || rest[0] !== 'rooms' || rest[3] !== 'user' || rest.length !== 6)) {
-    throw new UsageError('rooms grant --role admin requires a room, a grant ID, user, the member ID and that member\'s current period ID');
+  if (command === 'add-agent' && (rest.length !== 2 || !rest.every(id => FULL_UUID.test(id)))) {
+    throw new UsageError('rooms add-agent requires a child session UUID and an agent UUID');
   }
-  if (command === 'grant' && rest[0] === 'rooms' && rest[3] === 'user' && role !== 'admin') {
+  const role = optionalText(parsed.values.role);
+  if (role !== undefined && role !== 'admin' && role !== 'member') throw new UsageError('--role must be admin or member');
+  if (role && (rest[0] !== 'rooms' || rest[3] !== 'user' || rest.length !== 6)) {
+    throw new UsageError('rooms grant --role requires a room, a new grant ID, user, the member ID and their current grant ID');
+  }
+  if (command === 'grant' && rest[0] === 'rooms' && rest[3] === 'user' && !role) {
     throw new UsageError('Use rooms invite for people');
   }
   if (command === 'participant' && rest.length !== 2) {
@@ -226,6 +231,11 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const client = await ctx.client();
   const sessions = client.sessions;
   switch (command) {
+    case 'add-agent': {
+      const receipt = await sessions.addRoomAgent(rest[0], rest[1]);
+      ctx.output.result(receipt, rowsBlock(Object.entries(receipt)).join('\n'));
+      return;
+    }
     case 'invite': {
       const receipt = await sessions.inviteRoomMember(rest[0], users
         ? { user_id: users[0], session_ids } : { email: rest[1].trim(), session_ids });
@@ -262,6 +272,10 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     case 'participant': {
       const room = await sessions.addParticipantByEmail(rest[0], rest[1].trim(), memberGrantIds?.[0]);
+      if ('has_access' in room) {
+        ctx.output.result(room, rowsBlock([['room_id', room.room_id], ['session_id', room.id], ['has_access', 'false']]).join('\n'));
+        return;
+      }
       const ids = { room_id: room.roomId, session_id: room.sessionId };
       const receipt = room.promptConflict === undefined ? ids : { ...ids, prompt_conflict: room.promptConflict };
       ctx.output.result(receipt, rowsBlock([...Object.entries(ids), ...conflictRows(room.promptConflict)]).join('\n'));
@@ -287,7 +301,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         const result = await sessions.revokeMember(kind,id,period);
         ctx.output.result(result,JSON.stringify(result,null,2)); return;
       }
-      if (command === 'grant' && (rest.length === 5 || ((kind === 'sessions' || role === 'admin') && rest.length === 6)) && (subjectType === 'agent' || subjectType === 'user')) {
+      if (command === 'grant' && (rest.length === 5 || ((kind === 'sessions' || role) && rest.length === 6)) && (subjectType === 'agent' || subjectType === 'user')) {
         const result = await sessions.issueMember(kind,id,period,{subject_type:subjectType,subject_id:subjectId,member_grant_id:parentPeriod ?? null,...(role !== undefined ? { role } : {})});
         ctx.output.result(result,JSON.stringify(result,null,2)); return;
       }
@@ -313,6 +327,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     case 'get': {
       const room = await sessions.getRoom(rest[0]);
       ctx.output.result(room, rowsBlock([['room_id', room.id], ['title', room.title ?? '(untitled)'], ['status', room.status],
+        ...(room.viewer_role ? [['viewer_role', room.viewer_role] as const] : []),
         ...conflictRows(room.prompt_conflict)]).join('\n'));
       return;
     }
@@ -329,7 +344,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         items.push(...page.items);
         cursor = page.next_cursor ?? undefined;
       } while (cursor);
-      ctx.output.result(items, items.map(s => `${s.id}  ${s.title ?? '(untitled)'}`).join('\n'));
+      ctx.output.result(items, items.map(s => `${s.id}  ${s.title ?? '(untitled)'}${s.has_access === false ? '  (not joined)' : ''}`).join('\n'));
       return;
     }
     case 'child-create': {

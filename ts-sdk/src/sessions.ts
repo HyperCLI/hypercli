@@ -842,8 +842,7 @@ function roomReactionFromWire(row: Record<string, unknown>): { messageId: string
   return { messageId, meta };
 }
 
-/** One grant issuance period, including its revocation evidence when closed.
- * `admin` is a room period bound to an existing membership; it only lets that member add members to child sessions. */
+/** Use the active period's `id` for changes. `member_grant_id` can identify the original admission. */
 export interface GrantPeriod {
   id: string;
   room_id: string | null;
@@ -865,6 +864,8 @@ export interface GrantPeriod {
 
 export interface SessionBudgets { agent_turn_limit: number | null; token_limit: number | null; effective_agent_turn_limit: number; effective_token_limit: number | null }
 export interface RoomParent {
+  /** Older servers omit the caller's role. */
+  viewer_role?: 'owner' | 'admin' | 'member';
   prompt_conflict?: boolean;
   agent_turn_limit: number | null; token_limit: number | null;
   prompt?: string;
@@ -951,8 +952,28 @@ function invitationReceipt(row: RoomInvitation, expected: {
   if (row.email_status !== undefined) result.email_status = row.email_status;
   return result;
 }
-export interface RoomChild {
-  id: string; room_id: string; title: string | null; token_limit: number | null; agent_turn_limit: number | null;
+export interface JoinedRoomChild {
+  id: string; room_id: string; title: string | null; has_access?: true;
+  token_limit: number | null; agent_turn_limit: number | null;
+}
+export interface UnjoinedChild {
+  id: string; room_id: string; title: string | null; has_access: false;
+  token_limit?: never; agent_turn_limit?: never;
+}
+export type RoomChild = JoinedRoomChild | UnjoinedChild;
+
+function participantReceipt(row: Record<string, unknown>, sessionId: string): RoomRecord | UnjoinedChild {
+  if (row.has_access !== false) return roomFromWire(row);
+  const child = canonicalUuid(sessionId) ?? sessionId;
+  if (typeof row.id !== 'string' || (canonicalUuid(row.id) ?? row.id) !== child ||
+      typeof row.room_id !== 'string' || !row.room_id.trim() || (canonicalUuid(row.room_id) ?? row.room_id) === child ||
+      (row.title !== null && typeof row.title !== 'string')) {
+    throw new TypeError('Invalid participant receipt');
+  }
+  return { id: child, room_id: row.room_id, title: row.title, has_access: false };
+}
+export interface RoomAgentReceipt {
+  session_id: string; agent_id: string; member_grant_id: string; grant_id: string;
 }
 export interface RoomPage<T> { items: T[]; next_cursor: string | null }
 
@@ -1137,16 +1158,17 @@ export class SessionsAPI {
   async listGrants(resource: 'rooms'|'sessions', resourceId: string, cursor?: string): Promise<GrantPeriod[]> {
     return this.http.get(`/${resource}/${encodeURIComponent(resourceId)}/grants`, cursor ? {cursor} : {});
   }
-  /** Issue one member period.
-   * `role: 'admin'` appoints an existing human room member instead, with that member's current
-   * `member_grant_id`; it is the only way this method issues anything for a person on a room. */
+  /** For accepted humans, change the room role using the current grant ID.
+   * Child issuance also takes the current ID; its receipt can bind to the original admission.
+   * Agent grants alone do not add a chat participant. */
   async issueMember(resource: 'rooms' | 'sessions', resourceId: string, grantId: string,
     subject: { subject_type: 'user' | 'agent'; subject_id: string; member_grant_id?: string | null; role?: 'member' | 'admin' }): Promise<GrantPeriod> {
-    const admin = subject.role === 'admin';
     if (subject.role !== undefined && subject.role !== 'member' && subject.role !== 'admin') throw new TypeError('Grant role must be member or admin');
-    if (resource === 'rooms' && subject.subject_type === 'user' && !admin) throw new TypeError('Use inviteRoomMember for people');
-    if (admin && (resource !== 'rooms' || subject.subject_type !== 'user' || !subject.member_grant_id?.trim())) {
-      throw new TypeError('An admin appointment needs a room, a human member and that member\'s current period');
+    if (resource === 'rooms' && subject.subject_type === 'user') {
+      if (!subject.role) throw new TypeError('Use inviteRoomMember for people');
+      if (!subject.member_grant_id?.trim()) throw new TypeError('Room role changes require the current member grant ID');
+    } else if (subject.role === 'admin') {
+      throw new TypeError('An admin appointment requires a human room member');
     }
     if (!this.http.post) throw new Error('Grant issuance requires a writable HTTP client');
     return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}`,
@@ -1400,11 +1422,11 @@ export class SessionsAPI {
     return this.http.get<RoomPage<RoomChild>>(`/rooms/${encodeURIComponent(roomId)}/sessions`, cursor ? { cursor } : {});
   }
 
-  async createRoomSession(roomId: string, agents: readonly string[], options: Omit<RoomCreateOptions, 'prompt'> = {}): Promise<RoomChild> {
+  async createRoomSession(roomId: string, agents: readonly string[], options: Omit<RoomCreateOptions, 'prompt'> = {}): Promise<JoinedRoomChild> {
     if (!this.http.post) throw new Error('Session creation requires a writable HTTP client');
     if ('prompt' in options && options.prompt !== undefined) throw new TypeError('Edit the shared prompt on the parent Room');
     checkRoomSettings(options, 'create');
-    return checkedLimits(await this.http.post<RoomChild>(`/rooms/${encodeURIComponent(roomId)}/sessions`, {
+    return checkedLimits(await this.http.post<JoinedRoomChild>(`/rooms/${encodeURIComponent(roomId)}/sessions`, {
       agents: [...agents], title: options.title ?? null,
       ...(options.purpose !== undefined ? { purpose: options.purpose } : {}),
       ...(options.style !== undefined ? { style: options.style } : {}),
@@ -1550,16 +1572,32 @@ export class SessionsAPI {
     return invitationReceipt(await this.postInvitation(`/rooms/${room}/invitations/${id}/resend`), { room, id, status: 'pending' });
   }
 
+  /** Add your agent as a chat participant in this child. */
+  async addRoomAgent(sessionId: string, agentId: string): Promise<RoomAgentReceipt> {
+    if (!this.http.post) throw new Error('Room agents require a writable HTTP client');
+    const session = contextSessionId(sessionId);
+    const agent = canonicalUuid(agentId);
+    if (!agent) throw new TypeError('Invalid agent UUID');
+    const row = await this.http.post<RoomAgentReceipt>(`/sessions/${session}/room/agents`,
+      { agent_id: agent }, { retries: 1, redirect: 'error' });
+    if (!row || canonicalUuid(row.session_id) !== session || canonicalUuid(row.agent_id) !== agent ||
+        !canonicalUuid(row.member_grant_id) || !canonicalUuid(row.grant_id)) {
+      throw new TypeError('Invalid room agent receipt');
+    }
+    return row;
+  }
+
   /** Grant access to this child only. The user must already be a current parent member;
    * pass the current member_grant_id to require that exact period. */
-  async addParticipant(sessionId: string, userId: string, memberGrantId?: string): Promise<RoomRecord> {
+  async addParticipant(sessionId: string, userId: string, memberGrantId?: string): Promise<RoomRecord | UnjoinedChild> {
     if (!this.http.post) throw new Error('Room participants require a writable HTTP client');
+    if (memberGrantId !== undefined && !memberGrantId.trim()) throw new TypeError('Expected a member grant ID');
     const payload = await this.http.post<Record<string, unknown>>(
       `/sessions/${encodeURIComponent(sessionId)}/room/participants`,
       { user_id: userId, ...(memberGrantId ? { member_grant_id: memberGrantId } : {}) },
       { retries: 1, redirect: 'error' },
     );
-    return roomFromWire(payload);
+    return participantReceipt(payload, sessionId);
   }
 
   /**
@@ -1568,10 +1606,10 @@ export class SessionsAPI {
    * resolve to exactly one existing HyperCLI account; anything else gets the
    * backend's single 404 `room_person_not_added`. This child grant sends no email.
    * Pass memberGrantId to require the exact parent enrollment period.
-   * The authenticated caller must be the room owner; agent runtime keys are
+   * The authenticated caller must be the room owner or an admin; agent runtime keys are
    * refused.
    */
-  async addParticipantByEmail(sessionId: string, email: string, memberGrantId?: string): Promise<RoomRecord> {
+  async addParticipantByEmail(sessionId: string, email: string, memberGrantId?: string): Promise<RoomRecord | UnjoinedChild> {
     if (!this.http.post) throw new Error('Room participants require a writable HTTP client');
     if (memberGrantId !== undefined && !memberGrantId.trim()) throw new TypeError('Expected a member grant ID');
     const payload = await this.http.post<Record<string, unknown>>(
@@ -1579,8 +1617,10 @@ export class SessionsAPI {
       { email: email.trim(), ...(memberGrantId !== undefined ? { member_grant_id: memberGrantId } : {}) },
       { retries: 1, redirect: 'error' },
     );
-    const room = roomFromWire(payload);
-    if (!room.roomId.trim() || !room.sessionId.trim() || room.sessionId !== sessionId) {
+    const room = participantReceipt(payload, sessionId);
+    if ('has_access' in room) return room;
+    if (!room.roomId.trim() || !room.sessionId.trim() ||
+        (canonicalUuid(room.sessionId) ?? room.sessionId) !== (canonicalUuid(sessionId) ?? sessionId)) {
       throw new TypeError('Invalid participant receipt');
     }
     return room;

@@ -39,6 +39,7 @@ pub use rooms::invitations::{
     RoomInvitation, RoomInvitationEmailStatus, RoomInvitationList, RoomInvitationSessionGrant,
     RoomInvitationStatus,
 };
+pub use rooms::{RoomAgentReceipt, RoomParticipantReceipt};
 mod routines;
 mod runners;
 mod runtime_auth;

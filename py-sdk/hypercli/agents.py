@@ -80,6 +80,7 @@ class SessionBudgets(TypedDict):
 
 
 class RoomParent(TypedDict):
+    viewer_role: NotRequired[Literal["owner", "admin", "member"]]
     prompt: NotRequired[str]
     prompt_conflict: NotRequired[bool]
     token_limit: int | None
@@ -97,12 +98,27 @@ class RoomCreated(RoomParent):
     session_id: str | None
 
 
-class RoomChild(TypedDict):
+class _ChildIdentity(TypedDict):
     id: str
     room_id: str
     title: str | None
+
+
+class RoomChild(_ChildIdentity):
+    has_access: NotRequired[Literal[True]]
     token_limit: int | None
     agent_turn_limit: int | None
+
+
+class UnjoinedChild(_ChildIdentity):
+    has_access: Literal[False]
+
+
+class RoomAgentReceipt(TypedDict):
+    session_id: str
+    agent_id: str
+    member_grant_id: str
+    grant_id: str
 
 
 class RoomPage(TypedDict):
@@ -111,7 +127,7 @@ class RoomPage(TypedDict):
 
 
 class ChildPage(TypedDict):
-    items: list[RoomChild]
+    items: list[RoomChild | UnjoinedChild]
     next_cursor: str | None
 
 
@@ -4524,16 +4540,20 @@ class Deployments:
                      *, subject_type: Literal["user", "agent"], subject_id: str,
                      member_grant_id: str | None = None,
                      role: Literal["member", "admin"] | None = None) -> GrantPeriod:
-        """Reuse grant_id on retry. Appoint a room admin with the human's current member_grant_id."""
+        """Reuse grant_id on retry. Pass the current Room grant ID for role changes and child
+        access. The returned member_grant_id can refer to the original admission.
+        """
         if resource not in ("rooms", "sessions"):
             raise ValueError("Expected rooms or sessions")
         if role not in (None, "member", "admin"):
             raise ValueError("Grant role must be member or admin")
-        if role == "admin":
-            if resource != "rooms" or subject_type != "user" or not (member_grant_id or "").strip():
-                raise ValueError("A room admin appointment requires a human and their current member grant")
-        elif resource == "rooms" and subject_type == "user":
-            raise ValueError("Use invite_room_member for people")
+        if resource == "rooms" and subject_type == "user":
+            if role is None:
+                raise ValueError("Use invite_room_member for people")
+            if not (member_grant_id or "").strip():
+                raise ValueError("Room role changes require the current member grant ID")
+        elif role == "admin":
+            raise ValueError("A room admin appointment requires a human room member")
         return self._post(f"/{resource}/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}",
                           json={"subject_type": subject_type, "subject_id": subject_id,
                                 "member_grant_id": member_grant_id, **({"role": role} if role else {})})
@@ -4836,31 +4856,58 @@ class Deployments:
         return invitation_receipt(self._post(f"/rooms/{room_id}/invitations/{invitation_id}/resend"),
                                   room_id=room_id, invitation_id=invitation_id, status="pending")
 
-    def add_participant(self, session_id: str, user_id: str, *, member_grant_id: str | None = None) -> RoomRecord:
+    def add_room_agent(self, session_id: str, agent_id: str) -> RoomAgentReceipt:
+        """Add your agent to a child as a chat participant."""
+        session_id = _context_session_id(session_id)
+        if not isinstance(agent_id, str) or not _SESSION_UUID.fullmatch(agent_id):
+            raise ValueError("Invalid agent UUID")
+        agent_id = str(UUID(agent_id))
+        row = self._post(f"/sessions/{session_id}/room/agents", json={"agent_id": agent_id})
+        if (not isinstance(row, dict) or row.get("session_id") != session_id or row.get("agent_id") != agent_id
+                or any(not isinstance(row.get(key), str) or not _SESSION_UUID.fullmatch(row[key])
+                       for key in ("member_grant_id", "grant_id"))):
+            raise ValueError("Invalid room agent receipt")
+        return cast(RoomAgentReceipt, row)
+
+    def _add_room_participant(self, session_id: str, payload: dict[str, str],
+                              member_grant_id: str | None) -> RoomRecord | UnjoinedChild:
+        if member_grant_id is not None:
+            if not member_grant_id.strip():
+                raise ValueError("Expected a member grant ID")
+            payload["member_grant_id"] = member_grant_id
+        row = self._post(f"/sessions/{quote(session_id, safe='')}/room/participants", json=payload)
+        if isinstance(row, dict) and row.get("has_access") is False:
+            def identity(value: str) -> str:
+                return str(UUID(value)) if _SESSION_UUID.fullmatch(value) else value
+
+            child = identity(session_id)
+            if (not isinstance(row.get("id"), str) or identity(row["id"]) != child
+                    or not isinstance(row.get("room_id"), str) or not row["room_id"].strip()
+                    or identity(row["room_id"]) == child
+                    or "title" not in row or not isinstance(row["title"], (str, type(None)))):
+                raise ValueError("Invalid participant receipt")
+            return {"id": child, "room_id": row["room_id"], "title": row["title"], "has_access": False}
+        return RoomRecord.from_dict(row)
+
+    def add_participant(self, session_id: str, user_id: str, *,
+                        member_grant_id: str | None = None) -> RoomRecord | UnjoinedChild:
         """Grant one current parent member access to this child session only.
 
         Pass the current ``member_grant_id`` to require that
         exact membership period.
         """
-        payload: dict[str, str] = {"user_id": user_id}
-        if member_grant_id is not None:
-            payload["member_grant_id"] = member_grant_id
-        return RoomRecord.from_dict(
-            self._post(f"/sessions/{quote(session_id, safe='')}/room/participants", json=payload)
-        )
+        return self._add_room_participant(session_id, {"user_id": user_id}, member_grant_id)
 
-    def add_participant_by_email(self, session_id: str, email: str) -> RoomRecord:
+    def add_participant_by_email(self, session_id: str, email: str, *,
+                                 member_grant_id: str | None = None) -> RoomRecord | UnjoinedChild:
         """Add one parent member to this child session by account email.
 
         The address must resolve to exactly one existing account; anything
         else gets the backend's 404 ``room_person_not_added`` and no
-        invitation is sent. The caller must be the room owner; agent runtime
+        invitation is sent. The caller must be the room owner or an admin; agent runtime
         keys are refused.
         """
-        return RoomRecord.from_dict(
-            self._post(f"/sessions/{quote(session_id, safe='')}/room/participants",
-                       json={"email": email.strip()})
-        )
+        return self._add_room_participant(session_id, {"email": email.strip()}, member_grant_id)
 
     def upload_room_attachment(self, session_id: str, data: bytes, name: str, mime_type: str) -> RoomAttachment:
         """Upload one room attachment: raw octet-stream bytes in, identity and

@@ -79,6 +79,8 @@ pub struct SessionBudgets {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomParent {
     pub id: String,
+    /// The caller's owner, admin or member role. Older servers omit this.
+    pub viewer_role: Option<String>,
     /// Null when the room is untitled.
     pub title: Option<String>,
     pub purpose: String,
@@ -106,8 +108,25 @@ pub struct RoomChild {
     pub id: String,
     pub room_id: String,
     pub title: Option<String>,
+    /// False for catalog-only summaries, which carry no budgets. None on older servers.
+    pub has_access: Option<bool>,
     pub token_limit: Option<u64>,
     pub agent_turn_limit: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct RoomAgentReceipt {
+    pub session_id: String,
+    pub agent_id: String,
+    pub member_grant_id: String,
+    pub grant_id: String,
+}
+
+/// A manager without child access receives only a catalog summary.
+#[derive(Clone, Debug)]
+pub enum RoomParticipantReceipt {
+    Joined(Box<RoomRecord>),
+    Unjoined(RoomChild),
 }
 
 /// One canonical room message committed by the authenticated owner.
@@ -394,6 +413,13 @@ pub fn room_parent_from_wire(record: &Map<String, Value>) -> Result<RoomParent, 
     )?;
     Ok(RoomParent {
         id: id.to_owned(),
+        viewer_role: match record.get("viewer_role") {
+            None => None,
+            Some(Value::String(role)) if matches!(role.as_str(), "owner" | "admin" | "member") => {
+                Some(role.clone())
+            }
+            _ => return invalid("Invalid room viewer role"),
+        },
         title: field(record, "title")
             .and_then(Value::as_str)
             .map(str::to_owned),
@@ -954,6 +980,7 @@ impl RoomsClient<'_> {
                     .to_owned();
                 items.push(RoomChild {
                     id,
+                    has_access: child_access(record)?,
                     room_id: record
                         .get("room_id")
                         .and_then(Value::as_str)
@@ -1012,6 +1039,7 @@ impl RoomsClient<'_> {
         };
         Ok(RoomChild {
             id,
+            has_access: child_access(&record)?,
             room_id: room_id.to_owned(),
             title: record
                 .get("title")
@@ -1232,28 +1260,20 @@ impl RoomsClient<'_> {
         session_id: &str,
         user_id: &str,
         member_grant_id: Option<&str>,
-    ) -> Result<RoomRecord, HyperCliError> {
+    ) -> Result<RoomParticipantReceipt, HyperCliError> {
         self.add_participant_with_prompt(session_id, user_id, member_grant_id).await.map(|r| r.room)
     }
 
     /// Same grant, retaining current parent Markdown and conflict status.
     pub async fn add_participant_with_prompt(
         &self, session_id: &str, user_id: &str, member_grant_id: Option<&str>,
-    ) -> Result<RoomWithPrompt<RoomRecord>, HyperCliError> {
-        let mut body = Map::new();
-        body.insert("user_id".into(), json!(user_id));
-        if let Some(member_grant_id) = member_grant_id {
-            body.insert("member_grant_id".into(), json!(member_grant_id));
-        }
-        let record = Self::read_object(
-            self.request(
-                Method::POST,
-                &["sessions", session_id, "room", "participants"],
-            )?
-            .json(&Value::Object(body)),
+    ) -> Result<RoomWithPrompt<RoomParticipantReceipt>, HyperCliError> {
+        self.add_room_participant_with_prompt(
+            session_id,
+            &RoomMemberTarget::UserId(user_id.into()),
+            member_grant_id,
         )
-        .await?;
-        with_prompt(&record, room_record_from_wire(&record)?)
+        .await
     }
 
     /// Grant access to this child by parent-member account email; the
@@ -1262,23 +1282,20 @@ impl RoomsClient<'_> {
         &self,
         session_id: &str,
         email: &str,
-    ) -> Result<RoomRecord, HyperCliError> {
+    ) -> Result<RoomParticipantReceipt, HyperCliError> {
         self.add_participant_by_email_with_prompt(session_id, email).await.map(|r| r.room)
     }
 
     /// Same email grant, retaining current parent Markdown and conflict status.
     pub async fn add_participant_by_email_with_prompt(
         &self, session_id: &str, email: &str,
-    ) -> Result<RoomWithPrompt<RoomRecord>, HyperCliError> {
-        let record = Self::read_object(
-            self.request(
-                Method::POST,
-                &["sessions", session_id, "room", "participants"],
-            )?
-            .json(&json!({ "email": email.trim() })),
+    ) -> Result<RoomWithPrompt<RoomParticipantReceipt>, HyperCliError> {
+        self.add_room_participant_with_prompt(
+            session_id,
+            &RoomMemberTarget::Email(email.into()),
+            None,
         )
-        .await?;
-        with_prompt(&record, room_record_from_wire(&record)?)
+        .await
     }
 
     /// Upload one room attachment: raw `application/octet-stream` bytes in,
@@ -1301,6 +1318,99 @@ impl RoomsClient<'_> {
             .body(data);
         let record = Self::read_object(request).await?;
         room_attachment_from_wire(&record)
+    }
+
+    /// Add an existing human by ID or email, including when managing an unjoined child.
+    /// Use the current grant ID to pin the membership period.
+    pub async fn add_room_participant(
+        &self,
+        session_id: &str,
+        target: &RoomMemberTarget,
+        member_grant_id: Option<&str>,
+    ) -> Result<RoomParticipantReceipt, HyperCliError> {
+        self.add_room_participant_with_prompt(session_id, target, member_grant_id)
+            .await
+            .map(|r| r.room)
+    }
+
+    async fn add_room_participant_with_prompt(
+        &self,
+        session_id: &str,
+        target: &RoomMemberTarget,
+        member_grant_id: Option<&str>,
+    ) -> Result<RoomWithPrompt<RoomParticipantReceipt>, HyperCliError> {
+        let mut body = match target {
+            RoomMemberTarget::UserId(id) => json!({"user_id": id}),
+            RoomMemberTarget::Email(email) => json!({"email": email.trim()}),
+        };
+        if let Some(id) = member_grant_id {
+            body["member_grant_id"] = json!(id);
+        }
+        let request = self
+            .request(
+                Method::POST,
+                &["sessions", session_id, "room", "participants"],
+            )?
+            .json(&body);
+        let row = Self::read_object(request).await?;
+        let invalid = || HyperCliError::InvalidResponse("Invalid participant receipt".into());
+        let child = identity_or_self(session_id);
+        let received = row.get("id").and_then(Value::as_str).ok_or_else(invalid)?;
+        if identity_or_self(received) != child {
+            return Err(invalid());
+        }
+        if child_access(&row)? == Some(false) {
+            let room_id = row
+                .get("room_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty() && identity_or_self(id) != child)
+                .ok_or_else(invalid)?;
+            let title = match row.get("title") {
+                Some(Value::String(title)) => Some(title.clone()),
+                Some(Value::Null) => None,
+                _ => return Err(invalid()),
+            };
+            return Ok(RoomWithPrompt {
+                room: RoomParticipantReceipt::Unjoined(RoomChild {
+                    id: child,
+                    room_id: room_id.into(),
+                    title,
+                    has_access: Some(false),
+                    token_limit: None,
+                    agent_turn_limit: None,
+                }),
+                prompt: None,
+                prompt_conflict: None,
+            });
+        }
+        let room = room_record_from_wire(&row)?;
+        with_prompt(&row, RoomParticipantReceipt::Joined(Box::new(room)))
+    }
+
+    /// Add your agent as a chat participant in this child.
+    pub async fn add_room_agent(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+    ) -> Result<RoomAgentReceipt, HyperCliError> {
+        let invalid = || HyperCliError::InvalidResponse("Invalid room agent receipt".into());
+        let session = canonical_uuid(session_id)
+            .ok_or_else(|| HyperCliError::InvalidResponse("Invalid session UUID".into()))?;
+        let agent = canonical_uuid(agent_id)
+            .ok_or_else(|| HyperCliError::InvalidResponse("Invalid agent UUID".into()))?;
+        let request = self
+            .request(Method::POST, &["sessions", &session, "room", "agents"])?
+            .json(&json!({"agent_id": agent}));
+        let receipt: RoomAgentReceipt =
+            serde_json::from_value(Self::read(request).await?).map_err(|_| invalid())?;
+        if receipt.session_id != session
+            || receipt.agent_id != agent
+            || canonical_uuid(&receipt.member_grant_id).is_none()
+            || canonical_uuid(&receipt.grant_id).is_none()
+        {
+            return Err(invalid());
+        }
+        Ok(receipt)
     }
 
     /// List grant periods for a room or session resource.
@@ -1330,9 +1440,33 @@ impl RoomsClient<'_> {
         user_id: &str,
         member_grant_id: &str,
     ) -> Result<GrantPeriod, HyperCliError> {
+        self.change_room_role(room_id, grant_id, user_id, member_grant_id, "admin")
+            .await
+    }
+
+    /// As owner, replace the current admin grant with a member grant.
+    pub async fn demote_room_admin(
+        &self,
+        room_id: &str,
+        grant_id: &str,
+        user_id: &str,
+        member_grant_id: &str,
+    ) -> Result<GrantPeriod, HyperCliError> {
+        self.change_room_role(room_id, grant_id, user_id, member_grant_id, "member")
+            .await
+    }
+
+    async fn change_room_role(
+        &self,
+        room_id: &str,
+        grant_id: &str,
+        user_id: &str,
+        member_grant_id: &str,
+        role: &str,
+    ) -> Result<GrantPeriod, HyperCliError> {
         if member_grant_id.trim().is_empty() {
             return Err(HyperCliError::InvalidResponse(
-                "A room admin appointment requires the current member grant".into(),
+                "A room role change requires the current member grant".into(),
             ));
         }
         let request = self
@@ -1341,12 +1475,13 @@ impl RoomsClient<'_> {
                 "subject_type": "user",
                 "subject_id": user_id,
                 "member_grant_id": member_grant_id,
-                "role": "admin",
+                "role": role,
             }));
         grant_period_from_wire(&Self::read(request).await?)
     }
 
-    /// Issue a subject's grant period under one renewable grant.
+    /// For a child, supply the current Room grant ID. The receipt can bind to the
+    /// original admission. Agent grants alone do not add a chat participant.
     pub async fn issue_member(
         &self,
         resource: GrantResource,
@@ -1412,6 +1547,16 @@ pub struct RoomGrantSubject<'subject> {
     pub subject_type: &'subject str,
     pub subject_id: &'subject str,
     pub member_grant_id: Option<&'subject str>,
+}
+
+fn child_access(record: &Map<String, Value>) -> Result<Option<bool>, HyperCliError> {
+    match record.get("has_access") {
+        None => Ok(None),
+        Some(Value::Bool(access)) => Ok(Some(*access)),
+        _ => Err(HyperCliError::InvalidResponse(
+            "Invalid child access".into(),
+        )),
+    }
 }
 
 /// Decode one grant period from the wire; uncertain shapes are errors, never

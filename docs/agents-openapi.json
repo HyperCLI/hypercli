@@ -7541,6 +7541,58 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Delete Room Parent",
+        "description": "Owner tombstone: retained history, frozen grants, retired invitations.\n\nThe room row is never removed. ``live`` and ``archived`` rooms become\n``deleted`` with ``deleted_at`` stamped once; open invitations end as\nsystem-attributed expiries in the same transaction. A repeat DELETE returns\nthe same receipt without re-stamping. Nothing about the agents, their\nruntimes or the retained child history changes.",
+        "operationId": "delete_room_parent_agents_rooms__room_id__delete",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomParent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/agents/rooms/{room_id}/sessions": {
@@ -8056,7 +8108,7 @@
           "rooms"
         ],
         "summary": "Enroll Room Member",
-        "description": "Compatibility lookup for an existing period; never mint a grant.",
+        "description": "Compatibility lookup for an effective period; never mint a grant or an invitation.",
         "operationId": "enroll_room_member_agents_rooms__room_id__members_post",
         "parameters": [
           {
@@ -8158,7 +8210,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoomRecord"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoomRecord"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnjoinedChild"
+                    }
+                  ],
+                  "title": "Response Add Room Participant Agents Sessions  Room Id  Room Participants Post"
                 }
               }
             }
@@ -9177,6 +9237,69 @@
                     "type": "string"
                   },
                   "title": "Response Get Session Room Prompt Agents Sessions  Session Id  Room Prompt Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/sessions/{session_id}/room/agents": {
+      "post": {
+        "tags": [
+          "sessions",
+          "rooms"
+        ],
+        "summary": "Add Room Agent",
+        "operationId": "add_room_agent_agents_sessions__session_id__room_agents_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatAgentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatAgentReceipt"
                 }
               }
             }
@@ -13438,7 +13561,8 @@
               "room_turn_admitted",
               "room_turn_rejected",
               "room_turn_completed",
-              "room_participant_added"
+              "room_participant_added",
+              "room_attachment"
             ],
             "title": "Type"
           },
@@ -14227,6 +14351,12 @@
       },
       "ChildSummary": {
         "properties": {
+          "has_access": {
+            "type": "boolean",
+            "const": true,
+            "title": "Has Access",
+            "default": true
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -14285,7 +14415,14 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ChildSummary"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ChildSummary"
+                },
+                {
+                  "$ref": "#/components/schemas/UnjoinedChild"
+                }
+              ]
             },
             "type": "array",
             "title": "Items"
@@ -14312,6 +14449,15 @@
       },
       "RoomParent": {
         "properties": {
+          "viewer_role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ],
+            "title": "Viewer Role"
+          },
           "agent_turn_limit": {
             "anyOf": [
               {
@@ -14390,6 +14536,7 @@
         },
         "type": "object",
         "required": [
+          "viewer_role",
           "agent_turn_limit",
           "token_limit",
           "id",
@@ -14406,6 +14553,15 @@
       },
       "RoomCreated": {
         "properties": {
+          "viewer_role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ],
+            "title": "Viewer Role"
+          },
           "agent_turn_limit": {
             "anyOf": [
               {
@@ -14496,6 +14652,7 @@
         },
         "type": "object",
         "required": [
+          "viewer_role",
           "agent_turn_limit",
           "token_limit",
           "id",
@@ -14588,6 +14745,7 @@
             "type": "string",
             "enum": [
               "owner",
+              "admin",
               "member"
             ],
             "title": "Role"
@@ -14745,6 +14903,15 @@
               }
             ],
             "title": "Member Grant Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "member",
+              "admin"
+            ],
+            "title": "Role",
+            "default": "member"
           }
         },
         "additionalProperties": false,
@@ -15488,6 +15655,91 @@
           "icon_index"
         ],
         "title": "AgentUiAvatarUpdate"
+      },
+      "UnjoinedChild": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "room_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Room Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "has_access": {
+            "type": "boolean",
+            "const": false,
+            "title": "Has Access",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "room_id",
+          "title"
+        ],
+        "title": "UnjoinedChild"
+      },
+      "ChatAgentReceipt": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Agent Id"
+          },
+          "member_grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Member Grant Id"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "agent_id",
+          "member_grant_id",
+          "grant_id"
+        ],
+        "title": "ChatAgentReceipt"
+      },
+      "ChatAgentRequest": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Agent Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agent_id"
+        ],
+        "title": "ChatAgentRequest"
       }
     },
     "securitySchemes": {

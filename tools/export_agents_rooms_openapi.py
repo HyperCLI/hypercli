@@ -15,6 +15,12 @@ component closure are merged.
 
 import _agents_openapi
 
+ROOM_SCHEMA_PREFIXES = (
+    "Room", "ParentMemberReceipt", "Invitation", "SessionPeriod",
+    "ChildPage", "ChildSummary", "UnjoinedChild", "ChatAgentRequest", "ChatAgentReceipt",
+    "GrantIssue", "GrantPeriod",
+)
+
 
 def room_path(path: str) -> bool:
     return (path == "/agents/rooms" or path.startswith("/agents/rooms/")
@@ -26,6 +32,6 @@ def room_path(path: str) -> bool:
 if __name__ == "__main__":
     _agents_openapi.run(
         __doc__, path_filter=room_path,
-        owned_prefix=("Room", "ParentMemberReceipt", "Invitation", "SessionPeriod"),
+        owned_prefix=ROOM_SCHEMA_PREFIXES,
         noun="room", label="Room",
     )

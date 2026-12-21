@@ -1,23 +1,23 @@
-"""Pure tests for the per-surface OpenAPI merge.
+"""Offline tests for the public Room contract and per-surface OpenAPI merge.
 
 The Agents backend is never imported. Each exporter replays one surface of
-main.app.openapi() into the committed docs/agents-openapi.json; here all
-surfaces are small synthetic documents, replayed in any order over a stale
-committed snapshot.
+main.app.openapi() into the committed docs/agents-openapi.json. Merge tests
+replay synthetic documents in any order over a stale snapshot.
 """
 
 import json
 import unittest
+from pathlib import Path
 
 import _agents_openapi
 from export_agents_deployments_openapi import deployment_path
-from export_agents_rooms_openapi import room_path
+from export_agents_rooms_openapi import ROOM_SCHEMA_PREFIXES, room_path
 from export_agents_skills_openapi import skills_path
 from export_agents_webhooks_openapi import webhooks_path
 
 
 SKILLS = {"path_filter": skills_path, "owned_prefix": "Skill", "noun": "skills"}
-ROOMS = {"path_filter": room_path, "owned_prefix": "Room", "noun": "room"}
+ROOMS = {"path_filter": room_path, "owned_prefix": ROOM_SCHEMA_PREFIXES, "noun": "room"}
 WEBHOOKS = {"path_filter": webhooks_path, "owned_prefix": "Webhook", "noun": "webhooks"}
 SURFACES = (SKILLS, ROOMS, WEBHOOKS)
 
@@ -123,6 +123,39 @@ class DeploymentPath(unittest.TestCase):
             "/agents/sessions/{session_id}",
         ):
             self.assertFalse(deployment_path(path))
+
+
+class RoomContract(unittest.TestCase):
+    def test_permissions_and_child_projections(self):
+        snapshot = json.loads((Path(__file__).resolve().parents[1] / "docs/agents-openapi.json").read_text())
+        schemas = snapshot["components"]["schemas"]
+        roles = {"owner", "admin", "member"}
+        self.assertEqual(set(schemas["GrantIssue"]["properties"]["role"]["enum"]), {"admin", "member"})
+        self.assertEqual(set(schemas["GrantPeriod"]["properties"]["role"]["enum"]), roles)
+        for name in ("RoomParent", "RoomCreated"):
+            self.assertIn("viewer_role", schemas[name]["required"])
+            self.assertEqual(set(schemas[name]["properties"]["viewer_role"]["enum"]), roles)
+
+        sparse = schemas["UnjoinedChild"]["properties"]
+        self.assertEqual(set(sparse), {"id", "room_id", "title", "has_access"})
+        self.assertIs(sparse["has_access"]["const"], False)
+        self.assertIs(schemas["ChildSummary"]["properties"]["has_access"]["const"], True)
+        items = schemas["ChildPage"]["properties"]["items"]["items"]
+        self.assertEqual(set(_agents_openapi.references(items)), {
+            "#/components/schemas/ChildSummary", "#/components/schemas/UnjoinedChild",
+        })
+        paths = snapshot["paths"]
+        participant = paths["/agents/sessions/{room_id}/room/participants"]["post"]
+        self.assertEqual(set(_agents_openapi.references(participant["responses"]["200"])), {
+            "#/components/schemas/RoomRecord", "#/components/schemas/UnjoinedChild",
+        })
+        agent = paths["/agents/sessions/{session_id}/room/agents"]["post"]
+        for body, required in (
+            (agent["requestBody"], {"agent_id"}),
+            (agent["responses"]["200"], {"session_id", "agent_id", "member_grant_id", "grant_id"}),
+        ):
+            ref = body["content"]["application/json"]["schema"]["$ref"]
+            self.assertEqual(set(_agents_openapi.resolve(snapshot, ref)["required"]), required)
 
 
 class SurfaceMerge(unittest.TestCase):

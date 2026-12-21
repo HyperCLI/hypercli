@@ -213,7 +213,7 @@ def test_appoint_room_admin_requires_current_human_period(monkeypatch):
     assert api.issue_member("rooms", ROOM_ID, AGENT_B, **body) == receipt
     assert json.loads(requests[0].content) == body
     for override in ({"subject_type": "agent"}, {"member_grant_id": " "}, {"member_grant_id": None},
-                     {"role": "owner"}, {"role": "member"}):
+                     {"role": "owner"}, {"role": "member", "member_grant_id": None}, {"role": None}):
         with pytest.raises(ValueError):
             api.issue_member("rooms", ROOM_ID, AGENT_B, **{**body, **override})
     with pytest.raises(ValueError):
@@ -223,6 +223,61 @@ def test_appoint_room_admin_requires_current_human_period(monkeypatch):
         api.issue_member("rooms", ROOM_ID, AGENT_B, **body)
     assert exc.value.status_code == 403
     assert len(requests) == 2
+
+
+def test_current_room_grant_for_child_and_demotion_preserves_original_binding(monkeypatch):
+    child = f"/agents/sessions/{AGENT_A}/grants/{AGENT_B}"
+    parent = f"/agents/rooms/{ROOM_ID}/grants/{AGENT_A}"
+    subject = {"subject_type": "user", "subject_id": OWNER_ID, "member_grant_id": AGENT_B}
+    receipt = {**subject, "member_grant_id": ROOM_ID, "role": "member"}
+    requests = patch_transport(monkeypatch, {("POST", child): receipt, ("POST", parent): receipt})
+    api = make_api()
+    assert api.issue_member("sessions", AGENT_A, AGENT_B, **subject) == receipt
+    assert api.issue_member("rooms", ROOM_ID, AGENT_A, **subject, role="member") == receipt
+    assert [json.loads(r.content) for r in requests] == [subject, {**subject, "role": "member"}]
+
+
+@pytest.mark.parametrize("session_id", [ROOM_ID, ROOM_ID.upper(), ROOM_ID.replace("-", "")])
+def test_unjoined_admin_adds_existing_human_without_joining(monkeypatch, session_id):
+    row = {"id": ROOM_ID, "room_id": OWNER_ID, "title": None, "has_access": False}
+    requests = patch_transport(monkeypatch, {("POST", f"/agents/sessions/{session_id}/room/participants"): row})
+    api = make_api()
+    assert api.add_participant(session_id, OWNER_ID, member_grant_id=AGENT_A) == row
+    assert api.add_participant_by_email(session_id, "a@example.org", member_grant_id=AGENT_A) == row
+    assert [json.loads(r.content) for r in requests] == [
+        {"user_id": OWNER_ID, "member_grant_id": AGENT_A},
+        {"email": "a@example.org", "member_grant_id": AGENT_A},
+    ]
+    row["room_id"] = ROOM_ID.upper()
+    with pytest.raises(ValueError, match="receipt"):
+        api.add_participant(session_id, OWNER_ID)
+    row.update(id=AGENT_B, room_id=OWNER_ID)
+    with pytest.raises(ValueError, match="receipt"):
+        api.add_participant_by_email(session_id, "a@example.org")
+
+
+def test_room_admin_catalog_and_explicit_agent_join(monkeypatch):
+    summary = {"id": AGENT_B, "room_id": OWNER_ID, "title": "Triage", "has_access": False}
+    legacy = {"id": ROOM_ID, "room_id": OWNER_ID, "title": None, "token_limit": None, "agent_turn_limit": 0}
+    page = {"items": [summary, legacy, {**legacy, "id": AGENT_A, "has_access": True}], "next_cursor": None}
+    receipt = {"session_id": ROOM_ID, "agent_id": AGENT_A, "member_grant_id": OWNER_ID, "grant_id": AGENT_B}
+    join = ("POST", f"/agents/sessions/{ROOM_ID}/room/agents")
+    responses = {("GET", f"/agents/rooms/{OWNER_ID}"): parent_row(viewer_role="admin"),
+                 ("GET", f"/agents/rooms/{OWNER_ID}/sessions"): page, join: receipt}
+    requests = patch_transport(monkeypatch, responses)
+    api = make_api()
+    assert api.get_room(OWNER_ID)["viewer_role"] == "admin"
+    assert api.list_room_sessions(OWNER_ID) == page
+    assert api.add_room_agent(ROOM_ID, AGENT_A) == receipt
+    assert json.loads(requests[-1].content) == {"agent_id": AGENT_A}
+    for patch in ({"agent_id": OWNER_ID}, {"session_id": OWNER_ID}, {"grant_id": ""}, {"member_grant_id": None}):
+        responses[join] = {**receipt, **patch}
+        with pytest.raises(ValueError, match="receipt"):
+            api.add_room_agent(ROOM_ID, AGENT_A)
+    responses[join] = httpx.Response(403, json={"detail": "Agent unavailable"})
+    with pytest.raises(APIError) as exc:
+        api.add_room_agent(ROOM_ID, AGENT_A)
+    assert exc.value.status_code == 403
 
 
 def test_session_member_grant_and_period_addressed_revocation(monkeypatch):

@@ -25,6 +25,26 @@ mode-`0600` JSONL request traces. Trace payloads recursively redact
 secret-looking fields, omit authorization headers, and never record response
 bodies.
 
+## Room access
+
+`client.rooms().get_room()` reports `viewer_role`. In `list_room_sessions`,
+`has_access == Some(false)` marks an unjoined child summary without budget or
+history access. Older servers omit both fields.
+
+**Compatibility:** `add_participant` and `add_participant_by_email` now return
+`RoomParticipantReceipt`, as does `add_room_participant`. Match `Joined(room)`
+for a boxed `RoomRecord` or `Unjoined(summary)` for a limited child summary.
+The two `_with_prompt` methods now return `RoomWithPrompt<RoomParticipantReceipt>`;
+match its `room` field before accessing the roster. Unjoined receipts carry no prompt.
+
+Invite people with `invite_room_member`. After acceptance, `issue_room_admin`
+and the owner-only `demote_room_admin` take a new grant ID, the user ID and
+the current Room grant ID. Use the active `id` from `list_grants` for child
+issuance too; `member_grant_id` may refer to the original admission. Use
+`add_room_agent` for your agent to participate in chat. Only the owner can issue
+generic agent grants for observation or add another admin to a child. Admins
+can add themselves or ordinary members.
+
 ## Launch and lifecycle updates
 
 ### Session-bound Talk

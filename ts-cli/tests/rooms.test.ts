@@ -91,13 +91,13 @@ describe('hyper rooms', () => {
       return { client: async () => ({ sessions }) as HyperCLI, format: 'json', output: createOutput('json') } satisfies CommandContext;
     }
 
-    it('sends an exact admin appointment and returns no receipt on denial', async () => {
-      const body = { subject_type: 'user', subject_id: OWNER_ID, member_grant_id: PARENT_MEMBER_PERIOD, role: 'admin' };
+    it.each(['admin', 'member'])('sets the exact %s role and returns no receipt on denial', async role => {
+      const body = { subject_type: 'user', subject_id: OWNER_ID, member_grant_id: PARENT_MEMBER_PERIOD, role };
       const receipt = { ...body, room_id: PARENT_ID, id: CHILD_GRANT_PERIOD, revoked_at: null };
       const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt))
         .mockResolvedValueOnce(Response.json({ detail: 'Room owner required' }, { status: 403 }));
       vi.stubGlobal('fetch', fetch);
-      const args = ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'admin'];
+      const args = ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', role];
       await rooms.run(wireContext(), args);
       expect(JSON.parse(stdout)).toEqual(receipt);
       stdout = '';
@@ -111,12 +111,28 @@ describe('hyper rooms', () => {
       }
     });
 
+    it('joins an agent for chat only through add-agent and prints nothing on denial', async () => {
+      const receipt = { session_id: SESSION_ID, agent_id: AGENT_A, member_grant_id: PARENT_MEMBER_PERIOD, grant_id: CHILD_GRANT_PERIOD };
+      const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt))
+        .mockResolvedValueOnce(Response.json({ detail: 'Agent unavailable' }, { status: 403 }));
+      vi.stubGlobal('fetch', fetch);
+      const args = ['add-agent', SESSION_ID, AGENT_A];
+      await rooms.run(wireContext(), args);
+      expect(JSON.parse(stdout)).toEqual(receipt);
+      expect(fetch.mock.calls[0][0]).toBe(`https://example.test/agents/sessions/${SESSION_ID}/room/agents`);
+      expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ agent_id: AGENT_A });
+      stdout = '';
+      await expect(rooms.run(wireContext(), args)).rejects.toMatchObject({ statusCode: 403 });
+      expect(stdout).toBe('');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it.each(['grants', 'children'])('prints all 121 %s in order across three pages', async command => {
       const grants = command === 'grants';
       const path = `https://example.test/agents/rooms/${PARENT_ID}/${grants ? 'grants' : 'sessions'}`;
       const rows = Array.from({ length: 121 }, (_, i) => ({
         id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
-        room_id: PARENT_ID, ...(grants ? { role: 'member', revoked_at: null } : { title: `Child ${i}` }),
+        room_id: PARENT_ID, ...(grants ? { role: 'member', revoked_at: null } : { title: `Child ${i}`, has_access: false }),
       }));
       const fetch = vi.fn();
       for (const start of [0, 50, 100]) {
@@ -131,12 +147,15 @@ describe('hyper rooms', () => {
       ]);
     });
 
-    it('does not print partial grants when the next page is denied', async () => {
+    it.each(['grants', 'children'])('does not print partial %s when the next page is denied', async command => {
+      const grants = command === 'grants';
+      const items = Array.from({ length: 50 }, (_, i) => ({ id: String(i) }));
       const fetch = vi.fn()
-        .mockResolvedValueOnce(Response.json(Array.from({ length: 50 }, (_, i) => ({ id: String(i) }))))
+        .mockResolvedValueOnce(Response.json(grants ? items : { items, next_cursor: CHILD_GRANT_PERIOD }))
         .mockResolvedValueOnce(Response.json({ detail: 'Room owner required' }, { status: 403 }));
       vi.stubGlobal('fetch', fetch);
-      await expect(rooms.run(wireContext(), ['grants', 'rooms', PARENT_ID])).rejects.toMatchObject({ statusCode: 403 });
+      const args = grants ? ['grants', 'rooms', PARENT_ID] : ['children', PARENT_ID];
+      await expect(rooms.run(wireContext(), args)).rejects.toMatchObject({ statusCode: 403 });
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(stdout).toBe('');
     });
@@ -274,6 +293,13 @@ describe('hyper rooms', () => {
     expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID, prompt_conflict: true });
   });
 
+  it('prints only the limited child summary for an unjoined admin', async () => {
+    const summary = { id: SESSION_ID, room_id: PARENT_ID, title: 'Triage', has_access: false };
+    const post = vi.fn().mockResolvedValue(summary);
+    await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'a@example.com']);
+    expect(JSON.parse(stdout)).toStrictEqual(summary);
+  });
+
   it.each([true, false])('grants only the child and omits the roster (pinned=%s)', async (pinned) => {
     const post = vi.fn().mockResolvedValue(child);
     const flags = pinned ? ['--member-grant-id', PARENT_MEMBER_PERIOD] : [];
@@ -301,7 +327,10 @@ describe('hyper rooms', () => {
     ['accept-invite'], ['decline-invite', 'invalid'], ['resend-invite', PARENT_ID],
     ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID],
     ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD],
-    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'member'],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, '--role', 'member'],
+    ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'owner'],
+    ['add-agent', SESSION_ID],
+    ['add-agent', SESSION_ID, 'bad-id'],
     ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, '--role', 'admin'],
     ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'agent', AGENT_A, PARENT_MEMBER_PERIOD, '--role', 'admin'],
     ['grant', 'sessions', SESSION_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'admin'],

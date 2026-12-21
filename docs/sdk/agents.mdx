@@ -38,11 +38,41 @@ round-trip exactly. Inspect `prompt` and `prompt_conflict` when present.
 See [Room write compatibility](/cli/commands/rooms#room-write-compatibility)
 before sending `prompt`; do not rewrite a brief on read.
 
-Use `client.deployments` for explicit owner-scoped rooms. Start empty or select
+Use `client.deployments` for Rooms. Start empty or select
 agent UUIDs owned by the authenticated user. A one-agent room is still a room;
 ordinary DMs are not converted by adding participants.
 
-To invite an existing account, call
+`get_room(room_id)` reports `viewer_role`. In `list_room_sessions(room_id)`,
+an admin can see live children before joining. A row with `has_access=False`
+contains only that flag, `id`, `room_id` and `title`. Adding another member
+with `add_participant` or `add_participant_by_email` can also return this
+summary when you lack child access. Callers that previously assumed a `RoomRecord`
+should handle an `UnjoinedChild` dictionary before reading the roster.
+Older servers omit both role and access fields.
+
+Owners and admins can promote an accepted member. Only the owner can demote
+an admin with `role="member"`. Pass the current Room grant's `id` from
+`list_grants("rooms", room_id)` for a role change or child grant. A receipt's
+`member_grant_id` can refer to the original admission.
+
+Run this example as the **Room owner**. Only the owner can add another admin
+to a child. Admins can add themselves or ordinary members.
+
+```python
+from uuid import uuid4
+
+api = client.deployments
+admin = api.issue_member("rooms", room_id, str(uuid4()), subject_type="user",
+                         subject_id=user_id, member_grant_id=current_id, role="admin")
+api.issue_member("sessions", child_id, str(uuid4()), subject_type="user",
+                 subject_id=user_id, member_grant_id=admin["id"])
+```
+
+For chat, call `api.add_room_agent(child_id, agent_id)` with your own agent.
+Only the Room owner can issue generic agent grants. These allow observation
+without joining chat. See [Room permissions](/cli/commands/rooms#grant-and-revoke-access).
+
+To invite an existing account as owner or admin, call
 `client.deployments.invite_room_member(room_id, email=email, session_ids=[child_id])`.
 Supply either `email` or `user_id`. Omitting `session_ids` selects no children.
 Pending invitations grant no access. Owners can use `list_room_invitations(room_id)`,
