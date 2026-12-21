@@ -238,7 +238,7 @@ pub struct AcpPromptResult {
 /// fields are typed. A select option's `options` list stays verbatim
 /// [`Value`] — the pinned schema allows a flat or a grouped list and nothing
 /// in this crate inspects it — and `_meta` is carried uninterpreted. The
-/// raw session-detail payloads remain available through the untyped
+/// raw resume/set payloads remain available through the untyped
 /// helpers ([`AcpClient::resume_room_session`] returns them verbatim).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -3199,7 +3199,7 @@ mod tests {
                 respond(resume["id"].as_u64().unwrap(), wire_resume),
             )
             .await;
-            // The retained session detail serves the reads: the next frame on
+            // The retained catalog serves the reads: the next frame on
             // the wire is the set itself, with the advertised option's id.
             let set = read_frame(&mut socket).await;
             assert_eq!(set["method"], "session/set_config_option");
@@ -3217,8 +3217,8 @@ mod tests {
         .await;
         let client = AcpClient::connect(&url, "").await.unwrap();
         client.initialize().await.unwrap();
-        // The model selector's attach step: the raw resume result is the
-        // session detail, verbatim.
+        // The model selector's attach step: the raw resume payload,
+        // verbatim.
         let detail = client.resume_room_session("room-child").await.unwrap();
         assert_eq!(detail, resume_detail);
         let model = client.get_room_model("room-child").await.unwrap();
@@ -3378,7 +3378,7 @@ mod tests {
         .await;
         let client = AcpClient::connect(&url, "").await.unwrap();
         client.initialize().await.unwrap();
-        // The helpers compose the session detail read themselves: the unread
+        // The helpers compose the resume themselves: the unread
         // session is resumed before the model question is answered.
         match client.set_room_model("room-child", "whatever").await {
             Err(AcpError::Unavailable { capability, detail }) => {
