@@ -60,8 +60,8 @@ mod webhooks;
 mod workspaces;
 
 pub use acp::{
-    AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, ACP_PROTOCOL_VERSION,
-    DEFAULT_OPEN_TIMEOUT,
+    AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, SessionConfigOption,
+    ACP_PROTOCOL_VERSION, DEFAULT_OPEN_TIMEOUT,
 };
 pub use billing::{
     Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,

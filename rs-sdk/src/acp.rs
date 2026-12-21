@@ -44,7 +44,7 @@ use std::time::Duration;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use secrecy::ExposeSecret;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::net::TcpStream;
@@ -230,6 +230,104 @@ pub struct AcpPromptResult {
     pub raw: Value,
 }
 
+/// One session configuration option and its current state, shaped by the
+/// pinned ACP v1 schema: a single-value selector or a boolean toggle,
+/// discriminated by the wire `type` tag.
+///
+/// The model helpers read `id`, `category` and the current value, so those
+/// fields are typed. A select option's `options` list stays verbatim
+/// [`Value`] — the pinned schema allows a flat or a grouped list and nothing
+/// in this crate inspects it — and `_meta` is carried uninterpreted. The
+/// raw session-detail payloads remain available through the untyped
+/// helpers ([`AcpClient::resume_room_session`] returns them verbatim).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SessionConfigOption {
+    /// Single-value selector (dropdown) — the model selector's shape.
+    #[serde(rename_all = "camelCase")]
+    Select {
+        /// Unique identifier for the configuration option.
+        id: String,
+        /// Human-readable label for the option.
+        name: String,
+        /// Optional description for display.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        /// Optional UX-only semantic category, verbatim and forward-open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<String>,
+        /// Reserved ACP extension metadata, preserved uninterpreted.
+        #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
+        meta: Option<serde_json::Map<String, Value>>,
+        /// The currently selected value id.
+        current_value: String,
+        /// The selectable values, verbatim (flat or grouped per the schema).
+        options: Value,
+    },
+    /// Boolean on/off toggle.
+    #[serde(rename_all = "camelCase")]
+    Boolean {
+        /// Unique identifier for the configuration option.
+        id: String,
+        /// Human-readable label for the option.
+        name: String,
+        /// Optional description for display.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        /// Optional UX-only semantic category, verbatim and forward-open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<String>,
+        /// Reserved ACP extension metadata, preserved uninterpreted.
+        #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
+        meta: Option<serde_json::Map<String, Value>>,
+        /// The current value of the toggle.
+        current_value: bool,
+    },
+}
+
+impl SessionConfigOption {
+    /// The option's configuration id, sent verbatim on
+    /// `session/set_config_option`.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Select { id, .. } | Self::Boolean { id, .. } => id,
+        }
+    }
+
+    /// The UX-only category, verbatim; `None` when the peer omitted it.
+    pub fn category(&self) -> Option<&str> {
+        match self {
+            Self::Select { category, .. } | Self::Boolean { category, .. } => category.as_deref(),
+        }
+    }
+
+    /// The currently selected value id; `None` on a boolean toggle, whose
+    /// current state is not an id.
+    pub fn current_value_id(&self) -> Option<&str> {
+        match self {
+            Self::Select { current_value, .. } => Some(current_value),
+            Self::Boolean { .. } => None,
+        }
+    }
+}
+
+/// Parse one config-options container with the pinned v1 semantics: a
+/// malformed container reads as no options and malformed entries are
+/// skipped (schema `x-deserialize-default-on-error` /
+/// `x-deserialize-skip-invalid-items`), exactly like the sibling
+/// schema-typed clients. Nothing is fabricated or inferred.
+fn parse_config_options(container: &Value) -> Vec<SessionConfigOption> {
+    container
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 struct Pending {
     method: String,
     tx: oneshot::Sender<Result<Value, AcpError>>,
@@ -331,6 +429,10 @@ pub struct AcpClient {
     initialize_response: Mutex<Value>,
     initialize_started: AtomicBool,
     session_setups: Mutex<HashMap<String, (String, Vec<Value>)>>,
+    /// Latest known config options per session, retained from the
+    /// session-detail payloads of `session/new`, `session/resume` and
+    /// `session/set_config_option` (mirrors the sibling SDKs).
+    session_config_options: Mutex<HashMap<String, Vec<SessionConfigOption>>>,
     setup_context: Option<crate::sessions::SessionSetupContext>,
     updates: Mutex<Option<AcpUpdateReceiver>>,
     reader: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -410,6 +512,7 @@ impl AcpClient {
             initialize_response: Mutex::new(Value::Null),
             initialize_started: AtomicBool::new(false),
             session_setups: Mutex::new(HashMap::new()),
+            session_config_options: Mutex::new(HashMap::new()),
             setup_context: None,
             updates: Mutex::new(Some(updates_rx)),
             reader: Mutex::new(Some(reader)),
@@ -573,6 +676,9 @@ impl AcpClient {
             .lock()
             .unwrap()
             .insert(session_id.clone(), (cwd.to_owned(), mcp_servers.to_vec()));
+        if let Some(options) = result.get("configOptions") {
+            self.retain_config_options(&session_id, parse_config_options(options));
+        }
         Ok(session_id)
     }
 
@@ -623,6 +729,9 @@ impl AcpClient {
         let servers = self.session_mcp_servers(session_id, mcp_servers).await?;
         let params = json!({"sessionId":session_id, "cwd":cwd, "mcpServers":servers});
         let response = self.request("session/resume", params).await?;
+        if let Some(options) = response.get("configOptions") {
+            self.retain_config_options(session_id, parse_config_options(options));
+        }
         self.session_setups
             .lock()
             .unwrap()
@@ -722,7 +831,135 @@ impl AcpClient {
             .request("session/close", json!({"sessionId": session_id}))
             .await?;
         self.session_setups.lock().unwrap().remove(session_id);
+        self.session_config_options
+            .lock()
+            .unwrap()
+            .remove(session_id);
         Ok(response)
+    }
+
+    /// Retain one session's latest known config options, its typed
+    /// session-detail state.
+    fn retain_config_options(&self, session_id: &str, options: Vec<SessionConfigOption>) {
+        self.session_config_options
+            .lock()
+            .unwrap()
+            .insert(session_id.to_owned(), options);
+    }
+
+    /// Set one session configuration option to a value id through the pinned
+    /// v1 `session/set_config_option` (the string-id fallback variant: the
+    /// `type` discriminator stays absent, exactly as the sibling SDKs send
+    /// string values). The peer's reply carries the session's full current
+    /// option set; it is returned typed and retained as the session's
+    /// detail. Peer refusals surface verbatim as [`AcpError::Request`];
+    /// nothing is retried or synthesized.
+    pub async fn set_config_option(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value_id: &str,
+    ) -> Result<Vec<SessionConfigOption>, AcpError> {
+        self.require_connection()?;
+        let params = json!({
+            "sessionId": session_id,
+            "configId": config_id,
+            "value": value_id,
+        });
+        let result = self.request("session/set_config_option", params).await?;
+        // The pinned response carries a required `configOptions`; a malformed
+        // or absent container reads as no options (schema default-on-error).
+        let options = parse_config_options(result.get("configOptions").unwrap_or(&Value::Null));
+        self.retain_config_options(session_id, options.clone());
+        Ok(options)
+    }
+
+    /// Resume one room child session over the managed `/ws/acp` lane — the
+    /// model selector's attach step. Composes the supported v1
+    /// `session/resume` with the original cwd, resolved from the retained
+    /// setup or the standard catalog exactly like
+    /// [`Self::resume_session_stored`]: the exact session only, never a
+    /// substitute. Room children take their turns through the room path
+    /// alone, so this helper never prompts or closes, and a refused resume
+    /// stays a refusal.
+    ///
+    /// The raw resume result is the session's current detail (`modes`,
+    /// `configOptions`); its config options are retained typed for
+    /// [`Self::get_room_model`] and [`Self::set_room_model`].
+    pub async fn resume_room_session(&self, room_session_id: &str) -> Result<Value, AcpError> {
+        self.resume_session_stored(room_session_id).await
+    }
+
+    /// Set one room child session's model through the pinned v1
+    /// `session/set_config_option`. The model-category option is located in
+    /// the session's retained detail — resuming first when this connection
+    /// has not read it yet, the model selector's connect+resume — and
+    /// `model_id` is sent as that option's value id. Returns the peer's
+    /// full current option set, typed. A session that advertises no
+    /// model-category option is refused locally as [`AcpError::Unavailable`];
+    /// peer refusals — including the managed lane's `-32602` room guards —
+    /// surface verbatim, with no retry and no synthetic state.
+    pub async fn set_room_model(
+        &self,
+        room_session_id: &str,
+        model_id: &str,
+    ) -> Result<Vec<SessionConfigOption>, AcpError> {
+        let config_id = match self.room_model_option(room_session_id).await? {
+            Some(option) => option.id().to_owned(),
+            None => {
+                return Err(AcpError::Unavailable {
+                    capability: "session/set_config_option".to_owned(),
+                    detail: "no model configuration advertised".to_owned(),
+                });
+            }
+        };
+        self.set_config_option(room_session_id, &config_id, model_id)
+            .await
+    }
+
+    /// Read one room child session's current model from its retained session
+    /// detail, resuming first when this connection has not read it yet.
+    /// `None` is the peer's honest answer — the session advertises no
+    /// model-category option, or its model option is not id-valued — never
+    /// a guess and never a placeholder.
+    pub async fn get_room_model(&self, room_session_id: &str) -> Result<Option<String>, AcpError> {
+        Ok(self
+            .room_model_option(room_session_id)
+            .await?
+            .and_then(|option| option.current_value_id().map(str::to_owned)))
+    }
+
+    /// The session's model-category option from its retained config-option
+    /// detail. Over the managed lane the session detail read is
+    /// `session/resume` — its result carries `configOptions` — so a session
+    /// this connection has not read yet is resumed first and the retained
+    /// detail is reused afterwards. The first option tagged category
+    /// "model" wins.
+    async fn room_model_option(
+        &self,
+        room_session_id: &str,
+    ) -> Result<Option<SessionConfigOption>, AcpError> {
+        let retained = self
+            .session_config_options
+            .lock()
+            .unwrap()
+            .get(room_session_id)
+            .cloned();
+        let options = match retained {
+            Some(options) => options,
+            None => {
+                self.resume_room_session(room_session_id).await?;
+                self.session_config_options
+                    .lock()
+                    .unwrap()
+                    .get(room_session_id)
+                    .cloned()
+                    .unwrap_or_default()
+            }
+        };
+        Ok(options
+            .into_iter()
+            .find(|option| option.category() == Some("model")))
     }
 
     fn require_connection(&self) -> Result<(), AcpError> {
@@ -2819,5 +3056,260 @@ mod tests {
             server.await.unwrap();
         });
         paths.assert();
+    }
+
+    /// Room-model fixture: one model-category select, one mode select, one
+    /// boolean — the shapes the pinned v1 config-option surface uses.
+    fn room_resume_detail(current_model: &str) -> Value {
+        json!({"configOptions": [
+            {"type":"select","id":"model-picker","name":"Model","category":"model",
+             "currentValue":current_model,
+             "options":[{"value":"old-model","name":"Old"},{"value":"new-model","name":"New"}]},
+            {"type":"select","id":"mode","name":"Mode","category":"mode",
+             "currentValue":"ask","options":[]},
+            {"type":"boolean","id":"thinking","name":"Thinking",
+             "category":"thought_level","currentValue":false},
+        ]})
+    }
+
+    /// Assert the scripted exchange is complete: no further data frame may
+    /// arrive. Connected silence (timeout) and the client's own Close both
+    /// pass; any data frame — a hidden retry, an extra resume — fails.
+    async fn expect_silence(socket: &mut TestSocket) {
+        match tokio::time::timeout(Duration::from_millis(150), socket.next()).await {
+            Err(_elapsed) => {}
+            Ok(Some(Ok(Message::Close(_)))) => {}
+            other => panic!("expected silence after the scripted exchange, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn room_model_helpers_compose_resume_set_and_retained_reads() {
+        let resume_detail = room_resume_detail("old-model");
+        let updated_detail = room_resume_detail("new-model");
+        let wire_resume = resume_detail.clone();
+        let wire_updated = updated_detail.clone();
+        let (url, server) = start_server(move |mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            // The room child is unread on this connection: the stored-resume
+            // composition pages the standard catalog for the original cwd.
+            let list = read_frame(&mut socket).await;
+            assert_eq!(list["method"], "session/list");
+            assert_eq!(list["params"], json!({"cwd": null, "cursor": null}));
+            send_frame(
+                &mut socket,
+                respond(
+                    list["id"].as_u64().unwrap(),
+                    json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                ),
+            )
+            .await;
+            let resume = read_frame(&mut socket).await;
+            assert_eq!(resume["method"], "session/resume");
+            assert_eq!(
+                resume["params"],
+                json!({"sessionId":"room-child","cwd":"/room/work","mcpServers":[]})
+            );
+            send_frame(
+                &mut socket,
+                respond(resume["id"].as_u64().unwrap(), wire_resume),
+            )
+            .await;
+            // The retained session detail serves the reads: the next frame on
+            // the wire is the set itself, with the advertised option's id.
+            let set = read_frame(&mut socket).await;
+            assert_eq!(set["method"], "session/set_config_option");
+            assert_eq!(
+                set["params"],
+                json!({"sessionId":"room-child","configId":"model-picker","value":"new-model"})
+            );
+            send_frame(
+                &mut socket,
+                respond(set["id"].as_u64().unwrap(), wire_updated),
+            )
+            .await;
+            expect_silence(&mut socket).await;
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        // The model selector's attach step: the raw resume result is the
+        // session detail, verbatim.
+        let detail = client.resume_room_session("room-child").await.unwrap();
+        assert_eq!(detail, resume_detail);
+        let model = client.get_room_model("room-child").await.unwrap();
+        assert_eq!(model.as_deref(), Some("old-model"));
+        let options = client
+            .set_room_model("room-child", "new-model")
+            .await
+            .unwrap();
+        assert_eq!(options.len(), 3);
+        let model = options
+            .iter()
+            .find(|option| option.category() == Some("model"))
+            .unwrap();
+        assert_eq!(model.id(), "model-picker");
+        assert_eq!(model.current_value_id(), Some("new-model"));
+        let thinking = options
+            .iter()
+            .find(|option| option.id() == "thinking")
+            .unwrap();
+        assert!(matches!(
+            thinking,
+            SessionConfigOption::Boolean {
+                current_value: false,
+                ..
+            }
+        ));
+        assert_eq!(thinking.current_value_id(), None);
+        // The set response is the retained detail now.
+        let model = client.get_room_model("room-child").await.unwrap();
+        assert_eq!(model.as_deref(), Some("new-model"));
+        client.close();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn set_room_model_surfaces_peer_refusals_verbatim_without_synthetic_state() {
+        let resume_detail = room_resume_detail("old-model");
+        let wire_resume = resume_detail.clone();
+        let (url, server) = start_server(move |mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            let list = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(
+                    list["id"].as_u64().unwrap(),
+                    json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                ),
+            )
+            .await;
+            let resume = read_frame(&mut socket).await;
+            assert_eq!(resume["method"], "session/resume");
+            send_frame(
+                &mut socket,
+                respond(resume["id"].as_u64().unwrap(), wire_resume),
+            )
+            .await;
+            let set = read_frame(&mut socket).await;
+            assert_eq!(set["method"], "session/set_config_option");
+            send_frame(
+                &mut socket,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": set["id"],
+                    "error": {"code": -32602, "message": "Room sessions take input through the room",
+                              "data": {"lane": "managed"}},
+                }),
+            )
+            .await;
+            // The refusal settles the one request: no retry leaves the wire,
+            // the retained detail serves the next read silently, and the very
+            // next frame proves the lane is still usable — an ACP error is not
+            // a disconnect, and no state was synthesized from the refusal.
+            let after = read_frame(&mut socket).await;
+            assert_eq!(after["method"], "session/list");
+            send_frame(
+                &mut socket,
+                respond(after["id"].as_u64().unwrap(), json!({"sessions":[]})),
+            )
+            .await;
+            expect_silence(&mut socket).await;
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        client.resume_room_session("room-child").await.unwrap();
+        match client.set_room_model("room-child", "new-model").await {
+            Err(AcpError::Request {
+                method,
+                code,
+                message,
+                data,
+            }) => {
+                assert_eq!(method, "session/set_config_option");
+                assert_eq!(code, Some(-32602));
+                assert_eq!(message, "Room sessions take input through the room");
+                assert_eq!(data, Some(json!({"lane": "managed"})));
+            }
+            other => panic!("the peer refusal must surface verbatim, got {other:?}"),
+        }
+        // No synthetic post-refusal state: the retained detail still carries
+        // the model the resume reported, read off the wire (the server's next
+        // frame assert above proves the read made no wire call).
+        let model = client.get_room_model("room-child").await.unwrap();
+        assert_eq!(model.as_deref(), Some("old-model"));
+        // The managed lane stayed open: the refusal did not recycle anything.
+        client.list_sessions(None, None).await.unwrap();
+        client.close();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn room_model_helpers_refuse_honestly_without_a_model_option() {
+        let resume_detail = json!({"configOptions": [
+            {"type":"select","id":"mode","name":"Mode","category":"mode",
+             "currentValue":"ask","options":[]},
+            {"type":"boolean","id":"thinking","name":"Thinking",
+             "category":"thought_level","currentValue":true},
+            // Malformed entries are skipped per the pinned schema
+            // (x-deserialize-skip-invalid-items); they are never a model
+            // option and never fail the resume.
+            {"type":"select","id":"broken","name":"Broken"},
+            "not-an-object",
+        ]});
+        let wire_resume = resume_detail.clone();
+        let (url, server) = start_server(move |mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            let list = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(
+                    list["id"].as_u64().unwrap(),
+                    json!({"sessions":[{"sessionId":"room-child","cwd":"/room/work"}]}),
+                ),
+            )
+            .await;
+            let resume = read_frame(&mut socket).await;
+            assert_eq!(resume["method"], "session/resume");
+            send_frame(
+                &mut socket,
+                respond(resume["id"].as_u64().unwrap(), wire_resume),
+            )
+            .await;
+            // Nothing may follow: with no model option advertised, both
+            // helpers answer locally and honestly — no wire call at all.
+            expect_silence(&mut socket).await;
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        // The helpers compose the session detail read themselves: the unread
+        // session is resumed before the model question is answered.
+        match client.set_room_model("room-child", "whatever").await {
+            Err(AcpError::Unavailable { capability, detail }) => {
+                assert_eq!(capability, "session/set_config_option");
+                assert_eq!(detail, "no model configuration advertised");
+            }
+            other => panic!("a session without a model option must refuse, got {other:?}"),
+        }
+        assert_eq!(client.get_room_model("room-child").await.unwrap(), None);
+        client.close();
+        server.await.unwrap();
     }
 }
