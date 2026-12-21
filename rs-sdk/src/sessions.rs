@@ -49,10 +49,9 @@ impl SessionSetupContext {
         &self.agent_id
     }
 
-    pub(crate) async fn get(
-        &self,
-        session_id: &str,
-    ) -> Result<SessionSetupResponse, HyperCliError> {
+    /// The sessions API path for one session — `sessions/{id}` plus any
+    /// trailing segments — with the id validated as a single safe segment.
+    fn sessions_url(&self, session_id: &str, segments: &[&str]) -> Result<url::Url, HyperCliError> {
         if matches!(session_id, "" | "." | "..") {
             return Err(HyperCliError::InvalidResponse(
                 "invalid session path segment".into(),
@@ -64,7 +63,19 @@ impl SessionSetupContext {
         url.path_segments_mut()
             .map_err(|_| HyperCliError::InvalidResponse("invalid agents API base".into()))?
             .pop_if_empty()
-            .extend(["sessions", session_id, "setup"]);
+            .extend(
+                std::iter::once("sessions")
+                    .chain(std::iter::once(session_id))
+                    .chain(segments.iter().copied()),
+            );
+        Ok(url)
+    }
+
+    pub(crate) async fn get(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionSetupResponse, HyperCliError> {
+        let url = self.sessions_url(session_id, &["setup"])?;
         let response: SessionSetupResponse = SessionsClient::read(
             self.http
                 .get(url)
@@ -88,18 +99,7 @@ impl SessionSetupContext {
         &self,
         session_id: &str,
     ) -> Result<SessionDetail, HyperCliError> {
-        if matches!(session_id, "" | "." | "..") {
-            return Err(HyperCliError::InvalidResponse(
-                "invalid session path segment".into(),
-            ));
-        }
-        let mut url = self.base.clone();
-        url.set_query(None);
-        url.set_fragment(None);
-        url.path_segments_mut()
-            .map_err(|_| HyperCliError::InvalidResponse("invalid agents API base".into()))?
-            .pop_if_empty()
-            .extend(["sessions", session_id]);
+        let url = self.sessions_url(session_id, &[])?;
         SessionsClient::read(self.http.get(url).bearer_auth(self.key.expose_secret())).await
     }
 }
