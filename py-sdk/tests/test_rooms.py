@@ -203,6 +203,28 @@ def test_room_message_lost_response_is_not_resent(monkeypatch):
     assert posts == [("POST", f"/agents/sessions/{ROOM_ID}/room/messages")]
 
 
+def test_appoint_room_admin_requires_current_human_period(monkeypatch):
+    path = f"/agents/rooms/{ROOM_ID}/grants/{AGENT_B}"
+    body = {"subject_type": "user", "subject_id": OWNER_ID, "member_grant_id": AGENT_A, "role": "admin"}
+    receipt = {**body, "id": AGENT_B, "room_id": ROOM_ID, "revoked_at": None}
+    responses = {("POST", path): receipt}
+    requests = patch_transport(monkeypatch, responses)
+    api = make_api()
+    assert api.issue_member("rooms", ROOM_ID, AGENT_B, **body) == receipt
+    assert json.loads(requests[0].content) == body
+    for override in ({"subject_type": "agent"}, {"member_grant_id": " "}, {"member_grant_id": None},
+                     {"role": "owner"}, {"role": "member"}):
+        with pytest.raises(ValueError):
+            api.issue_member("rooms", ROOM_ID, AGENT_B, **{**body, **override})
+    with pytest.raises(ValueError):
+        api.issue_member("sessions", ROOM_ID, AGENT_B, **body)
+    responses["POST", path] = httpx.Response(403, json={"detail": "Room owner required"})
+    with pytest.raises(APIError) as exc:
+        api.issue_member("rooms", ROOM_ID, AGENT_B, **body)
+    assert exc.value.status_code == 403
+    assert len(requests) == 2
+
+
 def test_session_member_grant_and_period_addressed_revocation(monkeypatch):
     path = f"/agents/sessions/{ROOM_ID}/grants/{AGENT_B}"
     created = {"id": AGENT_B, "session_id": ROOM_ID, "room_id": None, "role": "member", "subject_type": "agent",

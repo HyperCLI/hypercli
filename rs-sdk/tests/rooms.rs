@@ -323,6 +323,88 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
 }
 
 #[test]
+fn grant_pages_distinguish_empty_arrays_from_invalid_responses() {
+    let mut server = mockito::Server::new();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for (cursor, body) in [
+            ("empty", "[]"),
+            ("wrapped", r#"{"items":[]}"#),
+            ("bad", "[{}]"),
+        ] {
+            let page = server
+                .mock("GET", "/agents/rooms/room-9/grants")
+                .match_query(Matcher::UrlEncoded("cursor".into(), cursor.into()))
+                .with_body(body)
+                .create();
+            let result = client
+                .rooms()
+                .list_grants(GrantResource::Rooms, "room-9", Some(cursor))
+                .await;
+            page.assert();
+            if cursor == "empty" {
+                assert!(result.unwrap().is_empty());
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(hypercli_sdk::HyperCliError::InvalidResponse(_))
+                ));
+            }
+        }
+    });
+}
+
+#[test]
+fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
+    let mut server = mockito::Server::new();
+    let body = json!({
+        "subject_type": "user", "subject_id": "user-1",
+        "member_grant_id": "member-1", "role": "admin",
+    });
+    let mut receipt = body.clone();
+    receipt["id"] = json!("admin-1");
+    receipt["room_id"] = json!("room-9");
+    receipt["created_at"] = json!("2026-01-01T00:00:00Z");
+    receipt["created_by_type"] = json!("user");
+    receipt["created_by_id"] = json!("owner-1");
+    let appoint = server
+        .mock("POST", "/agents/rooms/room-9/grants/admin-1")
+        .match_body(Matcher::Json(body.clone()))
+        .with_body(receipt.to_string())
+        .create();
+    let denied = server
+        .mock("POST", "/agents/rooms/room-9/grants/admin-2")
+        .match_body(Matcher::Json(body))
+        .with_status(403)
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let rooms = client.rooms();
+        let grant = rooms
+            .issue_room_admin("room-9", "admin-1", "user-1", "member-1")
+            .await
+            .unwrap();
+        assert_eq!(grant.id, "admin-1");
+        assert_eq!(grant.role, "admin");
+        assert_eq!(grant.member_grant_id.as_deref(), Some("member-1"));
+        assert!(matches!(
+            rooms
+                .issue_room_admin("room-9", "admin-2", "user-1", " ")
+                .await,
+            Err(hypercli_sdk::HyperCliError::InvalidResponse(_))
+        ));
+        assert!(matches!(
+            rooms
+                .issue_room_admin("room-9", "admin-2", "user-1", "member-1")
+                .await,
+            Err(hypercli_sdk::HyperCliError::Status(status)) if status == 403
+        ));
+    });
+    appoint.assert();
+    denied.assert();
+}
+
+#[test]
 fn budgets_and_members_reference_the_grant_and_budget_contracts() {
     let mut server = mockito::Server::new();
     let budgets = server
@@ -406,7 +488,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
-            json!({"items": [{
+            json!([{
                 "id": "period-1", "room_id": "room-9", "session_id": "session-1",
                 "subject_type": "user", "subject_id": "user-1", "role": "member",
                 "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
@@ -414,7 +496,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
                 "revoked_by_id": null, "member_grant_id": null,
                 "issued_under_room_grant_id": null, "revoked_under_room_grant_id": null,
                 "removed_with_member_grant_id": null,
-            }]})
+            }])
             .to_string(),
         )
         .create();

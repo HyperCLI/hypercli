@@ -4522,15 +4522,21 @@ class Deployments:
 
     def issue_member(self, resource: Literal["rooms", "sessions"], resource_id: str, grant_id: str,
                      *, subject_type: Literal["user", "agent"], subject_id: str,
-                     member_grant_id: str | None = None) -> GrantPeriod:
-        """Use the same grant_id when retrying one issuance."""
-        if resource == "rooms" and subject_type == "user":
-            raise ValueError("Use invite_room_member for people")
+                     member_grant_id: str | None = None,
+                     role: Literal["member", "admin"] | None = None) -> GrantPeriod:
+        """Reuse grant_id on retry. Appoint a room admin with the human's current member_grant_id."""
         if resource not in ("rooms", "sessions"):
             raise ValueError("Expected rooms or sessions")
+        if role not in (None, "member", "admin"):
+            raise ValueError("Grant role must be member or admin")
+        if role == "admin":
+            if resource != "rooms" or subject_type != "user" or not (member_grant_id or "").strip():
+                raise ValueError("A room admin appointment requires a human and their current member grant")
+        elif resource == "rooms" and subject_type == "user":
+            raise ValueError("Use invite_room_member for people")
         return self._post(f"/{resource}/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}",
                           json={"subject_type": subject_type, "subject_id": subject_id,
-                                "member_grant_id": member_grant_id})
+                                "member_grant_id": member_grant_id, **({"role": role} if role else {})})
 
     def revoke_member(self, resource: Literal["rooms", "sessions"], resource_id: str, grant_id: str) -> GrantPeriod:
         if resource not in ("rooms", "sessions"):

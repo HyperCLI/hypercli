@@ -1316,14 +1316,34 @@ impl RoomsClient<'_> {
             request = request.query(&[("cursor", cursor)]);
         }
         let payload = Self::read(request).await?;
-        let Some(grants) = payload.get("items").and_then(Value::as_array) else {
-            return Ok(Vec::new());
-        };
-        let mut parsed = Vec::new();
-        for grant in grants {
-            parsed.push(grant_period_from_wire(grant)?);
+        let grants = payload
+            .as_array()
+            .ok_or_else(|| HyperCliError::InvalidResponse("Expected an array of grants".into()))?;
+        grants.iter().map(grant_period_from_wire).collect()
+    }
+
+    /// Appoint an existing human member. Reuse `grant_id` when retrying the appointment.
+    pub async fn issue_room_admin(
+        &self,
+        room_id: &str,
+        grant_id: &str,
+        user_id: &str,
+        member_grant_id: &str,
+    ) -> Result<GrantPeriod, HyperCliError> {
+        if member_grant_id.trim().is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "A room admin appointment requires the current member grant".into(),
+            ));
         }
-        Ok(parsed)
+        let request = self
+            .request(Method::POST, &["rooms", room_id, "grants", grant_id])?
+            .json(&json!({
+                "subject_type": "user",
+                "subject_id": user_id,
+                "member_grant_id": member_grant_id,
+                "role": "admin",
+            }));
+        grant_period_from_wire(&Self::read(request).await?)
     }
 
     /// Issue a subject's grant period under one renewable grant.

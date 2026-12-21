@@ -113,7 +113,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -228,7 +228,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -249,7 +249,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || 'main' }}
+          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

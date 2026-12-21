@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SessionsAPI, type HyperCLI, type RoomMessage, type RoomParent } from '@hypercli.com/sdk';
+import { HTTPClient, SessionsAPI, type HyperCLI, type RoomMessage, type RoomParent } from '@hypercli.com/sdk';
 import * as rooms from '../src/commands/rooms.js';
 import { UsageError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
@@ -83,6 +83,65 @@ function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'js
 }
 
 describe('hyper rooms', () => {
+  describe('grant and child commands through the public SDK', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    function wireContext() {
+      const sessions = new SessionsAPI(new HTTPClient('https://example.test/agents', 'caller-key'));
+      return { client: async () => ({ sessions }) as HyperCLI, format: 'json', output: createOutput('json') } satisfies CommandContext;
+    }
+
+    it('sends an exact admin appointment and returns no receipt on denial', async () => {
+      const body = { subject_type: 'user', subject_id: OWNER_ID, member_grant_id: PARENT_MEMBER_PERIOD, role: 'admin' };
+      const receipt = { ...body, room_id: PARENT_ID, id: CHILD_GRANT_PERIOD, revoked_at: null };
+      const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt))
+        .mockResolvedValueOnce(Response.json({ detail: 'Room owner required' }, { status: 403 }));
+      vi.stubGlobal('fetch', fetch);
+      const args = ['grant', 'rooms', PARENT_ID, CHILD_GRANT_PERIOD, 'user', OWNER_ID, PARENT_MEMBER_PERIOD, '--role', 'admin'];
+      await rooms.run(wireContext(), args);
+      expect(JSON.parse(stdout)).toEqual(receipt);
+      stdout = '';
+      await expect(rooms.run(wireContext(), args)).rejects.toMatchObject({ statusCode: 403 });
+      expect(stdout).toBe('');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      for (const [url, init] of fetch.mock.calls) {
+        expect(url).toBe(`https://example.test/agents/rooms/${PARENT_ID}/grants/${CHILD_GRANT_PERIOD}`);
+        expect(init.method).toBe('POST');
+        expect(JSON.parse(init.body)).toEqual(body);
+      }
+    });
+
+    it.each(['grants', 'children'])('prints all 121 %s in order across three pages', async command => {
+      const grants = command === 'grants';
+      const path = `https://example.test/agents/rooms/${PARENT_ID}/${grants ? 'grants' : 'sessions'}`;
+      const rows = Array.from({ length: 121 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+        room_id: PARENT_ID, ...(grants ? { role: 'member', revoked_at: null } : { title: `Child ${i}` }),
+      }));
+      const fetch = vi.fn();
+      for (const start of [0, 50, 100]) {
+        const items = rows.slice(start, start + 50);
+        fetch.mockResolvedValueOnce(Response.json(grants ? items : { items, next_cursor: rows[start + 49]?.id ?? null }));
+      }
+      vi.stubGlobal('fetch', fetch);
+      await rooms.run(wireContext(), grants ? ['grants', 'rooms', PARENT_ID] : ['children', PARENT_ID]);
+      expect(JSON.parse(stdout)).toEqual(rows);
+      expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+        [path, 'GET'], [`${path}?cursor=${rows[49].id}`, 'GET'], [`${path}?cursor=${rows[99].id}`, 'GET'],
+      ]);
+    });
+
+    it('does not print partial grants when the next page is denied', async () => {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(Response.json(Array.from({ length: 50 }, (_, i) => ({ id: String(i) }))))
+        .mockResolvedValueOnce(Response.json({ detail: 'Room owner required' }, { status: 403 }));
+      vi.stubGlobal('fetch', fetch);
+      await expect(rooms.run(wireContext(), ['grants', 'rooms', PARENT_ID])).rejects.toMatchObject({ statusCode: 403 });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(stdout).toBe('');
+    });
+  });
+
   it('lists handle@roomUrl addresses or exact JSON without issuing a participant grant', async () => {
     const getRoomParticipants = vi.fn().mockResolvedValue(roster);
     const ctx = setup().ctx;
