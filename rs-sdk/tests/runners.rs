@@ -18,18 +18,23 @@ fn shared_registration_construction_and_response() {
     })
     .unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    for known in [false, true] {
+    for (known, private) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut body = fixture["request"].clone();
         if known {
             body["runner_id"] = fixture["runner_id"].clone();
         }
+        if private {
+            body["private"] = true.into();
+        }
+        let mut expected = body.clone();
+        expected["private"] = private.into();
         let mut response = fixture["request"].clone();
         response["runner_id"] = fixture["runner_id"].clone();
         response["owner_user_id"] = "owner".into();
         let mock = server
             .mock("POST", "/prefix/agents/runners")
             .match_header("authorization", "Bearer key")
-            .match_body(mockito::Matcher::Json(body.clone()))
+            .match_body(mockito::Matcher::Json(expected))
             .with_status(200)
             .with_body(response.to_string())
             .expect(1)
