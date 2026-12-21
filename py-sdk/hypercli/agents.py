@@ -4600,6 +4600,90 @@ class Deployments:
     def get_room_session(self, session_id: str) -> RoomRecord:
         return RoomRecord.from_dict(self._get(f"/sessions/{quote(session_id, safe='')}/room"))
 
+    def _resolve_room_child_agent(self, room_session_id: str, agent_id: str | None) -> str:
+        """Pick the bound agent leg of a room child that owns the managed lane.
+
+        The room view's roster lists exactly the legs with native bindings; the
+        managed ACP lane is per-agent, so ``acp_connect`` needs one of them.
+        A single-leg child resolves implicitly; a multi-agent child must name
+        its leg, never a silent first-agent policy.
+        """
+        legs = [leg.agent_id for leg in self.get_room_session(room_session_id).agents]
+        if agent_id is not None:
+            if agent_id not in legs:
+                raise ValueError(f"Agent {agent_id!r} is not a bound leg of room session {room_session_id!r}")
+            return agent_id
+        if len(legs) == 1:
+            return legs[0]
+        if not legs:
+            raise ValueError(f"Room session {room_session_id!r} has no bound agent legs")
+        raise ValueError(f"Room session {room_session_id!r} has {len(legs)} agent legs; pass agent_id to pick one")
+
+    async def resume_room_session(self, room_session_id: str, *, agent_id: str | None = None) -> dict:
+        """Resume a room child's session to hydrate its live config catalog.
+
+        Composes the existing primitives: resolve the child's bound agent leg
+        over the room REST read, connect the managed lane with
+        :meth:`acp_connect`, and resume the child's platform session id —
+        the model selector's connect+resume. Returns the native
+        ``session/resume`` response, whose ``configOptions`` is the live
+        catalog. A room child's turns belong to the room path alone, so this
+        never issues ``session/prompt``, ``session/close`` or
+        ``session/cancel``.
+        """
+        leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
+        async with await self.acp_connect(leg) as client:
+            return await client.resume_session(room_session_id)
+
+    async def set_room_model(self, room_session_id: str, model_id: str,
+                             *, agent_id: str | None = None) -> list[dict]:
+        """Set a model config option on a room child's session. Returns the full current catalog.
+
+        The lane requires an attached session, so the child is resumed first
+        to hydrate the live catalog; the model option is the catalog entry
+        with ``category == "model"`` and its advertised ``id`` is the
+        ``configId`` sent to ``session/set_config_option``. The return value
+        is the native response's full ``configOptions``, not just the model
+        slice. Wire refusals — including the backend's ``-32602`` room
+        guards — propagate as :class:`~hypercli.acp.ACPRequestError`.
+        """
+        leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
+        from .acp import ACPUnavailableError
+        async with await self.acp_connect(leg) as client:
+            await client.resume_session(room_session_id)
+            option = next((entry for entry in client.session_config_options(room_session_id)
+                           if isinstance(entry, dict) and entry.get("category") == "model"), None)
+            if option is None:
+                raise ACPUnavailableError("session/set_config_option",
+                                          "The room child's live config catalog has no model option")
+            result = await client.set_config_option(room_session_id, option["id"], model_id)
+            return list(result["configOptions"])
+
+    async def get_room_model(self, room_session_id: str, *, agent_id: str | None = None) -> str | None:
+        """Get the current native-confirmed model for a room child (from native_config).
+
+        Reads the session detail over REST — the platform's record of what
+        the native runtime has confirmed — and returns the model option's
+        current value for the child's bound leg. ``None`` means no native
+        model confirmation exists yet (no binding, no catalog, or no model
+        entry); it is never a guess from the live catalog.
+        """
+        leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
+        record = await asyncio.to_thread(self.get_session, room_session_id)
+        for participant in record.participants:
+            if participant.get("kind") != "agent" or participant.get("participant_id") != leg:
+                continue
+            config = participant.get("native_config")
+            options = config.get("configOptions") if isinstance(config, dict) else None
+            if not isinstance(options, list):
+                return None
+            for option in options:
+                if isinstance(option, dict) and option.get("category") == "model":
+                    value = option.get("currentValue", option.get("value"))
+                    return value if isinstance(value, str) else None
+            return None
+        return None
+
     def update_room(
         self, room_id: str, *, title: str | object = _UNSET, purpose: str | object = _UNSET,
         style: str | object = _UNSET, rules: Sequence[str] | object = _UNSET,
