@@ -198,20 +198,35 @@ impl UserClient<'_> {
 
     /// Remove the authenticated account's profile image.
     pub fn delete_profile_image(&self) -> Result<UserProfileImage, HyperCliError> {
-        let url = self.client.endpoint("users/profile-image");
-        // The read projection tolerates missing fields. A delete receipt must
-        // explicitly confirm that both the URL and the storage key were cleared.
-        let wire: serde_json::Value = self.client.account_write(self.client.http.delete(url))?;
-        let invalid = || HyperCliError::InvalidResponse("invalid cleared profile image".into());
-        if wire.get("avatar_url") != Some(&serde_json::Value::Null)
-            || wire.get("s3_key") != Some(&serde_json::Value::Null)
-        {
-            return Err(invalid());
+        // Decode directly to reject duplicate fields. Flatten requires an object
+        // (not a positional array), and each required unit field accepts only null.
+        #[derive(Deserialize)]
+        struct DeleteReceipt {
+            id: String,
+            #[serde(flatten)]
+            _cleared: ClearedFields,
         }
-        serde_json::from_value::<UserProfileImage>(wire)
-            .ok()
-            .filter(|image| !image.id.is_empty())
-            .ok_or_else(invalid)
+
+        #[derive(Deserialize)]
+        struct ClearedFields {
+            #[serde(rename = "avatar_url")]
+            _avatar_url: (),
+            #[serde(rename = "s3_key")]
+            _s3_key: (),
+        }
+
+        let url = self.client.endpoint("users/profile-image");
+        let receipt: DeleteReceipt = self.client.account_write(self.client.http.delete(url))?;
+        if receipt.id.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid cleared profile image".into(),
+            ));
+        }
+        Ok(UserProfileImage {
+            id: receipt.id,
+            avatar_url: None,
+            s3_key: None,
+        })
     }
 }
 

@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use secrecy::ExposeSecret;
-use serde::Deserialize;
+use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use tokio::time::timeout;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
@@ -15,13 +16,34 @@ const FRAME_LIMIT: usize = 65_536;
 // Unlike the legacy runtime-login response, an interactive ticket must echo
 // the selected executable and has no dry-run variant.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct ShellTicket {
     agent_id: String,
     token: String,
     expires_at: String,
     ws_url: String,
     shell: String,
+}
+
+impl<'de> Deserialize<'de> for ShellTicket {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TicketObject;
+
+        impl<'de> Visitor<'de> for TicketObject {
+            type Value = ShellTicket;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a deployment shell ticket object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ShellTicket, A::Error> {
+                // Feed the original entries to the derive so duplicate keys remain visible.
+                ShellTicket::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer.deserialize_map(TicketObject)
+    }
 }
 
 fn invalid_ticket() -> HyperCliError {

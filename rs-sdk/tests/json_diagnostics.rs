@@ -32,7 +32,7 @@ fn check_decode_error(
     assert!(!log.contains("canary"));
     assert_eq!(
         error.to_string(),
-        format!("HyperCLI returned an invalid response: invalid JSON ({expected})")
+        format!("HyperCLI returned an invalid response: {expected}")
     );
     let event: serde_json::Value = serde_json::from_str(&log).unwrap();
     assert_eq!(event["operation"], operation);
@@ -48,7 +48,7 @@ fn truncated_routes_omit_token() {
         "/agents/deployments/demo/routes",
         "get_deployment_routes",
         "{\"routes\":{\"desktop\":{\n\"token\":\"route-canary\",",
-        "Eof at line 2 column 23",
+        "invalid JSON (Eof at line 2 column 23)",
         |client| client.get_deployment_routes("demo").unwrap_err(),
     );
 }
@@ -59,7 +59,7 @@ fn truncated_invoice_omits_notes() {
         "/product/api/billing/invoices/demo",
         "billing.get_invoice",
         r#"{"notes":"invoice-canary","#,
-        "Eof at line 1 column 26",
+        "invalid JSON (Eof at line 1 column 26)",
         |client| client.billing().get_invoice("demo").unwrap_err(),
     );
 }
@@ -70,7 +70,97 @@ fn non_json_omits_page_contents() {
         "/agents/deployments/demo",
         "get_deployment",
         "<html>page-canary</html>",
-        "Syntax at line 1 column 1",
+        "invalid JSON (Syntax at line 1 column 1)",
         |client| client.get_deployment("demo").unwrap_err(),
     );
+}
+
+#[test]
+fn typed_invoice_mismatch_omits_values_and_keys() {
+    check_decode_error(
+        "/product/api/billing/invoices/demo",
+        "billing.get_invoice",
+        r#"{"amount":"invoice-canary","key-canary":true}"#,
+        "unexpected JSON shape; response was object with fields: 2",
+        |client| client.billing().get_invoice("demo").unwrap_err(),
+    );
+}
+
+#[test]
+fn typed_agents_mismatch_omits_scalars_and_nested_values() {
+    for (body, shape) in [
+        (r#""agents-canary""#, "JSON string"),
+        (
+            r#"{"capabilities":"agents-canary"}"#,
+            "object with fields: 1",
+        ),
+        (r#"{"capabilities":[314159265]}"#, "object with fields: 1"),
+    ] {
+        check_decode_error(
+            "/agents/me",
+            "me",
+            body,
+            &format!("unexpected JSON shape; response was {shape}"),
+            |client| client.agents_me().unwrap_err(),
+        );
+    }
+}
+
+#[test]
+fn safe_route_reason_survives_without_untrusted_field_names() {
+    check_decode_error(
+        "/agents/deployments/demo",
+        "get_deployment",
+        r#"{"id":"demo","routes":"route-canary","key-canary":0}"#,
+        "deployment routes must be an object; response was object with fields: 3",
+        |client| client.get_deployment("demo").unwrap_err(),
+    );
+}
+
+#[test]
+fn entitlement_mismatch_is_a_traced_decode_error() {
+    check_decode_error(
+        "/agents/entitlements/instances",
+        "entitlements/instances",
+        r#"{"items":"entitlement-canary"}"#,
+        "unexpected JSON shape; response was JSON string",
+        |client| client.entitlement_instances().unwrap_err(),
+    );
+}
+
+#[test]
+fn model_mismatch_is_a_traced_decode_error() {
+    check_decode_error(
+        "/product/v1/models",
+        "models.list",
+        r#"{"data":[{"id":314159265}, "model-canary"]}"#,
+        "unexpected JSON shape; response was array of 2 items",
+        |client| client.models().list().unwrap_err(),
+    );
+}
+
+#[test]
+fn log_mismatches_omit_transport_and_capture_values() {
+    for (body, expected) in [
+        (
+            r#"{"transport":"transport-canary"}"#,
+            "unknown deployment logs transport",
+        ),
+        (
+            r#"{"transport":"runner","captures":"log-canary"}"#,
+            "unexpected JSON shape; response was object with fields: 2",
+        ),
+    ] {
+        check_decode_error(
+            "/agents/deployments/demo/logs",
+            "get_deployment_logs",
+            body,
+            expected,
+            |client| {
+                client
+                    .get_deployment_logs("demo", &Default::default())
+                    .unwrap_err()
+            },
+        );
+    }
 }

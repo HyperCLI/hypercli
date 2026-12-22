@@ -377,8 +377,7 @@ impl WebhooksApiClient {
     }
 
     fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, WebhooksApiError> {
-        serde_json::from_value(data)
-            .map_err(|error| WebhooksApiError::InvalidResponse(error.to_string()))
+        crate::client::decode_response(data).map_err(WebhooksApiError::InvalidResponse)
     }
 
     /// Register a deployment webhook (`POST /agents/deployments/{agent_id}/webhooks`).
@@ -454,5 +453,17 @@ impl WebhooksApiClient {
             ));
         }
         Ok(receipt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webhook_mismatch_omits_response_data() {
+        let error = WebhooksApiClient::decode::<Vec<Webhook>>(serde_json::json!("webhook-canary"))
+            .unwrap_err();
+        assert!(!format!("{error} {error:?}").contains("canary"));
     }
 }

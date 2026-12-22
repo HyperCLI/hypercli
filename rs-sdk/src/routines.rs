@@ -343,8 +343,7 @@ impl RoutinesApiClient {
     }
 
     fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, RoutinesApiError> {
-        serde_json::from_value(data)
-            .map_err(|error| RoutinesApiError::InvalidResponse(error.to_string()))
+        crate::client::decode_response(data).map_err(RoutinesApiError::InvalidResponse)
     }
 
     pub async fn list(&self, agent_id: Option<&str>) -> Result<Vec<Routine>, RoutinesApiError> {
@@ -415,6 +414,12 @@ mod tests {
     use super::*;
     use mockito::{Matcher, Server};
     use serde_json::json;
+
+    #[test]
+    fn routine_mismatch_omits_response_data() {
+        let error = RoutinesApiClient::decode::<Routine>(json!("routine-canary")).unwrap_err();
+        assert!(!format!("{error} {error:?}").contains("canary"));
+    }
 
     fn client(server: &Server) -> RoutinesApiClient {
         RoutinesApiClient::new(Url::parse(&server.url()).unwrap(), "key").unwrap()

@@ -58,6 +58,44 @@ fn raw_account_image_and_bodyless_delete() {
 }
 
 #[test]
+fn account_image_delete_requires_unique_id_and_explicit_nulls() {
+    let mut server = Server::new();
+    let dir = tempfile::tempdir().unwrap();
+    let sdk = client(&server, &dir);
+    let path = "/prefix/agents/users/profile-image";
+    // Keep the raw JSON: constructing a Value would collapse duplicate keys.
+    for body in [
+        r#"{"id":"u","avatar_url":"private","avatar_url":null,"s3_key":null}"#,
+        r#"{"id":"u","avatar_url":null,"avatar_url":"private","s3_key":null}"#,
+        r#"{"id":"u","avatar_url":null,"avatar_url":null,"s3_key":null}"#,
+        r#"{"id":"u","avatar_url":null,"s3_key":"private","s3_key":null}"#,
+        r#"{"id":"u","avatar_url":null,"s3_key":null,"s3_key":null}"#,
+        r#"{"id":"private","id":"u","avatar_url":null,"s3_key":null}"#,
+        r#"{"id":"","avatar_url":null,"s3_key":null}"#,
+        r#"{"avatar_url":null,"s3_key":null}"#,
+        r#"{"id":"u","s3_key":null}"#,
+        r#"{"id":"u","avatar_url":null}"#,
+        r#"{"id":"u","avatar_url":"private","s3_key":null}"#,
+        r#"{"id":"u","avatar_url":null,"s3_key":"private"}"#,
+        r#"["u",null,null]"#,
+    ] {
+        let delete = server
+            .mock("DELETE", path)
+            .match_body("")
+            .with_body(body)
+            .expect(1)
+            .create();
+        let error = sdk.user().delete_profile_image().unwrap_err();
+        delete.assert();
+        delete.remove();
+        assert!(matches!(error, HyperCliError::InvalidResponse(_)));
+        let diagnostic = format!("{error} {error:?}");
+        assert!(!diagnostic.contains("private") && !diagnostic.contains("fixture"));
+    }
+    assert!(!dir.path().join("trace.jsonl").exists());
+}
+
+#[test]
 fn sparse_patch_preserves_omission_null_and_empty() {
     let mut server = Server::new();
     let dir = tempfile::tempdir().unwrap();

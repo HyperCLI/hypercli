@@ -435,6 +435,38 @@ fn session_routes_keep_cursors_and_filters_in_rest() {
 }
 
 #[test]
+fn session_reads_omit_untrusted_decoder_details() {
+    let mut server = mockito::Server::new();
+    let api = client(&server);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for body in [
+        json!({"items":"session-canary","has_more":false}),
+        json!({"items":[{"id":314159265}],"has_more":false}),
+        json!({"items":[],"has_more":"Invalid session reaction metadata: spoof-canary"}),
+    ] {
+        let response = server
+            .mock("GET", "/agents/sessions")
+            .match_header("x-caller-transport", "injected")
+            .with_body(body.to_string())
+            .create();
+        let error = runtime
+            .block_on(api.sessions().list_sessions(&SessionListOptions::default()))
+            .unwrap_err();
+        response.assert();
+        for diagnostic in [error.to_string(), format!("{error:?}")] {
+            assert!(!diagnostic.contains("canary"), "{diagnostic}");
+            assert!(!diagnostic.contains("314159265"), "{diagnostic}");
+            assert!(!diagnostic.contains("reaction metadata"), "{diagnostic}");
+        }
+        assert!(matches!(
+            error,
+            hypercli_sdk::HyperCliError::InvalidResponse(detail)
+                if detail == "error decoding response body"
+        ));
+    }
+}
+
+#[test]
 fn session_messages_reject_malformed_reaction_metadata_at_the_rest_boundary() {
     let mut server = mockito::Server::new();
     let fixture: serde_json::Value =
@@ -477,10 +509,7 @@ fn session_messages_reject_malformed_reaction_metadata_at_the_rest_boundary() {
             .unwrap_or_else(|| panic!("malformed meta {meta} must fail the read"));
         match error {
             hypercli_sdk::HyperCliError::InvalidResponse(detail) => {
-                assert!(
-                    detail.contains("Invalid session reaction metadata"),
-                    "unexpected detail for {meta}: {detail}"
-                );
+                assert_eq!(detail, "Invalid session reaction metadata");
             }
             other => panic!("unexpected error for {meta}: {other:?}"),
         }

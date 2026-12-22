@@ -135,7 +135,7 @@ async fn rejects_unbound_or_malformed_tickets_before_dial() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = ticket(&listener, "/bin/bash");
     let url = base["ws_url"].as_str().unwrap();
-    for (field, value) in [
+    let malformed_objects = [
         ("shell", json!("/bin/sh")),
         ("shell", Value::Null),
         ("agent_id", json!("other")),
@@ -151,11 +151,24 @@ async fn rejects_unbound_or_malformed_tickets_before_dial() {
         ("ws_url", json!(format!("{url}?token=private-ticket"))),
         ("ws_url", json!(format!("{url}#fragment"))),
         ("ws_url", json!("not a URL")),
-    ] {
+    ]
+    .into_iter()
+    .map(|(field, value)| {
         let mut body = base.clone();
         body[field] = value;
+        body.to_string()
+    });
+    // Every value is valid, so only the wire shape can prevent a dial.
+    let positional =
+        |ws_url: &str| json!([ID, TICKET, base["expires_at"], ws_url, "/bin/bash"]).to_string();
+    let duplicate = format!(r#"{{"token":"{TICKET}",{}"#, &base.to_string()[1..]);
+    for body in malformed_objects.chain([
+        positional(url),
+        positional(&url.replace("/product/", "/agents/")),
+        duplicate,
+    ]) {
         let mock = mint(&mut server, "/bin/bash")
-            .with_body(body.to_string())
+            .with_body(body)
             .create_async()
             .await;
         tokio::select! {

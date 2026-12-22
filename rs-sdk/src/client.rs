@@ -833,12 +833,20 @@ impl HyperCliClient {
     }
 
     pub(crate) fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HyperCliError> {
+        self.get_json_checked(path, Ok)
+    }
+
+    fn get_json_checked<T: DeserializeOwned, U>(
+        &self,
+        path: &str,
+        check: impl FnOnce(T) -> Result<U, HyperCliError>,
+    ) -> Result<U, HyperCliError> {
         let url = self.endpoint(path);
         let builder = self
             .http
             .get(&url)
             .bearer_auth(self.api_key.expose_secret());
-        self.send_json(path, "GET", &url, None, builder)
+        self.send_json_checked(path, "GET", &url, None, builder, check)
     }
 
     pub fn list_deployments(&self) -> Result<Vec<Deployment>, HyperCliError> {
@@ -1243,10 +1251,10 @@ impl HyperCliClient {
 
     /// Concrete entitlement grants (`GET {agents}/entitlements/instances`).
     pub fn entitlement_instances(&self) -> Result<Vec<HyperAgentEntitlement>, HyperCliError> {
-        let items: Value = self.get_json("entitlements/instances")?;
-        let items = items.get("items").cloned().unwrap_or(items);
-        serde_json::from_value(items)
-            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
+        self.get_json_checked("entitlements/instances", |items: Value| {
+            let items = items.get("items").cloned().unwrap_or(items);
+            decode_response(items).map_err(HyperCliError::InvalidResponse)
+        })
     }
 
     /// The agent product's account view (`GET {agents}/me`).
@@ -2480,8 +2488,14 @@ impl HyperCliClient {
             .get(&url)
             .bearer_auth(self.api_key.expose_secret())
             .query(options);
-        self.send_json::<Value>("get_deployment_logs", "GET", &url, None, builder)
-            .and_then(|value| DeploymentLogsRead::from_value(&value))
+        self.send_json_checked(
+            "get_deployment_logs",
+            "GET",
+            &url,
+            None,
+            builder,
+            DeploymentLogsRead::from_value,
+        )
     }
 
     /// Signed one-call URL for a deployment's VNC desktop (ts `desktopUrl`).
@@ -3297,10 +3311,16 @@ impl HyperCliClient {
             launch.insert("sync_exclude".to_owned(), Value::Array(Vec::new()));
         }
 
-        serde_json::from_value(Value::Object(launch)).map_err(|error| {
+        let missing = ["env", "routes", "entrypoint", "restart"]
+            .into_iter()
+            .find(|key| !launch.contains_key(*key));
+        serde_json::from_value(Value::Object(launch)).map_err(|_| {
+            let reason = missing.map_or_else(
+                || "invalid field type".to_owned(),
+                |key| format!("missing field `{key}`"),
+            );
             HyperCliError::InvalidResponse(format!(
-                "agent {} stored launch_config is not a complete configuration: {error}",
-                deployment.id
+                "agent {deployment_id} stored launch_config is not a complete configuration: {reason}"
             ))
         })
     }
@@ -3883,15 +3903,15 @@ impl HyperCliClient {
         self.send_json_checked(operation, method, url, request, builder, Ok)
     }
 
-    fn send_json_checked<T: DeserializeOwned>(
+    pub(crate) fn send_json_checked<T: DeserializeOwned, U>(
         &self,
         operation: &str,
         method: &str,
         url: &str,
         request: Option<Value>,
         builder: RequestBuilder,
-        check: impl FnOnce(T) -> Result<T, HyperCliError>,
-    ) -> Result<T, HyperCliError> {
+        check: impl FnOnce(T) -> Result<U, HyperCliError>,
+    ) -> Result<U, HyperCliError> {
         let started = Instant::now();
         let response = match self.send_with_retry(builder) {
             Ok(response) => response,
@@ -4021,19 +4041,7 @@ fn decode_json<T: serde::de::DeserializeOwned>(
         .text()
         .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
     match serde_json::from_str::<serde_json::Value>(&body) {
-        // Valid JSON of the wrong shape: report the serde error and the
-        // top-level field NAMES only — values may contain key material.
-        Ok(value) => serde_json::from_value(value.clone()).map_err(|error| {
-            let shape = match &value {
-                serde_json::Value::Object(map) => {
-                    let keys: Vec<&str> = map.keys().map(String::as_str).collect();
-                    format!("object with fields [{}]", keys.join(", "))
-                }
-                serde_json::Value::Array(items) => format!("array of {} items", items.len()),
-                other => format!("JSON {}", json_type_name(other)),
-            };
-            HyperCliError::InvalidResponse(format!("{error}; response was {shape}"))
-        }),
+        Ok(value) => decode_response(value).map_err(HyperCliError::InvalidResponse),
         // Truncated responses can contain secrets. Only report parser metadata.
         Err(error) => Err(HyperCliError::InvalidResponse(format!(
             "invalid JSON ({:?} at line {} column {})",
@@ -4044,15 +4052,34 @@ fn decode_json<T: serde::de::DeserializeOwned>(
     }
 }
 
-fn json_type_name(value: &serde_json::Value) -> &'static str {
-    match value {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "boolean",
-        serde_json::Value::Number(_) => "number",
-        serde_json::Value::String(_) => "string",
-        serde_json::Value::Array(_) => "array",
-        serde_json::Value::Object(_) => "object",
+/// Serde diagnostics can quote arbitrary values and keys. Only return SDK-owned
+/// text and structural metadata, including when a trace records the error.
+pub(crate) fn decode_response<T: DeserializeOwned>(value: Value) -> Result<T, String> {
+    enum Shape {
+        Scalar(&'static str),
+        Array(usize),
+        Object(usize),
     }
+    let shape = match &value {
+        Value::Null => Shape::Scalar("null"),
+        Value::Bool(_) => Shape::Scalar("boolean"),
+        Value::Number(_) => Shape::Scalar("number"),
+        Value::String(_) => Shape::Scalar("string"),
+        Value::Array(items) => Shape::Array(items.len()),
+        Value::Object(map) => Shape::Object(map.len()),
+    };
+    serde_json::from_value(value).map_err(|error| {
+        let reason = if error.to_string() == crate::types::INVALID_DEPLOYMENT_ROUTES {
+            crate::types::INVALID_DEPLOYMENT_ROUTES
+        } else {
+            "unexpected JSON shape"
+        };
+        match shape {
+            Shape::Array(n) => format!("{reason}; response was array of {n} items"),
+            Shape::Object(n) => format!("{reason}; response was object with fields: {n}"),
+            Shape::Scalar(kind) => format!("{reason}; response was JSON {kind}"),
+        }
+    })
 }
 
 fn trace_headers(response: &reqwest::blocking::Response) -> BTreeMap<String, String> {
@@ -7534,6 +7561,22 @@ mod tests {
             .unwrap();
         assert_eq!(launch_config.sync_exclude.as_deref(), Some([].as_slice()));
         assert!(launch_config.sync_include.is_none());
+    }
+
+    #[test]
+    fn stored_launch_config_mismatch_omits_response_data() {
+        let mut server = Server::new();
+        let _projection = mock_projection(
+            &mut server,
+            stored_projection(json!({"env": "launch-canary"})),
+        );
+        let _secrets = mock_secrets(&mut server, 4);
+        let error = client(&server)
+            .stored_launch_config("deployment-1", None)
+            .err()
+            .expect("invalid env must fail");
+        assert!(error.to_string().contains("stored launch_config"));
+        assert!(!format!("{error} {error:?}").contains("canary"));
     }
 
     #[test]

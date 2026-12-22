@@ -260,16 +260,14 @@ impl WorkspaceFileSearchPage {
         match data {
             Value::Null => Ok(Self::default()),
             Value::Array(_) => {
-                let results = serde_json::from_value(data)
-                    .map_err(|error| WorkspacesApiError::InvalidResponse(error.to_string()))?;
+                let results = WorkspacesApiClient::decode(data)?;
                 Ok(Self {
                     results,
                     next_cursor: None,
                     has_more: false,
                 })
             }
-            Value::Object(_) => serde_json::from_value(data)
-                .map_err(|error| WorkspacesApiError::InvalidResponse(error.to_string())),
+            Value::Object(_) => WorkspacesApiClient::decode(data),
             _ => Err(WorkspacesApiError::InvalidResponse(
                 "workspace file search response must be an object or array".to_owned(),
             )),
@@ -950,8 +948,7 @@ impl WorkspacesApiClient {
     }
 
     fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, WorkspacesApiError> {
-        serde_json::from_value(data)
-            .map_err(|error| WorkspacesApiError::InvalidResponse(error.to_string()))
+        crate::client::decode_response(data).map_err(WorkspacesApiError::InvalidResponse)
     }
 
     fn decode_list<T: serde::de::DeserializeOwned>(
@@ -1627,6 +1624,17 @@ impl WorkspacesApiClient {
 mod tests {
     use super::*;
     use mockito::{Matcher, Server};
+
+    #[test]
+    fn search_mismatch_omits_response_data() {
+        for body in [
+            json!(["workspace-canary"]),
+            json!({"results":"workspace-canary"}),
+        ] {
+            let error = WorkspaceFileSearchPage::from_value(body).unwrap_err();
+            assert!(!format!("{error} {error:?}").contains("canary"));
+        }
+    }
 
     const CAPTURED: &str = "2026-07-22T12:00:00.000Z";
 

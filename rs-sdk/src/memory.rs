@@ -97,21 +97,23 @@ pub struct MemorySearchPage {
     pub has_more: bool,
 }
 
+fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, MemoryApiError> {
+    crate::client::decode_response(data).map_err(MemoryApiError::InvalidResponse)
+}
+
 impl MemorySearchPage {
     fn from_value(data: Value) -> Result<Self, MemoryApiError> {
         match data {
             Value::Null => Ok(Self::default()),
             Value::Array(_) => {
-                let items = serde_json::from_value(data)
-                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))?;
+                let items = decode(data)?;
                 Ok(Self {
                     items,
                     next_cursor: None,
                     has_more: false,
                 })
             }
-            Value::Object(_) => serde_json::from_value(data)
-                .map_err(|error| MemoryApiError::InvalidResponse(error.to_string())),
+            Value::Object(_) => decode(data),
             _ => Err(MemoryApiError::InvalidResponse(
                 "memory search response must be an object or array".to_owned(),
             )),
@@ -368,10 +370,7 @@ impl MemoryApiClient {
     pub async fn get_summary(&self, session_id: &str) -> Result<MemorySummary, MemoryApiError> {
         self.request(&format!("/sessions/{session_id}/summary"), &[])
             .await
-            .and_then(|value| {
-                serde_json::from_value::<MemorySummary>(value)
-                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
-            })
+            .and_then(decode)
     }
 
     /// Indexed chunks in ascending sequence order
@@ -398,10 +397,7 @@ impl MemoryApiClient {
             .collect();
         self.request(&format!("/sessions/{session_id}/chunks"), &query)
             .await
-            .and_then(|value| {
-                serde_json::from_value::<MemoryChunkPage>(value)
-                    .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
-            })
+            .and_then(decode)
     }
 
     /// Latest logical text messages in chronological order
@@ -413,10 +409,7 @@ impl MemoryApiClient {
             &[("n", n.as_str())],
         )
         .await
-        .and_then(|value| {
-            serde_json::from_value::<MemoryTail>(value)
-                .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
-        })
+        .and_then(decode)
     }
 
     /// Request a user summary rebuild
@@ -433,10 +426,7 @@ impl MemoryApiClient {
             .send()
             .await
             .map_err(|error| MemoryApiError::Transport(error.to_string()))?;
-        handle_response(response).await.and_then(|value| {
-            serde_json::from_value::<MemoryRebuildResponse>(value)
-                .map_err(|error| MemoryApiError::InvalidResponse(error.to_string()))
-        })
+        handle_response(response).await.and_then(decode)
     }
 }
 
@@ -445,6 +435,14 @@ mod tests {
     use super::*;
     use mockito::{Matcher, Server};
     use serde_json::json;
+
+    #[test]
+    fn search_mismatch_omits_response_data() {
+        for body in [json!(["memory-canary"]), json!({"items":"memory-canary"})] {
+            let error = MemorySearchPage::from_value(body).unwrap_err();
+            assert!(!format!("{error} {error:?}").contains("canary"));
+        }
+    }
 
     fn client(server: &Server) -> MemoryApiClient {
         MemoryApiClient::new(Url::parse(&server.url()).unwrap(), "key").unwrap()

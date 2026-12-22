@@ -420,21 +420,19 @@ impl SessionsClient<'_> {
             return Err(HyperCliError::Status(response.status()));
         }
         response.json().await.map_err(|error| {
-            // Include the decoder's own detail (e.g. malformed reaction
-            // metadata) instead of stopping at the transport layer.
-            let source = std::error::Error::source(&error)
-                .map(|source| source.to_string())
-                .filter(|source| !source.is_empty());
-            let mut detail = error.without_url().to_string();
-            if let Some(source) = source {
-                detail = format!("{detail}: {source}");
-            } else if detail.starts_with("error decoding response body: ") {
-                detail = detail
-                    .split_once(": ")
-                    .map(|(_, remainder)| remainder.to_owned())
-                    .unwrap_or(detail);
+            // Serde may quote response data. Recognize only our exact reaction
+            // diagnostic, with or without serde_json's source location.
+            if let Some(source) = std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<serde_json::Error>())
+            {
+                let reaction = crate::ReactionMetaError.to_string();
+                let message = source.to_string();
+                let location = format!(" at line {} column {}", source.line(), source.column());
+                if message.strip_suffix(&location).unwrap_or(&message) == reaction {
+                    return HyperCliError::InvalidResponse(reaction);
+                }
             }
-            HyperCliError::InvalidResponse(detail)
+            HyperCliError::InvalidResponse("error decoding response body".into())
         })
     }
 

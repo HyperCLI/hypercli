@@ -34,7 +34,7 @@ impl ModelsClient<'_> {
     /// array.
     pub fn list(&self) -> Result<Vec<ApiModel>, HyperCliError> {
         let url = self.client.product_endpoint("v1/models");
-        let data: Value = self.client.send_json(
+        self.client.send_json_checked(
             "models.list",
             "GET",
             &url,
@@ -43,10 +43,11 @@ impl ModelsClient<'_> {
                 .http
                 .get(&url)
                 .bearer_auth(self.client.api_key.expose_secret()),
-        )?;
-        let items = data.get("data").cloned().unwrap_or(data);
-        serde_json::from_value(items)
-            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
+            |data: Value| {
+                let items = data.get("data").cloned().unwrap_or(data);
+                crate::client::decode_response(items).map_err(HyperCliError::InvalidResponse)
+            },
+        )
     }
 }
 

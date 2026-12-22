@@ -93,8 +93,8 @@ impl Render {
     /// Tolerant wire parse: accepts `id` or `render_id`, `type` or
     /// `render_type`, and `meta.template` as the template fallback.
     pub fn from_value(data: &Value) -> Result<Self, HyperCliError> {
-        let render = serde_json::from_value::<RenderWire>(data.clone())
-            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
+        let render: RenderWire =
+            crate::client::decode_response(data.clone()).map_err(HyperCliError::InvalidResponse)?;
         Ok(render.into_render())
     }
 }
@@ -185,8 +185,8 @@ impl RenderStatus {
             #[serde(default)]
             progress: Option<f64>,
         }
-        let wire = serde_json::from_value::<StatusWire>(data.clone())
-            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
+        let wire: StatusWire =
+            crate::client::decode_response(data.clone()).map_err(HyperCliError::InvalidResponse)?;
         Ok(Self {
             render_id: wire.render_id.or(wire.id).unwrap_or_default(),
             state: wire.state,
@@ -812,6 +812,17 @@ mod tests {
     use serde_json::json;
     use std::time::Duration;
     use url::Url;
+
+    #[test]
+    fn render_mismatch_omits_response_data() {
+        let body = json!({"tags":"render-canary", "progress":"render-canary"});
+        for error in [
+            Render::from_value(&body).unwrap_err(),
+            RenderStatus::from_value(&body).unwrap_err(),
+        ] {
+            assert!(!format!("{error} {error:?}").contains("canary"));
+        }
+    }
 
     fn config(server: &Server) -> ClientConfig {
         ClientConfig {

@@ -1151,13 +1151,11 @@ pub enum DeploymentLogsRead {
 }
 
 impl DeploymentLogsRead {
-    pub(crate) fn from_value(value: &Value) -> Result<Self, HyperCliError> {
+    pub(crate) fn from_value(value: Value) -> Result<Self, HyperCliError> {
         match value.get("transport").and_then(Value::as_str) {
-            Some("runner") => serde_json::from_value::<AgentCapturedLogsSnapshot>(value.clone())
+            Some("runner") => crate::client::decode_response(value)
                 .map(Self::Captured)
-                .map_err(|error| {
-                    HyperCliError::InvalidResponse(format!("error decoding response body: {error}"))
-                }),
+                .map_err(HyperCliError::InvalidResponse),
             None => Ok(Self::HostedLogs {
                 agent_id: value
                     .get("agent_id")
@@ -1170,9 +1168,9 @@ impl DeploymentLogsRead {
                     .unwrap_or_default()
                     .to_owned(),
             }),
-            Some(other) => Err(HyperCliError::InvalidResponse(format!(
-                "unknown deployment logs transport {other:?}"
-            ))),
+            Some(_) => Err(HyperCliError::InvalidResponse(
+                "unknown deployment logs transport".into(),
+            )),
         }
     }
 }
@@ -2026,12 +2024,14 @@ pub struct DeploymentMeta {
 #[serde(transparent)]
 pub struct DeploymentRouteMap(pub serde_json::Map<String, Value>);
 
+pub(crate) const INVALID_DEPLOYMENT_ROUTES: &str = "deployment routes must be an object";
+
 impl<'de> Deserialize<'de> for DeploymentRouteMap {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // Serde's type errors can echo the offending scalar into HTTP traces.
         serde_json::Map::deserialize(deserializer)
             .map(Self)
-            .map_err(|_| serde::de::Error::custom("deployment routes must be an object"))
+            .map_err(|_| serde::de::Error::custom(INVALID_DEPLOYMENT_ROUTES))
     }
 }
 
