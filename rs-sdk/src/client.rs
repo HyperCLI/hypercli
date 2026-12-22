@@ -40,8 +40,8 @@ use crate::{
     HyperAgentSubscriptionList, HyperAgentSubscriptionMutationResult,
     HyperAgentSubscriptionSummary, HyperAgentTypeCatalog, HyperAgentUsageHistory,
     HyperAgentUsageSummary, HyperAgentX402CheckoutResponse, JobLifecycleEvent,
-    LifecycleActionRequest, ManagedRuntime, NativeRuntime, RuntimeAuthError, RuntimeAuthStatus,
-    RuntimeLoginSession, RuntimeShellToken, SetDeploymentRouteRequest, SetDeploymentRoutesRequest,
+    LifecycleActionRequest, ManagedRuntime, NativeRuntime, RouteConfig, RuntimeAuthError,
+    RuntimeAuthStatus, RuntimeLoginSession, RuntimeShellToken, SetDeploymentRoutesRequest,
     SlackInstallStatus, SlackOAuthStartResult, StartDeploymentRequest, UpdateDeploymentRequest,
 };
 
@@ -1686,10 +1686,6 @@ impl HyperCliClient {
     /// Product API-key management (`{product}/api/keys`).
     pub fn keys(&self) -> crate::keys::KeysClient<'_> {
         crate::keys::KeysClient { client: self }
-    }
-
-    pub fn entitlements(&self) -> Result<HyperAgentEntitlementsSummary, HyperCliError> {
-        self.get_json("entitlements")
     }
 
     pub fn get_deployment(&self, deployment_id: &str) -> Result<Deployment, HyperCliError> {
@@ -3421,7 +3417,7 @@ impl HyperCliClient {
         &self,
         deployment_id: &str,
         route_name: &str,
-        request: &SetDeploymentRouteRequest,
+        request: &RouteConfig,
     ) -> Result<DeploymentRoutes, HyperCliError> {
         let encoded_name: String = url::form_urlencoded::byte_serialize(route_name.as_bytes())
             .collect::<String>()
@@ -5710,7 +5706,7 @@ mod tests {
             catalog[0].canonical_id(),
             Some(crate::HyperAgentCanonicalPlanId::Solo)
         );
-        let summary = client.entitlements().unwrap();
+        let summary = client.entitlements_summary().unwrap();
         assert_eq!(summary.effective_plan_id, "historical-plan");
         assert_eq!(summary.agent_slots[0].size, AgentSize::Medium);
         assert!(summary.has_active_plan());
@@ -6448,12 +6444,12 @@ mod tests {
             .create();
 
         let client = client(&server);
-        let request = crate::SetDeploymentRouteRequest::new(crate::RouteConfig {
+        let request = RouteConfig {
             port: 3000,
             auth: false,
             prefix: Some(String::new()),
             remove_headers: Some(vec!["X-Test".to_owned()]),
-        });
+        };
         client
             .set_deployment_route("deployment-1", "web app", &request)
             .unwrap();

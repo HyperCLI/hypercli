@@ -43,8 +43,10 @@ environment `HYPER_AGENTS_API_KEY` only as the final credential fallback.
 - `deployments`
 - `personas`
 
-Agent channel and connector provider types (`AgentChannelsProvider`,
-`AgentConnectorsProvider`) are root exports; they are not client namespaces.
+`buildChatIntegrationConfig(integration, values)` validates Slack, Buzz, Teams
+or Telegram settings and returns separate `env` and `secrets` maps. Import it
+from `@hypercli.com/sdk` or `@hypercli.com/sdk/browser`. The root entry also
+exports `normalizeSlackRelayBaseUrl` for Slack relay URLs.
 
 ## Artifacts And Semantic HTML Previews
 

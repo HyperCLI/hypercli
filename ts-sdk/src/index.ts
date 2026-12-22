@@ -646,62 +646,7 @@ export {
   type AcpTurnOutcome,
 } from './acp-driver.js';
 
-export {
-  type AgentSkillOrigin,
-  type AgentSkillAvailability,
-  type AgentSkillResourceAccess,
-  type AgentSkillResourceEntry,
-  type AgentSkillRequirements,
-  type AgentSkillSummary,
-  type AgentSkillDocument,
-  type AgentSkillUpdate,
-  type AgentSkillSearchItem,
-  type AgentSkillInstallRequest,
-  type AgentSkillInstallResult,
-  type AgentSkillCreateRequest,
-  type AgentSkillCreateResult,
-  type AgentSkillRecoveryEntry,
-  type AgentSkillRecoveryCandidate,
-  type AgentSkillRecoverRequest,
-  type AgentSkillRecoverResult,
-  type AgentSkillsProviderCapabilities,
-  type AgentSkillsProvider,
-} from './skills.js';
-
-export {
-  type AgentChannelHealthState,
-  type AgentChannelSummary,
-  type AgentChannelAccountStatus,
-  type AgentChannel,
-  type AgentChannelGroup,
-  type AgentChannelsSnapshot,
-  type AgentChannelsProviderCapabilities,
-  type AgentChannelListOptions,
-  type AgentChannelReadOptions,
-  type AgentChannelConfigurationReadRequest,
-  type AgentChannelConfigurationReadResult,
-  type AgentChannelUpdateRequest,
-  type AgentChannelsProvider,
-  type SlackInstallStatusLike,
-  type SlackInstallStatusCheckOptions,
-  normalizeSlackRelayBaseUrl,
-} from './channels.js';
-
-export {
-  type AgentConnectorSetupMode,
-  type AgentConnectorAuthorizationProtocol,
-  type AgentConnectorAuthorizationRequest,
-  type AgentConnectorAuthorizationResult,
-  type AgentRuntimeDescriptor,
-  type AgentConnectorDescriptor,
-  type AgentConnectorListOptions,
-  type AgentConnectorSetupRequest,
-  type AgentConnectorRuntimeSetupResult,
-  type AgentConnectorSetupState,
-  type AgentConnectorSetupStatus,
-  type AgentConnectorSetupStatusRequest,
-  type AgentConnectorsProvider,
-} from './connectors.js';
+export { normalizeSlackRelayBaseUrl } from './slack-relay.js';
 
 // Job helpers
 export {

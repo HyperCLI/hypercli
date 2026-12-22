@@ -1735,27 +1735,6 @@ pub struct SetDeploymentRoutesRequest {
     pub cors: Option<Nullable<AgentCorsConfig>>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct SetDeploymentRouteRequest {
-    pub port: u16,
-    pub auth: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prefix: Option<String>,
-    #[serde(default, skip_serializing_if = "optional_vec_is_empty")]
-    pub remove_headers: Option<Vec<String>>,
-}
-
-impl SetDeploymentRouteRequest {
-    pub fn new(route: RouteConfig) -> Self {
-        Self {
-            port: route.port,
-            auth: route.auth,
-            prefix: route.prefix,
-            remove_headers: route.remove_headers,
-        }
-    }
-}
-
 #[derive(Clone, Serialize)]
 pub struct ExecDeploymentRequest {
     pub command: Vec<String>,

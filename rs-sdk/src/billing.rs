@@ -129,30 +129,6 @@ impl BillingClient<'_> {
         )
     }
 
-    /// List transactions (`limit` maps to the server's `page_size`).
-    pub fn transactions(&self, limit: u32, page: u32) -> Result<Vec<Transaction>, HyperCliError> {
-        let url = self.client.product_endpoint("api/tx");
-        #[derive(Deserialize)]
-        struct TransactionPage {
-            #[serde(default)]
-            transactions: Vec<Transaction>,
-        }
-        Ok(self
-            .client
-            .send_json::<TransactionPage>(
-                "billing.transactions",
-                "GET",
-                &url,
-                None,
-                self.client
-                    .http
-                    .get(&url)
-                    .bearer_auth(self.client.api_key.expose_secret())
-                    .query(&[("page", page.to_string()), ("page_size", limit.to_string())]),
-            )?
-            .transactions)
-    }
-
     /// Get one transaction.
     pub fn get_transaction(&self, transaction_id: &str) -> Result<Transaction, HyperCliError> {
         let url = self
@@ -309,7 +285,14 @@ mod tests {
         assert_eq!(fetched.currency, "USD");
         assert_eq!(fetched.decimals, 2);
 
-        let transactions = billing.transactions(25, 2).unwrap();
+        let transactions = billing
+            .list_transactions(&TransactionFilters {
+                page: Some(2),
+                page_size: Some(25),
+                ..Default::default()
+            })
+            .unwrap()
+            .transactions;
         assert_eq!(transactions.len(), 1);
         assert_eq!(transactions[0].id, "tx-1");
         assert_eq!(transactions[0].amount, 500);

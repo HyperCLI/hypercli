@@ -23,7 +23,8 @@ classifiers = [
 dependencies = [
     "httpx>=0.28.1",
     "websockets>=15.0.1",
-    "agent-client-protocol[http]==1.0.0rc2",
+    "agent-client-protocol==1.0.0rc2",
+    "pydantic>=2.7",
 ]
 
 [project.optional-dependencies]

@@ -58,8 +58,9 @@ HyperCLI:
 - `workspaces`
 - `routines`
 
-Agent channel and connector provider types are root exports, not client
-namespaces; see [Reference](/ts-sdk/reference).
+Use `client.skills` for the skill catalog and `client.personas` for personas.
+For chat integrations, import `buildChatIntegrationConfig` from
+`@hypercli.com/sdk` or `@hypercli.com/sdk/browser`.
 
 ## Current Route Model
 

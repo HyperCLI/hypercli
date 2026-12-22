@@ -73,17 +73,7 @@ pub use billing::{
     Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,
     TransactionListResponse,
 };
-pub use channels::{
-    normalize_slack_relay_base_url, AgentChannel, AgentChannelAccountStatus,
-    AgentChannelConfigurationReadRequest, AgentChannelConfigurationReadResult,
-    AgentChannelHealthState, AgentChannelListOptions, AgentChannelReadOptions, AgentChannelSummary,
-    AgentChannelUpdateRequest, AgentChannelsProviderCapabilities, AgentChannelsSnapshot,
-    AgentConnectorAuthorizationProtocol, AgentConnectorAuthorizationRequest,
-    AgentConnectorAuthorizationResult, AgentConnectorDescriptor, AgentConnectorListOptions,
-    AgentConnectorRuntimeSetupResult, AgentConnectorSetupMode, AgentConnectorSetupRequest,
-    AgentConnectorSetupState, AgentConnectorSetupStatus, AgentConnectorSetupStatusRequest,
-    AgentRuntimeDescriptor, SlackInstallStatusLike,
-};
+pub use channels::normalize_slack_relay_base_url;
 pub use chat_integrations::{build_chat_integration_config, ChatIntegrationLaunchConfig};
 pub use client::{
     build_browser_desktop_url, DeploymentLogsSubscribeOptions, FileApiReadyOptions, HyperCliClient,
@@ -228,7 +218,7 @@ pub use types::{
     HyperAgentUsageHistoryEntry, HyperAgentUsageSummary, HyperAgentX402CheckoutResponse,
     JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable, RoomCreatedEvent,
     RoomSessionTitleChangedEvent, RouteConfig, RunnerPresenceEvent, RunnerTargetSpec,
-    RuntimeIdentity, SetDeploymentRouteRequest, SetDeploymentRoutesRequest, SlackInstallStatus,
+    RuntimeIdentity, SetDeploymentRoutesRequest, SlackInstallStatus,
     SlackOAuthStartResult, StartDeploymentRequest, UpdateDeploymentRequest,
     AGENT_RUNTIME_INACTIVE_STATES, AGENT_STOPPING_DELETE_OFFER_SECONDS, AGENT_TRANSITIONAL_STATES,
     BUZZ_DEPLOYMENT_TAG, BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES,

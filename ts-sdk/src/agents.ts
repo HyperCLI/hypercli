@@ -93,7 +93,7 @@ export {
 } from './buzz-activity.js';
 import { APIError } from './errors.js';
 import { HTTPClient, type RequestOverrides } from './http.js';
-import { normalizeSlackRelayBaseUrl } from './channels.js';
+import { normalizeSlackRelayBaseUrl } from './slack-relay.js';
 const DEPLOYMENTS_API_PREFIX = '/deployments';
 export const DEFAULT_OPENCLAW_IMAGE = 'ghcr.io/hypercli/hypercli-openclaw:prod';
 export const DEFAULT_HERMES_AGENT_IMAGE = 'ghcr.io/hypercli/hypercli-hermes:prod';
