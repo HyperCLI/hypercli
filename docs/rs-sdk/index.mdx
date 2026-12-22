@@ -47,9 +47,34 @@ Configuration reads `HYPER_API_KEY` and the shared `~/.hypercli/config`, with
 `HYPER_AGENTS_API_KEY` as the runtime fallback. Agent control can be selected
 independently through `HYPER_AGENTS_API_BASE`.
 
+## Render templates
+
+`catalog()` lists the deployment's families, templates, inputs and outputs.
+Discovery is read-only. **`submit()` can charge your account.** This example
+uses `serde_json = "1"` and assumes an existing `client`:
+
+```rust
+let renders = client.renders();
+for (family, group) in renders.catalog()? {
+    for (name, template) in group.templates {
+        println!("{family}/{name}: {:?}", template.inputs);
+    }
+}
+
+// Choose a published template and its writable input names from the catalog.
+let mut inputs = serde_json::Map::new();
+inputs.insert("prompt".into(), serde_json::json!("A lighthouse at dawn"));
+let render = renders.submit("qwen21", "image_qwen_image_2_1_t2i", &inputs)?;
+println!("{}", render.render_id);
+```
+
+Keep JSON numbers and booleans in their original types. For a media input,
+use `serde_json::json!({"file_id": owned_file_id})`. Pass an empty map when
+the template needs no inputs.
+
 ## Render billing
 
-`client.renders().create_flow(...)` and the named flow helpers check
+`client.renders().submit(...)`, `create_flow(...)` and the named flow helpers check
 `GET /agents/flow/access` before each submission. A `render: true` response
 selects the included route. **`render: false` selects account billing and
 can incur a charge.** Failed or malformed checks stop the submission.

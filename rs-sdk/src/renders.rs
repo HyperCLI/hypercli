@@ -1,17 +1,54 @@
 //! Renders / flow product API.
 //!
-//! Named flows use a fresh Agents entitlement decision. Submissions are
+//! Named flows and catalog templates use a fresh Agents entitlement decision. Submissions are
 //! attempted once, even when the response is lost or the route rejects them.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use reqwest::blocking::Body;
 use reqwest::StatusCode;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::{HyperCliClient, HyperCliError};
+
+/// Callable templates grouped by deployment-specific family name.
+pub type RenderCatalog = BTreeMap<String, RenderCatalogFamily>;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RenderCatalogFamily {
+    pub templates: BTreeMap<String, RenderCatalogTemplate>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RenderCatalogTemplate {
+    pub inputs: BTreeMap<String, RenderCatalogInput>,
+    pub outputs: Vec<RenderCatalogOutput>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RenderCatalogInput {
+    #[serde(rename = "type")]
+    pub input_type: String,
+    pub writable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RenderCatalogOutput {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub output_type: String,
+}
 
 /// Render projection returned by the flow/render endpoints.
 #[derive(Clone, Debug, Serialize)]
@@ -365,7 +402,40 @@ impl RendersClient<'_> {
         }
     }
 
-    fn submit(
+    /// Discover the deployment's callable templates without submitting a render.
+    pub fn catalog(&self) -> Result<RenderCatalog, HyperCliError> {
+        let url = self.client.endpoint("flow/catalog");
+        self.client.send_json(
+            "renders.catalog",
+            "GET",
+            &url,
+            None,
+            self.client
+                .http
+                .get(&url)
+                .bearer_auth(self.client.api_key.expose_secret()),
+        )
+    }
+
+    /// Submit once using catalog input names and owned `{"file_id": "..."}` media.
+    /// An explicit negative entitlement check selects account billing.
+    pub fn submit(
+        &self,
+        family: &str,
+        template: &str,
+        inputs: &Map<String, Value>,
+    ) -> Result<Render, HyperCliError> {
+        let params =
+            serde_json::json!({ "family": family, "template": template, "inputs": inputs });
+        if self.has_included_render()? {
+            let url = self.client.endpoint("flow/catalog");
+            self.submit_once("renders.submit", &url, &params)
+        } else {
+            self.create(&CreateRenderRequest::new(params))
+        }
+    }
+
+    fn submit_once(
         &self,
         operation: &str,
         url: &str,
@@ -409,7 +479,7 @@ impl RendersClient<'_> {
             self.client
                 .product_endpoint(&format!("api/flow/{flow_type}"))
         };
-        self.submit("renders.create_flow", &url, &payload)
+        self.submit_once("renders.create_flow", &url, &payload)
     }
 
     /// List renders; the server may return a bare array or an `{items: [...]}`
@@ -515,7 +585,7 @@ impl RendersClient<'_> {
     /// Create a render with workflow params (`POST {product}/api/renders`).
     pub fn create(&self, request: &CreateRenderRequest) -> Result<Render, HyperCliError> {
         let url = self.client.product_endpoint("api/renders");
-        self.submit("renders.create", &url, request)
+        self.submit_once("renders.create", &url, request)
     }
 
     /// Qwen Image 2.1 text-to-image render.

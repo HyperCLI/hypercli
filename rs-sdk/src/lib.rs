@@ -151,8 +151,9 @@ pub use reactions::{
 };
 pub use renders::{
     AudioToTextRequest, CreateRenderRequest, ImageToImageRequest, ImageToVideoRequest, Render,
-    RenderListFilters, RenderStatus, RendersClient, SpeakingVideoRequest, TextToImageRequest,
-    TextToSpeechRequest, TextToVideoRequest,
+    RenderCatalog, RenderCatalogFamily, RenderCatalogInput, RenderCatalogOutput,
+    RenderCatalogTemplate, RenderListFilters, RenderStatus, RendersClient, SpeakingVideoRequest,
+    TextToImageRequest, TextToSpeechRequest, TextToVideoRequest,
 };
 pub use rooms::{
     RoomPromptCreateOptions, RoomWithPrompt,
