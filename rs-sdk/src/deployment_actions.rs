@@ -105,10 +105,6 @@ impl CreateDeploymentRequest {
         req.sync_uid = Some(owner);
         req.sync_gid = Some(owner);
         req.sync_root = Some(if hermes { "/home/hermes" } else { "/home/node" }.into());
-        if !hermes {
-            req.env
-                .insert("HYPER_WORKSPACES_DIR".into(), "/home/node/shared".into());
-        }
         let image = match runtime {
             Openclaw | OpenclawAcp => {
                 req.env.insert("OPENCLAW_CRON_ENABLED".into(), "1".into());

@@ -52,12 +52,14 @@ fn managed_creation_matches_shared_process_contract() {
         assert_eq!(json!(request.command), row["process_argv"], "{name}");
         assert_eq!(
             json!(request.env.contains_key("HYPER_WORKSPACES_DIR")),
-            row["workspaces_sync_env"]
+            row["workspaces_sync_env"],
+            "{name}"
         );
         assert_eq!(request.executor.as_deref(), Some("process"));
         assert!(request.image.is_none());
         assert!(json!(request).get("private").is_none());
         let hosted = CreateDeploymentRequest::managed(runtime, false);
+        assert!(!hosted.env.contains_key("HYPER_WORKSPACES_DIR"), "{name}");
         assert!(hosted.image.is_some());
         assert!(hosted.executor.is_none());
         assert!(hosted.sync_include.is_none() || hosted.sync_exclude.is_none());
@@ -92,8 +94,12 @@ fn creation_preserves_private_selection_and_runner_fields_on_the_wire() {
         runner_id: None,
     });
     req.config.insert("model".into(), "test".into());
+    req.env.insert(
+        "HYPER_WORKSPACES_DIR".into(),
+        "/home/node/custom-shared".into(),
+    );
     let post=server.mock("POST","/agents/deployments")
-        .match_body(Matcher::PartialJson(json!({"private":true,"executor":"process","cwd":"/home/test directory","runtime":"codex","runner":{"tags":["local"]},"config":{"model":"test"},"command":["hyper-acp","--agent-command","codex-acp"]})))
+        .match_body(Matcher::PartialJson(json!({"private":true,"executor":"process","cwd":"/home/test directory","runtime":"codex","runner":{"tags":["local"]},"config":{"model":"test"},"env":{"HYPER_WORKSPACES_DIR":"/home/node/custom-shared"},"command":["hyper-acp","--agent-command","codex-acp"]})))
         .with_body(json!({"id":"agent","runtime":"codex","private":true,"state":"STOPPED"}).to_string()).expect(1).create();
     let row = client.create_deployment(&req).unwrap();
     assert!(row.private);
