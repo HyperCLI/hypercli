@@ -86,7 +86,7 @@ pub struct RoomParent {
     pub purpose: String,
     pub style: String,
     pub rules: Vec<String>,
-    /// `live` or `archived` on the parent surface.
+    /// `live`, `archived` or the retained `deleted` tombstone.
     pub status: String,
     pub created_at: Option<String>,
     /// Aggregate per-epoch token budget; None means unlimited.
@@ -387,7 +387,7 @@ fn room_rules(row: &Map<String, Value>) -> Result<Vec<String>, HyperCliError> {
         .ok_or_else(|| HyperCliError::InvalidResponse("Invalid room record response".into()))
 }
 
-fn with_prompt<T>(row: &Map<String, Value>, room: T) -> Result<RoomWithPrompt<T>, HyperCliError> {
+pub(crate) fn with_prompt<T>(row: &Map<String, Value>, room: T) -> Result<RoomWithPrompt<T>, HyperCliError> {
     Ok(RoomWithPrompt {
         room,
         prompt: row.get("prompt").and_then(Value::as_str).map(str::to_owned),
@@ -779,7 +779,7 @@ impl HyperCliClient {
 }
 
 impl RoomsClient<'_> {
-    fn request(
+    pub(crate) fn request(
         &self,
         method: Method,
         segments: &[&str],

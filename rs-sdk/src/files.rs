@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -226,6 +226,52 @@ impl FilesClient<'_> {
         )
     }
 
+    /// Return the temporary signed storage URL without following the redirect.
+    /// Treat the returned URL as a bearer credential. Do not send account headers to storage.
+    pub fn download_url(&self, file_id: &str) -> Result<SecretString, HyperCliError> {
+        if file_id.trim().is_empty() || matches!(file_id, "." | "..") {
+            return Err(HyperCliError::InvalidResponse("Invalid file ID".into()));
+        }
+        let id = crate::client::encode_path_key(file_id);
+        let url = self
+            .client
+            .product_endpoint(&format!("api/files/{id}/download"));
+        // The shared client disables redirects. Keep Location and the entire
+        // response out of JSON decoding, HTTP traces and error chains.
+        let response = self
+            .client
+            .send_with_retry(
+                self.client
+                    .http
+                    .get(url)
+                    .bearer_auth(self.client.api_key.expose_secret()),
+            )
+            .map_err(|_| HyperCliError::Transport("File download lookup failed".into()))?;
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        let invalid = || HyperCliError::InvalidResponse("Invalid storage download URL".into());
+        let mut locations = response.headers().get_all(reqwest::header::LOCATION).iter();
+        let location = locations
+            .next()
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(invalid)?;
+        let parsed = url::Url::parse(location).map_err(|_| invalid())?;
+        if locations.next().is_some()
+            || !matches!(parsed.scheme(), "http" | "https")
+            || !location.split_once("://").is_some_and(|(scheme, rest)| {
+                scheme.eq_ignore_ascii_case(parsed.scheme()) && !rest.starts_with('/')
+            })
+            || location.contains(['\\', ' ', '\t'])
+            || !parsed.has_host()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(invalid());
+        }
+        Ok(SecretString::from(location.to_owned()))
+    }
+
     /// Delete an uploaded file. Response shape is backend-owned
     /// (`{"status": "deleted", "id": "..."}`).
     pub fn delete(&self, file_id: &str) -> Result<Value, HyperCliError> {
@@ -295,6 +341,78 @@ mod tests {
             Url::parse(&server.url()).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn download_url_preserves_signature_without_following_or_tracing_it() {
+        let mut server = Server::new();
+        let trace = tempfile::NamedTempFile::new().unwrap();
+        let sdk = HyperCliClient::with_http_builders(
+            ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_key: SecretString::from("test-credential"),
+                trace_file: Some(trace.path().to_owned()),
+                timeout: None,
+            },
+            Url::parse(&format!("{}/prefix", server.url())).unwrap(),
+            reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::limited(5)),
+            reqwest::Client::builder(),
+        )
+        .unwrap();
+        let signed = format!("{}/blob?sig=private%2Bvalue&x=1", server.url());
+        let target = server
+            .mock("GET", "/blob?sig=private%2Bvalue&x=1")
+            .expect(0)
+            .create();
+        for status in [301, 302, 303, 307, 308] {
+            let redirect = server
+                .mock("GET", "/prefix/api/files/a%2Fb%3Fc%23d/download")
+                .match_header("authorization", "Bearer test-credential")
+                .with_status(status)
+                .with_header("location", &signed)
+                .create();
+            let url = sdk.files().download_url("a/b?c#d").unwrap();
+            assert_eq!(url.expose_secret(), signed);
+            assert!(!format!("{url:?}").contains("private"));
+            redirect.assert();
+        }
+        target.assert();
+        assert!(!std::fs::read_to_string(trace.path())
+            .unwrap()
+            .contains("private"));
+    }
+
+    #[test]
+    fn download_url_refuses_bad_locations_and_omits_response_details() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        for (status, location) in [
+            (200, "https://example.invalid/private"),
+            (403, "https://example.invalid/private"),
+            (307, ""),
+            (307, "/private"),
+            (307, "file:///private"),
+            (307, "https://user:private@example.invalid"),
+            (307, "https:private"),
+            (307, "https:///private"),
+            (307, "https:private?url=https://example.invalid"),
+        ] {
+            let reply = server
+                .mock("GET", "/api/files/f/download")
+                .with_status(status)
+                .with_header("location", location)
+                .with_body("private")
+                .create();
+            let err = sdk.files().download_url("f").unwrap_err();
+            assert!(!format!("{err:?} {err}").contains("private"));
+            if status == 403 {
+                assert_eq!(err.status().unwrap().as_u16(), 403);
+            }
+            reply.assert();
+        }
+        for id in ["", " ", ".", ".."] {
+            assert!(sdk.files().download_url(id).is_err());
+        }
     }
 
     #[test]

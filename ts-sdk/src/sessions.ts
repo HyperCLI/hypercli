@@ -1123,8 +1123,104 @@ function checkedArtifactResolution(request: ArtifactResolutionRequest): Artifact
   return { ...base, intent: 'choose', optionIds: [...request.optionIds] };
 }
 
+export interface SessionMessageResubmit {
+  session_id: string;
+  seq: number;
+  message_id: string | null;
+  state: 'queued';
+}
+
+export interface SessionPromptCapabilities {
+  session_id: string;
+  agent_id: string;
+  status: 'unknown' | 'observed';
+  leg_id: string | null;
+  prompt_capabilities: ({ image?: boolean; audio?: boolean; embeddedContext?: boolean } & Record<string, unknown>) | null;
+}
+
+const roomEventTypes = ['room_epoch', 'room_kickoff', 'room_turn_admitted', 'room_turn_rejected',
+  'room_turn_completed', 'room_participant_added', 'room_attachment'] as const;
+
+export interface RoomEvent {
+  seq: number;
+  type: typeof roomEventTypes[number];
+  phase: 'admission' | 'publication' | null;
+  attempt_id: string | null;
+  epoch_id: string | null;
+  agent_id: string | null;
+  trigger_message_id: string | null;
+  turn_ordinal: number | null;
+  code: string | null;
+  message: string | null;
+  usage_total: number | null;
+  actor_id: string | null;
+  user_id: string | null;
+  created_at: string;
+}
+
+function operationId(value: string): string {
+  if (typeof value !== 'string' || !value.trim() || value === '.' || value === '..') throw new TypeError('Invalid ID');
+  return canonicalUuid(value) ?? value;
+}
+
+function nullableText(value: unknown): boolean {
+  return value === null || typeof value === 'string';
+}
+
+function checkedEvent(event: RoomEvent): RoomEvent {
+  if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 || !roomEventTypes.includes(event.type) ||
+      ![null, 'admission', 'publication'].includes(event.phase) ||
+      ![event.attempt_id, event.epoch_id, event.agent_id, event.trigger_message_id, event.code,
+        event.message, event.actor_id, event.user_id].every(nullableText) ||
+      ![event.turn_ordinal, event.usage_total].every(v => v === null || Number.isSafeInteger(v)) ||
+      typeof event.created_at !== 'string' || !event.created_at.trim()) throw new TypeError('Invalid room event');
+  return event;
+}
+
 export class SessionsAPI {
-  constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
+  constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'postAccepted' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
+
+  /** Explicitly requeue one stored input. Never called by resume or import. */
+  async resubmitSessionMessage(sessionId: string, seq: number, agentId?: string): Promise<SessionMessageResubmit> {
+    if (!this.http.post) throw new Error('Resubmit requires a writable HTTP client');
+    const id = operationId(sessionId);
+    if (!Number.isSafeInteger(seq) || seq < 1) throw new TypeError('Invalid message sequence');
+    const query = agentId === undefined ? '' : `?agent_id=${encodeURIComponent(operationId(agentId))}`;
+    const row = await this.http.post<SessionMessageResubmit>(
+      `/sessions/${encodeURIComponent(id)}/messages/${seq}/resubmit${query}`, undefined, { singleTransmission: true, expectedStatus: 200 });
+    if (row?.session_id !== id || row.seq !== seq || row.state !== 'queued' || !nullableText(row.message_id)) {
+      throw new TypeError('Invalid resubmit receipt');
+    }
+    return row;
+  }
+
+  /** Acceptance of background reconciliation only. */
+  async requestSessionImport(sessionId: string): Promise<void> {
+    if (!this.http.postAccepted) throw new Error('Import requires a writable HTTP client');
+    await this.http.postAccepted(`/sessions/${encodeURIComponent(operationId(sessionId))}/import`);
+  }
+
+  async getRoomEvents(sessionId: string): Promise<RoomEvent[]> {
+    const events = await this.http.get<RoomEvent[]>(`/sessions/${encodeURIComponent(operationId(sessionId))}/room/events`,
+      undefined, { retries: 1, expectedStatus: 200, redirect: 'error' });
+    if (!Array.isArray(events)) throw new TypeError('Invalid room events');
+    return events.map(checkedEvent);
+  }
+
+  /** Request-local evidence. An absent native advertisement is distinct from explicit false. */
+  async getSessionPromptCapabilities(sessionId: string, agentId: string): Promise<SessionPromptCapabilities> {
+    const id = operationId(sessionId), agent = operationId(agentId);
+    const row = await this.http.get<SessionPromptCapabilities>(`/sessions/${encodeURIComponent(id)}/capabilities`,
+      { agent_id: agent }, { retries: 1, expectedStatus: 200, redirect: 'error', cache: 'no-store' });
+    const caps = row?.prompt_capabilities;
+    if (row?.session_id !== id || row.agent_id !== agent || !nullableText(row.leg_id) ||
+        (row.status !== 'unknown' && row.status !== 'observed') ||
+        (caps !== null && (row.status === 'unknown' || typeof caps !== 'object' || Array.isArray(caps) ||
+          ['image', 'audio', 'embeddedContext'].some(k => k in caps && typeof caps[k] !== 'boolean')))) {
+      throw new TypeError('Invalid session prompt capabilities');
+    }
+    return row;
+  }
 
   async artifactRevision(sessionId: string, artifactId: string, rev: number): Promise<ArtifactRevision> {
     const revision = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/revisions/${rev}`);
@@ -1466,7 +1562,12 @@ export class SessionsAPI {
    */
   async deleteRoom(roomId: string): Promise<RoomParent> {
     if (!this.http.delete) throw new Error('Room deletion requires a writable HTTP client');
-    const row = await this.http.delete<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`);
+    const id = operationId(roomId);
+    const row = await this.http.delete<RoomParent>(`/rooms/${encodeURIComponent(id)}`, undefined, { singleTransmission: true, expectedStatus: 200 });
+    if (row?.id !== id || row.status !== 'deleted' || !nullableText(row.title) ||
+        typeof row.purpose !== 'string' || typeof row.style !== 'string' || !Array.isArray(row.rules) ||
+        typeof row.created_at !== 'string' || !row.created_at.trim() ||
+        (row.viewer_role !== undefined && row.viewer_role !== 'owner')) throw new TypeError('Invalid room deletion receipt');
     return roomParentFromWire(checkedLimits(row));
   }
 

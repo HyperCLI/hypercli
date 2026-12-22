@@ -28,7 +28,8 @@ use crate::{
     AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame,
     AgentSize, AgentsMe, ApiKey, AtlasCreateResult, AuthMe, ClientConfig,
     CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
-    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
+    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentAvatarAudioResponse,
+    DeploymentEnvironment,
     DeploymentEvent, DeploymentFileWriteResponse, DeploymentLaunchConfig, DeploymentListFilters,
     DeploymentLogsRead, DeploymentLogsReadOptions, DeploymentLogsToken,
     DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret, DeploymentSecretNames,
@@ -205,12 +206,16 @@ pub struct HyperCliClient {
     product_base: Url,
     pub(crate) api_key: secrecy::SecretString,
     pub(crate) http: HttpClient,
+    pub(crate) request_timeout: Duration,
     pub(crate) async_http: AsyncHttpClient,
     trace_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Error)]
 pub enum HyperCliError {
+    /// The render wait budget expired. No cancellation was requested.
+    #[error("Render did not complete within the wait budget (final state: {last_state})")]
+    RenderWaitTimeout { last_state: String },
     #[error("HyperCLI request could not be sent: {0}")]
     Transport(String),
     #[error("HyperCLI returned HTTP {0}")]
@@ -474,7 +479,7 @@ fn validate_deployment_logs_token(
 
 /// Percent-encode a single path segment (env/secret keys can contain
 /// characters outside the unreserved set). Spaces encode as %20, not `+`.
-fn encode_path_key(key: &str) -> String {
+pub(crate) fn encode_path_key(key: &str) -> String {
     url::form_urlencoded::byte_serialize(key.as_bytes())
         .collect::<String>()
         .replace('+', "%20")
@@ -669,10 +674,11 @@ impl HyperCliClient {
     }
 
     fn build(
-        config: ClientConfig,
+        mut config: ClientConfig,
         timeout: std::time::Duration,
         product_base: Url,
     ) -> Result<Self, HyperCliError> {
+        config.timeout = Some(timeout);
         Self::with_http_builders(
             config,
             product_base,
@@ -716,6 +722,7 @@ impl HyperCliClient {
             api_base: crate::config::normalize_explicit_agents_api_base(config.api_base.as_str())
                 .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?,
             api_key: config.api_key,
+            request_timeout: config.timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT),
             http,
             async_http,
             trace_file: config.trace_file,
@@ -3019,6 +3026,80 @@ impl HyperCliClient {
         self.put_deployment_file(deployment_id, path, content.as_bytes())
     }
 
+    /// Fetch metadata only, without downloading the reference clip.
+    pub fn get_deployment_avatar_audio(
+        &self,
+        deployment_id: &str,
+    ) -> Result<DeploymentAvatarAudioResponse, HyperCliError> {
+        self.deployment_avatar_audio(deployment_id, reqwest::Method::GET, None)
+    }
+
+    /// Upload raw bytes once with their explicit media type.
+    pub fn upload_deployment_avatar_audio(
+        &self,
+        deployment_id: &str,
+        content: &[u8],
+        content_type: &str,
+    ) -> Result<DeploymentAvatarAudioResponse, HyperCliError> {
+        self.deployment_avatar_audio(
+            deployment_id,
+            reqwest::Method::POST,
+            Some((content, content_type)),
+        )
+    }
+
+    pub fn delete_deployment_avatar_audio(
+        &self,
+        deployment_id: &str,
+    ) -> Result<DeploymentAvatarAudioResponse, HyperCliError> {
+        self.deployment_avatar_audio(deployment_id, reqwest::Method::DELETE, None)
+    }
+
+    fn deployment_avatar_audio(
+        &self,
+        id: &str,
+        method: reqwest::Method,
+        upload: Option<(&[u8], &str)>,
+    ) -> Result<DeploymentAvatarAudioResponse, HyperCliError> {
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "expected a deployment ID".into(),
+            ));
+        }
+        let url = self.endpoint(&format!("deployments/{id}/avatar-audio"));
+        let mut builder = self
+            .http
+            .request(method.clone(), &url)
+            .bearer_auth(self.api_key.expose_secret());
+        let trace = if let Some((bytes, content_type)) = upload {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(bytes.to_vec());
+            Some(json!({"size": bytes.len(), "content": "<omitted>"}))
+        } else {
+            None
+        };
+        self.send_json_checked(
+            "deployment.avatar_audio",
+            method.as_str(),
+            &url,
+            trace,
+            builder,
+            |result: DeploymentAvatarAudioResponse| {
+                if result.id != id {
+                    return Err(HyperCliError::InvalidResponse(
+                        "unexpected deployment ID".into(),
+                    ));
+                }
+                Ok(result)
+            },
+        )
+    }
+
     /// Upload raw image bytes to a deployment's durable public profile-image
     /// slot. The backend validates the supported image type and size.
     ///
@@ -3731,6 +3812,18 @@ impl HyperCliClient {
         request: Option<Value>,
         builder: RequestBuilder,
     ) -> Result<T, HyperCliError> {
+        self.send_json_checked(operation, method, url, request, builder, Ok)
+    }
+
+    fn send_json_checked<T: DeserializeOwned>(
+        &self,
+        operation: &str,
+        method: &str,
+        url: &str,
+        request: Option<Value>,
+        builder: RequestBuilder,
+        check: impl FnOnce(T) -> Result<T, HyperCliError>,
+    ) -> Result<T, HyperCliError> {
         let started = Instant::now();
         let response = match self.send_with_retry(builder) {
             Ok(response) => response,
@@ -3757,12 +3850,19 @@ impl HyperCliClient {
         let headers = trace_headers(&response);
         // A malformed mint response may still contain the bearer. Never
         // expose decoder snippets in the error or its HTTP trace.
-        let result = decode_json(response).map_err(|error| match error {
-            HyperCliError::InvalidResponse(_) if operation == "jobs.token" => {
-                HyperCliError::InvalidResponse("invalid published-port token response".into())
-            }
-            other => other,
-        });
+        let result = decode_json(response)
+            .and_then(check)
+            .map_err(|error| match error {
+                HyperCliError::InvalidResponse(_) if operation == "deployment.avatar_audio" => {
+                    HyperCliError::InvalidResponse(
+                        "invalid deployment avatar audio response".into(),
+                    )
+                }
+                HyperCliError::InvalidResponse(_) if operation == "jobs.token" => {
+                    HyperCliError::InvalidResponse("invalid published-port token response".into())
+                }
+                other => other,
+            });
         self.trace_http(
             operation,
             method,
@@ -3821,7 +3921,7 @@ impl HyperCliClient {
 impl HyperCliError {
     fn outcome(&self) -> &'static str {
         match self {
-            Self::Transport(_) => "transport_error",
+            Self::Transport(_) | Self::RenderWaitTimeout { .. } => "transport_error",
             Self::Status(_) | Self::TopUpOutcomeUnknown(_) | Self::FileStatus { .. } => "http_error",
             Self::InvalidResponse(_) => "decode_error",
         }
@@ -6954,6 +7054,126 @@ mod tests {
         assert_eq!(error.status(), Some(StatusCode::TEMPORARY_REDIRECT));
         redirect.assert();
         target.assert();
+    }
+
+    #[test]
+    fn deployment_avatar_audio_writes_are_not_replayed_after_timeout() {
+        let mut server = Server::new();
+        let client = HyperCliClient::new(ClientConfig {
+            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_key: SecretString::from("synthetic"),
+            trace_file: None,
+            timeout: Some(Duration::from_millis(250)),
+        })
+        .unwrap();
+        for method in ["POST", "DELETE"] {
+            let accepted = server
+                .mock(method, "/agents/deployments/a/avatar-audio")
+                .with_body_from_request(|_| {
+                    std::thread::sleep(Duration::from_millis(500));
+                    b"{}".to_vec()
+                })
+                .expect(1)
+                .create();
+            let result = if method == "POST" {
+                client.upload_deployment_avatar_audio("a", b"raw", "audio/wav")
+            } else {
+                client.delete_deployment_avatar_audio("a")
+            };
+            assert!(matches!(result, Err(HyperCliError::Transport(_))));
+            accepted.assert();
+        }
+    }
+
+    #[test]
+    fn deployment_avatar_audio_wire_and_traces() {
+        let mut server = Server::new();
+        let temp = tempfile::tempdir().unwrap();
+        let trace_file = temp.path().join("http.jsonl");
+        let client = HyperCliClient::new(ClientConfig {
+            api_base: Url::parse(&format!("{}/prefix/agents", server.url())).unwrap(),
+            api_key: SecretString::from("owner-secret"),
+            trace_file: Some(trace_file.clone()),
+            timeout: None,
+        })
+        .unwrap();
+        let path = "/prefix/agents/deployments/a/avatar-audio";
+        let audio = b"\x00\xffprivate-audio";
+        let get = server
+            .mock("GET", path)
+            .match_header("authorization", "Bearer owner-secret")
+            .match_body("")
+            .with_body(
+                r#"{"id":"a","avatar_audio_url":"https://cdn.invalid/private","s3_key":null}"#,
+            )
+            .create();
+        let post = server.mock("POST", path)
+            .match_header("authorization", "Bearer owner-secret")
+            .match_header("content-type", "audio/webm")
+            .match_body(audio.to_vec())
+            .with_body(r#"{"id":"a","avatar_audio_url":"https://cdn.invalid/private","s3_key":"private-key"}"#)
+            .create();
+        let delete = server
+            .mock("DELETE", path)
+            .match_header("authorization", "Bearer owner-secret")
+            .match_body("")
+            .with_body(r#"{"id":"a","avatar_audio_url":null,"s3_key":null}"#)
+            .create();
+        let read = client.get_deployment_avatar_audio("a").unwrap();
+        assert_eq!(
+            read.avatar_audio_url.as_deref(),
+            Some("https://cdn.invalid/private")
+        );
+        assert_eq!(read.s3_key, None);
+        let uploaded = client
+            .upload_deployment_avatar_audio("a", audio, "audio/webm")
+            .unwrap();
+        assert_eq!(uploaded.s3_key.as_deref(), Some("private-key"));
+        let cleared = client.delete_deployment_avatar_audio("a").unwrap();
+        assert_eq!(cleared.avatar_audio_url, None);
+        assert_eq!(cleared.s3_key, None);
+        get.assert();
+        post.assert();
+        delete.assert();
+        for body in [
+            "private-echo",
+            r#"{"id":"a"}"#,
+            r#"{"id":"private-other","avatar_audio_url":null,"s3_key":null}"#,
+        ] {
+            let malformed = server.mock("GET", path).with_body(body).create();
+            let error = client.get_deployment_avatar_audio("a").unwrap_err();
+            assert!(!error.to_string().contains("private"));
+            malformed.assert();
+        }
+        let redirect = server
+            .mock("DELETE", path)
+            .with_status(307)
+            .with_header("location", "/redirect")
+            .create();
+        assert!(matches!(
+            client.delete_deployment_avatar_audio("a"),
+            Err(HyperCliError::Status(StatusCode::TEMPORARY_REDIRECT))
+        ));
+        redirect.assert();
+        let trace = fs::read_to_string(trace_file).unwrap();
+        let outcomes: Vec<_> = trace
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["outcome"].clone())
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                "success",
+                "success",
+                "success",
+                "decode_error",
+                "decode_error",
+                "decode_error",
+                "http_error",
+            ]
+        );
+        assert!(!trace.contains("private"));
+        assert!(!trace.contains("owner-secret"));
     }
 
     #[test]

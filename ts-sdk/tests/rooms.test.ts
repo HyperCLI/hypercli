@@ -272,12 +272,13 @@ describe('explicit room creation and readback', () => {
   });
 
   it('deletes a room to its terminal tombstone and requires a writable client', async () => {
-    const row = { id: OWNER_ID, session_id: null, token_limit: null, agent_turn_limit: null, status: 'deleted' };
+    const row = { id: ROOM_ID, title: null, purpose: '', style: '', rules: [], created_at: '2026-11-12T10:00:00Z',
+      token_limit: null, agent_turn_limit: null, status: 'deleted' };
     const del = vi.fn().mockResolvedValue(row);
     const api = new SessionsAPI({ get: vi.fn(), delete: del });
     const room = await api.deleteRoom(ROOM_ID);
     expect(room.status).toBe('deleted');
-    expect(del).toHaveBeenCalledExactlyOnceWith(`/rooms/${ROOM_ID}`);
+    expect(del).toHaveBeenCalledExactlyOnceWith(`/rooms/${ROOM_ID}`, undefined, { singleTransmission: true, expectedStatus: 200 });
     await expect(new SessionsAPI({ get: vi.fn() }).deleteRoom(ROOM_ID)).rejects.toThrow('writable');
   });
 

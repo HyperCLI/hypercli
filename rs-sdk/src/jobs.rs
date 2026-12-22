@@ -68,7 +68,7 @@ fn sys_time_unix_seconds() -> f64 {
 
 /// Accept a timestamp as a fractional-seconds number, a numeric string, or an
 /// ISO/RFC 3339 datetime; anything else becomes `None`.
-fn parse_flexible_timestamp(value: &Value) -> Option<f64> {
+pub(crate) fn parse_flexible_timestamp(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => {

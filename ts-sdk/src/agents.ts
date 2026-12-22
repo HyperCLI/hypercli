@@ -631,6 +631,28 @@ export interface AgentRelayKey {
   [key: string]: any;
 }
 
+export interface AgentAvatarAudio {
+  id: string;
+  avatar_audio_url: string | null;
+  s3_key: string | null;
+}
+
+function avatarAudioPath(id: string): string {
+  if (!/^[\w-]+$/.test(id)) throw new TypeError('Expected a deployment ID');
+  return `${DEPLOYMENTS_API_PREFIX}/${id}/avatar-audio`;
+}
+
+function avatarAudioCheck(id: string) {
+  return (value: unknown) => {
+    const data = value as Partial<AgentAvatarAudio> | null;
+    if (data?.id !== id
+      || (data.avatar_audio_url !== null && typeof data.avatar_audio_url !== 'string')
+      || (data.s3_key !== null && typeof data.s3_key !== 'string')) {
+      throw new Error('Invalid deployment avatar audio response');
+    }
+  };
+}
+
 export interface AgentProfileImageUploadResult {
   id: string;
   avatar_url: string | null;
@@ -4912,6 +4934,25 @@ export class Deployments {
     );
     const droppedLaunchKeys = droppedLaunchConfigKeys(resetData);
     return { agent: await this.get(agentId), droppedLaunchKeys };
+  }
+
+  /** Read metadata only; the media URL is never fetched by this operation. */
+  async getAvatarAudio(id: string): Promise<AgentAvatarAudio> {
+    return this.agentHttp.get<AgentAvatarAudio>(avatarAudioPath(id), undefined, {
+      redirect: 'error', validateResponse: avatarAudioCheck(id),
+    });
+  }
+
+  async uploadAvatarAudio(id: string, bytes: Uint8Array, contentType: string): Promise<AgentAvatarAudio> {
+    return this.agentHttp.postRaw<AgentAvatarAudio>(avatarAudioPath(id), bytes, contentType, {
+      singleTransmission: true, validateResponse: avatarAudioCheck(id),
+    });
+  }
+
+  async deleteAvatarAudio(id: string): Promise<AgentAvatarAudio> {
+    return this.agentHttp.delete<AgentAvatarAudio>(avatarAudioPath(id), undefined, {
+      singleTransmission: true, validateResponse: avatarAudioCheck(id),
+    });
   }
 
   async uploadProfileImage(

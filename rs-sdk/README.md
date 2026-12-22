@@ -25,6 +25,51 @@ mode-`0600` JSONL request traces. Trace payloads recursively redact
 secret-looking fields, omit authorization headers, and never record response
 bodies.
 
+## File downloads and render waits
+
+`client.files().download_url(file_id)?` returns a `secrecy::SecretString`.
+The SDK authenticates the product GET and returns the signed `Location`
+without following it. Use `secrecy::ExposeSecret` only when handing the URL
+to a downloader. Keep it out of logs and omit account headers on storage requests.
+
+`client.renders().wait(render_id, RenderWaitOptions::default())?` polls full
+render records every five seconds. Inspect `render.state` case-insensitively:
+`completed`, `failed` and `cancelled` all return the record, including available
+`result_url`, `result_file_id` and `error` fields. Only `completed` means success.
+`Render` debug output omits URLs and error text. Serialized records still
+contain them, so keep those records out of logs.
+
+Match `HyperCliError::RenderWaitTimeout { last_state }` to report the last
+observed state (`"unknown"` if unavailable). Other read failures propagate,
+including an earlier HTTP timeout. Waiting never submits or cancels a render.
+Each wait read uses a single HTTP attempt
+with the smaller of the remaining budget and the configured request timeout
+(30 seconds by default). When injecting builders, set `ClientConfig.timeout`
+for these reads because the per-request deadline overrides the builder timeout.
+
+The default one-hour timeout allows one extra 30-minute queue window and
+up to five minutes from `started_at` for an active render. After a successful
+poll, a fresh read can cross the deadline to determine which extension applies.
+It is bounded by the request timeout and the largest unused grace window,
+and counts against the extension. Terminal records return immediately.
+
+The account `/api/flow/renders/{id}` projection omits `started_at`. Agents
+reads may supply it. As in Python and TypeScript, a missing start time
+qualifies for queue grace only, even when the state says `running`.
+For a strict limit:
+
+```rust,ignore
+use hypercli_sdk::RenderWaitOptions;
+use std::time::Duration;
+
+let render = client.renders().wait(render_id, RenderWaitOptions {
+    timeout: Duration::from_secs(90),
+    queue_grace: Duration::ZERO,
+    active_grace: Duration::ZERO,
+    ..Default::default()
+})?;
+```
+
 ## Room access
 
 `client.rooms().get_room()` reports `viewer_role`. In `list_room_sessions`,

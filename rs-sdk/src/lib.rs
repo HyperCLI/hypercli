@@ -48,6 +48,11 @@ mod runtime_auth;
 pub mod self_update;
 mod session_observer;
 mod session_opening;
+mod session_operations;
+pub use session_operations::{
+    PromptCapabilityStatus, ResubmitState, RoomEvent, RoomEventPhase, RoomEventType,
+    SessionMessageResubmit, SessionOperationError, SessionPromptCapabilities,
+};
 mod sessions;
 mod skills_catalog;
 /// Bound voice admission over the product Talk socket.
@@ -153,8 +158,8 @@ pub use reactions::{
 pub use renders::{
     AudioToTextRequest, CreateRenderRequest, ImageToImageRequest, ImageToVideoRequest, Render,
     RenderCatalog, RenderCatalogFamily, RenderCatalogInput, RenderCatalogOutput,
-    RenderCatalogTemplate, RenderListFilters, RenderStatus, RendersClient, SpeakingVideoRequest,
-    TextToImageRequest, TextToSpeechRequest, TextToVideoRequest,
+    RenderCatalogTemplate, RenderListFilters, RenderStatus, RenderWaitOptions, RendersClient,
+    SpeakingVideoRequest, TextToImageRequest, TextToSpeechRequest, TextToVideoRequest,
 };
 pub use rooms::{
     RoomPromptCreateOptions, RoomWithPrompt,
@@ -204,7 +209,8 @@ pub use types::{
     AgentSize, AgentSlot, AgentSlotInventory, AgentsMe,
     ApiKey, AtlasCreateResult, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
     CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
-    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentEnvironment,
+    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentAvatarAudioResponse,
+    DeploymentEnvironment,
     DeploymentEvent, DeploymentEventError, DeploymentFileWriteResponse,
     DeploymentImportStatusEvent, DeploymentLaunchConfig, DeploymentListFilters, DeploymentLogsRead,
     DeploymentLogsReadOptions, DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus,

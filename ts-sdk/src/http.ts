@@ -18,25 +18,29 @@ export interface RequestOptions {
   signal?: AbortSignal;
   retryStatuses?: readonly number[];
   rawBody?: boolean;
-  /** One JSON mutation attempt, no redirects. Node also suppresses fetch's HTTP 421 replay. */
+  /** One JSON mutation or raw byte POST attempt, no redirects. Node also suppresses HTTP 421 replay. */
   singleTransmission?: boolean;
   /** Optional fetch redirect policy; omitted preserves the existing fetch default. */
   redirect?: RequestInit['redirect'];
+  cache?: 'no-store';
   /** Optional JSONL trace sink; set by HTTPClient from HYPER_HTTP_TRACE_FILE. */
   trace?: { path: string; operation?: string };
 }
 
 export type RequestOverrides = Pick<RequestOptions, 'retries' | 'backoff' | 'timeout' | 'signal' | 'retryStatuses' | 'redirect' | 'headers'>;
-type MutationOverrides = RequestOverrides & Pick<RequestOptions, 'singleTransmission'> & { trace?: false };
+type JsonOverrides = RequestOverrides & { expectedStatus?: number };
+type MutationOverrides = JsonOverrides & Pick<RequestOptions, 'singleTransmission'> & { trace?: false };
 
-function mutationBody(json: string | undefined): RequestInit & { duplex?: 'half' } {
-  if (!getNodeRequire()) return { body: json };
+function mutationBody(payload: string | Uint8Array | undefined): RequestInit & { duplex?: 'half' } {
+  if (!getNodeRequire()) return { body: payload as RequestInit['body'] };
   // Fetch may replay a null or reusable body after 421. A stream has no
   // replay source, even when DELETE sends zero bytes.
   return {
     body: new ReadableStream<Uint8Array>({
       start(controller) {
-        if (json !== undefined) controller.enqueue(new TextEncoder().encode(json));
+        if (payload !== undefined) {
+          controller.enqueue(typeof payload === 'string' ? new TextEncoder().encode(payload) : payload);
+        }
         controller.close();
       },
     }),
@@ -88,8 +92,10 @@ function waitForBackoff(delayMs: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+type ResponseCheck = { validateResponse?: (value: unknown) => void };
+
 async function requestWithRetryHandled<T>(
-  options: RequestOptions,
+  options: RequestOptions & ResponseCheck,
   handle: (response: Response, method?: string) => Promise<T>,
 ): Promise<T> {
   const {
@@ -109,8 +115,10 @@ async function requestWithRetryHandled<T>(
   const read = ['GET', 'HEAD'].includes(method.toUpperCase());
   const retries = singleTransmission ? 1 : options.retries ?? (read ? 3 : 1);
   const redirect = singleTransmission ? 'error' : options.redirect;
-  if (singleTransmission && (rawBody || !['POST', 'PATCH', 'DELETE'].includes(method))) {
-    throw new TypeError('singleTransmission requires a JSON POST, PATCH or DELETE');
+  if (singleTransmission && (rawBody
+    ? method !== 'POST' || !(body instanceof Uint8Array)
+    : !['POST', 'PATCH', 'DELETE'].includes(method))) {
+    throw new TypeError('singleTransmission requires a Uint8Array POST or JSON POST, PATCH or DELETE');
   }
 
   // Build URL with query params
@@ -188,6 +196,7 @@ async function requestWithRetryHandled<T>(
           headers,
           ...(singleTransmission ? mutationBody(payload) : { body: payload }),
           signal: controller.signal,
+          ...(options.cache === undefined ? {} : { cache: options.cache }),
           ...(redirect === undefined ? {} : { redirect }),
         });
         responseReceived = true;
@@ -197,6 +206,7 @@ async function requestWithRetryHandled<T>(
         } else {
           phase = 'handle';
           const result = await handle(response, method);
+          options.validateResponse?.(result);
           record('success', { status: response.status, headers: traceResponseHeaders(response) });
           return result;
         }
@@ -290,11 +300,14 @@ export async function responseAPIError(
 /**
  * Handle API response, raise on error
  */
-async function handleResponse<T = any>(response: Response, method?: string): Promise<T> {
+async function handleResponse<T = any>(response: Response, method?: string, expectedStatus?: number): Promise<T> {
   if (response.status < 200 || response.status >= 300) {
     throw await responseAPIError(response, method);
   }
 
+  if (expectedStatus !== undefined && response.status !== expectedStatus) {
+    throw new TypeError(`Expected HTTP ${expectedStatus}, received ${response.status}`);
+  }
   if (response.status === 204) {
     return undefined as T;
   }
@@ -349,21 +362,23 @@ export class HTTPClient {
   async get<T = any>(
     path: string,
     params?: Record<string, string | number | Array<string | number>>,
-    options: RequestOverrides = {},
+    options: JsonOverrides & Pick<RequestOptions, 'cache'> & ResponseCheck = {},
   ): Promise<T> {
     return requestWithRetryHandled({
       method: 'GET',
+      validateResponse: options.validateResponse,
       url: `${this.baseUrl}${path}`,
       trace: this.traceOf(path),
       headers: this.headers,
       params,
+      cache: options.cache,
       timeout: options.timeout ?? this.timeout,
       retries: options.retries,
       backoff: options.backoff,
       signal: options.signal,
       retryStatuses: options.retryStatuses,
       redirect: options.redirect,
-    }, handleResponse<T>);
+    }, (response, method) => handleResponse<T>(response, method, options.expectedStatus));
   }
 
   /** Inspect the authenticated redirect without sending credentials to the target. */
@@ -411,9 +426,10 @@ export class HTTPClient {
     }, handleResponse<T>);
   }
 
-  private async mutate<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: any, options: MutationOverrides): Promise<T> {
+  private async mutate<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: any, options: MutationOverrides & ResponseCheck): Promise<T> {
     return requestWithRetryHandled({
       method,
+      validateResponse: options.validateResponse,
       singleTransmission: options.singleTransmission,
       url: `${this.baseUrl}${path}`,
       trace: options.trace === false ? undefined : this.traceOf(path),
@@ -425,11 +441,23 @@ export class HTTPClient {
       signal: options.signal,
       retryStatuses: options.retryStatuses,
       redirect: options.redirect,
-    }, handleResponse<T>);
+    }, (response, method) => handleResponse<T>(response, method, options.expectedStatus));
   }
 
   async post<T = any>(path: string, body?: any, options: MutationOverrides = {}): Promise<T> {
     return this.mutate<T>('POST', path, body, options);
+  }
+
+  /** A bodyless mutation whose sole acknowledgement is an empty HTTP 202. */
+  async postAccepted(path: string): Promise<void> {
+    return requestWithRetryHandled({
+      method: 'POST', url: `${this.baseUrl}${path}`, headers: this.headers,
+      trace: this.traceOf(path), timeout: this.timeout, singleTransmission: true,
+    }, async response => {
+      if (!response.ok) throw await responseAPIError(response, 'POST');
+      const bytes = await response.arrayBuffer();
+      if (response.status !== 202 || bytes.byteLength !== 0) throw new TypeError('Expected empty HTTP 202');
+    });
   }
 
   async postBytes(path: string, body?: any, options: RequestOverrides = {}): Promise<Uint8Array> {
@@ -452,10 +480,12 @@ export class HTTPClient {
     path: string,
     body: any,
     contentType: string,
-    options: RequestOverrides = {},
+    options: RequestOverrides & Pick<RequestOptions, 'singleTransmission'> & ResponseCheck = {},
   ): Promise<T> {
     return requestWithRetryHandled({
       method: 'POST',
+      validateResponse: options.validateResponse,
+      singleTransmission: options.singleTransmission,
       url: `${this.baseUrl}${path}`,
       trace: this.traceOf(path),
       headers: {
@@ -488,7 +518,7 @@ export class HTTPClient {
     }, handleResponse<T>);
   }
 
-  async delete<T = any>(path: string, body?: any, options: MutationOverrides = {}): Promise<T> {
+  async delete<T = any>(path: string, body?: any, options: MutationOverrides & ResponseCheck = {}): Promise<T> {
     return this.mutate<T>('DELETE', path, body, options);
   }
 

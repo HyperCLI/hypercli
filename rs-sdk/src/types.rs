@@ -1846,6 +1846,17 @@ pub struct DeploymentProfileImageResponse {
     pub s3_key: Option<String>,
 }
 
+/// Metadata returned by all three deployment avatar-audio operations.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DeploymentAvatarAudioResponse {
+    pub id: String,
+    // Both keys are required even when their values are null.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub avatar_audio_url: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub s3_key: Option<String>,
+}
+
 /// Filters accepted by `GET /deployments`.
 ///
 /// `query` maps to the API's `q` parameter and searches deployment IDs,

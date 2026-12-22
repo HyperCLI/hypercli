@@ -91,7 +91,7 @@ def _truncate_for_log(value: str, limit: int = 1000) -> str:
     return value[:limit] + "...<truncated>"
 
 
-def _handle_response(response: httpx.Response) -> Any:
+def _handle_response(response: httpx.Response, *, log_details: bool = True) -> Any:
     """Handle API response, raise on error"""
     if not response.is_success:
         try:
@@ -103,7 +103,9 @@ def _handle_response(response: httpx.Response) -> Any:
         url = str(response.request.url) if response.request else None
         # File and render failures can echo an import URL or signed storage link.
         path = response.request.url.path
-        if any(prefix in path for prefix in ("/api/files/", "/api/renders", "/api/flow/", "/agents/flow/")):
+        if not log_details:
+            logger.error("HyperCLI API request failed: method=%s status=%s", method, response.status_code)
+        elif any(prefix in path for prefix in ("/api/files/", "/api/renders", "/api/flow/", "/agents/flow/")):
             logger.error("HyperCLI file/flow request failed: method=%s status=%s", method, response.status_code)
         else:
             logger.error(

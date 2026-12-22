@@ -1,0 +1,314 @@
+{
+  "session": "00000000-0000-4000-8000-000000000001",
+  "agent": "00000000-0000-4000-8000-000000000002",
+  "room": "00000000-0000-4000-8000-000000000003",
+  "queued": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "seq": 7,
+    "message_id": null,
+    "state": "queued"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "room_epoch",
+      "phase": null,
+      "attempt_id": null,
+      "epoch_id": "epoch",
+      "agent_id": null,
+      "trigger_message_id": null,
+      "turn_ordinal": null,
+      "code": null,
+      "message": null,
+      "usage_total": null,
+      "actor_id": null,
+      "user_id": null,
+      "created_at": "2026-12-01T10:00:00Z"
+    },
+    {
+      "seq": 2,
+      "type": "room_kickoff",
+      "phase": null,
+      "attempt_id": null,
+      "epoch_id": "epoch",
+      "agent_id": null,
+      "trigger_message_id": null,
+      "turn_ordinal": null,
+      "code": null,
+      "message": null,
+      "usage_total": null,
+      "actor_id": null,
+      "user_id": null,
+      "created_at": "2026-12-01T10:00:00Z"
+    },
+    {
+      "seq": 3,
+      "type": "room_turn_admitted",
+      "phase": "admission",
+      "attempt_id": "try",
+      "epoch_id": "epoch",
+      "agent_id": "00000000-0000-4000-8000-000000000002",
+      "trigger_message_id": "m",
+      "turn_ordinal": 1,
+      "code": null,
+      "message": null,
+      "usage_total": null,
+      "actor_id": null,
+      "user_id": null,
+      "created_at": "2026-12-01T10:00:00Z"
+    },
+    {
+      "seq": 4,
+      "type": "room_turn_rejected",
+      "phase": "publication",
+      "attempt_id": null,
+      "epoch_id": "epoch",
+      "agent_id": null,
+      "trigger_message_id": null,
+      "turn_ordinal": null,
+      "code": "rejected",
+      "message": "refused",
+      "usage_total": null,
+      "actor_id": null,
+      "user_id": null,
+      "created_at": "2026-12-01T10:00:00Z"
+    },
+    {
+      "seq": 5,
+      "type": "room_turn_completed",
+      "phase": null,
+      "attempt_id": null,
+      "epoch_id": "epoch",
+      "agent_id": null,
+      "trigger_message_id": null,
+      "turn_ordinal": null,
+      "code": null,
+      "message": null,
+      "usage_total": 0,
+      "actor_id": null,
+      "user_id": null,
+      "created_at": "2026-12-01T10:00:00Z"
+    },
+    {
+      "seq": 6,
+      "type": "room_participant_added",
+      "phase": null,
+      "attempt_id": null,
+      "epoch_id": "epoch",
+      "agent_id": null,
+      "trigger_message_id": null,
+      "turn_ordinal": null,
+      "code": null,
+      "message": null,
+      "usage_total": null,
+      "actor_id": "00000000-0000-4000-8000-000000000002",
+      "user_id": "00000000-0000-4000-8000-000000000003",
+      "created_at": "2026-12-01T10:00:00Z"
+    },
+    {
+      "seq": 7,
+      "type": "room_attachment",
+      "phase": null,
+      "attempt_id": null,
+      "epoch_id": "epoch",
+      "agent_id": null,
+      "trigger_message_id": null,
+      "turn_ordinal": null,
+      "code": null,
+      "message": null,
+      "usage_total": null,
+      "actor_id": null,
+      "user_id": null,
+      "created_at": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "capabilities": [
+    {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000002",
+      "status": "unknown",
+      "leg_id": null,
+      "prompt_capabilities": null
+    },
+    {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000002",
+      "status": "unknown",
+      "leg_id": "closing",
+      "prompt_capabilities": null
+    },
+    {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000002",
+      "status": "observed",
+      "leg_id": "current",
+      "prompt_capabilities": null
+    },
+    {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000002",
+      "status": "observed",
+      "leg_id": "current",
+      "prompt_capabilities": {
+        "image": false,
+        "audio": true,
+        "embeddedContext": false,
+        "extension": {
+          "key": 1
+        }
+      }
+    }
+  ],
+  "deleted": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "viewer_role": "owner",
+    "title": null,
+    "prompt": "Heading",
+    "prompt_conflict": true,
+    "purpose": "",
+    "style": "",
+    "rules": [],
+    "status": "deleted",
+    "token_limit": null,
+    "agent_turn_limit": 25,
+    "created_at": "2026-12-01T10:00:00Z"
+  },
+  "errors": [
+    400,
+    403,
+    404,
+    409,
+    422,
+    503
+  ],
+  "invalidImport": [
+    [
+      200,
+      ""
+    ],
+    [
+      204,
+      ""
+    ],
+    [
+      202,
+      "{}"
+    ]
+  ],
+  "detail": {
+    "reason": "conflict"
+  },
+  "maxSeq": 9007199254740991,
+  "invalidSeq": [
+    0,
+    9007199254740992
+  ],
+  "invalidResubmit": [
+    [
+      "00000000-0000-4000-8000-000000000001",
+      7,
+      null,
+      "queued"
+    ],
+    {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "seq": 7,
+      "message_id": null,
+      "state": {
+        "queued": null
+      }
+    }
+  ],
+  "invalidCapabilities": [
+    [
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002",
+      "observed",
+      "current",
+      {
+        "image": false,
+        "audio": true,
+        "embeddedContext": false,
+        "extension": {
+          "key": 1
+        }
+      }
+    ],
+    {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000002",
+      "status": {
+        "observed": null
+      },
+      "leg_id": "current",
+      "prompt_capabilities": {
+        "image": false,
+        "audio": true,
+        "embeddedContext": false,
+        "extension": {
+          "key": 1
+        }
+      }
+    }
+  ],
+  "invalidEvents": [
+    [
+      [
+        3,
+        "room_turn_admitted",
+        "admission",
+        "try",
+        "epoch",
+        "00000000-0000-4000-8000-000000000002",
+        "m",
+        1,
+        null,
+        null,
+        null,
+        null,
+        null,
+        "2026-12-01T10:00:00Z"
+      ]
+    ],
+    [
+      {
+        "seq": 3,
+        "type": {
+          "room_turn_admitted": null
+        },
+        "phase": "admission",
+        "attempt_id": "try",
+        "epoch_id": "epoch",
+        "agent_id": "00000000-0000-4000-8000-000000000002",
+        "trigger_message_id": "m",
+        "turn_ordinal": 1,
+        "code": null,
+        "message": null,
+        "usage_total": null,
+        "actor_id": null,
+        "user_id": null,
+        "created_at": "2026-12-01T10:00:00Z"
+      }
+    ],
+    [
+      {
+        "seq": 3,
+        "type": "room_turn_admitted",
+        "phase": {
+          "admission": null
+        },
+        "attempt_id": "try",
+        "epoch_id": "epoch",
+        "agent_id": "00000000-0000-4000-8000-000000000002",
+        "trigger_message_id": "m",
+        "turn_ordinal": 1,
+        "code": null,
+        "message": null,
+        "usage_total": null,
+        "actor_id": null,
+        "user_id": null,
+        "created_at": "2026-12-01T10:00:00Z"
+      }
+    ]
+  ]
+}

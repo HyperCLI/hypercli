@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::blocking::Body;
 use reqwest::StatusCode;
@@ -51,7 +52,7 @@ pub struct RenderCatalogOutput {
 }
 
 /// Render projection returned by the flow/render endpoints.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Render {
     pub render_id: String,
     pub state: String,
@@ -66,7 +67,29 @@ pub struct Render {
     pub completed_at: Option<f64>,
 }
 
+impl std::fmt::Debug for Render {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Render")
+            .field("state", &self.diagnostic_state())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Render {
+    fn diagnostic_state(&self) -> &str {
+        let state = self.state.as_str();
+        if !state.is_empty()
+            && state.len() <= 64
+            && state
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            state
+        } else {
+            "unknown"
+        }
+    }
+
     /// Tolerant wire parse: accepts `id` or `render_id`, `type` or
     /// `render_type`, and `meta.template` as the template fallback.
     pub fn from_value(data: &Value) -> Result<Self, HyperCliError> {
@@ -76,23 +99,15 @@ impl Render {
     }
 }
 
-/// Numbers and numeric strings parse; anything else becomes `None`.
+/// Full reads can carry UTC datetimes or numeric epoch seconds.
 fn de_opt_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Raw {
-        Num(f64),
-        Str(String),
-        Other(serde::de::IgnoredAny),
-    }
-    Ok(match Option::<Raw>::deserialize(deserializer)? {
-        Some(Raw::Num(value)) => Some(value),
-        Some(Raw::Str(value)) => value.trim().parse().ok(),
-        _ => None,
-    })
+    Ok(
+        crate::jobs::parse_flexible_timestamp(&Value::deserialize(deserializer)?)
+            .filter(|value| value.is_finite()),
+    )
 }
 
 #[derive(Deserialize)]
@@ -112,7 +127,7 @@ struct RenderWire {
     #[serde(default)]
     state: String,
     #[serde(default)]
-    tags: Vec<String>,
+    tags: Option<Vec<String>>,
     #[serde(default)]
     result_url: Option<String>,
     result_file_id: Option<String>,
@@ -138,7 +153,7 @@ impl RenderWire {
                     .map(ToOwned::to_owned)
             }),
             render_type: self.render_type_alias.or(self.render_type),
-            tags: self.tags,
+            tags: self.tags.unwrap_or_default(),
             result_url: self.result_url,
             result_file_id: self.result_file_id,
             error: self.error,
@@ -335,24 +350,97 @@ impl TextToSpeechRequest {
     }
 }
 
+/// Polling limits for [`RendersClient::wait`]. Set both grace periods to zero
+/// for a strict timeout. Each grace period can extend the deadline only once.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderWaitOptions {
+    pub timeout: Duration,
+    pub poll_interval: Duration,
+    pub queue_grace: Duration,
+    /// Measured from the render's start, capped to this duration even for clock skew.
+    pub active_grace: Duration,
+}
+
+impl Default for RenderWaitOptions {
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(3600),
+            poll_interval: Duration::from_secs(5),
+            queue_grace: Duration::from_secs(1800),
+            active_grace: Duration::from_secs(300),
+        }
+    }
+}
+
+impl RenderWaitOptions {
+    fn take_grace(&mut self, started_at: Option<f64>, now: Duration) -> Duration {
+        let Some(start) = started_at else {
+            return std::mem::take(&mut self.queue_grace);
+        };
+        let age = Duration::try_from_secs_f64((now.as_secs_f64() - start).max(0.0))
+            .unwrap_or(Duration::MAX);
+        std::mem::take(&mut self.active_grace).saturating_sub(age)
+    }
+}
+
 /// Blocking client for the renders/flow API, obtained through [`HyperCliClient::renders`].
 pub struct RendersClient<'a> {
     pub(crate) client: &'a HyperCliClient,
 }
 
 impl RendersClient<'_> {
+    fn read(
+        &self,
+        operation: &str,
+        url: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Value, HyperCliError> {
+        let request = self
+            .client
+            .http
+            .get(url)
+            .bearer_auth(self.client.api_key.expose_secret());
+        let Some(deadline) = deadline else {
+            return self.client.send_json(operation, "GET", url, None, request);
+        };
+        // A retry with the original timeout could outlive the poll budget.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let expired = || HyperCliError::RenderWaitTimeout {
+            last_state: "unknown".into(),
+        };
+        if remaining.is_zero() {
+            return Err(expired());
+        }
+        let read_error = |error: reqwest::Error| {
+            // An injected connect timeout can fire before the request deadline.
+            if error.is_timeout()
+                && remaining <= self.client.request_timeout
+                && Instant::now() >= deadline
+            {
+                expired()
+            } else if error.is_decode() && !error.is_timeout() {
+                HyperCliError::InvalidResponse("Invalid render read".into())
+            } else {
+                HyperCliError::Transport("Render read failed".into())
+            }
+        };
+        let response = request
+            .timeout(remaining.min(self.client.request_timeout))
+            .send()
+            .map_err(read_error)?;
+        if !response.status().is_success() {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        response.json().map_err(read_error)
+    }
+
     fn has_included_render(&self) -> Result<bool, HyperCliError> {
+        self.included_before(None)
+    }
+
+    fn included_before(&self, deadline: Option<Instant>) -> Result<bool, HyperCliError> {
         let url = self.client.endpoint("flow/access");
-        let access: Value = self.client.send_json(
-            "renders.access",
-            "GET",
-            &url,
-            None,
-            self.client
-                .http
-                .get(&url)
-                .bearer_auth(self.client.api_key.expose_secret()),
-        )?;
+        let access = self.read("renders.access", &url, deadline)?;
         access
             .get("render")
             .and_then(Value::as_bool)
@@ -361,7 +449,12 @@ impl RendersClient<'_> {
             })
     }
 
-    fn flow_get(&self, render_id: &str, status: bool) -> Result<Value, HyperCliError> {
+    fn flow_get(
+        &self,
+        render_id: &str,
+        status: bool,
+        deadline: Option<Instant>,
+    ) -> Result<Value, HyperCliError> {
         let suffix = if status { "/status" } else { "" };
         let agents_url = self
             .client
@@ -369,36 +462,21 @@ impl RendersClient<'_> {
         let product_url = self
             .client
             .product_endpoint(&format!("api/flow/renders/{render_id}{suffix}"));
-        let get = |url: &str| {
-            self.client
-                .http
-                .get(url)
-                .bearer_auth(self.client.api_key.expose_secret())
-        };
-        if self.has_included_render()? {
-            match self
-                .client
-                .send_json("renders.get", "GET", &agents_url, None, get(&agents_url))
-            {
+        let get = |url: &str| self.read("renders.get", url, deadline);
+        if self.included_before(deadline)? {
+            match get(&agents_url) {
                 Err(error)
                     if matches!(
                         error.status(),
                         Some(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)
                     ) =>
                 {
-                    self.client.send_json(
-                        "renders.get",
-                        "GET",
-                        &product_url,
-                        None,
-                        get(&product_url),
-                    )
+                    get(&product_url)
                 }
                 outcome => outcome,
             }
         } else {
-            self.client
-                .send_json("renders.get", "GET", &product_url, None, get(&product_url))
+            get(&product_url)
         }
     }
 
@@ -547,12 +625,93 @@ impl RendersClient<'_> {
 
     /// Get one render.
     pub fn get(&self, render_id: &str) -> Result<Render, HyperCliError> {
-        Render::from_value(&self.flow_get(render_id, false)?)
+        Render::from_value(&self.flow_get(render_id, false, None)?)
+    }
+
+    /// Poll full render reads. Completed, failed and cancelled renders all
+    /// return their terminal record. Match [`HyperCliError::RenderWaitTimeout`]
+    /// for the last observed state. Waiting never cancels the render.
+    pub fn wait(
+        &self,
+        render_id: &str,
+        mut options: RenderWaitOptions,
+    ) -> Result<Render, HyperCliError> {
+        let invalid = || HyperCliError::InvalidResponse("Invalid render wait arguments".into());
+        if render_id.trim().is_empty()
+            || matches!(render_id, "." | "..")
+            || options.timeout.is_zero()
+            || options.poll_interval.is_zero()
+        {
+            return Err(invalid());
+        }
+        let id = crate::client::encode_path_key(render_id);
+        let mut deadline = Instant::now()
+            .checked_add(options.timeout)
+            .ok_or_else(invalid)?;
+        let mut last_state = None;
+        loop {
+            // After a successful poll, one read may straddle the deadline to
+            // qualify for grace. Charge it to the remaining grace budget.
+            let read_deadline = if last_state.is_some() {
+                let reserve = options
+                    .queue_grace
+                    .max(options.active_grace)
+                    .min(self.client.request_timeout);
+                deadline.checked_add(reserve).ok_or_else(invalid)?
+            } else {
+                deadline
+            };
+            let data = match self.flow_get(&id, false, Some(read_deadline)) {
+                Err(HyperCliError::RenderWaitTimeout { .. }) => {
+                    return Err(HyperCliError::RenderWaitTimeout {
+                        last_state: last_state.unwrap_or_else(|| "unknown".into()),
+                    });
+                }
+                result => result?,
+            };
+            let row = Render::from_value(&data)
+                .map_err(|_| HyperCliError::InvalidResponse("Invalid render record".into()))?;
+            if row.render_id != render_id
+                || data.get("id").is_some_and(|id| id != render_id)
+                || row.state.trim().is_empty()
+            {
+                return Err(HyperCliError::InvalidResponse(
+                    "Invalid render identity or state".into(),
+                ));
+            }
+            if matches!(
+                row.state.to_ascii_lowercase().as_str(),
+                "completed" | "failed" | "cancelled"
+            ) {
+                return Ok(row);
+            }
+            if Instant::now() >= deadline {
+                // Measure age at the old deadline so the qualifying read
+                // counts only once against the start-relative active window.
+                let at_deadline = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .saturating_sub(deadline.elapsed());
+                let grace = options.take_grace(row.started_at, at_deadline);
+                deadline = deadline.checked_add(grace).ok_or_else(invalid)?;
+                if Instant::now() >= deadline {
+                    return Err(HyperCliError::RenderWaitTimeout {
+                        last_state: row.diagnostic_state().into(),
+                    });
+                }
+            }
+            last_state = Some(row.diagnostic_state().to_owned());
+            std::thread::sleep(
+                options
+                    .poll_interval
+                    .min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
     }
 
     /// Lightweight render status for polling loops.
     pub fn status(&self, render_id: &str) -> Result<RenderStatus, HyperCliError> {
-        RenderStatus::from_value(&self.flow_get(render_id, true)?)
+        RenderStatus::from_value(&self.flow_get(render_id, true, None)?)
     }
 
     /// Cancel a render. The response shape is backend-owned.
@@ -678,6 +837,385 @@ mod tests {
             .with_body(json!({"render": included}).to_string())
             .expect(count)
             .create()
+    }
+
+    #[test]
+    fn render_debug_omits_signed_urls_and_server_error_text() {
+        let row = Render::from_value(&json!({
+            "id":"r","state":"failed","result_url":"https://storage.invalid/?sig=private-url",
+            "error":"private-error","tags":["private-tag"]
+        }))
+        .unwrap();
+        assert!(row.result_url.as_deref().unwrap().contains("private-url"));
+        assert_eq!(row.error.as_deref(), Some("private-error"));
+        assert!(!format!("{row:?} {row:#?}").contains("private"));
+    }
+
+    #[test]
+    fn wait_rechecks_at_boundary_before_granting_queue_grace() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let decision = access(&mut server, false, 2);
+        let path = "/api/flow/renders/r";
+        let queued = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"queued"}"#)
+            .create();
+        let started = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"running","started_at":1}"#)
+            .create();
+        let extra = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"completed"}"#)
+            .expect(0)
+            .create();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_millis(100),
+            poll_interval: Duration::from_millis(150),
+            queue_grace: Duration::from_millis(500),
+            ..Default::default()
+        };
+        let error = sdk.renders().wait("r", options).unwrap_err();
+        assert!(
+            matches!(error, HyperCliError::RenderWaitTimeout { ref last_state } if last_state == "running"),
+            "{error:?}"
+        );
+        queued.assert();
+        started.assert();
+        extra.assert();
+        decision.assert();
+    }
+
+    #[test]
+    fn wait_classifies_terminal_crossing_poll_deadline() {
+        check_crossing_read(r#"{"id":"r","state":"failed","error":"private"}"#);
+    }
+
+    #[test]
+    fn wait_preserves_malformed_read_crossing_poll_deadline() {
+        check_crossing_read("malformed-private");
+    }
+
+    fn check_crossing_read(body: &'static str) {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let decision = access(&mut server, false, 2);
+        let path = "/api/flow/renders/r";
+        let queued = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"queued"}"#)
+            .create();
+        let crossing = server
+            .mock("GET", path)
+            .with_body_from_request(move |_| {
+                std::thread::sleep(Duration::from_millis(200));
+                body.as_bytes().to_vec()
+            })
+            .create();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_millis(180),
+            poll_interval: Duration::from_millis(50),
+            queue_grace: Duration::from_millis(500),
+            active_grace: Duration::ZERO,
+        };
+        let result = sdk.renders().wait("r", options);
+        if body.starts_with('{') {
+            assert_eq!(result.unwrap().error.as_deref(), Some("private"));
+        } else {
+            let error = result.unwrap_err();
+            assert!(matches!(error, HyperCliError::InvalidResponse(_)));
+            assert!(!format!("{error:?}").contains("private"));
+        }
+        queued.assert();
+        crossing.assert();
+        decision.assert();
+    }
+
+    #[test]
+    fn wait_reads_full_terminal_evidence_and_rechecks_access() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let included = access(&mut server, true, 4);
+        let posts = server.mock("POST", Matcher::Any).expect(0).create();
+        let deletes = server.mock("DELETE", Matcher::Any).expect(0).create();
+        let queued = server
+            .mock("GET", "/agents/flow/renders/r")
+            .with_body(r#"{"id":"r","state":"queued"}"#)
+            .create();
+        let options = RenderWaitOptions {
+            poll_interval: Duration::from_millis(1),
+            ..Default::default()
+        };
+        for state in ["Completed", "FAILED", "cancelled"] {
+            let missed = server
+                .mock("GET", "/agents/flow/renders/r")
+                .with_status(404)
+                .create();
+            let final_read = server.mock("GET", "/api/flow/renders/r")
+                .with_body(json!({"render_id":"r","state":state,"result_file_id":"file","error":"details"}).to_string()).create();
+            let row = sdk.renders().wait("r", options).unwrap();
+            assert_eq!(row.state, state);
+            assert_eq!(row.result_file_id.as_deref(), Some("file"));
+            assert_eq!(row.error.as_deref(), Some("details"));
+            missed.assert();
+            final_read.assert();
+        }
+        queued.assert();
+        included.assert();
+        posts.assert();
+        deletes.assert();
+    }
+
+    #[test]
+    fn wait_bounds_sleep_and_reports_last_state_only() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let decision = access(&mut server, false, 1);
+        let pending = server
+            .mock("GET", "/api/flow/renders/r")
+            .with_body(r#"{"id":"r","state":"queued","result_url":"private","error":"private"}"#)
+            .create();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_millis(150),
+            queue_grace: Duration::ZERO,
+            active_grace: Duration::ZERO,
+            ..Default::default()
+        };
+        let before = Instant::now();
+        let error = sdk.renders().wait("r", options).unwrap_err();
+        assert!(before.elapsed() < Duration::from_secs(2));
+        assert!(
+            matches!(error, HyperCliError::RenderWaitTimeout { ref last_state } if last_state == "queued")
+        );
+        assert!(!format!("{error} {error:?}").contains("private"));
+        pending.assert();
+        decision.assert();
+    }
+
+    #[test]
+    fn wait_grace_is_one_shot_and_active_age_is_bounded() {
+        let mut options = RenderWaitOptions::default();
+        let now = Duration::from_secs(600);
+        assert_eq!(options.take_grace(None, now), Duration::from_secs(1800));
+        assert_eq!(options.take_grace(None, now), Duration::ZERO);
+        let row =
+            Render::from_value(&json!({"started_at":"1970-01-01T00:09:00Z","tags":null})).unwrap();
+        assert_eq!(
+            options.take_grace(row.started_at, now),
+            Duration::from_secs(240)
+        );
+        assert_eq!(options.take_grace(row.started_at, now), Duration::ZERO);
+        assert_eq!(
+            RenderWaitOptions::default().take_grace(Some(100.0), now),
+            Duration::ZERO
+        );
+        assert_eq!(
+            RenderWaitOptions::default().take_grace(Some(1e30), now),
+            Duration::from_secs(300)
+        );
+    }
+
+    #[test]
+    fn wait_uses_grace_for_queued_then_started_render() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let decision = access(&mut server, false, 4);
+        let path = "/api/flow/renders/r";
+        let queued = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"pending"}"#)
+            .expect(2)
+            .create();
+        let active = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"running","started_at":"2099-01-01T00:00:00Z"}"#)
+            .create();
+        let done = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"completed","result_url":"result"}"#)
+            .create();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_millis(150),
+            queue_grace: Duration::from_millis(150),
+            active_grace: Duration::from_secs(1),
+            poll_interval: Duration::from_millis(200),
+        };
+        assert_eq!(
+            sdk.renders()
+                .wait("r", options)
+                .unwrap()
+                .result_url
+                .as_deref(),
+            Some("result")
+        );
+        decision.assert();
+        queued.assert();
+        active.assert();
+        done.assert();
+    }
+
+    #[test]
+    fn wait_deadline_bounds_stalled_read_without_retrying() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let decision = access(&mut server, false, 1);
+        let stalled = server
+            .mock("GET", "/api/flow/renders/r")
+            .with_body_from_request(|_| {
+                std::thread::sleep(Duration::from_secs(1));
+                br#"{"id":"r","state":"completed"}"#.to_vec()
+            })
+            .create();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_millis(150),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let error = sdk.renders().wait("r", options).unwrap_err();
+        assert!(start.elapsed() < Duration::from_millis(850));
+        assert!(
+            matches!(error, HyperCliError::RenderWaitTimeout { ref last_state } if last_state == "unknown")
+        );
+        stalled.assert();
+        decision.assert();
+    }
+
+    #[test]
+    fn wait_bounds_boundary_read_and_does_not_retry_from_stale_queue() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let decision = access(&mut server, false, 2);
+        let path = "/api/flow/renders/r";
+        let queued = server
+            .mock("GET", path)
+            .with_body(r#"{"id":"r","state":"queued"}"#)
+            .create();
+        let stalled = server
+            .mock("GET", path)
+            .with_body_from_request(|_| {
+                std::thread::sleep(Duration::from_secs(1));
+                br#"{"id":"r","state":"completed"}"#.to_vec()
+            })
+            .create();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_millis(150),
+            queue_grace: Duration::from_millis(150),
+            active_grace: Duration::ZERO,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let error = sdk.renders().wait("r", options).unwrap_err();
+        assert!(start.elapsed() < Duration::from_millis(900));
+        assert!(
+            matches!(error,HyperCliError::RenderWaitTimeout { ref last_state } if last_state == "queued")
+        );
+        queued.assert();
+        stalled.assert();
+        decision.assert();
+    }
+
+    #[test]
+    fn wait_preserves_injected_connect_timeout_before_deadline() {
+        // The loopback listener accepts TCP in its backlog but never replies to TLS.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("https://{}", listener.local_addr().unwrap())).unwrap();
+        let sdk = HyperCliClient::with_http_builders(
+            ClientConfig {
+                api_base: base.join("/agents").unwrap(),
+                api_key: SecretString::from("test-credential"),
+                trace_file: None,
+                timeout: Some(Duration::from_secs(30)),
+            },
+            base,
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .connect_timeout(Duration::from_millis(100)),
+            reqwest::Client::builder(),
+        )
+        .unwrap();
+        let options = RenderWaitOptions {
+            timeout: Duration::from_secs(5),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let error = sdk.renders().wait("r", options).unwrap_err();
+        assert!(start.elapsed() < options.timeout);
+        assert!(matches!(error, HyperCliError::Transport(_)), "{error:?}");
+    }
+
+    #[test]
+    fn wait_preserves_shorter_request_timeout_as_transport_failure() {
+        let mut server = Server::new();
+        let mut cfg = config(&server);
+        cfg.timeout = Some(Duration::from_millis(100));
+        let sdk =
+            HyperCliClient::new_with_product_api_base(cfg, Url::parse(&server.url()).unwrap())
+                .unwrap();
+        let decision = access(&mut server, false, 1);
+        let stalled = server
+            .mock("GET", "/api/flow/renders/r")
+            .with_body_from_request(|_| {
+                std::thread::sleep(Duration::from_millis(400));
+                b"{}".to_vec()
+            })
+            .create();
+        let error = sdk.renders().wait("r", Default::default()).unwrap_err();
+        assert!(matches!(error, HyperCliError::Transport(_)));
+        stalled.assert();
+        decision.assert();
+    }
+
+    #[test]
+    fn wait_rejects_bad_evidence_and_propagates_read_errors() {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        for id in ["", " ", ".", ".."] {
+            assert!(sdk.renders().wait(id, Default::default()).is_err());
+        }
+        for options in [
+            RenderWaitOptions {
+                timeout: Duration::ZERO,
+                ..Default::default()
+            },
+            RenderWaitOptions {
+                poll_interval: Duration::ZERO,
+                ..Default::default()
+            },
+            RenderWaitOptions {
+                timeout: Duration::MAX,
+                ..Default::default()
+            },
+        ] {
+            assert!(sdk.renders().wait("r", options).is_err());
+        }
+        let decision = access(&mut server, false, 5);
+        for body in [
+            r#"{"id":"other","state":"completed"}"#,
+            r#"{"id":"r"}"#,
+            r#"{"state":"failed"}"#,
+            r#"{"id":"other","render_id":"r","state":"completed"}"#,
+        ] {
+            let read = server
+                .mock("GET", "/api/flow/renders/r")
+                .with_body(body)
+                .create();
+            assert!(sdk.renders().wait("r", Default::default()).is_err());
+            read.assert();
+        }
+        let read = server
+            .mock("GET", "/api/flow/renders/r")
+            .with_status(503)
+            .create();
+        assert_eq!(
+            sdk.renders()
+                .wait("r", Default::default())
+                .unwrap_err()
+                .status(),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
+        read.assert();
+        decision.assert();
     }
 
     #[test]

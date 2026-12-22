@@ -28,22 +28,22 @@ from typing import (
     Sequence,
     Any,
     AsyncIterator,
-    NotRequired,
     TypeVar,
-    TypedDict,
     cast,
 )
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 import httpx
+from pydantic import TypeAdapter
+from typing_extensions import NotRequired, TypedDict
 
 from .config import (
     get_agents_api_base_url,
     _normalize_agents_api_base as _normalize_config_agents_api_base,
     _default_agents_ws_url,
 )
-from .http import HTTPClient, APIError
+from .http import HTTPClient, APIError, _handle_response, request_with_retry
 from .personas import PersonaResolution, _persona_resolution_from_data
 from .room_prompt import _check_room_settings, _text as _room_text
 from .room_invitations import (
@@ -70,11 +70,58 @@ from .sessions import (
 )
 
 
+class AgentAvatarAudio(TypedDict):
+    id: str
+    avatar_audio_url: str | None
+    s3_key: str | None
+
+
 class SessionBudgets(TypedDict):
     token_limit: int | None
     agent_turn_limit: int | None
     effective_agent_turn_limit: int
     effective_token_limit: int | None
+
+
+class SessionMessageResubmit(TypedDict):
+    session_id: str
+    seq: int
+    message_id: str | None
+    state: Literal["queued"]
+
+
+class SessionPromptCapabilities(TypedDict):
+    session_id: str
+    agent_id: str
+    status: Literal["unknown", "observed"]
+    leg_id: str | None
+    prompt_capabilities: dict[str, Any] | None
+
+
+class RoomEvent(TypedDict):
+    seq: int
+    type: Literal["room_epoch", "room_kickoff", "room_turn_admitted", "room_turn_rejected",
+                  "room_turn_completed", "room_participant_added", "room_attachment"]
+    phase: Literal["admission", "publication"] | None
+    attempt_id: str | None
+    epoch_id: str | None
+    agent_id: str | None
+    trigger_message_id: str | None
+    turn_ordinal: int | None
+    code: str | None
+    message: str | None
+    usage_total: int | None
+    actor_id: str | None
+    user_id: str | None
+    created_at: str
+
+
+def _operation_id(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value in {".", ".."}:
+        raise ValueError("Invalid ID")
+    if re.fullmatch(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})", value):
+        return str(UUID(value))
+    return value
 
 
 class RoomParent(TypedDict):
@@ -4169,6 +4216,33 @@ class Deployments:
         resolved_agent_id = self.resolve_agent_id(agent_id)
         return self._post(f"{AGENTS_API_PREFIX}/{resolved_agent_id}/keys", json=payload or None)
 
+    def _avatar_audio(self, method: str, agent_id: str, content: bytes | None = None,
+                      content_type: str | None = None) -> AgentAvatarAudio:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", agent_id):
+            raise ValueError("Expected a deployment ID")
+        response = request_with_retry(
+            method, f"{self._api_base}{AGENTS_API_PREFIX}/{agent_id}/avatar-audio",
+            headers=self._file_headers(content_type=content_type), timeout=self._timeout,
+            follow_redirects=False, **({"content": content} if content is not None else {}),
+        )
+        data = _handle_response(response, log_details=False)
+        if (not isinstance(data, dict) or data.get("id") != agent_id
+                or any(k not in data or (data[k] is not None and not isinstance(data[k], str))
+                       for k in ("avatar_audio_url", "s3_key"))):
+            raise ValueError("Invalid deployment avatar audio response")
+        return cast(AgentAvatarAudio, data)
+
+    def get_avatar_audio(self, agent_id: str) -> AgentAvatarAudio:
+        """Read metadata without downloading the reference clip."""
+        return self._avatar_audio("get", agent_id)
+
+    def upload_avatar_audio(self, agent_id: str, content: bytes, *, content_type: str) -> AgentAvatarAudio:
+        """Send the original audio bytes with their explicit media type."""
+        return self._avatar_audio("post", agent_id, content, content_type)
+
+    def delete_avatar_audio(self, agent_id: str) -> AgentAvatarAudio:
+        return self._avatar_audio("delete", agent_id)
+
     def upload_profile_image(
         self,
         agent_id: str,
@@ -4668,7 +4742,14 @@ class Deployments:
         history stays readable while new admission, edits and budget writes
         refuse. Idempotent: a repeat call returns the same receipt.
         """
-        return cast(RoomParent, _room_brief_from_wire(self._delete(f"/rooms/{quote(room_id, safe='')}")))
+        room_id = _operation_id(room_id)
+        row = TypeAdapter(RoomParent).validate_python(
+            self._session_operation("DELETE", f"/rooms/{quote(room_id, safe='')}"), strict=True)
+        if (row["id"] != room_id or row["status"] != "deleted" or row.get("viewer_role", "owner") != "owner"
+                or not row["created_at"].strip() or any(limit is not None and limit < 0 for limit in
+                                                       (row["token_limit"], row["agent_turn_limit"]))):
+            raise ValueError("Invalid room deletion receipt")
+        return cast(RoomParent, _room_brief_from_wire(row))
 
     def create_room_message(
         self, session_id: str, body: str, *, reply_to: str | None = None, message_id: str | None = None,
@@ -4872,6 +4953,64 @@ class Deployments:
         if limit is not None:
             params["limit"] = limit
         return SessionTranscriptPage.from_dict(self._get("/sessions/search", params=params))
+
+    def _session_operation(self, method: str, path: str, *, params=None, accepted=False) -> Any:
+        headers = self._headers.copy()
+        if method == "GET":
+            headers["Cache-Control"] = "no-store"
+        with httpx.Client(timeout=self._timeout, follow_redirects=False) as client:
+            response = client.request(method, f"{self._api_base}{path}", headers=headers, params=params)
+        if not response.is_success:
+            try:
+                detail = response.json().get("detail", response.text)
+            except (ValueError, AttributeError):
+                detail = response.text
+            raise APIError(response.status_code, detail, response_text=response.text)
+        if accepted:
+            if response.status_code != 202 or response.content:
+                raise ValueError("Expected empty HTTP 202")
+            return None
+        if response.status_code != 200:
+            raise ValueError("Expected HTTP 200")
+        return response.json()
+
+    def resubmit_session_message(self, session_id: str, seq: int, *, agent_id: str | None = None) -> SessionMessageResubmit:
+        """Explicitly requeue a stored user input on the selected leg."""
+        session_id = _operation_id(session_id)
+        if not _positive(seq):
+            raise ValueError("Invalid message sequence")
+        params = None if agent_id is None else {"agent_id": _operation_id(agent_id)}
+        data = self._session_operation("POST", f"/sessions/{quote(session_id, safe='')}/messages/{seq}/resubmit",
+                                       params=params)
+        row = TypeAdapter(SessionMessageResubmit).validate_python(data, strict=True)
+        if row["session_id"] != session_id or row["seq"] != seq:
+            raise ValueError("Invalid resubmit receipt")
+        return row
+
+    def request_session_import(self, session_id: str) -> None:
+        """Request background reconciliation. Acceptance does not imply completion."""
+        self._session_operation("POST", f"/sessions/{quote(_operation_id(session_id), safe='')}/import", accepted=True)
+
+    def get_room_events(self, session_id: str) -> list[RoomEvent]:
+        """Read the selected child session's ordered room evidence."""
+        data = self._session_operation("GET", f"/sessions/{quote(_operation_id(session_id), safe='')}/room/events")
+        events = TypeAdapter(list[RoomEvent]).validate_python(data, strict=True)
+        if any(event["seq"] < 1 or not event["created_at"].strip() for event in events):
+            raise ValueError("Invalid room event")
+        return events
+
+    def get_session_prompt_capabilities(self, session_id: str, agent_id: str) -> SessionPromptCapabilities:
+        """Return current selected-leg evidence, preserving absent and false native flags."""
+        session_id, agent_id = _operation_id(session_id), _operation_id(agent_id)
+        data = self._session_operation("GET", f"/sessions/{quote(session_id, safe='')}/capabilities",
+                                       params={"agent_id": agent_id})
+        row = TypeAdapter(SessionPromptCapabilities).validate_python(data, strict=True)
+        caps = row["prompt_capabilities"]
+        if (row["session_id"] != session_id or row["agent_id"] != agent_id or
+                (caps is not None and (row["status"] == "unknown" or any(
+                    key in caps and not isinstance(caps[key], bool) for key in ("image", "audio", "embeddedContext"))))):
+            raise ValueError("Invalid session prompt capabilities")
+        return row
 
     def get_discovery_status(self, agent_id: str) -> dict:
         """Read native catalog discovery evidence for one agent."""

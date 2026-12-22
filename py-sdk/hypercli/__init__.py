@@ -122,6 +122,7 @@ from .skills import SkillCatalog, CatalogSkill, CatalogSkillArtifact, CatalogSki
 from .job import BaseJob, ComfyUIJob, GradioJob, apply_params, apply_graph_modes, find_node, find_nodes, load_template, graph_to_api, expand_subgraphs, value_matches_type, DEFAULT_OBJECT_INFO
 from .logs import LogStream, stream_logs, fetch_logs
 from .agents import (
+    RoomEvent, RoomParent, SessionMessageResubmit, SessionPromptCapabilities,
     AGENT_RUNTIME_INACTIVE_STATES,
     AGENT_TRANSITIONAL_STATES,
     AGENT_WAIT_RUNNING_FAILURE_STATES,
@@ -134,6 +135,7 @@ from .agents import (
     AgentCorsConfig,
     AgentLaunchValueMutation,
     AgentMeta,
+    AgentAvatarAudio,
     AgentRouteConfig,
     AgentRoutes,
     AgentSlot,
@@ -264,6 +266,7 @@ __all__ = [
     "RoomMessage",
     "RoomReaction",
     "RoomRecord",
+    "RoomEvent", "RoomParent", "SessionMessageResubmit", "SessionPromptCapabilities",
     "format_room_prompt",
     "unroll_room_prompt",
     "SessionPage",
@@ -462,6 +465,7 @@ __all__ = [
     "AgentCorsConfig",
     "AgentLaunchValueMutation",
     "AgentMeta",
+    "AgentAvatarAudio",
     "AgentRouteConfig",
     "AgentRoutes",
     "AgentSlot",
