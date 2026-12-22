@@ -30,7 +30,6 @@ from .workspaces import WorkspacesAPI
 from .routines import RoutinesAPI
 from .runners import RunnersAPI
 from .webhooks import WebhooksAPI
-from .instances import AvailableGPU
 
 
 @dataclass

@@ -9,7 +9,6 @@ import pytest
 
 from hypercli.agents import (
     Agent,
-    CodingAgent,
     DEFAULT_AGENT_RUNTIME_SCOPES,
     DEFAULT_BUZZ_AGENT_IMAGE,
     DEFAULT_BUZZ_CODING_AGENT_IMAGES,
@@ -22,7 +21,6 @@ from hypercli.agents import (
     DEFAULT_KIMI_CODE_IMAGE,
     DEFAULT_OPENCLAW_IMAGE,
     DEFAULT_OPENCLAW_SYNC_EXCLUDE,
-    DEFAULT_PI_ENV,
     DEFAULT_PI_IMAGE,
     DEFAULT_OPENCODE_IMAGE,
     Deployments,
@@ -453,7 +451,6 @@ class TestCreateAgentCodingRuntimes:
         deployments.create_agent("pi", env={"HYPER_RUNTIME_HOME": "/custom", "X": "1"})
 
         env = posts[0][1]["env"]
-        assert DEFAULT_PI_ENV == {}
         assert env["HYPER_RUNTIME_HOME"] == "/custom"
         assert env["X"] == "1"
 
@@ -759,10 +756,7 @@ class TestCreateAgentHermesRuntimes:
 
 
 class TestFlatAgentSurface:
-    """The ts flatten: one Agent class, alias for CodingAgent, runtime-gated auth."""
-
-    def test_coding_agent_is_a_pure_agent_alias(self):
-        assert CodingAgent is Agent
+    """One Agent class with runtime-gated auth."""
 
     def test_auth_is_available_on_coding_runtimes(self):
         agent = Agent.from_dict({"id": "a", "user_id": "u", "state": "RUNNING", "runtime": "pi"})
@@ -797,17 +791,6 @@ class TestFlatAgentSurface:
         assert "runtime" not in body
         assert "command" not in body
         assert "image" not in body
-
-    def test_create_coding_agent_warns_and_delegates(self, monkeypatch):
-        alias_deployments, alias_posts = _capture_create(monkeypatch, "opencode")
-
-        with pytest.warns(DeprecationWarning, match="create_coding_agent\\(\\) is deprecated"):
-            agent = alias_deployments.create_coding_agent("opencode", name="legacy")
-
-        assert type(agent) is Agent
-        flat_deployments, flat_posts = _capture_create(monkeypatch, "opencode")
-        flat_deployments.create_agent("opencode", name="legacy")
-        assert alias_posts[0][1] == flat_posts[0][1]
 
     def test_buzz_launch_config_is_ts_sdk_only(self, monkeypatch):
         deployments, posts = _capture_create(monkeypatch, "opencode")

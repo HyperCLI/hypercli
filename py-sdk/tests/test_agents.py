@@ -35,7 +35,6 @@ from hypercli.agents import (
     OPENCLAW_TRUSTED_PROXIES_ENV,
     ExecResult,
     _build_agent_launch,
-    _copy_complete_launch_config,
     agent_config_has_desktop,
     build_agent_config,
     build_hermes_cron_env,
@@ -222,6 +221,7 @@ def test_reserved_atlas_size_rejected_before_any_deployment_request(agents_clien
             lambda: agents_client.create(**reserved),
             lambda: agents_client.create(config=reserved, dry_run=True),
             lambda: agents_client.create_agent("openclaw_acp", config={"size": "  Atlas "}),
+            lambda: agents_client.create_agent("opencode", **reserved),
             lambda: agents_client.update("lookup-by-name", **reserved),
             lambda: agents_client.update("lookup-by-name", launch_config=reserved),
             lambda: agents_client.resize("lookup-by-name", **reserved),
@@ -231,8 +231,6 @@ def test_reserved_atlas_size_rejected_before_any_deployment_request(agents_clien
         ):
             with pytest.raises(ValueError, match="'atlas' size is reserved"):
                 write()
-        with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="'atlas' size is reserved"):
-            agents_client.create_coding_agent("opencode", **reserved)
         get.assert_not_called()
         post.assert_not_called()
         patch_agent.assert_not_called()
@@ -2627,17 +2625,6 @@ def test_agents_update_preserves_sync_policy_presence(agents_client, kwargs, exp
     assert posted == {}
 
 
-def test_build_agent_config_rejects_sync_none_shapes(agents_client):
-    base = build_agent_config()
-
-    with pytest.raises(ValueError, match="sync_include must contain"):
-        _copy_complete_launch_config({**base, "sync_include": []})
-    with pytest.raises(ValueError, match="exclude the entire sync root"):
-        _copy_complete_launch_config({**base, "sync_exclude": ["**"]})
-    with pytest.raises(ValueError, match="exclude the entire sync root"):
-        _copy_complete_launch_config({**base, "sync_exclude": ["*"]})
-
-
 def test_agents_start_retains_backend_hydrated_launch_config(agents_client):
     with (
         patch("httpx.Client") as mock_client_class,
@@ -2740,17 +2727,6 @@ def test_executor_is_normalized_and_guarded_against_docker_options():
             build_agent_config(executor=executor)
     with pytest.raises(ValueError, match="docker launch options"):
         _build_agent_launch(executor="process", docker={"volumes": ["/a:/b"]})
-
-
-def test_complete_launch_contract_rejects_bad_executor_pairs():
-    launch = build_agent_config()
-    launch["executor"] = "podman"
-    with pytest.raises(ValueError, match="executor"):
-        _copy_complete_launch_config(launch)
-    launch = build_agent_config(executor="process")
-    launch["docker"] = {"volumes": ["/a:/b"]}
-    with pytest.raises(ValueError, match="docker launch options"):
-        _copy_complete_launch_config(launch)
 
 
 def test_build_agent_launch_rejects_invalid_docker_volumes():

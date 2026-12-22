@@ -80,12 +80,6 @@ export function decap(enc: Uint8Array, skR: Uint8Array): Uint8Array {
   return extractAndExpand(dh, concat(enc, pkR));
 }
 
-interface KeySchedule {
-  key: Uint8Array;
-  baseNonce: Uint8Array;
-}
-
-
 export function sealBase(pkR: Uint8Array, info: Uint8Array, aad: Uint8Array, plaintext: Uint8Array,
                         ikmE?: Uint8Array): { enc: Uint8Array; ct: Uint8Array } {
   const { enc, shared } = encap(pkR, ikmE);

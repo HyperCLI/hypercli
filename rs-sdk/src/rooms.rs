@@ -757,14 +757,6 @@ pub enum RoomMemberTarget {
     Email(String),
 }
 
-/// Enrollment receipt: the current membership period's identity.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RoomEnrollmentReceipt {
-    pub room_id: String,
-    pub subject_id: String,
-    pub member_grant_id: String,
-}
-
 /// Typed budget patch: `None` preserves the stored knob; `Some(None)`
 /// explicitly clears it back to the product default.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1240,15 +1232,6 @@ impl RoomsClient<'_> {
             }
         }
         Ok(room_message_from_wire(&record, receipt_session, message_id))
-    }
-
-    /// Direct human enrollment is disabled. Use [`Self::invite_room_member`].
-    pub async fn enroll_room_member(
-        &self,
-        _room_id: &str,
-        _target: &RoomMemberTarget,
-    ) -> Result<RoomEnrollmentReceipt, HyperCliError> {
-        Err(HyperCliError::InvalidResponse("Direct enrollment is disabled; use invite_room_member".into()))
     }
 
     /// Grant access to this child only, by account id

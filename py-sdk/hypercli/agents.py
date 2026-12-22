@@ -20,7 +20,6 @@ import secrets
 import shlex
 import socket
 import time
-import warnings
 from typing import (
     Awaitable,
     Callable,
@@ -40,8 +39,6 @@ from uuid import UUID
 import httpx
 
 from .config import (
-    DEFAULT_AGENTS_WS_URL as AGENTS_WS_URL,
-    DEV_AGENTS_WS_URL,
     get_agents_api_base_url,
     _normalize_agents_api_base as _normalize_config_agents_api_base,
     _default_agents_ws_url,
@@ -162,8 +159,6 @@ DEFAULT_CLAUDE_CODE_IMAGE = "ghcr.io/hypercli/hypercli-claude:prod"
 DEFAULT_GOOSE_IMAGE = "ghcr.io/hypercli/hypercli-goose:prod"
 DEFAULT_KIMI_CODE_IMAGE = "ghcr.io/hypercli/hypercli-kimi-code:prod"
 DEFAULT_PI_IMAGE = "ghcr.io/hypercli/hypercli-pi:prod"
-# Compatibility export: runtime configuration roots are selected on the host.
-DEFAULT_PI_ENV = {}
 DEFAULT_BUZZ_AGENT_IMAGE = "ghcr.io/hypercli/hypercli-buzz-agent:prod"
 DEFAULT_BUZZ_OPENCODE_IMAGE = DEFAULT_OPENCODE_IMAGE
 DEFAULT_BUZZ_CODEX_IMAGE = DEFAULT_CODEX_IMAGE
@@ -754,30 +749,6 @@ REQUIRED_START_LAUNCH_CONFIG_KEYS = frozenset(
 )
 
 
-def _copy_complete_launch_config(value: dict) -> dict:
-    if not isinstance(value, dict):
-        raise TypeError("launch_config must be a complete object")
-    missing = sorted(REQUIRED_START_LAUNCH_CONFIG_KEYS - value.keys())
-    if missing:
-        raise ValueError("launch_config is incomplete; missing: " + ", ".join(missing))
-    if {"sync_include", "sync_exclude"}.issubset(value):
-        raise ValueError("launch_config cannot carry both sync policies")
-    if value.get("sync_include") == []:
-        raise ValueError("sync_include must contain at least one path; omit it to sync all")
-    if value.get("sync_exclude") is not None and {"*", "**"} & set(
-        value.get("sync_exclude") or []
-    ):
-        raise ValueError("sync_exclude cannot exclude the entire sync root; omit it to sync all")
-    if type(value["restart"]) is not bool:
-        raise ValueError("launch_config restart must be a boolean")
-    executor = value.get("executor")
-    if executor is not None and executor not in ("process", "docker"):
-        raise ValueError("launch_config executor must be 'process' or 'docker'")
-    if executor == "process" and value.get("docker") is not None:
-        raise ValueError("docker launch options require the docker executor")
-    return copy.deepcopy(value)
-
-
 def _normalize_sync_owner(value: int | None, field: str) -> int | None:
     if value is None:
         return None
@@ -831,7 +802,7 @@ def _resolve_coding_agent_sync_policy(
     sync_include: list[str] | None | object,
     sync_exclude: list[str] | None | object,
 ) -> tuple[list[str] | None | object, list[str] | None | object]:
-    """Mirror ts createCodingAgent: an explicit include wins, an explicit
+    """Mirror TS createAgent: an explicit include wins, an explicit
     nullable policy opts out of the helper default into whole-root
     persistence, and an omitted policy selects the runtime's preset include
     (``[]`` exclude — exclude nothing — when the runtime retains the root)."""
@@ -2345,20 +2316,6 @@ class Agent:
         return await self._require_deployments().shell_connect(self.id, shell=shell)
 
 
-# Every managed runtime — openclaw_acp, hermes_acp, and the
-# coding-agent runtimes — boots its pod behind hyper-acp, so runtime auth
-# rides the same exec/shell surface; the runtimes differ only in the
-# ``runtime`` label plus launch-config data (images, sync roots/uid/gid,
-# harness env). There is no per-runtime facade class: ``Agent`` carries the
-# auth member directly and gates it at call time through the ``_COMMANDS``
-# table, not by hydration class.
-#
-# .. deprecated:: every deployment hydrates to the single flat :class:`Agent`;
-#    use ``Agent`` in place of ``CodingAgent``. Kept importable as a pure
-#    alias, mirroring ts-sdk ``export type CodingAgent = Agent``.
-CodingAgent = Agent
-
-
 def _deployment_event_frame(frame: Any):
     """Match, validate and project one deployment event-stream frame.
 
@@ -3346,22 +3303,6 @@ class Deployments:
         if agent.runtime != runtime:
             raise TypeError(f"Deployment response did not identify runtime {runtime!r}")
         return agent
-
-    def create_coding_agent(self, runtime: CodingAgentRuntime, **options: Any) -> Agent:
-        """Create an ACP-fronted coding agent. All coding runtimes share one
-        launch contract; ``runtime`` selects the default image and sync includes.
-        Runtime configuration roots are selected on the runtime host.
-
-        .. deprecated:: use :meth:`create_agent` with the runtime label; the
-            folded entry takes the same options.
-        """
-        warnings.warn(
-            "create_coding_agent() is deprecated: use create_agent(runtime, **options).",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.create_agent(runtime, **options)
-
 
     def budget(self) -> dict:
         """Get the user's current agent resource budget and usage.
@@ -4852,10 +4793,6 @@ class Deployments:
             f"?emoji={quote(emoji, safe='')}"
         )
         return RoomReaction.from_dict(receipt)
-
-    def enroll_room_member(self, room_id: str, *, email: str | None = None, user_id: str | None = None) -> dict:
-        """Direct human enrollment is disabled."""
-        raise ValueError("Direct enrollment is disabled; use invite_room_member")
 
     def invite_room_member(self, room_id: str, *, email: str | None = None, user_id: str | None = None,
                            session_ids: Sequence[str] = ()) -> RoomInvitation:

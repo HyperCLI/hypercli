@@ -1547,19 +1547,3 @@ class HyperAgent:
         )
         response.raise_for_status()
         return HyperAgentX402CheckoutResponse.from_dict(response.json())
-
-    def purchase_bundle_via_x402(
-        self,
-        *,
-        quantity: int | None = None,
-        bundle: dict[str, int] | None = None,
-    ) -> HyperAgentX402CheckoutResponse:
-        raise ValueError("Arbitrary slot bundles are no longer supported; purchase a solo, team, or pro plan")
-
-    def create_x402_checkout(
-        self,
-        *,
-        quantity: int | None = None,
-        bundle: dict[str, int] | None = None,
-    ) -> HyperAgentX402CheckoutResponse:
-        raise ValueError("A canonical plan ID is required; use purchase_via_x402(plan_id, ...) instead")

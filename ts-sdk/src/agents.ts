@@ -5,7 +5,6 @@
  */
 import { randomFillSync } from 'node:crypto';
 import NodeWebSocket from 'ws';
-import { buildSessionMcpServers } from './mcp.js';
 import { SessionsAPI, sessionMessageMetaFromWire } from './sessions.js';
 
 // undici's native WebSocket (Node 18+) drops a permessage-deflate frame when
@@ -123,8 +122,6 @@ export const DEFAULT_CODING_AGENT_SYNC_ROOT = '/home/node';
 // Runner-docker bind-mount cap; matches the Backend wire model
 // (AssignmentDockerOptions.volumes max_length).
 export const MAX_DOCKER_VOLUMES = 64;
-// Compatibility export: runtime configuration roots are selected on the host.
-export const DEFAULT_PI_ENV = Object.freeze({});
 // Canonical runtime labels only: the legacy wire spellings (`openclaw`,
 // `hermes-agent`) are folded to their *_acp successors by the Backend at
 // create/patch (launch_contract.py LEGACY_RUNTIME_MIGRATIONS) and are
@@ -1327,9 +1324,6 @@ export interface ManagedAgentCreateOptions extends CreateAgentOptions {
   /** Launch Buzz ACP with runtime-specific harness and MCP defaults. */
   buzz?: BuzzLaunchConfig | null;
 }
-
-/** @deprecated Use `ManagedAgentCreateOptions` with `Deployments.createAgent(runtime, options)`. */
-export type CodingAgentCreateOptions = Omit<ManagedAgentCreateOptions, 'runtime'>;
 
 export interface BuzzLaunchConfig {
   privateKeyNsec: string;
@@ -3814,26 +3808,7 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
   },
 };
 
-/**
- * Every managed runtime — openclaw_acp, hermes_acp, and the
- * coding-agent runtimes — boots its pod behind `hyper-acp`, so chat,
- * sessions, runtime auth, and turn driving all ride the same ACP bridge; the
- * runtimes differ only in the `runtime` label plus launch-config data
- * (images, sync roots/uid/gid, harness env). Session protocol behavior is
- * version-keyed (`negotiatedProtocolVersion`), never runtime-keyed.
- *
- * There is no per-runtime facade class: `Agent` carries the ACP members
- * directly. ACP availability is determined by the peer; runtime auth uses
- * the runtime auth table.
- *
- * @deprecated Every deployment hydrates to the single flat {@link Agent};
- * use `Agent` in place of `CodingAgent`.
- */
-export type CodingAgent = Agent;
-
 export class Deployments {
-  private readonly productBase: string;
-  private readonly productKey: string;
   private readonly apiKey: string;
   private readonly apiBase: string;
   private readonly agentsWsUrl: string;
@@ -3846,8 +3821,6 @@ export class Deployments {
     agentsWsUrl?: string,
     requestTimeout?: number,
   ) {
-    this.productBase = http.base;
-    this.productKey = http.credential;
     this.apiKey = agentApiKey || (http as any).apiKey;
     this.apiBase = resolveAgentsApiBase(agentApiBase || getAgentsApiBaseUrl(), true);
     this.agentsWsUrl = agentsWsUrl || defaultAgentsWsUrl(this.apiBase);
@@ -3857,20 +3830,6 @@ export class Deployments {
 
   get agentApiKey(): string {
     return this.apiKey;
-  }
-
-  /**
-   * Compose the historical product/docs session MCP list.
-   *
-   * @deprecated Connect paths no longer compose session MCP lists — the
-   * Hyper-ACP host hydrates the full set (product, docs and the saved
-   * additions env) from pod launch env, and clients send `[]` or omit the
-   * list. Kept only so external callers keep compiling. Removed together
-   * with `buildSessionMcpServers` and its re-exports once the external
-   * migration window closes.
-   */
-  sessionMcpServers(additions: NonNullable<CodingAgentAcpConnectOptions['mcpServers']> = []) {
-    return buildSessionMcpServers(this.productBase, this.productKey, additions);
   }
 
   get agentApiBase(): string {
@@ -4141,21 +4100,6 @@ export class Deployments {
     rejectReservedSize(options.size, options.config);
     if (runtime === 'generic') return this.create(options);
     return this.createAcpAgentDeployment(runtime, options);
-  }
-
-  /**
-   * Create an ACP-fronted coding agent. All coding runtimes share one launch
-   * contract; `runtime` selects the default image and sync includes.
-   * Runtime configuration roots are selected on the runtime host.
-   *
-   * @deprecated Use {@link Deployments.createAgent} with the runtime label;
-   * the folded entry takes the same options bag.
-   */
-  async createCodingAgent(
-    runtime: CodingAgentRuntime,
-    options: CodingAgentCreateOptions = {},
-  ): Promise<Agent> {
-    return this.createAgent(runtime, options);
   }
 
   /**

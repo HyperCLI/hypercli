@@ -1502,11 +1502,6 @@ export class SessionsAPI {
     return roomMessageFromWire(payload, payload.session_id, payload.message_id);
   }
 
-  /** @deprecated Direct enrollment is disabled. Create an invitation instead. */
-  async enrollRoomMember(_roomId: string, _target: {email:string} | {user_id:string}): Promise<never> {
-    throw new TypeError('Direct enrollment is disabled; use inviteRoomMember');
-  }
-
   private async postInvitation(path: string, body?: Record<string, unknown>): Promise<RoomInvitation> {
     if (!this.http.post) throw new Error('Room invitations require a writable HTTP client');
     return this.http.post<RoomInvitation>(path, body, { retries: 1, redirect: 'error' });

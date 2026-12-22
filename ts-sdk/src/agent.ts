@@ -472,10 +472,6 @@ export interface HyperAgentStripeBillingPortalSessionResponse {
   url: string;
 }
 
-export interface HyperAgentX402CheckoutRequest {
-  quantity?: number;
-}
-
 export interface HyperAgentX402CheckoutResponse {
   ok: boolean;
   key: string;
@@ -491,12 +487,6 @@ export interface HyperAgentX402CheckoutResponse {
 
 export interface HyperAgentX402PurchaseRequest {
   quantity?: number;
-}
-
-/** @deprecated Arbitrary slot bundles are no longer purchasable. */
-export interface HyperAgentLegacyBundlePurchaseRequest {
-  quantity?: number;
-  bundle?: Record<string, number>;
 }
 
 export type HyperAgentX402PurchaseResponse = HyperAgentX402CheckoutResponse;
@@ -1531,15 +1521,5 @@ export class HyperAgent {
     return hyperAgentX402CheckoutResponseFromDict(
       await this.controlPost(`/x402/${encodeURIComponent(planId)}`, payload),
     );
-  }
-
-  async purchaseBundleViaX402(
-    _request: HyperAgentLegacyBundlePurchaseRequest = {},
-  ): Promise<HyperAgentX402PurchaseResponse> {
-    throw new Error('Arbitrary slot bundles are no longer supported; purchase a solo, team, or pro plan');
-  }
-
-  async createX402Checkout(_request: HyperAgentX402CheckoutRequest = {}): Promise<HyperAgentX402CheckoutResponse> {
-    throw new Error('A canonical plan ID is required; use purchaseViaX402(planId, request)');
   }
 }

@@ -801,17 +801,17 @@ Shell token requests contain only the selected absolute `shell` path. The JWT
 is carried only in the WebSocket query string; there is no auth frame, header,
 cookie, or subprotocol.
 
-## `CodingAgent`
+## ACP on `Agent`
 
 Every managed runtime — `openclaw_acp`, `hermes_acp`, and the
 coding-agent runtimes — boots its pod behind `hyper-acp` and hydrates as
-`CodingAgent`, the one ACP-facing facade. Chat, sessions, runtime auth, and
+`Agent`. Chat, sessions, runtime auth, and
 turn driving all ride the same ACP bridge; runtimes differ only in the
 `runtime` label plus launch-config data (images, sync roots, harness env).
 Session protocol behavior is version-keyed (`negotiatedProtocolVersion`),
 never runtime-keyed.
 
-Important additions over `Agent`:
+ACP members on `Agent`:
 
 - `auth` — the runtime-specific `RuntimeAuthClient`: `methods()`, `status()`,
   `login()`, `logout()` (see Hosted Coding Agents above)

@@ -207,9 +207,7 @@ Important methods:
 - `logs_stream_ws()`
 - `shell_connect()`
 
-### `CodingAgent`
-
-Returned by `create_agent(...)` for coding runtimes. Adds:
+For coding runtimes, `Agent` also exposes:
 
 - `auth`
   runtime-specific `RuntimeAuthClient`: `methods()`, `status()`, `login()`,
@@ -220,7 +218,7 @@ Returned by `create_agent(...)` for coding runtimes. Adds:
 Major methods:
 
 - `create()`
-- `create_agent(runtime, ...)` — `create_coding_agent(...)` remains a deprecated alias that warns and forwards
+- `create_agent(runtime, ...)`
 - `budget()`
 - `metrics()`
 - `list()`

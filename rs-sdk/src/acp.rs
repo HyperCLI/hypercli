@@ -387,13 +387,6 @@ enum Failure {
     Transport(String),
     /// Explicit client close.
     Closed,
-    /// Malformed frame from the bridge. No longer raised by the read loop
-    /// (undecodable frames are skipped and logged since they are outlier
-    /// noise, not connection death); the classification is retained so
-    /// [`fail_pending`] keeps its complete prompt/other mapping for any
-    /// future fatal frame-flow violation.
-    #[allow(dead_code)]
-    Protocol(String),
 }
 
 fn fail_pending(state: &ConnState, failure: &Failure) {
@@ -420,15 +413,6 @@ fn fail_pending(state: &ConnState, failure: &Failure) {
                     }
                 } else {
                     AcpError::Closed
-                }
-            }
-            Failure::Protocol(message) => {
-                if is_prompt {
-                    AcpError::AmbiguousDelivery {
-                        detail: message.clone(),
-                    }
-                } else {
-                    AcpError::Protocol(message.clone())
                 }
             }
         };

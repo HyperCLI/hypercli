@@ -26,7 +26,7 @@ describe('Deployments.update', () => {
       'test',
       'https://api.test/agents',
     );
-    const agent = await deployments.createCodingAgent('opencode', { meta });
+    const agent = await deployments.createAgent('opencode', { meta });
     expect(post.mock.calls[0][1].meta).toEqual(meta);
     expect(agent.meta?.soul).toBe('# SOUL');
     expect(agent.meta?.role).toBe('  Research  ');
@@ -38,7 +38,7 @@ describe('Deployments.update', () => {
     const meta = { ui: { description: '# SOUL', avatar: { icon_index: 2 } } };
     const post = vi.fn().mockResolvedValue({ id: 'a', runtime: 'opencode', meta });
     const deployments = new Deployments({ post } as unknown as HTTPClient, 'test', 'https://api.test/agents');
-    const agent = await deployments.createCodingAgent('opencode', { meta });
+    const agent = await deployments.createAgent('opencode', { meta });
     expect(post.mock.calls[0][1].meta).toEqual(meta);
     expect(agent.meta?.ui?.description).toBe('# SOUL');
   });
@@ -112,7 +112,7 @@ describe('Deployments.update', () => {
     const meta = { ui: { intro: 'Hello, I am Riley.', suggestions: ['List my files'], avatar: { icon_index: 2 } } };
     const post = vi.fn().mockResolvedValue({ id: 'a', runtime: 'opencode', meta });
     const deployments = new Deployments({ post } as unknown as HTTPClient, 'test', 'https://api.test/agents');
-    const agent = await deployments.createCodingAgent('opencode', { meta });
+    const agent = await deployments.createAgent('opencode', { meta });
     expect(post.mock.calls[0][1].meta).toEqual(meta);
     expect(agent.meta?.ui?.intro).toBe('Hello, I am Riley.');
     expect(agent.meta?.ui?.suggestions).toEqual(['List my files']);

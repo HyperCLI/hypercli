@@ -1,9 +1,8 @@
 """ComfyUI job helpers"""
 import json
 import time
-import random
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import httpx
 

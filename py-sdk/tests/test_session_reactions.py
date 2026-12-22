@@ -675,8 +675,6 @@ def test_validate_members_window_search_and_set_mode(monkeypatch):
 
     room, invitation, user = (f"{n:08d}-2222-3333-4444-555555555555" for n in range(1, 4))
     with pytest.raises(ValueError, match="invite_room_member"):
-        api.enroll_room_member(room, email="member@example.test")
-    with pytest.raises(ValueError, match="invite_room_member"):
         api.issue_member("rooms", room, invitation, subject_type="user", subject_id=user)
     with pytest.raises(ValueError):
         api.invite_room_member(room)

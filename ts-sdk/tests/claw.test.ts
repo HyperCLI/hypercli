@@ -1048,7 +1048,7 @@ describe('HyperAgent API', () => {
     }
   });
 
-  it('rejects the retired explicit x402 bundle route locally', async () => {
+  it('rejects arbitrary x402 bundles before dispatch', async () => {
     const http = { apiKey: 'hyper_api_test_key', baseUrl: 'https://api.hypercli.com' } as any;
     const agent = new HyperAgent(http, 'sk-hyper-test', false, 'https://api.hypercli.com/agents');
     const fetchMock = globalThis.fetch;
@@ -1060,28 +1060,9 @@ describe('HyperAgent API', () => {
     }) as typeof fetch;
 
     try {
-      await expect(agent.purchaseBundleViaX402({ quantity: 1, bundle: { large: 2 } }))
+      const request = { quantity: 1, bundle: { large: 2 } };
+      await expect(agent.purchaseViaX402('solo', request))
         .rejects.toThrow('Arbitrary slot bundles are no longer supported');
-      expect(calls).toHaveLength(0);
-    } finally {
-      globalThis.fetch = fetchMock;
-    }
-  });
-
-  it('requires a canonical plan ID for x402 checkout', async () => {
-    const http = { apiKey: 'hyper_api_test_key', baseUrl: 'https://api.hypercli.com' } as any;
-    const agent = new HyperAgent(http, 'sk-hyper-test', false, 'https://api.hypercli.com/agents');
-    const fetchMock = globalThis.fetch;
-    const calls: Array<{ url: string; init?: RequestInit }> = [];
-
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), init });
-      throw new Error('unexpected fetch');
-    }) as typeof fetch;
-
-    try {
-      await expect(agent.createX402Checkout({ quantity: 1 }))
-        .rejects.toThrow('A canonical plan ID is required');
       expect(calls).toHaveLength(0);
     } finally {
       globalThis.fetch = fetchMock;

@@ -593,15 +593,6 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
     let enroll = server
         .mock("POST", "/agents/rooms/room-9/members")
         .expect(0)
-        .match_body(Matcher::Json(json!({"user_id": "user-1"})))
-        .with_status(200)
-        .with_header("content-type", "application/json")
-        .with_body(
-            json!({
-                "room_id": "room-9", "subject_id": "user-1", "member_grant_id": "grant-1",
-            })
-            .to_string(),
-        )
         .create();
     let participant = server
         .mock("POST", "/agents/sessions/session-1/room/participants")
@@ -715,12 +706,6 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
             .unwrap();
         assert_eq!(patched.agent_turn_limit, Some(5));
         assert_eq!(patched.effective_token_limit, None);
-        let enrollment = client
-            .rooms()
-            .enroll_room_member("room-9", &RoomMemberTarget::UserId("user-1".into()))
-            .await
-            .unwrap_err();
-        assert!(enrollment.to_string().contains("invite_room_member"));
         let added = client
             .rooms()
             .add_participant("session-1", "user-1", Some("grant-1"))

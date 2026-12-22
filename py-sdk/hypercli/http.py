@@ -2,7 +2,7 @@
 import time
 import httpx
 import logging
-from typing import Any, Optional, Callable
+from typing import Any
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 

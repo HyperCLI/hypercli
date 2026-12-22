@@ -11,9 +11,6 @@
  */
 import { createServer, connect, type Socket } from 'node:net';
 import { lstatSync, mkdirSync, unlinkSync } from 'node:fs';
-
-import { randomUUID } from 'node:crypto';
-import { performance } from 'node:perf_hooks';
 import type { HostResource } from './operation.js';
 
 /** One prepared request as reviewed locally. Pass `id` verbatim to `allow`. */

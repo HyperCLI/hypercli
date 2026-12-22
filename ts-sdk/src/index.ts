@@ -347,7 +347,6 @@ export {
   type HyperAgentStripeBillingPortalFlowType,
   type HyperAgentStripeBillingPortalSessionRequest,
   type HyperAgentStripeBillingPortalSessionResponse,
-  type HyperAgentX402CheckoutRequest,
   type HyperAgentX402CheckoutResponse,
   type HyperAgentX402PurchaseRequest,
   type HyperAgentX402PurchaseResponse,
@@ -368,7 +367,6 @@ export {
   DEFAULT_GOOSE_IMAGE,
   DEFAULT_KIMI_CODE_IMAGE,
   DEFAULT_PI_IMAGE,
-  DEFAULT_PI_ENV,
   DEFAULT_BUZZ_OPENCODE_IMAGE,
   DEFAULT_BUZZ_CODEX_IMAGE,
   DEFAULT_BUZZ_CLAUDE_CODE_IMAGE,
@@ -459,9 +457,7 @@ export {
   type BuildAgentConfigOptions,
   type ManagedAgentRuntime,
   type CodingAgentRuntime,
-  type CodingAgent,
   type ManagedAgentCreateOptions,
-  type CodingAgentCreateOptions,
   type RuntimeAuthMethod,
   type RuntimeAuthStatus,
   type RuntimeAuthLoginOptions,
@@ -563,7 +559,7 @@ export {
   type SessionOpeningMetadata,
 } from './acp.js';
 export { CodingAgentAcpPool, type AcpLease } from './acp-pool.js';
-export { buildAdditionalMcpEnv, buildSessionMcpServers } from './mcp.js';
+export { buildAdditionalMcpEnv } from './mcp.js';
 export { defaultAcpProxyWsUrl } from './agent-urls.js';
 export {
   SessionsAPI,

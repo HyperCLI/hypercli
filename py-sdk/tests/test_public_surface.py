@@ -51,7 +51,6 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "BaseJob",
         "CANONICAL_AGENT_STATES",
         "COMFYUI_IMAGE",
-        "CodingAgent",
         "ComfyUIJob",
         "DEFAULT_AGENTS_API_BASE_URL",
         "DEFAULT_AGENTS_WS_URL",

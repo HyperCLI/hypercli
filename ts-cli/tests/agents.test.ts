@@ -230,7 +230,6 @@ function createMockDeploymentsApi(
       launch_epoch: 3,
     })),
     create: vi.fn(async () => stateful('new-generic', 'STOPPED')),
-    createCodingAgent: vi.fn(async () => stateful('new-coding', 'STOPPED')),
     createAgent: vi.fn(async () => stateful('new-coding', 'STOPPED')),
     update: vi.fn(async (id: string) => byId(id)),
   };
@@ -765,7 +764,7 @@ describe('hyper agents create', () => {
       }),
     );
     expect(d.create).not.toHaveBeenCalled();
-    expect(d.createCodingAgent).not.toHaveBeenCalled();
+    expect(d.createAgent).toHaveBeenCalledTimes(1);
   });
 
   it('the command argv after -- passes through verbatim (no shell join)', async () => {

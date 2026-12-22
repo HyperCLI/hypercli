@@ -203,9 +203,7 @@ Methods:
 - `cpFrom()`
 - `shellConnect()`
 
-### `CodingAgent`
-
-Hydrated for every `hyper-acp`-fronted runtime. Adds:
+For runtimes served by `hyper-acp`, `Agent` also exposes:
 
 - `auth`
   runtime-specific `RuntimeAuthClient`: `methods()`, `status()`, `login()`,
@@ -222,7 +220,7 @@ Hydrated for every `hyper-acp`-fronted runtime. Adds:
 Major methods:
 
 - `create()`
-- `createAgent(runtime, ...)` — `createCodingAgent(...)` remains a deprecated alias that forwards
+- `createAgent(runtime, ...)`
 - `budget()`
 - `metrics()`
 - `list()`

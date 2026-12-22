@@ -20,7 +20,6 @@ import {
   DEFAULT_OPENCLAW_IMAGE,
   DEFAULT_OPENCODE_IMAGE,
   DEFAULT_PI_IMAGE,
-  DEFAULT_PI_ENV,
   DEFAULT_BUZZ_RUST_LOG,
   buildBuzzLaunchConfig,
   Deployments,
@@ -147,7 +146,6 @@ describe('coding agents', () => {
       runtime_scopes: DEFAULT_AGENT_RUNTIME_SCOPES,
     }), { retries: 1 });
     const expectedEnv: Record<string, string> = {
-      ...(runtime === 'pi' ? DEFAULT_PI_ENV : {}),
       HYPER_WORKSPACES_DIR: '/home/node/shared',
     };
     expect(post.mock.calls[0][1].env).toEqual(expectedEnv);
@@ -1109,37 +1107,6 @@ describe('backend reset repair parity (runtime-reset-repairs fixture)', () => {
       }
     }
   });
-});
-
-describe('deprecated facades delegate to createAgent', () => {
-  function aliasDeployments(runtime: string) {
-    const post = vi.fn().mockResolvedValue({
-      id: 'alias-1',
-      user_id: 'user-1',
-      state: 'STOPPED',
-      runtime,
-    });
-    const deployments = new Deployments(
-      { post } as unknown as HTTPClient,
-      'hyper_api_test',
-      'https://api.test.hypercli.com/agents',
-    );
-    return { post, deployments };
-  }
-
-  it('createCodingAgent delegates with the coding runtime label', async () => {
-    const { post, deployments } = aliasDeployments('opencode');
-    const spy = vi.spyOn(deployments, 'createAgent');
-    const agent = await deployments.createCodingAgent('opencode', { name: 'legacy' });
-    expect(spy).toHaveBeenCalledExactlyOnceWith('opencode', expect.objectContaining({ name: 'legacy' }));
-    expect(agent).toBeInstanceOf(Agent);
-    expect(agent.runtime).toBe('opencode');
-    expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
-      runtime: 'opencode',
-      image: DEFAULT_OPENCODE_IMAGE,
-    }), { retries: 1 });
-  });
-
 });
 
 describe('buzz acp raw outbound launch', () => {

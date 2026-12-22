@@ -956,7 +956,7 @@ advertised as supported. See the
 [runtime and persistence matrix](../docs/agents/coding-runtimes.mdx).
 
 ```typescript
-const agent = await client.deployments.createCodingAgent('opencode', {
+const agent = await client.deployments.createAgent('opencode', {
   name: 'buzz-ci',
   buzz: {
     privateKeyNsec: agentNsec,
@@ -998,7 +998,7 @@ an error; use their native runtime authentication interface. No plugin probe or
 fallback `authenticate` command is launched. Goose and Kimi expose no
 noninteractive logout through this surface.
 
-All seven runtimes launch through one helper, `createCodingAgent(runtime,
+All seven coding runtimes launch through `createAgent(runtime,
 ...)` — `buzz-agent`, `opencode`, `codex`, `claude-code`, `goose`,
 `kimi-code`, and `pi`. Set
 the typed `buzz` object to derive the canonical child command, arguments,

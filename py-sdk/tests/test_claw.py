@@ -805,57 +805,7 @@ class TestHyperAgentClient:
         with pytest.raises(ValueError, match="Arbitrary slot bundles are no longer supported"):
             agent.purchase_via_x402("solo", bundle={"small": 1})
 
-    def test_purchase_bundle_via_x402_is_rejected_locally(self, mock_http):
-        agent = HyperAgent(
-            mock_http,
-            agent_api_key="sk-hyper-test",
-            agents_api_base_url="https://api.hypercli.com/agents",
-        )
-        mock_response = Mock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = {
-            "ok": True,
-            "key": "hyper_api_x402",
-            "plan_id": "_bundle",
-            "quantity": 1,
-            "bundle": {"large": 2},
-            "amount_paid": "200.00",
-            "duration_days": 30,
-            "expires_at": "2026-05-19T12:00:00Z",
-            "tpm_limit": 1000,
-            "rpm_limit": 10,
-        }
-        mock_http._session.post.return_value = mock_response
-
-        with pytest.raises(ValueError, match="Arbitrary slot bundles are no longer supported"):
-            agent.purchase_bundle_via_x402(quantity=1, bundle={"large": 2})
-        mock_http._session.post.assert_not_called()
-
-    def test_create_x402_checkout_requires_plan_id(self, mock_http):
-        agent = HyperAgent(
-            mock_http,
-            agent_api_key="sk-hyper-test",
-            agents_api_base_url="https://api.hypercli.com/agents",
-        )
-        mock_response = Mock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = {
-            "ok": True,
-            "key": "hyper_api_x402",
-            "plan_id": "_bundle",
-            "quantity": 1,
-            "bundle": {"medium": 1},
-            "amount_paid": "40.00",
-            "duration_days": 30,
-            "expires_at": "2026-05-19T12:00:00Z",
-            "tpm_limit": 1000,
-            "rpm_limit": 10,
-        }
-        mock_http._session.post.return_value = mock_response
-
-        with pytest.raises(ValueError, match="A canonical plan ID is required"):
-            agent.create_x402_checkout(quantity=1, bundle={"medium": 1})
-        mock_http._session.post.assert_not_called()
+        mock_http._session.post.assert_called_once()
 
     def test_redeem_grant_code_posts_and_parses_redemption(self, mock_http):
         mock_response = Mock()

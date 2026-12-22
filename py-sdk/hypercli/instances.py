@@ -1,5 +1,5 @@
 """Instances API - GPU types, regions, and pricing"""
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:

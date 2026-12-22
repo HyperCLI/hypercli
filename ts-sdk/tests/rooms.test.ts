@@ -503,10 +503,9 @@ describe('room read and owner updates', () => {
     await expect(api.resendRoomInvitation(USER_B, AGENT_A)).rejects.toThrow();
   });
 
-  it('refuses direct enrollment, bypass and malformed targets before dispatch', async () => {
+  it('refuses invitation bypass and malformed targets before dispatch', async () => {
     const post = vi.fn();
     const api = new SessionsAPI({ get: vi.fn(), post });
-    await expect(api.enrollRoomMember(OWNER_ID, { user_id: USER_B })).rejects.toThrow('inviteRoomMember');
     await expect(api.issueMember('rooms', OWNER_ID, ROOM_ID, { subject_type: 'user', subject_id: USER_B })).rejects.toThrow('inviteRoomMember');
     await expect(api.inviteRoomMember(OWNER_ID, { user_id: USER_B, session_ids: ['..'] })).rejects.toThrow();
     await expect(api.inviteRoomMember(OWNER_ID, { user_id: USER_B, session_ids: [ROOM_ID, ROOM_ID.toUpperCase()] })).rejects.toThrow();

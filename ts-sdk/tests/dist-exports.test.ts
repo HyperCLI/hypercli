@@ -47,19 +47,11 @@ describe('dist export parity', () => {
     const root = await import('../dist/index.js');
     const agents = await import('../dist/agents.js');
     expect(root.Agent).toBe(agents.Agent);
-    // CodingAgent collapsed into Agent: no runtime export remains, only the
-    // deprecated type alias (types do not exist at runtime).
-    expect(root.CodingAgent).toBeUndefined();
-    expect(agents.CodingAgent).toBeUndefined();
     expect(root.DEFAULT_PI_IMAGE).toBe(agents.DEFAULT_CODING_AGENT_IMAGES.pi);
-    expect(root.DEFAULT_PI_ENV).toBe(agents.DEFAULT_PI_ENV);
-    expect(root.DEFAULT_PI_ENV).toEqual({});
     const agent = root.Agent.fromDict({ id: 'pi-1', runtime: 'pi', state: 'RUNNING' });
     expect(agent).toBeInstanceOf(root.Agent);
     expect(agent.runtime).toBe('pi');
-    // The single flat factory plus the one remaining deprecated facade alias.
     expect(root.Deployments.prototype.createAgent).toBeTypeOf('function');
-    expect(root.Deployments.prototype.createCodingAgent).toBeTypeOf('function');
     expect(root.Deployments.prototype.createOpenClaw).toBeUndefined();
     expect(root.Deployments.prototype.createHermesAgent).toBeUndefined();
     expect(root.Deployments.prototype.createPi).toBeUndefined();

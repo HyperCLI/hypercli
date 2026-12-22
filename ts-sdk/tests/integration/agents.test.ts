@@ -40,7 +40,7 @@ describe("TS SDK integration: agents", () => {
     "validates the %s hosted runtime through the live dry-run API",
     async (runtime, image) => {
       const client = createIntegrationClient();
-      const preview = await client.deployments.createCodingAgent(runtime as CodingAgentRuntime, {
+      const preview = await client.deployments.createAgent(runtime as CodingAgentRuntime, {
         name: `ts-${runtime}-dry-${Math.random().toString(16).slice(2, 10)}`,
         dryRun: true,
         workspacesSync: true,
