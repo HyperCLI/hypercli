@@ -166,7 +166,11 @@ pub use routines::{
     derive_routines_api_base, Routine, RoutineCreate, RoutinePatch, RoutinesApiClient,
     RoutinesApiError,
 };
-pub use runners::{Runner, RunnerPlatform, RunnerRegisterRequest, RunnersClient};
+pub use runners::{
+    Runner, RunnerAvatar, RunnerAvatarPatch, RunnerDeleteError, RunnerDeletePartial,
+    RunnerDeleteReceipt, RunnerMeta, RunnerPlatform, RunnerRegisterRequest, RunnerRemainingAgent,
+    RunnerUiMeta, RunnerUiPatch, RunnerUpdateRequest, RunnersClient,
+};
 pub use runtime_auth::{
     NativeRuntime, RuntimeAuthError, RuntimeAuthMethod, RuntimeAuthStatus, RuntimeLoginChallenge,
     RuntimeLoginResult, RuntimeLoginSession, RuntimeShellToken,

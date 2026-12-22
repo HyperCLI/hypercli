@@ -78,7 +78,10 @@ from .sessions import (
     session_message_meta_from_wire,
     session_reaction_display,
 )
-from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
+from .runners import (
+    Runner, RunnerAvatar, RunnerDeleteIncomplete, RunnerDeletePartial, RunnerDeleteReceipt,
+    RunnerMeta, RunnerRemainingAgent, RunnerUiMeta, RunnersAPI,
+)
 from .models import Model, ModelsAPI
 from .keys import ApiKey, API_KEY_BASELINE_FAMILIES, KeysAPI, issue_api_key_from_jwt
 from .workspaces import (
@@ -362,6 +365,11 @@ __all__ = [
     "RoutinesAPI",
     # Runners API
     "Runner",
+    "RunnerAvatar",
+    "RunnerDeleteIncomplete",
+    "RunnerDeletePartial",
+    "RunnerDeleteReceipt",
+    "RunnerRemainingAgent",
     "RunnerMeta",
     "RunnerUiMeta",
     "RunnersAPI",

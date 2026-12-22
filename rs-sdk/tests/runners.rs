@@ -5,32 +5,320 @@ use hypercli_sdk::{
 use secrecy::ExposeSecret;
 use serde_json::Value;
 
+fn client(server: &mockito::Server) -> HyperCliClient {
+    client_with_key(server, "key")
+}
+
+fn client_with_key(server: &mockito::Server, key: &str) -> HyperCliClient {
+    HyperCliClient::new(ClientConfig {
+        api_base: format!("{}/prefix/agents", server.url()).parse().unwrap(),
+        api_key: key.to_owned().into(),
+        trace_file: None,
+        timeout: None,
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn diagnostics_redact_credentials_and_preserve_partial_progress() {
+    let sentinel = "T_FAKE.928+";
+    let mut server = mockito::Server::new_async().await;
+    let client = client_with_key(&server, sentinel);
+    let api = client.runners();
+    let root = "/prefix/agents/runners";
+    let invalid = server
+        .mock("GET", root)
+        .with_body(sentinel)
+        .create_async()
+        .await;
+    let error = api.list().await.unwrap_err();
+    assert!(!format!("{error} {error:?}").contains(sentinel));
+    assert!(std::error::Error::source(&error).is_none());
+    invalid.assert_async().await;
+
+    let f: Value = serde_json::from_str(include_str!("fixtures/runner_registration.json")).unwrap();
+    let id = f["runner_id"].as_str().unwrap();
+    let mut partial = f["partial"].clone();
+    partial["detail"]["message"] = format!("kept {sentinel}").into();
+    partial["detail"]["remaining_agents"][0]["reason"] =
+        format!("busy {sentinel}/{sentinel}").into();
+    let mock = server
+        .mock("DELETE", format!("{root}/{id}").as_str())
+        .with_status(409)
+        .with_body(partial.to_string())
+        .expect(1)
+        .create_async()
+        .await;
+    let error = api.delete(id).await.unwrap_err();
+    mock.assert_async().await;
+    assert!(!format!("{error} {error:?}").contains(sentinel));
+    assert!(std::error::Error::source(&error).is_none());
+    let hypercli_sdk::RunnerDeleteError::Incomplete(detail) = error else {
+        panic!("expected partial progress")
+    };
+    assert_eq!(detail.message, "kept [REDACTED]");
+    assert_eq!(detail.deleted_agents[0], f["deleted"]["deleted_agents"][0]);
+    assert_eq!(
+        detail.remaining_agents[0].reason,
+        "busy [REDACTED]/[REDACTED]"
+    );
+    assert_eq!(
+        detail.remaining_agents[1].reason,
+        "Agent delete did not complete"
+    );
+    for (i, agent) in detail.remaining_agents.iter().enumerate() {
+        assert_eq!(
+            agent.agent_id,
+            partial["detail"]["remaining_agents"][i]["agent_id"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn refusals_and_redirects_do_not_replay_mutations() {
+    let f: Value = serde_json::from_str(include_str!("fixtures/runner_registration.json")).unwrap();
+    let id = f["runner_id"].as_str().unwrap();
+    let mut server = mockito::Server::new_async().await;
+    let client = client(&server);
+    let api = client.runners();
+    let root = "/prefix/agents/runners";
+    let path = format!("{root}/{id}");
+    let request = serde_json::from_value(f["request"].clone()).unwrap();
+    for status in [307, 308, 401, 403, 404, 409, 422, 429, 503] {
+        for method in ["POST", "PATCH", "DELETE"] {
+            let mock = server
+                .mock(
+                    method,
+                    if method == "POST" {
+                        root
+                    } else {
+                        path.as_str()
+                    },
+                )
+                .with_status(status)
+                .with_header("location", "/redirect")
+                .with_body(r#"{"detail":"key"}"#)
+                .expect(1)
+                .create_async()
+                .await;
+            let actual = match method {
+                "POST" => api.register(&request).await.unwrap_err().status(),
+                "PATCH" => api
+                    .update(id, &Default::default())
+                    .await
+                    .unwrap_err()
+                    .status(),
+                _ => api.delete(id).await.unwrap_err().status(),
+            };
+            assert_eq!(actual.unwrap().as_u16(), status as u16);
+            mock.assert_async().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_replies_and_wrong_identities_fail_closed() {
+    use serde_json::json;
+    let f: Value = serde_json::from_str(include_str!("fixtures/runner_registration.json")).unwrap();
+    let id = f["runner_id"].as_str().unwrap();
+    let mut server = mockito::Server::new_async().await;
+    let client = client(&server);
+    let api = client.runners();
+    let root = "/prefix/agents/runners";
+    let path = format!("{root}/{id}");
+    for data in [json!({"runners":[]}), json!([f["base"]]), json!([null])] {
+        let mock = server
+            .mock("GET", root)
+            .with_body(data.to_string())
+            .create_async()
+            .await;
+        assert!(api.list().await.is_err());
+        mock.assert_async().await;
+    }
+    let mut inventory = f["base"].clone();
+    inventory
+        .as_object_mut()
+        .unwrap()
+        .extend(f["presence"].as_object().unwrap().clone());
+    for fields in [
+        json!({"private":true,"enrolled":false}),
+        json!({"connected":"false"}),
+        json!({"pairing_eligible":false}),
+        json!({"connection_scope":"other"}),
+        json!({"runner_id":f["base"]["owner_user_id"]}),
+        json!({"meta":null}),
+        json!({"created_at":"invalid"}),
+    ] {
+        let mut row = inventory.clone();
+        row.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let mock = server
+            .mock("GET", path.as_str())
+            .with_body(row.to_string())
+            .create_async()
+            .await;
+        assert!(api.get(id).await.is_err());
+        mock.assert_async().await;
+    }
+    for (field, value) in [
+        ("ok", json!(1)),
+        ("assignments_removed", json!(true)),
+        ("runner_id", f["base"]["owner_user_id"].clone()),
+    ] {
+        let mut receipt = f["deleted"].clone();
+        receipt[field] = value;
+        let mock = server
+            .mock("DELETE", path.as_str())
+            .with_body(receipt.to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        assert!(api.delete(id).await.is_err());
+        mock.assert_async().await;
+    }
+    let mut partial = f["partial"].clone();
+    partial["detail"]["deleted_agents"] = json!([]);
+    let mock = server
+        .mock("DELETE", path.as_str())
+        .with_status(409)
+        .with_body(partial.to_string())
+        .expect(1)
+        .create_async()
+        .await;
+    assert!(
+        matches!(api.delete(id).await, Err(hypercli_sdk::RunnerDeleteError::Incomplete(detail)) if detail.deleted_agents.is_empty())
+    );
+    mock.assert_async().await;
+    assert!(api.delete("../x").await.unwrap_err().status().is_none());
+}
+
+#[tokio::test]
+async fn registry_wire_contract() {
+    use hypercli_sdk::{RunnerDeleteError, RunnerUpdateRequest};
+    use serde_json::json;
+    let f: Value = serde_json::from_str(include_str!("fixtures/runner_registration.json")).unwrap();
+    let id = f["runner_id"].as_str().unwrap();
+    let mut server = mockito::Server::new_async().await;
+    let client = client(&server);
+    let api = client.runners();
+    let root = "/prefix/agents/runners";
+    let path = format!("{root}/{id}");
+    let mut inventory = f["base"].clone();
+    inventory
+        .as_object_mut()
+        .unwrap()
+        .extend(f["presence"].as_object().unwrap().clone());
+    let mut private = inventory.clone();
+    inventory["kind"] = json!("future");
+    inventory["tags"] = json!(["private"]);
+    private
+        .as_object_mut()
+        .unwrap()
+        .extend(f["private"].as_object().unwrap().clone());
+    let list = server
+        .mock("GET", root)
+        .match_header("authorization", "Bearer key")
+        .with_body(json!([inventory, private]).to_string())
+        .create_async()
+        .await;
+    let rows = api.list().await.unwrap();
+    assert_eq!(rows[0].kind, "future");
+    assert_eq!(rows[0].private, None);
+    assert_eq!(rows[1].enrolled, Some(false));
+    assert_ne!(rows[0].runner_id, rows[1].runner_id);
+    list.assert_async().await;
+    private["pairing_eligible"] = json!(true);
+    let private_id = f["private"]["runner_id"].as_str().unwrap();
+    let get = server
+        .mock("GET", format!("{root}/{private_id}").as_str())
+        .match_header("authorization", "Bearer key")
+        .with_body(private.to_string())
+        .create_async()
+        .await;
+    assert_eq!(
+        api.get(private_id).await.unwrap().pairing_eligible,
+        Some(true)
+    );
+    get.assert_async().await;
+    for body in [
+        json!({}),
+        json!({"ui":null}),
+        json!({"ui":{}}),
+        f["patch"].clone(),
+        json!({"ui":{"avatar":{"image":"img"}}}),
+        json!({"ui":{"avatar":null}}),
+    ] {
+        let mut response = f["base"].clone();
+        if body["ui"].is_object() {
+            response["meta"] = body.clone();
+        }
+        let patch = server
+            .mock("PATCH", path.as_str())
+            .match_header("authorization", "Bearer key")
+            .match_body(mockito::Matcher::Json(body.clone()))
+            .with_body(response.to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        let request: RunnerUpdateRequest = serde_json::from_value(body.clone()).unwrap();
+        let updated = api.update(id, &request).await.unwrap();
+        if body == f["patch"] {
+            assert_eq!(updated.meta.ui.unwrap().avatar.unwrap().icon_index, Some(0));
+        }
+        patch.assert_async().await;
+    }
+    for (key, status) in [("live", 409), ("partial", 409), ("deleted", 200)] {
+        let delete = server
+            .mock("DELETE", path.as_str())
+            .match_header("authorization", "Bearer key")
+            .match_body("")
+            .with_status(status)
+            .with_body(f[key].to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        match (key, api.delete(id).await) {
+            ("live", Err(RunnerDeleteError::LiveSocket)) => (),
+            ("partial", Err(RunnerDeleteError::Incomplete(detail))) => {
+                assert_eq!(detail.deleted_agents[0], f["deleted"]["deleted_agents"][0]);
+                assert_eq!(
+                    detail.remaining_agents[1].reason,
+                    "Agent delete did not complete"
+                );
+            }
+            ("deleted", Ok(receipt)) => assert_eq!(receipt.assignments_removed, 2),
+            other => panic!("{other:?}"),
+        }
+        delete.assert_async().await;
+    }
+}
+
 #[test]
 fn shared_registration_construction_and_response() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/runner_registration.json")).unwrap();
     let mut server = mockito::Server::new();
-    let client = HyperCliClient::new(ClientConfig {
-        api_base: format!("{}/prefix/agents", server.url()).parse().unwrap(),
-        api_key: "key".into(),
-        trace_file: None,
-        timeout: None,
-    })
-    .unwrap();
+    let client = client(&server);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     for (known, private) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut body = fixture["request"].clone();
+        let identity = if private {
+            &fixture["private"]
+        } else {
+            &fixture["base"]
+        };
         if known {
-            body["runner_id"] = fixture["runner_id"].clone();
+            body["runner_id"] = identity["runner_id"].clone();
         }
         if private {
             body["private"] = true.into();
         }
         let mut expected = body.clone();
         expected["private"] = private.into();
-        let mut response = fixture["request"].clone();
-        response["runner_id"] = fixture["runner_id"].clone();
-        response["owner_user_id"] = "owner".into();
+        let mut response = fixture["base"].clone();
+        response["runner_id"] = identity["runner_id"].clone();
+        response["tags"] = identity["tags"].clone();
         let mock = server
             .mock("POST", "/prefix/agents/runners")
             .match_header("authorization", "Bearer key")
@@ -43,7 +331,9 @@ fn shared_registration_construction_and_response() {
         let runner = runtime
             .block_on(client.runners().register(&request))
             .unwrap();
-        assert_eq!(runner.runner_id, fixture["runner_id"]);
+        assert_eq!(runner.runner_id, identity["runner_id"]);
+        assert_eq!(serde_json::json!(runner.tags), identity["tags"]);
+        assert_eq!(runner.private, None);
         mock.assert();
     }
 }

@@ -5,5 +5,43 @@
     "version": "0.8.3",
     "platform": { "os": "linux", "arch": "x86_64" }
   },
-  "runner_id": "11111111-2222-4333-8444-555555555555"
+  "runner_id": "11111111-2222-4333-8444-555555555555",
+  "base": {
+    "runner_id": "11111111-2222-4333-8444-555555555555",
+    "owner_user_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "kind": "self_hosted",
+    "name": "workstation",
+    "tags": ["self-hosted", "process"],
+    "version": "0.8.3",
+    "platform": { "os": "linux", "arch": "x86_64" },
+    "created_at": "2026-09-01T10:00:00+00:00",
+    "last_seen_at": null,
+    "disconnected_at": "2026-09-01T10:00:00.123456+00:00",
+    "meta": {}
+  },
+  "presence": { "connected": true, "ready": false, "connection_scope": "current_backend_instance" },
+  "private": {
+    "runner_id": "22222222-2222-4333-8444-555555555555",
+    "private": true,
+    "enrolled": false,
+    "tags": ["private", "self-hosted", "process"]
+  },
+  "patch": { "ui": { "display_name": null, "description": "Build box", "avatar": { "image": null, "icon_index": 0 } } },
+  "deleted": {
+    "ok": true,
+    "runner_id": "11111111-2222-4333-8444-555555555555",
+    "deleted_agents": ["11111111-2222-4333-8444-555555555556"],
+    "assignments_removed": 2
+  },
+  "live": { "detail": "Runner has a live control socket; disconnect it first" },
+  "partial": {
+    "detail": {
+      "message": "Runner deletion incomplete; the runner row was kept",
+      "deleted_agents": ["11111111-2222-4333-8444-555555555556"],
+      "remaining_agents": [
+        { "agent_id": "11111111-2222-4333-8444-555555555557", "reason": "busy" },
+        { "agent_id": "11111111-2222-4333-8444-555555555558", "reason": "Agent delete did not complete" }
+      ]
+    }
+  }
 }

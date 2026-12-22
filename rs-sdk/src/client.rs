@@ -677,7 +677,8 @@ impl HyperCliClient {
 
     /// Construct with caller-configured HTTP builders and an explicit product base.
     /// Builder timeouts, TLS and proxy settings are preserved. The SDK disables
-    /// redirects on both transports so only the requested endpoint can respond.
+    /// redirects and reqwest retries on both transports. Operations with explicit
+    /// SDK retry policies still follow those policies.
     /// This does not configure native WebSocket connections.
     pub fn with_http_builders(
         config: ClientConfig,
@@ -686,7 +687,11 @@ impl HyperCliClient {
         async_http: reqwest::ClientBuilder,
     ) -> Result<Self, HyperCliError> {
         // reqwest's blocking builder cannot run inside a Tokio runtime.
-        let build = move || http.redirect(reqwest::redirect::Policy::none()).build();
+        let build = move || {
+            http.redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()
+        };
         let http = if runtime::Handle::try_current().is_ok() {
             std::thread::spawn(build)
                 .join()
@@ -697,6 +702,7 @@ impl HyperCliClient {
         .map_err(|error| HyperCliError::Transport(error.to_string()))?;
         let async_http = async_http
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
         Ok(Self {

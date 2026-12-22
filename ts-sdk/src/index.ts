@@ -272,6 +272,10 @@ export {
 export {
   RunnersAPI,
   deriveRunnersApiBase,
+  RunnerDeleteIncomplete,
+  type RunnerAvatar,
+  type RunnerDeleteReceipt,
+  type RunnerDeletePartial,
   type Runner,
   type RunnerMeta,
   type RunnerUiMeta,
