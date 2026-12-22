@@ -1,19 +1,17 @@
 //! Renders / flow product API.
 //!
-//! Mirrors the Python SDK's `hypercli/renders.py` (contract authority),
-//! including its capability routing: flow writes go to `{agents}/flow/...`
-//! when the credential advertises the `flows` subscription family (capability
-//! tags, or `has_active_subscription` with `auth_type == "user"`), and fall
-//! back to `{product}/api/flow/...` on a 403/404 from the agents path.
+//! Named flows use a fresh Agents entitlement decision. Submissions are
+//! attempted once, even when the response is lost or the route rejects them.
 
-use std::sync::OnceLock;
+use std::io::Cursor;
 
+use reqwest::blocking::Body;
 use reqwest::StatusCode;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AuthMe, HyperCliClient, HyperCliError};
+use crate::{HyperCliClient, HyperCliError};
 
 /// Render projection returned by the flow/render endpoints.
 #[derive(Clone, Debug, Serialize)]
@@ -300,48 +298,30 @@ impl TextToSpeechRequest {
     }
 }
 
-/// Blocking client for the renders/flow API. Obtained through
-/// [`HyperCliClient::renders`]; shares the client's retry/timeout/trace
-/// behavior and its cached `auth_me` context.
+/// Blocking client for the renders/flow API, obtained through [`HyperCliClient::renders`].
 pub struct RendersClient<'a> {
     pub(crate) client: &'a HyperCliClient,
-    pub(crate) auth_me: &'a OnceLock<Option<AuthMe>>,
 }
 
 impl RendersClient<'_> {
-    fn cached_auth_me(&self) -> Option<&AuthMe> {
-        self.auth_me
-            .get_or_init(|| self.client.auth_me().ok())
-            .as_ref()
-    }
-
-    /// Mirrors the Python SDK: capability tags win; otherwise an active
-    /// subscription with `auth_type == "user"` qualifies.
-    fn supports_flows_family(&self, flow_type: Option<&str>) -> bool {
-        let Some(auth_me) = self.cached_auth_me() else {
-            return false;
-        };
-        if auth_me
-            .capabilities
-            .iter()
-            .any(|capability| capability == "flows:*")
-        {
-            return true;
-        }
-        if let Some(flow_type) = flow_type {
-            let needle = format!("flows:{flow_type}");
-            if auth_me
-                .capabilities
-                .iter()
-                .any(|capability| capability == &needle)
-            {
-                return true;
-            }
-        }
-        if !auth_me.has_active_subscription {
-            return false;
-        }
-        auth_me.auth_type == "user"
+    fn has_included_render(&self) -> Result<bool, HyperCliError> {
+        let url = self.client.endpoint("flow/access");
+        let access: Value = self.client.send_json(
+            "renders.access",
+            "GET",
+            &url,
+            None,
+            self.client
+                .http
+                .get(&url)
+                .bearer_auth(self.client.api_key.expose_secret()),
+        )?;
+        access
+            .get("render")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| {
+                HyperCliError::InvalidResponse("Invalid render entitlement response".into())
+            })
     }
 
     fn flow_get(&self, render_id: &str, status: bool) -> Result<Value, HyperCliError> {
@@ -358,7 +338,7 @@ impl RendersClient<'_> {
                 .get(url)
                 .bearer_auth(self.client.api_key.expose_secret())
         };
-        if self.supports_flows_family(None) {
+        if self.has_included_render()? {
             match self
                 .client
                 .send_json("renders.get", "GET", &agents_url, None, get(&agents_url))
@@ -385,55 +365,34 @@ impl RendersClient<'_> {
         }
     }
 
-    fn flow_post(&self, flow_type: &str, payload: &Value) -> Result<Value, HyperCliError> {
-        let agents_url = self.client.endpoint(&format!("flow/{flow_type}"));
-        let product_url = self
-            .client
-            .product_endpoint(&format!("api/flow/{flow_type}"));
-        let post = |url: &str| {
+    fn submit(
+        &self,
+        operation: &str,
+        url: &str,
+        payload: &impl Serialize,
+    ) -> Result<Render, HyperCliError> {
+        let bytes = serde_json::to_vec(payload)
+            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
+        // A reader body cannot be cloned by send_with_retry or replayed by
+        // reqwest on a 307/308, even with a caller-provided HTTP client.
+        let len = bytes.len() as u64;
+        let data = self.client.send_json(
+            operation,
+            "POST",
+            url,
+            None,
             self.client
                 .http
                 .post(url)
                 .bearer_auth(self.client.api_key.expose_secret())
-                .json(payload)
-        };
-        if self.supports_flows_family(Some(flow_type)) {
-            match self.client.send_json(
-                "renders.create_flow",
-                "POST",
-                &agents_url,
-                None,
-                post(&agents_url),
-            ) {
-                Err(error)
-                    if matches!(
-                        error.status(),
-                        Some(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)
-                    ) =>
-                {
-                    self.client.send_json(
-                        "renders.create_flow",
-                        "POST",
-                        &product_url,
-                        None,
-                        post(&product_url),
-                    )
-                }
-                outcome => outcome,
-            }
-        } else {
-            self.client.send_json(
-                "renders.create_flow",
-                "POST",
-                &product_url,
-                None,
-                post(&product_url),
-            )
-        }
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(Body::sized(Cursor::new(bytes), len)),
+        )?;
+        Render::from_value(&data)
     }
 
-    /// Create a flow render, routed through the subscription flow endpoints
-    /// when the credential supports them.
+    /// Submit once to Agents for included renders or to the account API
+    /// when Agents explicitly reports that rendering is not included.
     pub fn create_flow<S: Serialize>(
         &self,
         flow_type: &str,
@@ -445,14 +404,24 @@ impl RendersClient<'_> {
         if let Some(object) = payload.as_object_mut() {
             object.retain(|_, value| !value.is_null());
         }
-        let data = self.flow_post(flow_type, &payload)?;
-        Render::from_value(&data)
+        let url = if self.has_included_render()? {
+            self.client.endpoint(&format!("flow/{flow_type}"))
+        } else {
+            self.client
+                .product_endpoint(&format!("api/flow/{flow_type}"))
+        };
+        self.submit("renders.create_flow", &url, &payload)
     }
 
     /// List renders; the server may return a bare array or an `{items: [...]}`
     /// page.
     pub fn list(&self, filters: &RenderListFilters) -> Result<Vec<Render>, HyperCliError> {
-        let url = self.client.product_endpoint("api/renders");
+        let render_type = filters.render_type.as_deref().filter(|t| !t.is_empty());
+        let url = if matches!(render_type, None | Some("comfyui")) && self.has_included_render()? {
+            self.client.endpoint("flow/renders")
+        } else {
+            self.client.product_endpoint("api/renders")
+        };
         let mut query: Vec<(String, String)> = Vec::new();
         if let Some(state) = filters.state.as_deref().filter(|state| !state.is_empty()) {
             query.push(("state".to_owned(), state.to_owned()));
@@ -460,7 +429,7 @@ impl RendersClient<'_> {
         if let Some(template) = filters.template.as_deref().filter(|t| !t.is_empty()) {
             query.push(("template".to_owned(), template.to_owned()));
         }
-        if let Some(render_type) = filters.render_type.as_deref().filter(|t| !t.is_empty()) {
+        if let Some(render_type) = render_type {
             query.push(("type".to_owned(), render_type.to_owned()));
         }
         query.extend(
@@ -509,7 +478,7 @@ impl RendersClient<'_> {
                 .delete(url)
                 .bearer_auth(self.client.api_key.expose_secret())
         };
-        if self.supports_flows_family(None) {
+        if self.has_included_render()? {
             match self.client.send_json(
                 "renders.cancel",
                 "DELETE",
@@ -547,18 +516,7 @@ impl RendersClient<'_> {
     /// Create a render with workflow params (`POST {product}/api/renders`).
     pub fn create(&self, request: &CreateRenderRequest) -> Result<Render, HyperCliError> {
         let url = self.client.product_endpoint("api/renders");
-        let data: Value = self.client.send_json(
-            "renders.create",
-            "POST",
-            &url,
-            None,
-            self.client
-                .http
-                .post(&url)
-                .bearer_auth(self.client.api_key.expose_secret())
-                .json(request),
-        )?;
-        Render::from_value(&data)
+        self.submit("renders.create", &url, request)
     }
 
     /// Qwen Image 2.1 text-to-image render.
@@ -597,16 +555,6 @@ impl RendersClient<'_> {
     }
 }
 
-/// Serialize helper used by tests and debug assertions.
-#[cfg(test)]
-fn flow_payload<S: Serialize>(payload: &S) -> Value {
-    let mut value = serde_json::to_value(payload).unwrap();
-    if let Some(object) = value.as_object_mut() {
-        object.retain(|_, value| !value.is_null());
-    }
-    value
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,27 +562,176 @@ mod tests {
     use mockito::{Matcher, Server};
     use secrecy::SecretString;
     use serde_json::json;
+    use std::time::Duration;
     use url::Url;
 
-    fn auth_me_payload() -> Value {
-        json!({
-            "user_id": "user-1",
-            "auth_type": "api_key",
-            "has_active_subscription": false,
-            "capabilities": []
-        })
+    fn config(server: &Server) -> ClientConfig {
+        ClientConfig {
+            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_key: SecretString::from("test-credential"),
+            trace_file: None,
+            timeout: None,
+        }
+    }
+
+    fn client(server: &Server) -> HyperCliClient {
+        HyperCliClient::new_with_product_api_base(
+            config(server),
+            Url::parse(&server.url()).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn access(server: &mut Server, included: bool, count: usize) -> mockito::Mock {
+        server
+            .mock("GET", "/agents/flow/access")
+            .match_header("authorization", "Bearer test-credential")
+            .with_body(json!({"render": included}).to_string())
+            .expect(count)
+            .create()
     }
 
     #[test]
-    fn credential_without_flow_capability_posts_to_product_flow() {
+    fn invalid_or_failed_access_never_submits() {
         let mut server = Server::new();
-        let auth = server
-            .mock("GET", "/api/auth/me")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(auth_me_payload().to_string())
-            .expect(1)
-            .create();
+        let client = client(&server);
+        let auth = server.mock("GET", "/api/auth/me").expect(0).create();
+        let posts = server.mock("POST", Matcher::Any).expect(0).create();
+        for (status, body) in [
+            (200, "{}"),
+            (200, r#"{"render":"false"}"#),
+            (200, r#"{"render":null}"#),
+            (200, r#"{"render":0}"#),
+            (200, "[false]"),
+            (200, "invalid"),
+            (403, r#"{"render":false}"#),
+            (503, "{}"),
+        ] {
+            let lookup = server
+                .mock("GET", "/agents/flow/access")
+                .with_status(status)
+                .with_body(body)
+                .expect(1)
+                .create();
+            let error = client
+                .renders()
+                .create_flow("text-to-image", &json!({}))
+                .unwrap_err();
+            posts.assert();
+            auth.assert();
+            lookup.assert();
+            if status == 200 {
+                assert!(matches!(error, HyperCliError::InvalidResponse(_)));
+            } else {
+                assert_eq!(error.status().unwrap().as_u16() as usize, status);
+            }
+        }
+    }
+
+    #[test]
+    fn submission_timeout_after_receipt_never_replays() {
+        for (included, path) in [
+            (None, "/api/renders"),
+            (Some(false), "/api/flow/text-to-image"),
+            (Some(true), "/agents/flow/text-to-image"),
+        ] {
+            let mut server = Server::new();
+            let lookup = access(
+                &mut server,
+                included.unwrap_or(false),
+                usize::from(included.is_some()),
+            );
+            let post = server
+                .mock("POST", path)
+                .match_header("content-type", "application/json")
+                .match_header("authorization", "Bearer test-credential")
+                .match_body(Matcher::Json(if included.is_some() {
+                    json!({"prompt":"test"})
+                } else {
+                    json!({"type":"comfyui","params":{"prompt":"test"}})
+                }))
+                .with_body_from_request(|_| {
+                    std::thread::sleep(Duration::from_millis(500));
+                    br#"{"id":"accepted","state":"pending"}"#.to_vec()
+                })
+                .expect(1)
+                .create();
+            let unexpected = server.mock("POST", Matcher::Any).expect(0).create();
+            let mut cfg = config(&server);
+            cfg.timeout = Some(Duration::from_millis(200));
+            let client =
+                HyperCliClient::new_with_product_api_base(cfg, Url::parse(&server.url()).unwrap())
+                    .unwrap();
+            let result = if included.is_some() {
+                client
+                    .renders()
+                    .text_to_image(&TextToImageRequest::new("test".into()))
+            } else {
+                client
+                    .renders()
+                    .create(&CreateRenderRequest::new(json!({"prompt":"test"})))
+            };
+            assert!(
+                matches!(result, Err(HyperCliError::Transport(_))),
+                "{result:?}"
+            );
+            post.assert();
+            lookup.assert();
+            unexpected.assert();
+        }
+    }
+
+    #[test]
+    fn redirects_cannot_replay_submissions() {
+        for injected in [false, true] {
+            let mut server = Server::new();
+            let client = if injected {
+                HyperCliClient::with_http_clients(
+                    config(&server),
+                    Url::parse(&server.url()).unwrap(),
+                    reqwest::blocking::Client::new(),
+                    reqwest::Client::new(),
+                )
+                .unwrap()
+            } else {
+                client(&server)
+            };
+            let lookup = access(&mut server, true, 1);
+            let target = server
+                .mock("POST", "/api/flow/text-to-speech")
+                .expect(0)
+                .create();
+            let included = server
+                .mock("POST", "/agents/flow/text-to-speech")
+                .with_status(307)
+                .with_header("location", "/api/flow/text-to-speech")
+                .create();
+            let direct = server
+                .mock("POST", "/api/renders")
+                .with_status(308)
+                .with_header("location", "/api/flow/text-to-speech")
+                .create();
+            let renders = client.renders();
+            let error = renders
+                .text_to_speech(&TextToSpeechRequest::new("test"))
+                .unwrap_err();
+            assert_eq!(error.status(), Some(StatusCode::TEMPORARY_REDIRECT));
+            let error = renders
+                .create(&CreateRenderRequest::new(json!({})))
+                .unwrap_err();
+            assert_eq!(error.status(), Some(StatusCode::PERMANENT_REDIRECT));
+            for mock in [lookup, included, direct, target] {
+                mock.assert();
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_access_selects_one_route_per_submission() {
+        let mut server = Server::new();
+        let auth = server.mock("GET", "/api/auth/me").expect(0).create();
+        let account = access(&mut server, false, 1);
+        let included = access(&mut server, true, 1);
         let flow = server
             .mock("POST", "/api/flow/text-to-image")
             .match_body(Matcher::Json(json!({
@@ -646,16 +743,7 @@ mod tests {
             .with_body(json!({"id": "render-1", "state": "pending"}).to_string())
             .expect(1)
             .create();
-        let client = HyperCliClient::new_with_product_api_base(
-            ClientConfig {
-                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
-                api_key: SecretString::from("test-credential"),
-                trace_file: None,
-                timeout: None,
-            },
-            Url::parse(&server.url()).unwrap(),
-        )
-        .unwrap();
+        let client = client(&server);
 
         let mut request = TextToImageRequest::new("a cat wearing sunglasses".to_owned());
         request.width = Some(512);
@@ -663,46 +751,15 @@ mod tests {
 
         assert_eq!(render.render_id, "render-1");
         assert_eq!(render.state, "pending");
-        auth.assert();
+        account.assert();
         flow.assert();
-    }
-
-    #[test]
-    fn flows_capability_routes_to_agents_flow() {
-        let mut server = Server::new();
-        let auth = server
-            .mock("GET", "/api/auth/me")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(
-                json!({
-                    "user_id": "user-1",
-                    "auth_type": "api_key",
-                    "has_active_subscription": false,
-                    "capabilities": ["flows:*"]
-                })
-                .to_string(),
-            )
-            .expect(1)
-            .create();
-        let flow = server
+        let video = server
             .mock("POST", "/agents/flow/text-to-video")
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(json!({"render_id": "render-2", "state": "pending"}).to_string())
             .expect(1)
             .create();
-        let client = HyperCliClient::new_with_product_api_base(
-            ClientConfig {
-                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
-                api_key: SecretString::from("test-credential"),
-                trace_file: None,
-                timeout: None,
-            },
-            Url::parse(&server.url()).unwrap(),
-        )
-        .unwrap();
-
         let render = client
             .renders()
             .text_to_video(&TextToVideoRequest::new("waves".to_owned()))
@@ -710,72 +767,75 @@ mod tests {
 
         assert_eq!(render.render_id, "render-2");
         auth.assert();
+        included.assert();
+        video.assert();
         flow.assert();
     }
 
     #[test]
-    fn agents_flow_falls_back_to_product_flow_on_404() {
+    fn included_rejection_never_posts_to_product() {
         let mut server = Server::new();
-        let auth = server
-            .mock("GET", "/api/auth/me")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(
-                json!({
-                    "user_id": "user-1",
-                    "auth_type": "api_key",
-                    "has_active_subscription": false,
-                    "capabilities": ["flows:text-to-image"]
-                })
-                .to_string(),
-            )
-            .expect(1)
+        let client = client(&server);
+        let renders = client.renders();
+        let cases = [
+            ("text-to-image", 403),
+            ("text-to-video", 401),
+            ("image-to-image", 429),
+            ("image-to-video", 503),
+            ("speaking-video", 404),
+            ("audio-to-text", 404),
+            ("text-to-speech", 404),
+        ];
+        let lookup = access(&mut server, true, cases.len());
+        let product = server
+            .mock("POST", Matcher::Regex("^/api/".into()))
+            .expect(0)
             .create();
-        let agents_flow = server
-            .mock("POST", "/agents/flow/text-to-image")
-            .with_status(404)
-            .with_header("content-type", "application/json")
-            .with_body(json!({"detail": "unknown flow"}).to_string())
-            .expect(1)
-            .create();
-        let product_flow = server
-            .mock("POST", "/api/flow/text-to-image")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(json!({"id": "render-3", "state": "pending"}).to_string())
-            .expect(1)
-            .create();
-        let client = HyperCliClient::new_with_product_api_base(
-            ClientConfig {
-                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
-                api_key: SecretString::from("test-credential"),
-                trace_file: None,
-                timeout: None,
-            },
-            Url::parse(&server.url()).unwrap(),
-        )
-        .unwrap();
-
-        let render = client
-            .renders()
-            .text_to_image(&TextToImageRequest::new("a cat".to_owned()))
-            .unwrap();
-
-        assert_eq!(render.render_id, "render-3");
-        auth.assert();
-        agents_flow.assert();
-        product_flow.assert();
+        for (name, status) in cases {
+            let post = server
+                .mock("POST", format!("/agents/flow/{name}").as_str())
+                .with_status(status)
+                .expect(1)
+                .create();
+            let result = match name {
+                "text-to-image" => renders.text_to_image(&TextToImageRequest::default()),
+                "text-to-video" => renders.text_to_video(&TextToVideoRequest::default()),
+                "image-to-image" => renders.image_to_image(&ImageToImageRequest::default()),
+                "image-to-video" => renders.image_to_video(&ImageToVideoRequest::default()),
+                "speaking-video" => renders.speaking_video(&SpeakingVideoRequest::default()),
+                "audio-to-text" => renders.audio_to_text(&AudioToTextRequest::default()),
+                "text-to-speech" => renders.text_to_speech(&TextToSpeechRequest::new("test")),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                result.unwrap_err().status().unwrap().as_u16() as usize,
+                status
+            );
+            post.assert();
+        }
+        lookup.assert();
+        product.assert();
     }
 
     #[test]
     fn status_uses_meta_template_fallback_and_reports_progress() {
         let mut server = Server::new();
-        let auth = server
-            .mock("GET", "/api/auth/me")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(auth_me_payload().to_string())
-            .expect(1)
+        let lookup = access(&mut server, true, 3);
+        let missing = server
+            .mock("GET", "/agents/flow/renders/render-4/status")
+            .with_status(404)
+            .create();
+        let denied = server
+            .mock("GET", "/agents/flow/renders/render-4")
+            .with_status(403)
+            .create();
+        let cancel_missing = server
+            .mock("DELETE", "/agents/flow/renders/render-4")
+            .with_status(404)
+            .create();
+        let cancel = server
+            .mock("DELETE", "/api/flow/renders/render-4")
+            .with_body("{}")
             .create();
         let status = server
             .mock("GET", "/api/flow/renders/render-4/status")
@@ -794,16 +854,7 @@ mod tests {
             )
             .expect(1)
             .create();
-        let client = HyperCliClient::new_with_product_api_base(
-            ClientConfig {
-                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
-                api_key: SecretString::from("test-credential"),
-                trace_file: None,
-                timeout: None,
-            },
-            Url::parse(&server.url()).unwrap(),
-        )
-        .unwrap();
+        let client = client(&server);
 
         let renders = client.renders();
         assert_eq!(renders.status("render-4").unwrap().progress, Some(0.5));
@@ -811,63 +862,85 @@ mod tests {
             renders.get("render-4").unwrap().template.as_deref(),
             Some("txt2img")
         );
-        auth.assert();
+        renders.cancel("render-4").unwrap();
+        lookup.assert();
+        missing.assert();
+        denied.assert();
+        cancel_missing.assert();
+        cancel.assert();
         status.assert();
         get.assert();
     }
 
     #[test]
-    fn active_user_subscription_without_tags_routes_to_agents_flow() {
+    fn list_routes_by_type_and_current_entitlement() {
         let mut server = Server::new();
-        let auth = server
-            .mock("GET", "/api/auth/me")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(
-                json!({
-                    "user_id": "user-1",
-                    "auth_type": "user",
-                    "has_active_subscription": true,
-                    "capabilities": []
-                })
-                .to_string(),
+        let client = client(&server);
+        let included = access(&mut server, true, 2);
+        let account = access(&mut server, false, 1);
+        let default = server
+            .mock("GET", "/agents/flow/renders")
+            .with_body("[]")
+            .create();
+        let filtered = server
+            .mock(
+                "GET",
+                "/agents/flow/renders?state=running&template=t&type=comfyui&tag=a&tag=b",
             )
-            .expect(1)
+            .with_body(r#"{"items":[]}"#)
             .create();
-        let flow = server
-            .mock("POST", "/agents/flow/text-to-image")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(json!({"id": "render-5", "state": "pending"}).to_string())
-            .expect(1)
+        let other = server
+            .mock("GET", "/api/renders?type=http")
+            .with_body("[]")
             .create();
-        let client = HyperCliClient::new_with_product_api_base(
-            ClientConfig {
-                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
-                api_key: SecretString::from("test-credential"),
-                trace_file: None,
-                timeout: None,
-            },
-            Url::parse(&server.url()).unwrap(),
-        )
-        .unwrap();
-
-        let render = client
-            .renders()
-            .text_to_image(&TextToImageRequest::new("a cat".to_owned()))
+        let product = server.mock("GET", "/api/renders").with_body("[]").create();
+        let renders = client.renders();
+        renders.list(&RenderListFilters::default()).unwrap();
+        renders
+            .list(&RenderListFilters {
+                state: Some("running".into()),
+                template: Some("t".into()),
+                render_type: Some("comfyui".into()),
+                tags: vec!["a".into(), "b".into()],
+            })
             .unwrap();
-
-        assert_eq!(render.render_id, "render-5");
-        auth.assert();
-        flow.assert();
+        renders
+            .list(&RenderListFilters {
+                render_type: Some("http".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        renders.list(&RenderListFilters::default()).unwrap();
+        for mock in [included, account, default, filtered, other, product] {
+            mock.assert();
+        }
     }
 
     #[test]
-    fn tts_serializes_mode_and_language_and_skips_nones() {
-        let payload = flow_payload(&TextToSpeechRequest::new("hello"));
-        assert_eq!(payload["mode"], "custom");
-        assert_eq!(payload["language"], "Auto");
-        assert!(payload.get("speaker").is_none());
-        assert!(payload.get("use_xvector_only").is_none());
+    fn account_tts_serializes_defaults_and_does_not_repeat_an_invalid_success() {
+        let mut agents = Server::new();
+        let mut product = Server::new();
+        let lookup = access(&mut agents, false, 1);
+        let included = agents.mock("POST", Matcher::Any).expect(0).create();
+        let tts = product
+            .mock("POST", "/api/flow/text-to-speech")
+            .match_body(Matcher::Json(
+                json!({"text":"hello", "mode":"custom", "language":"Auto"}),
+            ))
+            .with_body("invalid")
+            .expect(1)
+            .create();
+        let client = HyperCliClient::new_with_product_api_base(
+            config(&agents),
+            Url::parse(&product.url()).unwrap(),
+        )
+        .unwrap();
+        let result = client
+            .renders()
+            .text_to_speech(&TextToSpeechRequest::new("hello"));
+        assert!(matches!(result, Err(HyperCliError::InvalidResponse(_))));
+        lookup.assert();
+        included.assert();
+        tts.assert();
     }
 }

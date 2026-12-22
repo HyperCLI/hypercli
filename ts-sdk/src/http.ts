@@ -265,7 +265,7 @@ export async function responseAPIError(
  * Handle API response, raise on error
  */
 async function handleResponse<T = any>(response: Response, method?: string): Promise<T> {
-  if (response.status >= 400) {
+  if (response.status < 200 || response.status >= 300) {
     throw await responseAPIError(response, method);
   }
 

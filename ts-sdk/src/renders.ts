@@ -4,6 +4,8 @@
 import type { HTTPClient } from './http.js';
 import { APIError } from './errors.js';
 
+const renderSubmissionOptions = { redirect: 'error', retries: 1 } as const;
+
 export interface Render {
   renderId: string;
   state: string;
@@ -70,13 +72,13 @@ export class Renders {
   async submit(family: string, template: string, inputs: Record<string, unknown> = {}): Promise<Render> {
     const params = { family, template, inputs };
     if (await this.hasIncludedRender()) {
-      return renderFromDict(await this.http.post('/agents/flow/catalog', params, { retries: 1 }));
+      return renderFromDict(await this.http.post('/agents/flow/catalog', params, renderSubmissionOptions));
     }
     return this.create(params);
   }
 
   private async hasIncludedRender(): Promise<boolean> {
-    const access = await this.authHttp.get('/agents/flow/access');
+    const access = await this.authHttp.get('/agents/flow/access', undefined, { redirect: 'error' });
     if (!access || typeof access.render !== 'boolean') {
       throw new Error('Invalid render entitlement response');
     }
@@ -87,7 +89,7 @@ export class Renders {
     const primary = (await this.hasIncludedRender())
       ? `/agents/flow/${flowType}`
       : `/api/flow/${flowType}`;
-    return this.http.post(primary, payload, { retries: 1 });
+    return this.http.post(primary, payload, renderSubmissionOptions);
   }
 
   private async getRender(renderId: string, status: boolean = false): Promise<any> {
@@ -171,7 +173,7 @@ export class Renders {
       payload.tags = [...tags];
     }
 
-    const data = await this.http.post('/api/renders', payload, { retries: 1 });
+    const data = await this.http.post('/api/renders', payload, renderSubmissionOptions);
     return renderFromDict(data);
   }
 

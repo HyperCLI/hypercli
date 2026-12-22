@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Renders } from '../src/renders.js';
 import { HTTPClient } from '../src/http.js';
@@ -5,6 +8,59 @@ import { APIError } from '../src/errors.js';
 
 describe('render catalog transport', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it.each([
+    [301, true], [302, true], [303, true], [307, true], [308, true],
+    [307, false], [300, false],
+  ] as const)('rejects HTTP %i on access and every submission route (Location=%s)', async (status, location) => {
+    const calls: string[] = [];
+    let included: boolean | undefined;
+    const access = 'GET /agents/flow/access';
+    const server = createServer((req, res) => {
+      req.resume();
+      const call = `${req.method} ${req.url}`;
+      calls.push(call);
+      res.setHeader('Content-Type', 'application/json');
+      if (call === access && included !== undefined) {
+        res.end(JSON.stringify({ render: included }));
+        return;
+      }
+      if (req.url !== '/target') {
+        res.statusCode = status;
+        // Fetch passes 300 through to the JSON handler even with redirect: 'error'.
+        if (location) res.setHeader('Location', '/target');
+      }
+      res.end(JSON.stringify({ render: false, id: 'unexpected', state: 'pending' }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const renders = new Renders(new HTTPClient(base, ''));
+      const submit = () => renders.submit('qwen21', 'sample');
+      const flow = () => renders.flow('text-to-image', {});
+      async function rejected(run: () => Promise<unknown>, ...expected: string[]) {
+        calls.length = 0;
+        const result = run();
+        if (status === 300) await expect(result).rejects.toMatchObject({ statusCode: status });
+        else await expect(result).rejects.toThrow();
+        expect(calls).toEqual(expected);
+      }
+      await rejected(submit, access);
+      await rejected(flow, access);
+      included = true;
+      await rejected(submit, access, 'POST /agents/flow/catalog');
+      await rejected(flow, access, 'POST /agents/flow/text-to-image');
+      included = false;
+      await rejected(submit, access, 'POST /api/renders');
+      await rejected(flow, access, 'POST /api/flow/text-to-image');
+      await rejected(() => renders.create({}), 'POST /api/renders');
+      if (!location) await rejected(() => renders.catalog(), 'GET /agents/flow/catalog');
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
 
   it.each([false, true])('real transport attempts each submission once (included=%s)', async (included) => {
     const posts: string[] = [];

@@ -91,7 +91,7 @@ def _truncate_for_log(value: str, limit: int = 1000) -> str:
 
 def _handle_response(response: httpx.Response) -> Any:
     """Handle API response, raise on error"""
-    if response.status_code >= 400:
+    if not response.is_success:
         try:
             detail = response.json().get("detail", response.text)
         except Exception:

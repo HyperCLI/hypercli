@@ -47,6 +47,19 @@ Configuration reads `HYPER_API_KEY` and the shared `~/.hypercli/config`, with
 `HYPER_AGENTS_API_KEY` as the runtime fallback. Agent control can be selected
 independently through `HYPER_AGENTS_API_BASE`.
 
+## Render billing
+
+`client.renders().create_flow(...)` and the named flow helpers check
+`GET /agents/flow/access` before each submission. A `render: true` response
+selects the included route. **`render: false` selects account billing and
+can incur a charge.** Failed or malformed checks stop the submission.
+`client.renders().create(...)` goes directly to the account API.
+
+The SDK sends one submission POST. If an included request fails, the SDK
+returns the error without trying the account route. A timeout can mean the
+server accepted the request. Check existing renders before submitting again.
+If you inject your own HTTP clients, disable redirects on both clients.
+
 The client includes blocking API methods. Construct and drop it outside a
 Tokio runtime; its async session API shares the configured HTTP transport.
 

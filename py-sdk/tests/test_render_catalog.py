@@ -47,6 +47,35 @@ def test_failed_entitlement_discovery_never_submits_paid(reply):
 
 
 @pytest.mark.parametrize("included", [False, True])
+@pytest.mark.parametrize("redirect_method,status", [("GET", 302), ("POST", 307)])
+def test_submit_rejects_json_redirects(monkeypatch, caplog, included, redirect_method, status):
+    calls = []
+
+    def respond(request):
+        calls.append((request.method, request.url.path))
+        body = {"render": included} if request.method == "GET" else {"id": "render-1", "state": "queued"}
+        if request.method == redirect_method:
+            return httpx.Response(status, json={**body, "detail": "private-link"}, headers={"Location": "/other"})
+        return httpx.Response(200, json=body)
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    http = HTTPClient("https://unit.invalid", "unit")
+    try:
+        with pytest.raises(APIError) as error:
+            Renders(http).submit("qwen21", "sample")
+    finally:
+        http.close()
+
+    assert error.value.status_code == status
+    assert "private-link" not in caplog.text
+    expected = [("GET", "/agents/flow/access")]
+    if redirect_method == "POST":
+        expected.append(("POST", "/agents/flow/catalog" if included else "/api/renders"))
+    assert calls == expected
+
+
+@pytest.mark.parametrize("included", [False, True])
 def test_real_transport_submissions_are_attempted_once(monkeypatch, included):
     posts = []
     monkeypatch.setattr(httpx.Client, "get", lambda self, url, **kwargs: httpx.Response(200, json={"render": included}))

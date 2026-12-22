@@ -204,7 +204,6 @@ pub struct HyperCliClient {
     pub(crate) http: HttpClient,
     pub(crate) async_http: AsyncHttpClient,
     trace_file: Option<PathBuf>,
-    pub(crate) auth_me_cache: std::sync::OnceLock<Option<AuthMe>>,
 }
 
 #[derive(Debug, Error)]
@@ -715,7 +714,6 @@ impl HyperCliClient {
             http,
             async_http,
             trace_file: config.trace_file,
-            auth_me_cache: std::sync::OnceLock::new(),
         })
     }
 
@@ -1650,12 +1648,9 @@ impl HyperCliClient {
         crate::jobs::JobsClient { client: self }
     }
 
-    /// Renders/flow API with subscription-capability routing.
+    /// Renders/flow API with current render entitlement routing.
     pub fn renders(&self) -> crate::renders::RendersClient<'_> {
-        crate::renders::RendersClient {
-            client: self,
-            auth_me: &self.auth_me_cache,
-        }
+        crate::renders::RendersClient { client: self }
     }
 
     /// Product billing API (`{product}/api/balance`, `{product}/api/tx`).
