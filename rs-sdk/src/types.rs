@@ -2874,12 +2874,14 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
                     .unwrap_or_default()
                     .trim()
                     .to_owned();
-                let agent_id = object
-                    .get("agent_id")
-                    .and_then(Value::as_str)
-                    .or_else(|| object.get("agentId").and_then(Value::as_str))
-                    .or(wire.agent_id.as_deref())
-                    .map(ToOwned::to_owned);
+                let alias = object.get("agentId").and_then(Value::as_str);
+                let agent_id = match object.get("agent_id").and_then(Value::as_str) {
+                    Some("") => alias,
+                    Some(id) => Some(id),
+                    None => alias.or(wire.agent_id.as_deref()),
+                }
+                .filter(|id| !id.is_empty())
+                .map(ToOwned::to_owned);
                 if runtime.is_empty() {
                     None
                 } else {
@@ -2893,7 +2895,11 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
                 } else {
                     Some(RuntimeIdentity {
                         runtime,
-                        agent_id: wire.agent_id.or(wire.runtime_agent_id),
+                        agent_id: wire
+                            .agent_id
+                            .filter(nonempty)
+                            .or(wire.runtime_agent_id)
+                            .filter(nonempty),
                     })
                 }
             }
@@ -3042,10 +3048,25 @@ impl<'de> Deserialize<'de> for AgentCapacity {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::{value, MapAccess, SeqAccess, Visitor};
 
+        #[derive(Default, Deserialize)]
+        struct Envelope {
+            items: Vec<Deployment>,
+            total_agents: Option<u32>,
+            #[serde(default)]
+            max_agents_per_account: u32,
+            running_agents: Option<u32>,
+            #[serde(default)]
+            slots: BTreeMap<String, AgentSlotInventory>,
+            #[serde(default)]
+            agent_slots: Vec<AgentSlot>,
+            #[serde(default)]
+            pooled_tpd: u64,
+        }
+
         // Dispatch by shape so malformed rows retain their original decode errors.
         struct Inventory;
         impl<'de> Visitor<'de> for Inventory {
-            type Value = AgentCapacity;
+            type Value = Envelope;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("a deployment array or an object containing items")
@@ -3053,43 +3074,41 @@ impl<'de> Deserialize<'de> for AgentCapacity {
 
             fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
                 let items = Vec::deserialize(value::SeqAccessDeserializer::new(seq))?;
-                Ok(AgentCapacity {
-                    total_agents: u32::try_from(items.len()).map_err(serde::de::Error::custom)?,
+                Ok(Envelope {
                     items,
                     ..Default::default()
                 })
             }
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                #[derive(Deserialize)]
-                struct Envelope {
-                    items: Vec<Deployment>,
-                    #[serde(default)]
-                    total_agents: u32,
-                    #[serde(default)]
-                    max_agents_per_account: u32,
-                    #[serde(default)]
-                    running_agents: u32,
-                    #[serde(default)]
-                    slots: BTreeMap<String, AgentSlotInventory>,
-                    #[serde(default)]
-                    agent_slots: Vec<AgentSlot>,
-                    #[serde(default)]
-                    pooled_tpd: u64,
-                }
-                let page = Envelope::deserialize(value::MapAccessDeserializer::new(map))?;
-                Ok(AgentCapacity {
-                    items: page.items,
-                    total_agents: page.total_agents,
-                    max_agents_per_account: page.max_agents_per_account,
-                    running_agents: page.running_agents,
-                    slots: page.slots,
-                    agent_slots: page.agent_slots,
-                    pooled_tpd: page.pooled_tpd,
-                })
+                Envelope::deserialize(value::MapAccessDeserializer::new(map))
             }
         }
-        deserializer.deserialize_any(Inventory)
+        let page = deserializer.deserialize_any(Inventory)?;
+        let total_agents = match page.total_agents {
+            Some(count) => count,
+            None => u32::try_from(page.items.len()).map_err(serde::de::Error::custom)?,
+        };
+        let running_agents = match page.running_agents {
+            Some(count) => count,
+            None => {
+                let active = page
+                    .items
+                    .iter()
+                    .filter(|item| !is_agent_runtime_inactive_state(&item.state))
+                    .count();
+                u32::try_from(active).map_err(serde::de::Error::custom)?
+            }
+        };
+        Ok(Self {
+            items: page.items,
+            total_agents,
+            max_agents_per_account: page.max_agents_per_account,
+            running_agents,
+            slots: page.slots,
+            agent_slots: page.agent_slots,
+            pooled_tpd: page.pooled_tpd,
+        })
     }
 }
 

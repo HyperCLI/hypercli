@@ -3524,11 +3524,29 @@ impl HyperCliClient {
         self.send_json("remove_deployment_route", "DELETE", &url, None, builder)
     }
 
+    /// Maximum raw stdin length for a buffered deployment exec.
+    pub const AGENT_EXEC_STDIN_MAX_BYTES: usize = 262_144;
+
+    /// Execute once without supplying stdin.
     pub async fn exec_deployment(
         &self,
         deployment_id: &str,
         request: &ExecDeploymentRequest,
     ) -> Result<ExecDeploymentResponse, HyperCliError> {
+        self.exec_deployment_with_stdin(deployment_id, request, None)
+            .await
+    }
+
+    /// Execute literal argv once, optionally supplying up to 262,144 bytes of stdin.
+    /// `None` omits stdin; `Some(&[])` explicitly supplies empty input.
+    pub async fn exec_deployment_with_stdin(
+        &self,
+        deployment_id: &str,
+        request: &ExecDeploymentRequest,
+        stdin: Option<&[u8]>,
+    ) -> Result<ExecDeploymentResponse, HyperCliError> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
         let command = &request.command;
         if command.is_empty()
             || command[0].is_empty()
@@ -3540,15 +3558,21 @@ impl HyperCliClient {
                 "invalid exec request".into(),
             ));
         }
+        let mut payload = json!(request);
+        if let Some(bytes) = stdin {
+            if bytes.len() > Self::AGENT_EXEC_STDIN_MAX_BYTES {
+                return Err(HyperCliError::InvalidResponse(format!(
+                    "exec stdin exceeds {} bytes",
+                    Self::AGENT_EXEC_STDIN_MAX_BYTES
+                )));
+            }
+            payload["stdin"] = Value::String(STANDARD.encode(bytes));
+        }
         let v = self
             .one_shot(
                 deployment_id,
                 "exec",
-                Some(json!({
-                    "command": command,
-                    "timeout": request.timeout,
-                    "dry_run": request.dry_run,
-                })),
+                Some(payload),
                 Duration::from_secs(u64::from(request.timeout) + 10),
             )
             .await?;

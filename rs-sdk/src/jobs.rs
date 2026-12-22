@@ -5,6 +5,7 @@
 //! `elapsed`/`time_left` derivation, and the `find_job` helper.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
@@ -716,7 +717,8 @@ impl JobsClient<'_> {
     ///
     /// Validation mirrors the Python SDK: the argv list must be nonempty with
     /// a nonempty executable, contain no NUL bytes, total at most 65536 UTF-8
-    /// bytes, and pass a timeout of 1-300 seconds.
+    /// bytes, and pass a timeout of 1-300 seconds. The HTTP deadline allows
+    /// at least the requested runtime plus ten seconds for the response.
     pub fn exec(
         &self,
         job_id: &str,
@@ -739,6 +741,10 @@ impl JobsClient<'_> {
         }
         let url = self.url(&format!("/{job_id}/exec"));
         let request = json!({ "command": command, "timeout": timeout });
+        let deadline = self
+            .client
+            .request_timeout
+            .max(Duration::from_secs(u64::from(timeout) + 10));
         self.client.send_json(
             "jobs.exec",
             "POST",
@@ -747,6 +753,7 @@ impl JobsClient<'_> {
             self.client
                 .http
                 .post(&url)
+                .timeout(deadline)
                 .bearer_auth(self.client.api_key.expose_secret())
                 .json(&request),
         )

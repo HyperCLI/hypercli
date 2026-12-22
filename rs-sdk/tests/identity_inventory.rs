@@ -52,6 +52,27 @@ fn bare_inventory_retains_the_rows() {
 }
 
 #[test]
+fn inventory_derives_only_unreported_counts() {
+    let items = json!([
+        {"id":"a","state":"RUNNING"}, {"id":"b","state":"STARTING"},
+        {"id":"c","state":"stopped"}, {"id":"d","state":"ARCHIVING"}
+    ]);
+    for (data, expected) in [
+        (items.clone(), (4, 2)),
+        (json!({"items":items}), (4, 2)),
+        (
+            json!({"items":items,"total_agents":null,"running_agents":null}),
+            (4, 2),
+        ),
+        (json!({"items":items,"total_agents":0}), (0, 2)),
+        (json!({"items":items,"running_agents":0}), (4, 0)),
+    ] {
+        let page: AgentCapacity = serde_json::from_value(data).unwrap();
+        assert_eq!((page.total_agents, page.running_agents), expected);
+    }
+}
+
+#[test]
 fn inventory_preserves_resource_values_timestamps_and_capacity() {
     let inventory: AgentCapacity = serde_json::from_value(json!({
         "total_agents": 9, "running_agents": 3, "items": [
@@ -105,6 +126,10 @@ fn auth_runtime_accepts_both_id_aliases() {
     for data in [
         json!({"user_id":"u","runtime":{"runtime":"agent","agentId":"a"}}),
         json!({"user_id":"u","runtime":"agent","runtime_agent_id":"a"}),
+        json!({"user_id":"u","runtime":{"runtime":"agent","agent_id":"","agentId":"a"}}),
+        json!({"user_id":"u","runtime":"agent","agent_id":"","runtime_agent_id":"a"}),
+        json!({"user_id":"u","runtime":{"runtime":"agent","agent_id":"a","agentId":"b"}}),
+        json!({"user_id":"u","runtime":"agent","agent_id":"a","runtime_agent_id":"b"}),
     ] {
         let auth: AuthMe = serde_json::from_value(data).unwrap();
         assert_eq!(auth.runtime_agent_id(), Some("a"));
@@ -113,6 +138,11 @@ fn auth_runtime_accepts_both_id_aliases() {
         serde_json::from_value(json!({"user_id":"u","runtime_agent_id":"a"})).unwrap();
     assert!(!owner.is_runtime_agent());
     assert_eq!(owner.runtime_agent_id(), None);
+    let nested: AuthMe = serde_json::from_value(json!({
+        "user_id":"u","runtime":{"runtime":"agent","agent_id":""},"agent_id":"unrelated"
+    }))
+    .unwrap();
+    assert_eq!(nested.runtime_agent_id(), None);
 }
 
 #[test]
