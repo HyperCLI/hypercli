@@ -47,12 +47,19 @@ mod runners;
 mod runtime_auth;
 /// Download, verify, and atomically replace a standalone release binary.
 pub mod self_update;
+mod session_files;
 mod session_observer;
 mod session_opening;
 mod session_operations;
 pub use session_operations::{
     PromptCapabilityStatus, ResubmitState, RoomEvent, RoomEventPhase, RoomEventType,
     SessionMessageResubmit, SessionOperationError, SessionPromptCapabilities,
+};
+pub use session_files::{
+    resolve_session_file_modified_since, SessionFileListOptions, SessionFilePage,
+    SessionFileProcessingState, SessionFileSelector, SessionFileShare, SessionFileStat,
+    SessionFileSyncFailure, SessionFileSyncOptions, SessionFileSyncReport, SessionFileUploader,
+    SessionFilesClient,
 };
 mod sessions;
 mod skills_catalog;
