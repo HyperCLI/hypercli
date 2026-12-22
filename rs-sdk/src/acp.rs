@@ -1569,7 +1569,7 @@ mod tests {
                 "x-caller-transport",
                 reqwest::header::HeaderValue::from_static("injected"),
             );
-            let platform = HyperCliClient::with_http_clients(
+            let platform = HyperCliClient::with_http_builders(
                 crate::ClientConfig {
                     api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
                     api_key: secrecy::SecretString::from("test-key"),
@@ -1577,15 +1577,10 @@ mod tests {
                     timeout: None,
                 },
                 Url::parse(&http.url()).unwrap(),
-                reqwest::blocking::Client::builder()
-                    .no_proxy()
-                    .build()
-                    .unwrap(),
+                reqwest::blocking::Client::builder().no_proxy(),
                 reqwest::Client::builder()
                     .no_proxy()
-                    .default_headers(headers)
-                    .build()
-                    .unwrap(),
+                    .default_headers(headers),
             )
             .unwrap();
             let expected = explicit.clone().map(Value::Array).unwrap_or_else(|| {
@@ -1720,8 +1715,7 @@ mod tests {
             "x-caller-transport",
             reqwest::header::HeaderValue::from_static("injected"),
         );
-        // Construct/drop the blocking parent transport outside Tokio.
-        let platform = HyperCliClient::with_http_clients(
+        let platform = HyperCliClient::with_http_builders(
             crate::ClientConfig {
                 api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
                 api_key: secrecy::SecretString::from("test-key"),
@@ -1729,12 +1723,10 @@ mod tests {
                 timeout: None,
             },
             Url::parse(&http.url()).unwrap(),
-            reqwest::blocking::Client::new(),
+            reqwest::blocking::Client::builder().no_proxy(),
             reqwest::Client::builder()
                 .no_proxy()
-                .default_headers(headers)
-                .build()
-                .unwrap(),
+                .default_headers(headers),
         )
         .unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -3126,7 +3118,7 @@ mod tests {
             .with_body(r#"{"cwd":"/launch/default"}"#)
             .expect(1)
             .create();
-        let platform = HyperCliClient::with_http_clients(
+        let platform = HyperCliClient::with_http_builders(
             crate::ClientConfig {
                 api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
                 api_key: secrecy::SecretString::from("test-key"),
@@ -3134,11 +3126,8 @@ mod tests {
                 timeout: None,
             },
             Url::parse(&http.url()).unwrap(),
-            reqwest::blocking::Client::builder()
-                .no_proxy()
-                .build()
-                .unwrap(),
-            reqwest::Client::builder().no_proxy().build().unwrap(),
+            reqwest::blocking::Client::builder().no_proxy(),
+            reqwest::Client::builder().no_proxy(),
         )
         .unwrap();
         let verbatim = "  default cwd opening\r\n";
@@ -3599,7 +3588,7 @@ mod tests {
             .with_body_from_request(move |_| served.lock().unwrap().clone().into_bytes())
             .expect(2)
             .create();
-        let platform = HyperCliClient::with_http_clients(
+        let platform = HyperCliClient::with_http_builders(
             crate::ClientConfig {
                 api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
                 api_key: secrecy::SecretString::from("test-key"),
@@ -3607,11 +3596,8 @@ mod tests {
                 timeout: None,
             },
             Url::parse(&http.url()).unwrap(),
-            reqwest::blocking::Client::builder()
-                .no_proxy()
-                .build()
-                .unwrap(),
-            reqwest::Client::builder().no_proxy().build().unwrap(),
+            reqwest::blocking::Client::builder().no_proxy(),
+            reqwest::Client::builder().no_proxy(),
         )
         .unwrap();
 

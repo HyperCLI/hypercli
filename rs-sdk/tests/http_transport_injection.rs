@@ -1,27 +1,23 @@
 //! Caller-owned HTTP policy must reach both ordinary API calls and JWT issuance.
 //! No app preferences or proxy defaults belong in the SDK.
 use hypercli_sdk::{
-    issue_api_key_from_jwt_with_http_clients, ClientConfig, HyperCliClient,
+    issue_api_key_from_jwt_with_http_builders, ClientConfig, HyperCliClient,
     IssueApiKeyFromJwtOptions,
 };
 use reqwest::header::{HeaderMap, HeaderValue};
 use secrecy::SecretString;
 use url::Url;
 
-fn clients() -> (reqwest::blocking::Client, reqwest::Client) {
+fn builders() -> (reqwest::blocking::ClientBuilder, reqwest::ClientBuilder) {
     let mut headers = HeaderMap::new();
     headers.insert("x-caller-transport", HeaderValue::from_static("injected"));
     (
         reqwest::blocking::Client::builder()
             .no_proxy()
-            .default_headers(headers.clone())
-            .build()
-            .unwrap(),
+            .default_headers(headers.clone()),
         reqwest::Client::builder()
             .no_proxy()
-            .default_headers(headers)
-            .build()
-            .unwrap(),
+            .default_headers(headers),
     )
 }
 
@@ -35,8 +31,8 @@ fn custom_http_client_is_used_for_authenticated_requests() {
         .with_status(200)
         .with_body("[]")
         .create();
-    let (http, async_http) = clients();
-    let client = HyperCliClient::with_http_clients(
+    let (http, async_http) = builders();
+    let client = HyperCliClient::with_http_builders(
         ClientConfig {
             api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
             api_key: SecretString::from("test-key"),
@@ -63,9 +59,9 @@ fn jwt_issuance_uses_the_same_injected_transport_contract() {
         .create();
     let mut options = IssueApiKeyFromJwtOptions::new(vec!["agents:*".into()]);
     options.api_url = Some(server.url());
-    let (http, async_http) = clients();
+    let (http, async_http) = builders();
     let issued =
-        issue_api_key_from_jwt_with_http_clients("test-jwt", options, http, async_http).unwrap();
+        issue_api_key_from_jwt_with_http_builders("test-jwt", options, http, async_http).unwrap();
     assert_eq!(issued.api_key.as_deref(), Some("test-issued"));
     response.assert();
 }

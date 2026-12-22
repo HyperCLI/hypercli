@@ -641,26 +641,6 @@ impl HyperCliClient {
         Self::new_with_timeout(config, timeout)
     }
 
-    /// `reqwest::blocking::Client::build` drops its internal tokio runtime
-    /// inline, which panics when called from inside an async context; Tauri
-    /// commands run on one, so build on a plain thread there.
-    fn build_blocking_client(timeout: std::time::Duration) -> Result<HttpClient, reqwest::Error> {
-        if runtime::Handle::try_current().is_err() {
-            return HttpClient::builder()
-                .timeout(timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .build();
-        }
-        std::thread::spawn(move || {
-            HttpClient::builder()
-                .timeout(timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-        })
-        .join()
-        .expect("blocking client build thread panicked")
-    }
-
     pub fn new_with_timeout(
         config: ClientConfig,
         timeout: std::time::Duration,
@@ -687,25 +667,38 @@ impl HyperCliClient {
         timeout: std::time::Duration,
         product_base: Url,
     ) -> Result<Self, HyperCliError> {
-        let http = Self::build_blocking_client(timeout)
-            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
-        let async_http = AsyncHttpClient::builder()
-            .timeout(timeout)
+        Self::with_http_builders(
+            config,
+            product_base,
+            HttpClient::builder().timeout(timeout),
+            AsyncHttpClient::builder().timeout(timeout),
+        )
+    }
+
+    /// Construct with caller-configured HTTP builders and an explicit product base.
+    /// Builder timeouts, TLS and proxy settings are preserved. The SDK disables
+    /// redirects on both transports so only the requested endpoint can respond.
+    /// This does not configure native WebSocket connections.
+    pub fn with_http_builders(
+        config: ClientConfig,
+        product_base: Url,
+        http: reqwest::blocking::ClientBuilder,
+        async_http: reqwest::ClientBuilder,
+    ) -> Result<Self, HyperCliError> {
+        // reqwest's blocking builder cannot run inside a Tokio runtime.
+        let build = move || http.redirect(reqwest::redirect::Policy::none()).build();
+        let http = if runtime::Handle::try_current().is_ok() {
+            std::thread::spawn(build)
+                .join()
+                .expect("blocking client build thread panicked")
+        } else {
+            build()
+        }
+        .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+        let async_http = async_http
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
-        Self::with_http_clients(config, product_base, http, async_http)
-    }
-
-    /// Construct with caller-owned HTTP transports and explicit product base.
-    /// The caller owns transport timeouts, redirects, TLS and proxy policy.
-    /// This does not configure native WebSocket connections.
-    pub fn with_http_clients(
-        config: ClientConfig,
-        product_base: Url,
-        http: HttpClient,
-        async_http: AsyncHttpClient,
-    ) -> Result<Self, HyperCliError> {
         Ok(Self {
             product_base,
             api_base: crate::config::normalize_explicit_agents_api_base(config.api_base.as_str())
@@ -6502,6 +6495,46 @@ mod tests {
         let mut server = Server::new_async().await;
         let token=server.mock("POST","/agents/deployments/deployment-1/exec/token").match_header("authorization","Bearer test-credential").with_status(200).with_header("content-type","application/json").with_body(json!({"agent_id":"deployment-1","token":"exec-token","expires_at":"2026-08-16T00:00:00Z","ws_url":ws_url}).to_string()).create_async().await;
         (server, token, task)
+    }
+
+    #[tokio::test]
+    async fn injected_async_transport_preserves_headers_and_refuses_redirects() {
+        let mut server = Server::new_async().await;
+        let original = server
+            .mock("GET", "/agents/probe")
+            .match_header("user-agent", "caller-policy")
+            .with_status(302)
+            .with_header("location", "/elsewhere")
+            .create_async()
+            .await;
+        let target = server
+            .mock("GET", "/elsewhere")
+            .with_body("{}")
+            .expect(0)
+            .create_async()
+            .await;
+        let client = HyperCliClient::with_http_builders(
+            ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_key: SecretString::from("test-key"),
+                trace_file: None,
+                timeout: None,
+            },
+            Url::parse(&server.url()).unwrap(),
+            HttpClient::builder().no_proxy(),
+            AsyncHttpClient::builder()
+                .no_proxy()
+                .user_agent("caller-policy")
+                .redirect(reqwest::redirect::Policy::limited(5)),
+        )
+        .unwrap();
+        let error = client
+            .async_get_json::<serde_json::Value>("probe")
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), Some(StatusCode::FOUND));
+        original.assert_async().await;
+        target.assert_async().await;
     }
 
     async fn client_for_async_test(server: &mockito::ServerGuard) -> HyperCliClient {

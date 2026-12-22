@@ -373,8 +373,7 @@ impl RendersClient<'_> {
     ) -> Result<Render, HyperCliError> {
         let bytes = serde_json::to_vec(payload)
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
-        // A reader body cannot be cloned by send_with_retry or replayed by
-        // reqwest on a 307/308, even with a caller-provided HTTP client.
+        // A reader body cannot be cloned by send_with_retry.
         let len = bytes.len() as u64;
         let data = self.client.send_json(
             operation,
@@ -681,21 +680,97 @@ mod tests {
         }
     }
 
+    fn injected_client(server: &Server) -> HyperCliClient {
+        HyperCliClient::with_http_builders(
+            config(server),
+            Url::parse(&server.url()).unwrap(),
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::limited(5)),
+            reqwest::Client::builder().no_proxy(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn redirected_access_cannot_select_account_billing() {
+        for status in [301, 302, 303, 307, 308] {
+            let mut server = Server::new();
+            let lookup = server
+                .mock("GET", "/agents/flow/access")
+                .with_status(status)
+                .with_header("location", "/elsewhere")
+                .create();
+            let target = server
+                .mock("GET", "/elsewhere")
+                .with_body(r#"{"render":false}"#)
+                .expect(0)
+                .create();
+            let account = server
+                .mock("POST", "/api/flow/text-to-image")
+                .with_body(r#"{"id":"charged","state":"pending"}"#)
+                .expect(0)
+                .create();
+            let included = server
+                .mock("POST", "/agents/flow/text-to-image")
+                .expect(0)
+                .create();
+            let error = injected_client(&server)
+                .renders()
+                .create_flow("text-to-image", &json!({}))
+                .unwrap_err();
+            assert_eq!(error.status().unwrap().as_u16() as usize, status);
+            lookup.assert();
+            target.assert();
+            account.assert();
+            included.assert();
+        }
+    }
+
+    fn assert_write_redirect_rejected(status: usize) {
+        let mut server = Server::new();
+        let lookup = access(&mut server, true, 1);
+        let post = server
+            .mock("POST", "/agents/flow/text-to-image")
+            .with_status(status)
+            .with_header("location", "/elsewhere")
+            .create();
+        let target = server
+            .mock("GET", "/elsewhere")
+            .with_body(r#"{"id":"unrelated","state":"pending"}"#)
+            .expect(0)
+            .create();
+        let unexpected = server.mock("POST", Matcher::Any).expect(0).create();
+        let error = injected_client(&server)
+            .renders()
+            .create_flow("text-to-image", &json!({}))
+            .unwrap_err();
+        assert_eq!(error.status().unwrap().as_u16() as usize, status);
+        for mock in [lookup, post, target, unexpected] {
+            mock.assert();
+        }
+    }
+
+    #[test]
+    fn write_redirect_301_cannot_become_successful_get() {
+        assert_write_redirect_rejected(301);
+    }
+
+    #[test]
+    fn write_redirect_302_cannot_become_successful_get() {
+        assert_write_redirect_rejected(302);
+    }
+
+    #[test]
+    fn write_redirect_303_cannot_become_successful_get() {
+        assert_write_redirect_rejected(303);
+    }
+
     #[test]
     fn redirects_cannot_replay_submissions() {
-        for injected in [false, true] {
+        for make_client in [client, injected_client] {
             let mut server = Server::new();
-            let client = if injected {
-                HyperCliClient::with_http_clients(
-                    config(&server),
-                    Url::parse(&server.url()).unwrap(),
-                    reqwest::blocking::Client::new(),
-                    reqwest::Client::new(),
-                )
-                .unwrap()
-            } else {
-                client(&server)
-            };
+            let client = make_client(&server);
             let lookup = access(&mut server, true, 1);
             let target = server
                 .mock("POST", "/api/flow/text-to-speech")

@@ -13,7 +13,7 @@ use url::Url;
 fn client(server: &mockito::ServerGuard) -> HyperCliClient {
     let mut headers = HeaderMap::new();
     headers.insert("x-caller-transport", HeaderValue::from_static("injected"));
-    HyperCliClient::with_http_clients(
+    HyperCliClient::with_http_builders(
         ClientConfig {
             api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
             api_key: SecretString::from("test-key"),
@@ -21,15 +21,10 @@ fn client(server: &mockito::ServerGuard) -> HyperCliClient {
             timeout: None,
         },
         Url::parse(&server.url()).unwrap(),
-        reqwest::blocking::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap(),
+        reqwest::blocking::Client::builder().no_proxy(),
         reqwest::Client::builder()
             .no_proxy()
-            .default_headers(headers)
-            .build()
-            .unwrap(),
+            .default_headers(headers),
     )
     .unwrap()
 }

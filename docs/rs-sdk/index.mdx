@@ -58,7 +58,9 @@ can incur a charge.** Failed or malformed checks stop the submission.
 The SDK sends one submission POST. If an included request fails, the SDK
 returns the error without trying the account route. A timeout can mean the
 server accepted the request. Check existing renders before submitting again.
-If you inject your own HTTP clients, disable redirects on both clients.
+For custom TLS, timeouts or proxies, pass configured reqwest builders to
+`HyperCliClient::with_http_builders`. The SDK disables redirects on both
+transports before building them.
 
 The client includes blocking API methods. Construct and drop it outside a
 Tokio runtime; its async session API shares the configured HTTP transport.

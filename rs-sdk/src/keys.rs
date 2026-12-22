@@ -60,13 +60,13 @@ pub fn issue_api_key_from_jwt(
     issue_api_key_from_jwt_inner(jwt, options, None)
 }
 
-/// Issue a key using caller-owned HTTP transports. The caller supplies timeout,
-/// redirect, TLS and proxy policy; SDK defaults are unchanged for other callers.
-pub fn issue_api_key_from_jwt_with_http_clients(
+/// Issue a key with caller-configured timeouts, TLS and proxies.
+/// The SDK disables redirects on both HTTP builders.
+pub fn issue_api_key_from_jwt_with_http_builders(
     jwt: &str,
     options: IssueApiKeyFromJwtOptions,
-    http: reqwest::blocking::Client,
-    async_http: reqwest::Client,
+    http: reqwest::blocking::ClientBuilder,
+    async_http: reqwest::ClientBuilder,
 ) -> Result<ApiKey, IssueApiKeyError> {
     issue_api_key_from_jwt_inner(jwt, options, Some((http, async_http)))
 }
@@ -74,7 +74,7 @@ pub fn issue_api_key_from_jwt_with_http_clients(
 fn issue_api_key_from_jwt_inner(
     jwt: &str,
     options: IssueApiKeyFromJwtOptions,
-    clients: Option<(reqwest::blocking::Client, reqwest::Client)>,
+    builders: Option<(reqwest::blocking::ClientBuilder, reqwest::ClientBuilder)>,
 ) -> Result<ApiKey, IssueApiKeyError> {
     let token = jwt.trim();
     if token.is_empty() {
@@ -92,9 +92,9 @@ fn issue_api_key_from_jwt_inner(
         trace_file: None,
         timeout: Some(options.timeout),
     };
-    let client = match clients {
+    let client = match builders {
         Some((http, async_http)) => {
-            HyperCliClient::with_http_clients(config, product_base, http, async_http)
+            HyperCliClient::with_http_builders(config, product_base, http, async_http)
         }
         None => HyperCliClient::new_with_product_api_base(config, product_base),
     }?;

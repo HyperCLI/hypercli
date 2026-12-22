@@ -119,7 +119,7 @@ pub use jobs::{
     JobListPage, JobTags, JobsClient, TERMINAL_JOB_STATES,
 };
 pub use keys::{
-    issue_api_key_from_jwt, issue_api_key_from_jwt_with_http_clients, IssueApiKeyError,
+    issue_api_key_from_jwt, issue_api_key_from_jwt_with_http_builders, IssueApiKeyError,
     IssueApiKeyFromJwtOptions, KeysClient,
 };
 pub use mcp::build_additional_mcp_env;
