@@ -1357,9 +1357,6 @@ pub const BUZZ_RESERVED_ENV: &[&str] = &[
     "HYPER_ACP_TRACE_DB",
     "HYPER_ACP_CORS_ORIGIN",
     "CLAUDE_CODE_EXECUTABLE",
-    "HYPER_WORKSPACES_BOOT_SYNC",
-    "HYPER_WORKSPACES_SYNC_READY_ONLY",
-    "HYPER_WORKSPACES_SYNC_WORKSPACE",
 ];
 
 /// First-class Buzz ACP launch contract for a hosted coding runtime.
