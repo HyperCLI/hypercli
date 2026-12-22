@@ -193,9 +193,32 @@ async fn malformed_replies_and_wrong_identities_fail_closed() {
     assert!(api.delete("../x").await.unwrap_err().status().is_none());
 }
 
+#[test]
+fn typed_runner_patch_preserves_omission_null_and_value() {
+    use hypercli_sdk::{Nullable, RunnerAvatarPatch, RunnerUiPatch, RunnerUpdateRequest};
+    use serde_json::json;
+
+    let request = RunnerUpdateRequest {
+        ui: Some(Nullable::Value(RunnerUiPatch {
+            display_name: Some(Nullable::Null),
+            avatar: Some(Nullable::Value(RunnerAvatarPatch {
+                icon_index: Some(Nullable::Value(0)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })),
+    };
+    assert_eq!(
+        serde_json::to_value(request).unwrap(),
+        json!({"ui":{"display_name":null,"avatar":{"icon_index":0}}})
+    );
+}
+
 #[tokio::test]
 async fn registry_wire_contract() {
-    use hypercli_sdk::{RunnerDeleteError, RunnerUpdateRequest};
+    use hypercli_sdk::{
+        Nullable, RunnerAvatarPatch, RunnerDeleteError, RunnerUiPatch, RunnerUpdateRequest,
+    };
     use serde_json::json;
     let f: Value = serde_json::from_str(include_str!("fixtures/runner_registration.json")).unwrap();
     let id = f["runner_id"].as_str().unwrap();
@@ -241,13 +264,46 @@ async fn registry_wire_contract() {
         Some(true)
     );
     get.assert_async().await;
-    for body in [
-        json!({}),
-        json!({"ui":null}),
-        json!({"ui":{}}),
-        f["patch"].clone(),
-        json!({"ui":{"avatar":{"image":"img"}}}),
-        json!({"ui":{"avatar":null}}),
+    let ui = |patch| RunnerUpdateRequest {
+        ui: Some(Nullable::Value(patch)),
+    };
+    for (request, body) in [
+        (RunnerUpdateRequest::default(), json!({})),
+        (
+            RunnerUpdateRequest {
+                ui: Some(Nullable::Null),
+            },
+            json!({"ui":null}),
+        ),
+        (ui(RunnerUiPatch::default()), json!({"ui":{}})),
+        (
+            ui(RunnerUiPatch {
+                display_name: Some(Nullable::Null),
+                description: Some(Nullable::Value("Build box".into())),
+                avatar: Some(Nullable::Value(RunnerAvatarPatch {
+                    image: Some(Nullable::Null),
+                    icon_index: Some(Nullable::Value(0)),
+                })),
+            }),
+            f["patch"].clone(),
+        ),
+        (
+            ui(RunnerUiPatch {
+                avatar: Some(Nullable::Value(RunnerAvatarPatch {
+                    image: Some(Nullable::Value("img".into())),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }),
+            json!({"ui":{"avatar":{"image":"img"}}}),
+        ),
+        (
+            ui(RunnerUiPatch {
+                avatar: Some(Nullable::Null),
+                ..Default::default()
+            }),
+            json!({"ui":{"avatar":null}}),
+        ),
     ] {
         let mut response = f["base"].clone();
         if body["ui"].is_object() {
@@ -261,7 +317,6 @@ async fn registry_wire_contract() {
             .expect(1)
             .create_async()
             .await;
-        let request: RunnerUpdateRequest = serde_json::from_value(body.clone()).unwrap();
         let updated = api.update(id, &request).await.unwrap();
         if body == f["patch"] {
             assert_eq!(updated.meta.ui.unwrap().avatar.unwrap().icon_index, Some(0));

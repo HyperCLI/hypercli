@@ -4,7 +4,7 @@
 import type { HTTPClient } from './http.js';
 import { APIError } from './errors.js';
 
-const renderSubmissionOptions = { redirect: 'error', retries: 1 } as const;
+const renderSubmissionOptions = { singleTransmission: true } as const;
 
 export interface Render {
   renderId: string;

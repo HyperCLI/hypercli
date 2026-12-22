@@ -12,6 +12,19 @@ npm install @hypercli.com/sdk
 - `ws` - WebSocket client for log streaming
 - Node.js 18+ (uses native `fetch`)
 
+## Mutation delivery
+
+Render submissions and runner mutations use `singleTransmission: true`.
+For JSON requests, pass this option as the third argument to `HTTPClient.post`,
+`patch` or `delete` (use `undefined` for an omitted body). It forces one SDK
+attempt and rejects redirects. Node fetch receives a non-replayable stream
+to prevent automatic resubmission after HTTP 421, including for empty DELETE.
+JSON uploads may use chunked transfer encoding.
+
+Browsers retain ordinary fetch bodies. Browser fetch provides no portable way
+to disable internal 421 retries. If delivery is uncertain, check server state
+before retrying; this option cannot guarantee exactly-once processing.
+
 ## Vanilla ACP v1 (breaking API change)
 
 Standard form elicitation is available through `onElicitationRequest` or

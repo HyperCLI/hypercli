@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .config import get_agents_api_base_url
 from .http import APIError
@@ -32,21 +32,31 @@ class _Wire(BaseModel):
     model_config = ConfigDict(strict=True, hide_input_in_errors=True)
 
     @classmethod
-    def _parse(cls, data):
+    def _parse(cls, data, *, response=True):
         try:
-            return cls.model_validate(data)
+            return cls.model_validate(data, context={"response": response})
         except ValueError:
             pass
         # Raise outside the handler: ValidationError retains input even when hidden.
         raise ValueError("Invalid runner registry data")
 
 
-class RunnerAvatar(_Wire):
+class _UiFields(_Wire, extra="forbid", revalidate_instances="always"):
+    @model_validator(mode="before")
+    @classmethod
+    def _read_known_fields(cls, data, info: ValidationInfo):
+        # Ignore future response fields without silently dropping typos in patches.
+        if info.context and info.context.get("response") and isinstance(data, dict):
+            return {key: value for key, value in data.items() if key in cls.model_fields}
+        return data
+
+
+class RunnerAvatar(_UiFields):
     image: str | None = None
     icon_index: int | None = None
 
 
-class RunnerUiMeta(_Wire):
+class RunnerUiMeta(_UiFields):
     display_name: str | None = None
     description: str | None = None
     avatar: RunnerAvatar | None = None
@@ -198,25 +208,14 @@ class RunnersAPI:
             body["private"] = private
         return _runner(self._request("POST", body=body), runner_id)
 
-    def update(self, runner_id: str, *, ui: RunnerUiMeta | dict | None | object = _UNSET,
-               display_name: str | None | object = _UNSET, description: str | None | object = _UNSET,
-               avatar: RunnerAvatar | dict | None | object = _UNSET) -> Runner:
-        """Shallow UI merge. Omit to keep, pass None to clear a field. Avatar replaces the whole object."""
-        fields = {"display_name": display_name, "description": description, "avatar": avatar}
-        patch = {key: value for key, value in fields.items() if value is not _UNSET}
-        if patch:
-            if ui is not _UNSET:
-                raise ValueError("Supply ui or individual fields")
-            ui = patch
+    def update(self, runner_id: str, *, ui: RunnerUiMeta | dict | None | object = _UNSET) -> Runner:
+        """Merge UI fields shallowly. Omit a field to keep it, or set it to None to clear it.
+
+        A supplied avatar replaces the whole avatar. Omitted or None ui leaves metadata unchanged.
+        """
         body = {}
         if ui is not _UNSET:
-            if isinstance(ui, dict):
-                if ui.keys() - RunnerUiMeta.model_fields.keys():
-                    raise ValueError("Unknown runner UI field")
-                avatar = ui.get("avatar")
-                if isinstance(avatar, dict) and avatar.keys() - RunnerAvatar.model_fields.keys():
-                    raise ValueError("Unknown runner avatar field")
-            body["ui"] = None if ui is None else RunnerUiMeta._parse(ui).model_dump(exclude_unset=True)
+            body["ui"] = None if ui is None else RunnerUiMeta._parse(ui, response=False).model_dump(exclude_unset=True)
         return _runner(self._request("PATCH", runner_id, body), runner_id)
 
     def delete(self, runner_id: str) -> RunnerDeleteReceipt:

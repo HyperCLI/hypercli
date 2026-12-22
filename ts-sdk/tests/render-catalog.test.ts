@@ -11,8 +11,8 @@ describe('render catalog transport', () => {
 
   it.each([
     [301, true], [302, true], [303, true], [307, true], [308, true],
-    [307, false], [300, false],
-  ] as const)('rejects HTTP %i on access and every submission route (Location=%s)', async (status, location) => {
+    [307, false], [300, false], [421, false],
+  ] as const)('rejects HTTP %i on submission routes (Location=%s)', async (status, location) => {
     const calls: string[] = [];
     let included: boolean | undefined;
     const access = 'GET /agents/flow/access';
@@ -42,12 +42,15 @@ describe('render catalog transport', () => {
       async function rejected(run: () => Promise<unknown>, ...expected: string[]) {
         calls.length = 0;
         const result = run();
-        if (status === 300) await expect(result).rejects.toMatchObject({ statusCode: status });
+        if (status === 300 || status === 421) await expect(result).rejects.toMatchObject({ statusCode: status });
         else await expect(result).rejects.toThrow();
         expect(calls).toEqual(expected);
       }
-      await rejected(submit, access);
-      await rejected(flow, access);
+      // GETs keep ordinary fetch semantics, including possible 421 retries.
+      if (status !== 421) {
+        await rejected(submit, access);
+        await rejected(flow, access);
+      }
       included = true;
       await rejected(submit, access, 'POST /agents/flow/catalog');
       await rejected(flow, access, 'POST /agents/flow/text-to-image');
@@ -55,7 +58,7 @@ describe('render catalog transport', () => {
       await rejected(submit, access, 'POST /api/renders');
       await rejected(flow, access, 'POST /api/flow/text-to-image');
       await rejected(() => renders.create({}), 'POST /api/renders');
-      if (!location) await rejected(() => renders.catalog(), 'GET /agents/flow/catalog');
+      if (!location && status !== 421) await rejected(() => renders.catalog(), 'GET /agents/flow/catalog');
     } finally {
       server.close();
       await once(server, 'close');

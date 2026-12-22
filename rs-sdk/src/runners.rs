@@ -4,7 +4,7 @@ use secrecy::ExposeSecret;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::{HyperCliClient, HyperCliError};
+use crate::{HyperCliClient, HyperCliError, Nullable};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct RunnerPlatform {
@@ -83,62 +83,31 @@ pub struct RunnerAvatar {
     pub icon_index: Option<i64>,
 }
 
-// Missing => None; explicit null => Some(None). Avatar replaces the whole value.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<Option<T>>, D::Error> {
-    Option::deserialize(d).map(Some)
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A runner metadata PATCH. Omitted or null `ui` leaves metadata unchanged.
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct RunnerUpdateRequest {
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub ui: Option<Option<RunnerUiPatch>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Nullable<RunnerUiPatch>>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Omit a field to keep its value or send `Some(Nullable::Null)` to clear it.
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct RunnerUiPatch {
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub display_name: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub description: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub avatar: Option<Option<RunnerAvatarPatch>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<Nullable<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<Nullable<String>>,
+    /// A supplied avatar replaces the entire previous avatar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Nullable<RunnerAvatarPatch>>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct RunnerAvatarPatch {
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub image: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub icon_index: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<Nullable<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_index: Option<Nullable<i64>>,
 }
 
 #[derive(Debug, Deserialize)]

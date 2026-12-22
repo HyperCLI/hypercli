@@ -21,7 +21,7 @@ function traceLines(path: string): Array<Record<string, any>> {
   return readFileSync(path, 'utf-8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
 }
 
-it('appends redacted JSONL traces for successful requests', async () => {
+it.each([false, true])('appends redacted JSONL traces (singleTransmission=%s)', async (singleTransmission) => {
   const dir = scratch();
   const traceFile = join(dir, 'logs/http.jsonl');
   vi.stubEnv('HYPER_HTTP_TRACE_FILE', traceFile);
@@ -32,7 +32,9 @@ it('appends redacted JSONL traces for successful requests', async () => {
   vi.stubGlobal('fetch', fetchMock);
 
   const http = new HTTPClient('https://api.test.hypercli.dev/agents', 'hyper_api_fixture', 1000);
-  await http.post('/deployments/de-1/env', { api_key: 'super', registryAuth: 'docker', launch_config: { nested_token: 'x', image: 'nginx' } });
+  await http.post('/deployments/de-1/env', {
+    api_key: 'super', registryAuth: 'docker', launch_config: { nested_token: 'x', image: 'nginx' },
+  }, { singleTransmission });
 
   const lines = traceLines(traceFile);
   expect(lines).toHaveLength(1);

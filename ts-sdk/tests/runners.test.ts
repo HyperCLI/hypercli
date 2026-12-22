@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { HTTPClient } from '../src/http.js';
 import { inspect } from 'node:util';
 import { deriveRunnersApiBase, RunnersAPI, RunnerDeleteIncomplete } from '../src/index.js';
 
@@ -17,17 +21,59 @@ function registry() {
   return {
     fetch,
     reply: (data: unknown, status = 200) => fetch.mockResolvedValueOnce(new Response(JSON.stringify(data), { status })),
-    sent(method: string, url: string, body?: unknown) {
+    async sent(method: string, url: string, body?: unknown) {
       expect(fetch).toHaveBeenCalledTimes(1);
       const [target, init] = fetch.mock.calls[0];
       expect(target).toBe(url);
       expect(init).toMatchObject({ method, redirect: 'error', headers: { Authorization: `Bearer ${sentinel}` } });
-      expect(init.body && JSON.parse(init.body)).toEqual(body);
+      if (method === 'GET') expect(init.body).toBeUndefined();
+      const text = await new Response(init.body).text();
+      expect(text ? JSON.parse(text) : undefined).toEqual(body);
       fetch.mockClear();
     },
   };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it('returns the first 421 without replaying authenticated mutations on the wire', async () => {
+  const hits: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    const hit = [req.method, req.url, req.headers.authorization, req.headers['content-type']];
+    hits.push(hit);
+    req.setEncoding('utf8');
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    hit.push(text);
+    res.writeHead(hits.length === 1 ? 421 : 200);
+    res.end(JSON.stringify(f.deleted));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const runners = new RunnersAPI(sentinel, { apiBase: `${base}/runners` });
+    const http = new HTTPClient(base, sentinel);
+    const options = { singleTransmission: true, retryStatuses: [421], retries: 2, backoff: 0 };
+    async function check(run: () => Promise<unknown>, method: string, path: string, body?: unknown) {
+      hits.length = 0;
+      await expect(run()).rejects.toMatchObject({ statusCode: 421 });
+      expect(hits).toEqual([[method, path, `Bearer ${sentinel}`, 'application/json', JSON.stringify(body) ?? '']]);
+    }
+    const registration = { name: 'box', tags: [], version: '1', platform: { os: 'linux', arch: 'arm64' } };
+    await check(() => runners.register(registration), 'POST', '/runners', registration);
+    await check(() => runners.update(id, { ui: null }), 'PATCH', `/runners/${id}`, { ui: null });
+    await check(() => runners.delete(id), 'DELETE', `/runners/${id}`);
+    const payload = { name: 'café' };
+    await check(() => http.post('/test', payload, options), 'POST', '/test', payload);
+    await check(() => http.patch('/test', payload, options), 'PATCH', '/test', payload);
+    await check(() => http.delete('/test', payload, options), 'DELETE', '/test', payload);
+    await check(() => http.delete('/test', undefined, options), 'DELETE', '/test');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    await once(server, 'close');
+  }
+});
 
 it('registers fresh or known public and private identities once', async () => {
   const mock = registry();
@@ -40,7 +86,7 @@ it('registers fresh or known public and private identities once', async () => {
     expect(result.tags).toEqual(response.tags);
     expect(result.private).toBeUndefined();
     expect(result.connected).toBeUndefined();
-    mock.sent('POST', root, { ...f.request, ...(mode ? { private: true } : {}), ...(runnerId ? { runner_id: runnerId } : {}) });
+    await mock.sent('POST', root, { ...f.request, ...(mode ? { private: true } : {}), ...(runnerId ? { runner_id: runnerId } : {}) });
   }
 });
 
@@ -54,10 +100,10 @@ it('keeps inventory projections separate from base and private detail', async ()
   expect(rows[1]).toMatchObject({ private: true, enrolled: false, connected: true, ready: false });
   expect(rows[1].pairingEligible).toBeUndefined();
   expect(rows[1].runnerId).not.toBe(rows[0].runnerId);
-  mock.sent('GET', root);
+  await mock.sent('GET', root);
   mock.reply({ ...privateRow, pairing_eligible: true });
   expect((await api.get(privateId)).pairingEligible).toBe(true);
-  mock.sent('GET', `${root}/${privateId}`);
+  await mock.sent('GET', `${root}/${privateId}`);
   mock.reply([]);
   expect(await api.list()).toEqual([]);
 });
@@ -67,36 +113,36 @@ it('preserves omitted fields, nulls and shallow avatar replacement', async () =>
   for (const body of [{}, { ui: null }, { ui: {} }, { ui: { avatar: null } }, { ui: { avatar: { image: 'img' } } }]) {
     mock.reply(f.base);
     await api.update(id, body);
-    mock.sent('PATCH', `${root}/${id}`, body);
+    await mock.sent('PATCH', `${root}/${id}`, body);
   }
   mock.reply({ ...f.base, meta: f.patch });
   const meta = { ui: { displayName: null, description: 'Build box', avatar: { image: null, iconIndex: 0 } } };
   expect((await api.update(id, meta)).meta).toEqual(meta);
-  mock.sent('PATCH', `${root}/${id}`, f.patch);
+  await mock.sent('PATCH', `${root}/${id}`, f.patch);
 });
 
 it('distinguishes blocked, partially committed and complete DELETE', async () => {
   const mock = registry();
   mock.reply(f.live, 409);
   await expect(api.delete(id)).rejects.toThrow(/live control socket/);
-  mock.sent('DELETE', `${root}/${id}`);
+  await mock.sent('DELETE', `${root}/${id}`);
   mock.reply(f.partial, 409);
   const error = await api.delete(id).catch(e => e);
   expect(error).toBeInstanceOf(RunnerDeleteIncomplete);
   expect(error.receipt.deletedAgents).toEqual(f.deleted.deleted_agents);
   expect(error.receipt.remainingAgents[1].reason).toBe('Agent delete did not complete');
-  mock.sent('DELETE', `${root}/${id}`);
+  await mock.sent('DELETE', `${root}/${id}`);
   mock.reply({ detail: { ...f.partial.detail, deleted_agents: [] } }, 409);
   await expect(api.delete(id)).rejects.toMatchObject({ statusCode: 409, receipt: { deletedAgents: [] } });
-  mock.sent('DELETE', `${root}/${id}`);
+  await mock.sent('DELETE', `${root}/${id}`);
   mock.reply({ detail: { ...f.partial.detail, remaining_agents: [] } }, 409);
   const malformed = await api.delete(id).catch(e => e);
   expect(malformed.statusCode).toBe(409);
   expect(malformed).not.toBeInstanceOf(RunnerDeleteIncomplete);
-  mock.sent('DELETE', `${root}/${id}`);
+  await mock.sent('DELETE', `${root}/${id}`);
   mock.reply(f.deleted);
   expect(await api.delete(id)).toEqual({ ok: true, runnerId: id, assignmentsRemoved: 2, deletedAgents: f.deleted.deleted_agents });
-  mock.sent('DELETE', `${root}/${id}`);
+  await mock.sent('DELETE', `${root}/${id}`);
 });
 
 it('never replays requests on redirects, refusals or transport errors', async () => {
@@ -168,5 +214,5 @@ it('redacts partial deletion diagnostics without losing progress', async () => {
     remainingAgents: [{ agentId: first.agent_id, reason: 'busy [REDACTED]/[REDACTED]' },
       { agentId: second.agent_id, reason: second.reason }],
   });
-  mock.sent('DELETE', `${root}/${id}`);
+  await mock.sent('DELETE', `${root}/${id}`);
 });

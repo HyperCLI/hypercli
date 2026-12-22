@@ -213,6 +213,7 @@ export class RunnersAPI {
       url: `${this.apiBase}${path}`,
       headers: this.headers(),
       body,
+      singleTransmission: method !== 'GET',
       retries: 1,
       redirect: 'error',
       timeout: this.timeout,

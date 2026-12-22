@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hypercli import RunnerDeleteIncomplete, RunnersAPI
+from hypercli import RunnerAvatar, RunnerDeleteIncomplete, RunnersAPI, RunnerUiMeta
 from hypercli.http import APIError
 from hypercli.runners import _derive_runners_base
 
@@ -78,10 +78,49 @@ def test_patch(registry):
         assert calls.pop() == ("PATCH", f"{URL}/{ID}", body)
         if body == F["patch"]:
             assert row.meta.ui.avatar.icon_index == 0 and row.meta.ui.description == "Build box"
-    for name in [None, "New name"]:
+    for ui, expected in [
+        (RunnerUiMeta(), {}),
+        (RunnerUiMeta(display_name="New name"), {"display_name": "New name"}),
+        (RunnerUiMeta(display_name=None, avatar=RunnerAvatar(icon_index=0)),
+         {"display_name": None, "avatar": {"icon_index": 0}}),
+    ]:
         replies.append((200, BASE))
-        api.update(ID, display_name=name)
-        assert calls.pop()[2] == {"ui": {"display_name": name}}
+        api.update(ID, ui=ui)
+        assert calls.pop() == ("PATCH", f"{URL}/{ID}", {"ui": expected})
+
+
+def test_update_accepts_only_keyword_ui_and_known_fields(registry):
+    api, calls, _ = registry
+    with pytest.raises(TypeError):
+        api.update(ID, {})
+    for field in ("display_name", "description", "avatar"):
+        with pytest.raises(TypeError):
+            api.update(ID, **{field: None})
+    for ui in ({"displayName": "box"}, {"avatar": {"iconIndex": 1}}):
+        with pytest.raises(ValueError):
+            api.update(ID, ui=ui)
+        with pytest.raises(ValueError):
+            RunnerUiMeta(**ui)
+    assert not calls
+
+
+def test_unknown_ui_response_fields_are_ignored(registry):
+    api, _, replies = registry
+    ui = {"future": True, "avatar": {"future": True, "icon_index": 0}}
+    replies.append((200, {**ROW, "meta": {"ui": ui}}))
+    assert api.get(ID).meta.ui.model_dump(exclude_unset=True) == {"avatar": {"icon_index": 0}}
+
+
+def test_update_revalidates_mutated_ui_and_avatar_before_patch(registry):
+    api, calls, _ = registry
+    ui = RunnerUiMeta(avatar=RunnerAvatar(icon_index=0))
+    ui.avatar.icon_index = True
+    renamed = RunnerUiMeta(display_name="box")
+    renamed.display_name = 42
+    for patch in [ui, {"avatar": ui.avatar}, {"avatar": {"icon_index": True}}, renamed]:
+        with pytest.raises(ValueError, match="Invalid runner registry data"):
+            api.update(ID, ui=patch)
+    assert not calls
 
 
 def test_delete(registry):
@@ -145,8 +184,6 @@ def test_malformed(registry):
     calls.clear()
     with pytest.raises(ValueError):
         api.delete("../x")
-    with pytest.raises(ValueError):
-        api.update(ID, avatar={"iconIndex": 1})
     assert not calls
 
 

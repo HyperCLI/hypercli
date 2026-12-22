@@ -108,6 +108,34 @@ environment `HYPER_API_KEY`, the configured canonical key, then environment
 - `client.routines`
   - routine service surface
 
+### Updating runner metadata
+
+In Python, move the former `display_name`, `description`, and `avatar` keywords
+into `ui`. This example renames a runner and clears its description:
+
+```python
+client.runners.update(runner_id, ui={"display_name": "Build box", "description": None})
+```
+
+In Rust, construct the write-only patch types directly. Replace `Some(Some(value))`
+with `Some(Nullable::Value(value))` and `Some(None)` with `Some(Nullable::Null)`:
+
+```rust
+use hypercli_sdk::{Nullable, RunnerUiPatch, RunnerUpdateRequest};
+
+let patch = RunnerUpdateRequest {
+    ui: Some(Nullable::Value(RunnerUiPatch {
+        display_name: Some(Nullable::Value("Build box".into())),
+        description: Some(Nullable::Null),
+        ..Default::default()
+    })),
+};
+client.runners().update(runner_id, &patch).await?;
+```
+
+Omitted UI fields keep their values. Supplying `avatar` replaces the whole
+avatar. Omitting `ui` or sending `ui: null` leaves metadata unchanged.
+
 ## Quick Start
 
 ```python

@@ -1,6 +1,7 @@
 /**
  * HTTP client utilities with retry logic
  */
+import { getNodeRequire } from '#config-require';
 import { APIError } from './errors.js';
 import { appendHttpTrace, redactTraceValue, resolveHttpTraceFilePath, traceResponseHeaders } from './http-trace.js';
 
@@ -16,6 +17,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   retryStatuses?: readonly number[];
   rawBody?: boolean;
+  /** One JSON mutation attempt, no redirects. Node also suppresses fetch's HTTP 421 replay. */
+  singleTransmission?: boolean;
   /** Optional fetch redirect policy; omitted preserves the existing fetch default. */
   redirect?: RequestInit['redirect'];
   /** Optional JSONL trace sink; set by HTTPClient from HYPER_HTTP_TRACE_FILE. */
@@ -23,6 +26,22 @@ export interface RequestOptions {
 }
 
 export type RequestOverrides = Pick<RequestOptions, 'retries' | 'backoff' | 'timeout' | 'signal' | 'retryStatuses' | 'redirect' | 'headers'>;
+type MutationOverrides = RequestOverrides & Pick<RequestOptions, 'singleTransmission'>;
+
+function mutationBody(json: string | undefined): RequestInit & { duplex?: 'half' } {
+  if (!getNodeRequire()) return { body: json };
+  // Fetch may replay a null or reusable body after 421. A stream has no
+  // replay source, even when DELETE sends zero bytes.
+  return {
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (json !== undefined) controller.enqueue(new TextEncoder().encode(json));
+        controller.close();
+      },
+    }),
+    duplex: 'half',
+  };
+}
 
 const TRANSPORT_TIMEOUT_CODES = new Set([
   'ETIMEDOUT',
@@ -78,15 +97,19 @@ async function requestWithRetryHandled<T>(
     headers = {},
     body,
     params,
-    retries = 3,
     backoff = 1.0,
     timeout = 30000,
     signal,
     retryStatuses = [],
     rawBody = false,
-    redirect,
+    singleTransmission = false,
     trace,
   } = options;
+  const retries = singleTransmission ? 1 : options.retries ?? 3;
+  const redirect = singleTransmission ? 'error' : options.redirect;
+  if (singleTransmission && (rawBody || !['POST', 'PATCH', 'DELETE'].includes(method))) {
+    throw new TypeError('singleTransmission requires a JSON POST, PATCH or DELETE');
+  }
 
   // Build URL with query params
   let finalUrl = url;
@@ -157,10 +180,11 @@ async function requestWithRetryHandled<T>(
         if (signal?.aborted) abortRequest();
         signal?.addEventListener('abort', abortRequest, { once: true });
 
+        const payload = rawBody ? body : JSON.stringify(body);
         const response = await fetch(finalUrl, {
           method,
           headers,
-          body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
+          ...(singleTransmission ? mutationBody(payload) : { body: payload }),
           signal: controller.signal,
           ...(redirect === undefined ? {} : { redirect }),
         });
@@ -385,9 +409,10 @@ export class HTTPClient {
     }, handleResponse<T>);
   }
 
-  async post<T = any>(path: string, body?: any, options: RequestOverrides = {}): Promise<T> {
+  private async mutate<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: any, options: MutationOverrides): Promise<T> {
     return requestWithRetryHandled({
-      method: 'POST',
+      method,
+      singleTransmission: options.singleTransmission,
       url: `${this.baseUrl}${path}`,
       trace: this.traceOf(path),
       headers: { ...this.headers, ...options.headers },
@@ -399,6 +424,10 @@ export class HTTPClient {
       retryStatuses: options.retryStatuses,
       redirect: options.redirect,
     }, handleResponse<T>);
+  }
+
+  async post<T = any>(path: string, body?: any, options: MutationOverrides = {}): Promise<T> {
+    return this.mutate<T>('POST', path, body, options);
   }
 
   async postBytes(path: string, body?: any, options: RequestOverrides = {}): Promise<Uint8Array> {
@@ -442,15 +471,8 @@ export class HTTPClient {
     }, handleResponse<T>);
   }
 
-  async patch<T = any>(path: string, body?: any): Promise<T> {
-    return requestWithRetryHandled({
-      method: 'PATCH',
-      url: `${this.baseUrl}${path}`,
-      trace: this.traceOf(path),
-      headers: this.headers,
-      body,
-      timeout: this.timeout,
-    }, handleResponse<T>);
+  async patch<T = any>(path: string, body?: any, options: MutationOverrides = {}): Promise<T> {
+    return this.mutate<T>('PATCH', path, body, options);
   }
 
   async put<T = any>(path: string, body?: any): Promise<T> {
@@ -464,15 +486,8 @@ export class HTTPClient {
     }, handleResponse<T>);
   }
 
-  async delete<T = any>(path: string, body?: any): Promise<T> {
-    return requestWithRetryHandled({
-      method: 'DELETE',
-      url: `${this.baseUrl}${path}`,
-      trace: this.traceOf(path),
-      headers: this.headers,
-      body,
-      timeout: this.timeout,
-    }, handleResponse<T>);
+  async delete<T = any>(path: string, body?: any, options: MutationOverrides = {}): Promise<T> {
+    return this.mutate<T>('DELETE', path, body, options);
   }
 
   /**
