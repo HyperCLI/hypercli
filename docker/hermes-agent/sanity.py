@@ -89,12 +89,6 @@ def main() -> None:
         "/home/hermes",
         "/home/hermes",
     ]
-    override_contract = run(
-        "docker", "run", "--rm", "--user", "hermes", "-e", "HYPER_WORKSPACES_DIR=/home/hermes/docs",
-        "--entrypoint", "/bin/sh", IMAGE,
-        "-c", "echo \"$HYPER_WORKSPACES_DIR\"",
-    ).stdout.splitlines()
-    assert override_contract == ["/home/hermes/docs"]
 
     sudo = run(
         "docker", "run", "--rm", "--user", "hermes", "--entrypoint", "/bin/sh", IMAGE,
@@ -189,9 +183,11 @@ def main() -> None:
             volume,
         )
         seeded = run(
-            "docker", "run", "--rm", "-v", f"{volume}:/home/hermes", IMAGE,
+            "docker", "run", "--rm", "-v", f"{volume}:/home/hermes",
+            "-e", "HYPER_WORKSPACES_DIR=/home/hermes/legacy-projection", IMAGE,
             "python", "-c",
-            "from pathlib import Path; print(Path('/home/hermes/.hermes/config.yaml').read_text())",
+            "from pathlib import Path; assert not Path('/home/hermes/legacy-projection').exists(); "
+            "print(Path('/home/hermes/.hermes/config.yaml').read_text())",
         ).stdout
         assert "key_env: HYPER_RUNTIME_API_KEY" in seeded
         assert "api: ${env:HYPER_INFERENCE_BASE}/v1" in seeded

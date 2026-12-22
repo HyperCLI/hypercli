@@ -111,7 +111,6 @@ export const DEFAULT_AGENT_RUNTIME_SCOPES = Object.freeze([
   'models:*',
   'voice:*',
   'web:*',
-  'workspaces:*',
 ]) as readonly string[];
 export const DEFAULT_CODING_AGENT_SYNC_ROOT = '/home/node';
 // Runner-docker bind-mount cap; matches the Backend wire model

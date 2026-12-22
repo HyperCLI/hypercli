@@ -220,11 +220,6 @@ if (Array.isArray(agents.list)) {
   }
 }
 
-const workspaceIndexPath = "~/shared"
-const extraPaths: unknown[] = Array.isArray(memorySearch.extraPaths) ? memorySearch.extraPaths : []
-if (!extraPaths.includes(workspaceIndexPath)) extraPaths.push(workspaceIndexPath)
-memorySearch.extraPaths = extraPaths
-
 const enabled = parseBoolean("OPENCLAW_MEMORY_SEARCH_ENABLED")
 if (enabled !== undefined) memorySearch.enabled = enabled
 

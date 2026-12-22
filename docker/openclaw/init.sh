@@ -72,11 +72,6 @@ if control is not None:
 PY
 
 mkdir -p "${WORKSPACE_DIR}" "${SESSIONS_DIR}" "${OPENCLAW_SKILLS_DIR}"
-# A caller may still point the Workspaces directory elsewhere; only that
-# caller-supplied directory is created (never a shared/ default).
-if [[ -n "${HYPER_WORKSPACES_DIR:-}" ]]; then
-  mkdir -p "${HYPER_WORKSPACES_DIR}"
-fi
 
 # Doctor 2026.12.8 refuses to run its state-migration steps when $HOME is
 # writable by group or others, and the platform's agent pods deliver exactly

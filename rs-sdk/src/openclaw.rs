@@ -70,14 +70,13 @@ where
 
 /// Runtime scopes granted to a hosted agent's scoped runtime key. Matches
 /// `DEFAULT_AGENT_RUNTIME_SCOPES` in the TypeScript SDK.
-pub const AGENT_RUNTIME_SCOPES: [&str; 7] = [
+pub const AGENT_RUNTIME_SCOPES: [&str; 6] = [
     "agents:none",
     "files:*",
     "flows:*",
     "models:*",
     "voice:*",
     "web:*",
-    "workspaces:*",
 ];
 
 /// Paths excluded from whole-root sync for hosted OpenClaw agents. Matches
@@ -285,6 +284,10 @@ mod tests {
             Some("1")
         );
         assert_eq!(request.runtime_scopes.len(), AGENT_RUNTIME_SCOPES.len());
+        assert!(!request
+            .runtime_scopes
+            .iter()
+            .any(|scope| scope == "workspaces:*"));
     }
 
     #[test]

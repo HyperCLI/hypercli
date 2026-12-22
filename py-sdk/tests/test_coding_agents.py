@@ -388,6 +388,7 @@ class TestCreateAgentCodingRuntimes:
         assert body["sync_uid"] == 1000
         assert body["sync_gid"] == 1000
         assert body["runtime_scopes"] == list(DEFAULT_AGENT_RUNTIME_SCOPES)
+        assert "workspaces:*" not in body["runtime_scopes"]
         assert body["routes"] == {}
         env = body.get("env") or {}
         assert "HYPER_WORKSPACES_BOOT_SYNC" not in env

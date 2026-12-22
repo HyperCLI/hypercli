@@ -1306,14 +1306,13 @@ pub const DEV_HYPER_ACP_WS_URL: &str = "wss://api.agents.dev.hypercli.com/ws";
 /// tag is deliberately independent of that identity so clients can filter a
 /// fleet without parsing launch configuration or environment values.
 pub const BUZZ_DEPLOYMENT_TAG: &str = "app=buzz";
-pub const BUZZ_RUNTIME_SCOPES: [&str; 7] = [
+pub const BUZZ_RUNTIME_SCOPES: [&str; 6] = [
     "agents:none",
     "files:*",
     "flows:*",
     "models:*",
     "voice:*",
     "web:*",
-    "workspaces:*",
 ];
 /// Provider-owned launch keys, synchronized to the Buzz provider's authoritative list.
 /// Customer `HYPER_API_KEY` and `HYPER_API_BASE` remain caller-owned.

@@ -196,7 +196,7 @@ Buzz provider launches use:
 | Home and sync root | `/home/node` |
 | Working directory | `/home/node` |
 | Sync owner | UID/GID `1000` |
-| Runtime scopes | `agents:none`, `files:*`, `flows:*`, `models:*`, `voice:*`, `web:*`, `workspaces:*` |
+| Runtime scopes | `agents:none`, `files:*`, `flows:*`, `models:*`, `voice:*`, `web:*` |
 
 These are Buzz launch inputs. For runtime self access and the Atlas
 product key, see [managed agent credentials](../../docs/authentication.mdx#managed-agent-credentials).
@@ -514,7 +514,6 @@ The provider must inject and protect these categories:
 | Prompt and model | Retired `BUZZ_ACP_SYSTEM_PROMPT` / `BUZZ_ACP_SYSTEM_PROMPT_FILE` are stripped; instructions belong to native runtime configuration. Provider mints only `BUZZ_ACP_MODEL`. |
 | Observer | none; retired `BUZZ_ACP_RELAY_OBSERVER` is stripped |
 | Event handling | Distinct admitted relay events queue behind the local Buzz turn. Event-ID deduplication remains; failed turns are not automatically resubmitted. |
-| Workspaces | no baked default — the resident `workspaces-sync` mirror is retired, and image boot-sync envs (`HYPER_WORKSPACES_BOOT_SYNC`, `HYPER_WORKSPACES_SYNC_READY_ONLY`) are gone; a caller-supplied `HYPER_WORKSPACES_DIR` still passes through |
 | ACP WebSocket | outbound `HYPER_ACP_WS_URL`, authenticated only with platform `HYPER_AGENTS_API_KEY` |
 
 The provider also projects validated non-reserved `launch.env` values. It must
@@ -632,11 +631,8 @@ sync to canonical runtime state such as `.claude`, `.codex`, `.goose`, or other
 explicit authentication/configuration directories is a separate storage
 change. Do not describe that proposal as shipped behavior.
 
-Workspace initialization and HyperCLI workspace sync are distinct. Runtime state
-lives under `/home/node`. The resident workspaces mirror is retired: the image
-creates no `shared/` directory and bakes no `HYPER_WORKSPACES_DIR`; a
-caller-supplied override still points synced workspaces where the caller wants
-them.
+Runtime state lives under `/home/node`. Initialization preserves existing
+user files and creates no `shared/` directory.
 
 ## Regression Gates
 

@@ -27,11 +27,6 @@ esac
 USER_HOME="${HOME:-/home/node}"
 export OPENCLAW_STATE_DIR="${OPENCLAW_STATE_DIR:-${USER_HOME}/.openclaw}"
 export OPENCLAW_CONFIG_PATH="${OPENCLAW_CONFIG_PATH:-${OPENCLAW_STATE_DIR}/openclaw.json}"
-# The resident workspaces-sync mirror is retired; a caller-supplied
-# HYPER_WORKSPACES_DIR override still passes through verbatim.
-if [[ -n "${HYPER_WORKSPACES_DIR:-}" ]]; then
-  export HYPER_WORKSPACES_DIR
-fi
 
 runtime_config=$(python3 /opt/hypercli/lib/runtime-config.py)
 eval "${runtime_config}"

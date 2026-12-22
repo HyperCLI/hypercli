@@ -41,8 +41,8 @@ the runner user's `PATH`. Do not pass an image override for process execution.
 | Goose | HyperCLI-first through the image's injected `hypercli` provider and agent-scoped credential. | `.goose`, `.hypercli/skills`, `.hypercli/personas` | No separate vendor login is required for the default. Direct SDK callers that bypass the typed provider mapping must supply Goose-specific provider settings themselves. |
 | Kimi Code | Native-first through Kimi/Moonshot's device-login flow. | `.kimi-code`, `.hypercli/skills`, `.hypercli/personas` | `HYPERCLI_RUNTIME_INFERENCE=hypercli` is not implemented yet for Kimi Code; it keeps native inference. The SDK surface has no noninteractive logout. |
 | Pi | Runtime-specific provider configuration. | `.pi`, `.hypercli/skills`, `.hypercli/personas` | Native authentication status discovery is not supported by the SDK helper. |
-| OpenClaw | HyperCLI-first through the managed image's `hypercli` provider. No vendor login is needed for that default. | `/home/node` minus Workspace projections, package caches, reindex scratch files, and browser caches | OpenClaw drives sessions over the in-pod ACP bridge; its gateway binds loopback with auth mode `none`. Update its persisted `.openclaw/openclaw.json` through `hyper agents exec`-style edits at rest, then restart. |
-| Hermes Agent | HyperCLI-first through the managed image's backend-injected model credential. | `/home/hermes` minus `shared/**`, UID/GID 10000 | Hermes is ACP-native; sessions run through the backend ACP bridge like the coding harnesses. |
+| OpenClaw | HyperCLI-first through the managed image's `hypercli` provider. No vendor login is needed for that default. | `/home/node` minus package caches, reindex scratch files, and browser caches | OpenClaw drives sessions over the in-pod ACP bridge; its gateway binds loopback with auth mode `none`. Update its persisted `.openclaw/openclaw.json` through `hyper agents exec`-style edits at rest, then restart. |
+| Hermes Agent | HyperCLI-first through the managed image's backend-injected model credential. | `/home/hermes`, UID/GID 10000 | Hermes is ACP-native; sessions run through the backend ACP bridge like the coding harnesses. |
 
 Claude Code, Codex, and Kimi Code images expose the normalized
 `/usr/local/bin/hypercli-runtime-auth` wrapper. Their login commands run inside
@@ -84,20 +84,19 @@ uses `syncInclude` and `syncExclude`.
 - Paths are relative to the sync root. Do not use absolute paths or `..`.
 
 The OpenClaw helpers do not use the generic full-root default. They exclude
-`shared/**` (Workspace projections), `.openclaw/npm/**/node_modules/**`,
+`.openclaw/npm/**/node_modules/**`,
 `.openclaw/agents/**/agent/*.sqlite.memory-reindex-*`,
 `.openclaw/agents/**/agent/*.sqlite.reindex-lock.sqlite*`, and the browser
 `Code Cache/**`, `GPUCache/**`, `ShaderCache/**`, `GrShaderCache/**`, and
 `optimization_guide_model_store/**` trees. Pass an explicit `null` policy at
 creation when full-root persistence is intentional.
-The Hermes helper follows the OpenClaw Workspace convention: `/home/hermes`
-is retained, while `shared/**` is excluded from Reef/S3 backup.
-When Workspace sync is enabled, projections can change during a session.
-Hermes runtime state is owned by UID/GID 10000.
+
+OpenClaw and Hermes leave existing `~/shared` files in place. OpenClaw
+preserves `memory.search.extraPaths` exactly as configured, including any
+existing `~/shared` entry. It does not add that path automatically.
+
 Coding runtimes default to the smallest roots needed to preserve their native
-configuration, credentials, and state. HyperCLI Workspace projections under
-`/home/node/shared` are a separate feature and are not added to a coding
-runtime's selected backup paths automatically.
+configuration, credentials, and state.
 
 Older deployments whose stored launch contract has neither policy field retain
 the historical full-root behavior. The sync root and policy are retained

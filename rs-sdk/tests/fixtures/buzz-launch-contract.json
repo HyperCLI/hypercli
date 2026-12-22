@@ -5,8 +5,7 @@
     "flows:*",
     "models:*",
     "voice:*",
-    "web:*",
-    "workspaces:*"
+    "web:*"
   ],
   "common": {
     "command": ["/usr/local/bin/hyper-acp"],

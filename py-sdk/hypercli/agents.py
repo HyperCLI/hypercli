@@ -214,7 +214,6 @@ DEFAULT_AGENT_RUNTIME_SCOPES = [
     "models:*",
     "voice:*",
     "web:*",
-    "workspaces:*",
 ]
 OPENCLAW_MEMORY_SEARCH_ENV_DEFAULTS = {
     "OPENCLAW_MEMORY_SEARCH_ENABLED": "1",
