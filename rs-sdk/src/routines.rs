@@ -136,7 +136,34 @@ pub struct RoutineCreate {
     pub session_id: Option<String>,
 }
 
+/// A create payload with no `agent_id` key, even when serialized directly.
+#[derive(Clone, Debug, Serialize)]
+pub struct RoutineCreateWithoutAgent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    pub prompt: String,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
 impl RoutineCreate {
+    /// Set `cron` or `run_at` before calling [`RoutinesApiClient::create_without_agent`].
+    pub fn without_agent(prompt: impl Into<String>) -> RoutineCreateWithoutAgent {
+        RoutineCreateWithoutAgent {
+            cron: None,
+            prompt: prompt.into(),
+            enabled: true,
+            name: None,
+            run_at: None,
+            session_id: None,
+        }
+    }
+
     /// Wire default is `enabled = true`, matching the Python and TypeScript
     /// SDKs.
     pub fn new(
@@ -204,6 +231,33 @@ pub struct RoutinePatch {
     /// `Some("")` clears the binding: the backend normalizes empty to null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+}
+
+/// For nullable fields, `None` omits the key, `Some(None)` clears it, and
+/// `Some(Some(value))` replaces it. Prompt text is always sent verbatim.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct RoutineChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cron: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_at: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<Option<String>>,
+}
+
+impl RoutinePatch {
+    /// Start an empty patch supporting explicit nulls and one-shot schedules.
+    pub fn changes() -> RoutineChanges {
+        RoutineChanges::default()
+    }
 }
 
 fn default_true() -> bool {
@@ -394,6 +448,18 @@ impl RoutinesApiClient {
     }
 
     pub async fn create(&self, request: &RoutineCreate) -> Result<Routine, RoutinesApiError> {
+        self.post_routine(request).await
+    }
+
+    /// Submit a payload built with [`RoutineCreate::without_agent`].
+    pub async fn create_without_agent(
+        &self,
+        request: &RoutineCreateWithoutAgent,
+    ) -> Result<Routine, RoutinesApiError> {
+        self.post_routine(request).await
+    }
+
+    async fn post_routine(&self, request: &impl Serialize) -> Result<Routine, RoutinesApiError> {
         let data = self.request(Method::POST, "", &[], Some(request)).await?;
         Self::decode(data)
     }
@@ -402,6 +468,23 @@ impl RoutinesApiClient {
         &self,
         routine_id: &str,
         patch: &RoutinePatch,
+    ) -> Result<Routine, RoutinesApiError> {
+        self.patch_routine(routine_id, patch).await
+    }
+
+    /// Submit a patch built with [`RoutinePatch::changes`].
+    pub async fn update_changes(
+        &self,
+        routine_id: &str,
+        changes: &RoutineChanges,
+    ) -> Result<Routine, RoutinesApiError> {
+        self.patch_routine(routine_id, changes).await
+    }
+
+    async fn patch_routine(
+        &self,
+        routine_id: &str,
+        patch: &impl Serialize,
     ) -> Result<Routine, RoutinesApiError> {
         let data = self
             .request(
@@ -670,6 +753,58 @@ mod tests {
         assert!(!routine.enabled);
         assert_eq!(routine.next_run_at, None);
         assert_eq!(routine.created_at.as_deref(), Some("2026-09-01T09:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn create_without_agent_omits_id_and_preserves_prompt() {
+        let mut server = Server::new_async().await;
+        let prompt = " \t/test 🦀\r\n ";
+        let mock = json_response(&mut server, "POST", "/", 201, routine_json("r"))
+            .match_body(Matcher::Json(json!({
+                "run_at": "2030-01-01T00:00:00Z", "enabled": false, "prompt": prompt
+            })))
+            .create_async()
+            .await;
+        let mut body = RoutineCreate::without_agent(prompt);
+        body.run_at = Some("2030-01-01T00:00:00Z".into());
+        body.enabled = false;
+        client(&server).create_without_agent(&body).await.unwrap();
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn update_distinguishes_omission_null_and_replacement() {
+        let mut server = Server::new_async().await;
+        let mut changes = RoutinePatch::changes();
+        assert_eq!(serde_json::to_value(&changes).unwrap(), json!({}));
+        changes.cron = Some(None);
+        changes.run_at = Some(Some("2030-01-01T00:00:00Z".into()));
+        changes.session_id = Some(None);
+        changes.name = Some(None);
+        changes.prompt = Some(" \n\t".into());
+        changes.enabled = Some(false);
+        let mock = json_response(&mut server, "PATCH", "/r%20%231", 200, routine_json("r #1"))
+            .match_body(Matcher::Json(json!({
+                "cron": null, "run_at": "2030-01-01T00:00:00Z", "session_id": null,
+                "name": null, "prompt": " \n\t", "enabled": false
+            })))
+            .create_async()
+            .await;
+        client(&server)
+            .update_changes("r #1", &changes)
+            .await
+            .unwrap();
+        mock.assert_async().await;
+
+        let mut changes = RoutinePatch::changes();
+        changes.run_at = Some(None);
+        changes.cron = Some(Some("0 * * * *".into()));
+        changes.name = Some(Some(" name ".into()));
+        changes.session_id = Some(Some("s".into()));
+        assert_eq!(
+            serde_json::to_value(changes).unwrap(),
+            json!({"run_at": null, "cron": "0 * * * *", "name": " name ", "session_id": "s"})
+        );
     }
 
     #[tokio::test]

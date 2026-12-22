@@ -2733,6 +2733,18 @@ impl fmt::Debug for DeploymentLaunchConfig {
     }
 }
 
+/// A provider policy change. Explicit null removes the agent override.
+#[derive(Clone, Serialize)]
+pub struct IntegrationOverride {
+    pub enabled: Nullable<bool>,
+}
+
+impl From<Nullable<bool>> for IntegrationOverride {
+    fn from(enabled: Nullable<bool>) -> Self {
+        Self { enabled }
+    }
+}
+
 /// Mutable deployment fields accepted by `PATCH /deployments/{id}`.
 ///
 /// `launch_config` is a complete replacement, not a merge patch. Fetch the
@@ -2751,6 +2763,9 @@ pub struct UpdateDeploymentRequest {
     /// Public UI projection field; `Some(Nullable::Null)` clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui: Option<Nullable<serde_json::Map<String, Value>>>,
+    /// Only listed providers change. Omit to preserve all overrides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrations: Option<BTreeMap<String, IntegrationOverride>>,
     /// Switch the managed runtime (backend-validated); absent preserves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<ManagedRuntime>,
@@ -3146,6 +3161,34 @@ impl AgentCapacity {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_deployment_integrations_omitted_by_default() {
+        let request = super::UpdateDeploymentRequest::default();
+        assert_eq!(serde_json::to_value(request).unwrap(), serde_json::json!({}));
+    }
+
+    #[test]
+    fn update_deployment_integrations_preserves_true_false_and_null() {
+        use super::{BTreeMap, Nullable, UpdateDeploymentRequest};
+        let request = UpdateDeploymentRequest {
+            integrations: Some(BTreeMap::from([
+                ("mail".into(), Nullable::Value(true).into()),
+                ("calendar".into(), Nullable::Value(false).into()),
+                ("chat".into(), Nullable::Null.into()),
+            ])),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            serde_json::json!({
+                "integrations": {
+                    "mail": {"enabled": true},
+                    "calendar": {"enabled": false},
+                    "chat": {"enabled": null}
+                }
+            })
+        );
+    }
 
     #[test]
     fn delete_offerable_and_launch_option_validators_match_the_contract() {

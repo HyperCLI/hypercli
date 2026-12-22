@@ -32,6 +32,16 @@ pub struct CatalogSkill {
     /// The one persona this skill belongs to; absent on general skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firstrun_path: Option<String>,
+    /// SHA-256 of the served Markdown bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Length of the served Markdown in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
 }
 
 impl Default for CatalogSkill {
@@ -44,6 +54,10 @@ impl Default for CatalogSkill {
             firstrun: false,
             related_skills: Vec::new(),
             persona: None,
+            tools: None,
+            firstrun_path: None,
+            sha256: None,
+            bytes: None,
         }
     }
 }
@@ -80,6 +94,16 @@ pub struct CatalogSkillDocument {
     /// The one persona this skill belongs to; absent on general skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firstrun_path: Option<String>,
+    /// SHA-256 of the served Markdown bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Length of the served Markdown in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
     #[serde(default)]
     pub markdown: String,
     /// Declared artifacts with name (= rel-path), sha256 and size.
@@ -97,6 +121,10 @@ impl Default for CatalogSkillDocument {
             firstrun: false,
             related_skills: Vec::new(),
             persona: None,
+            tools: None,
+            firstrun_path: None,
+            sha256: None,
+            bytes: None,
             markdown: String::new(),
             artifacts: Vec::new(),
         }
@@ -256,6 +284,31 @@ mod tests {
     use url::Url;
 
     #[test]
+    fn listing_round_trips_optional_skill_metadata() {
+        let input = json!({"skills": [{
+            "name": "sample", "description": "Sample", "commands": [],
+            "version": 1, "firstrun": false, "related_skills": [],
+            "tools": ["lookup"], "firstrun_path": "sample/SKILL.md",
+            "sha256": "a".repeat(64), "bytes": 42
+        }]});
+        let list: CatalogSkillList = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(list).unwrap(), input);
+    }
+
+    #[test]
+    fn document_metadata_round_trips_separately_from_artifacts() {
+        let input = json!({
+            "name": "sample", "description": "Sample", "commands": [],
+            "version": 1, "firstrun": false, "related_skills": [],
+            "tools": [], "firstrun_path": "sample/SKILL.md", "markdown": "",
+            "sha256": "a".repeat(64), "bytes": 0,
+            "artifacts": [{"name": "data", "sha256": "b".repeat(64), "bytes": 17}]
+        });
+        let doc: CatalogSkillDocument = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(doc).unwrap(), input);
+    }
+
+    #[test]
     fn catalog_list_get_and_artifact_read_their_contract() {
         let mut server = Server::new();
         let listing = server
@@ -318,6 +371,11 @@ mod tests {
         assert_eq!(read.persona, None);
         assert_eq!(read.artifacts.len(), 1);
         assert_eq!(read.artifacts[0].bytes, 17);
+        for record in [json!(list.skills[0]), json!(read)] {
+            for key in ["tools", "firstrun_path", "sha256", "bytes"] {
+                assert!(record.get(key).is_none(), "legacy record emitted {key}");
+            }
+        }
         let body = catalog.artifact("release-notes", "prompt.md").unwrap();
         assert_eq!(body.bytes, b"# Release notes");
         assert_eq!(body.sha256.as_deref(), Some("cafe"));

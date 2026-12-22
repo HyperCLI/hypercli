@@ -11,6 +11,8 @@ use serde_json::{json, Map, Value};
 use crate::{HyperCliClient, HyperCliError};
 
 pub(crate) mod invitations;
+#[cfg(test)]
+mod receipts;
 
 /// One verified human roster entry on a room read.
 #[derive(Clone, Debug, PartialEq)]
@@ -841,7 +843,16 @@ impl RoomsClient<'_> {
         agents: &[String],
         options: &RoomCreateOptions,
     ) -> Result<RoomCreated, HyperCliError> {
-        self.create_parent(agents, options.creation_body(agents, false)).await.map(|r| r.room)
+        self.create_guided_room_with_prompt(agents, options).await.map(|r| r.room)
+    }
+
+    /// Create a room from guided fields and retain the server's prompt and conflict flag.
+    pub async fn create_guided_room_with_prompt(
+        &self,
+        agents: &[String],
+        options: &RoomCreateOptions,
+    ) -> Result<RoomWithPrompt<RoomCreated>, HyperCliError> {
+        self.create_parent(agents, options.creation_body(agents, false)).await
     }
 
     /// Create a parent with exact Markdown, including an explicit empty string.
@@ -1115,7 +1126,7 @@ impl RoomsClient<'_> {
     ) -> Result<RoomWithPrompt<RoomParent>, HyperCliError> {
         let mut body = Self::parent_patch(patch);
         body.insert("prompt".into(), json!(prompt));
-        self.patch_parent(room_id, &body).await
+        self.update_room_parent_with_prompt(room_id, &body).await
     }
 
     fn parent_patch(patch: &RoomUpdateOptions) -> Map<String, Value> {
@@ -1152,10 +1163,11 @@ impl RoomsClient<'_> {
         room_id: &str,
         body: &Map<String, Value>,
     ) -> Result<RoomParent, HyperCliError> {
-        self.patch_parent(room_id, body).await.map(|r| r.room)
+        self.update_room_parent_with_prompt(room_id, body).await.map(|r| r.room)
     }
 
-    async fn patch_parent(
+    /// Patch only supplied fields, including explicit nulls, and retain prompt metadata.
+    pub async fn update_room_parent_with_prompt(
         &self, room_id: &str, body: &Map<String, Value>,
     ) -> Result<RoomWithPrompt<RoomParent>, HyperCliError> {
         check_room_write(body, true)?;
@@ -1316,7 +1328,9 @@ impl RoomsClient<'_> {
             .map(|r| r.room)
     }
 
-    async fn add_room_participant_with_prompt(
+    /// Add a participant with an optional membership period and retain prompt metadata
+    /// when the caller can access the child session.
+    pub async fn add_room_participant_with_prompt(
         &self,
         session_id: &str,
         target: &RoomMemberTarget,

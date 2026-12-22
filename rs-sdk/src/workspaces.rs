@@ -134,6 +134,10 @@ pub struct WorkspaceGrant {
     pub subject_type: String,
     #[serde(default, alias = "subjectId")]
     pub subject_id: String,
+    #[serde(default, alias = "subjectEmail")]
+    pub subject_email: Option<String>,
+    #[serde(default, alias = "emailSent")]
+    pub email_sent: bool,
     #[serde(default)]
     pub role: String,
     #[serde(default, alias = "displayName")]
@@ -1160,8 +1164,30 @@ impl WorkspacesApiClient {
         workspace_ref: &str,
         request: &CreateWorkspaceGrantRequest,
     ) -> Result<WorkspaceGrant, WorkspacesApiError> {
-        let mut body = serde_json::to_value(request)
+        let body = serde_json::to_value(request)
             .map_err(|error| WorkspacesApiError::InvalidResponse(error.to_string()))?;
+        self.post_grant(workspace_ref, body).await
+    }
+
+    /// Invite a user by email, omitting `subject_id`. The default role is viewer.
+    pub async fn grant_by_email(
+        &self,
+        workspace_ref: &str,
+        subject_email: &str,
+        options: &UpdateWorkspaceGrantRequest,
+    ) -> Result<WorkspaceGrant, WorkspacesApiError> {
+        let mut body = serde_json::to_value(options)
+            .map_err(|error| WorkspacesApiError::InvalidResponse(error.to_string()))?;
+        body["subject_type"] = json!("user");
+        body["subject_email"] = json!(subject_email);
+        self.post_grant(workspace_ref, body).await
+    }
+
+    async fn post_grant(
+        &self,
+        workspace_ref: &str,
+        mut body: Value,
+    ) -> Result<WorkspaceGrant, WorkspacesApiError> {
         if let Some(object) = body.as_object_mut() {
             object
                 .entry("role")
@@ -2557,6 +2583,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn grants_users_by_email_without_a_subject_id() {
+        let mut server = Server::new_async().await;
+        let email = "invite@example.invalid";
+        let invite = server
+            .mock("POST", "/team%20knowledge/grants")
+            .match_body(Matcher::Json(json!({
+                "subject_type": "user", "subject_email": email, "role": "viewer"
+            })))
+            .with_body(
+                json!({
+                    "subject_id": "email:invite@example.invalid",
+                    "subject_email": email, "email_sent": true
+                })
+                .to_string(),
+            )
+            .create_async()
+            .await;
+        let grant = client(&server)
+            .grant_by_email(
+                "team knowledge",
+                email,
+                &UpdateWorkspaceGrantRequest::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(grant.subject_email.as_deref(), Some(email));
+        assert!(grant.email_sent);
+        invite.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn email_grant_preserves_role_and_explicit_null_expiry() {
+        let mut server = Server::new_async().await;
+        let email = "invite@example.invalid";
+        let invite = server
+            .mock("POST", "/demo/grants")
+            .match_body(Matcher::Json(json!({
+                "subject_type": "user", "subject_email": email,
+                "role": "contributor", "expires_at": null
+            })))
+            .with_body(json!({"subjectEmail": email, "emailSent": true}).to_string())
+            .create_async()
+            .await;
+        let options = UpdateWorkspaceGrantRequest {
+            role: Some("contributor".to_owned()),
+            expires_at: Some(Nullable::Null),
+        };
+        let grant = client(&server)
+            .grant_by_email("demo", email, &options)
+            .await
+            .unwrap();
+        assert_eq!(grant.subject_email.as_deref(), Some(email));
+        assert!(grant.email_sent);
+        invite.assert_async().await;
+    }
+
+    #[tokio::test]
     async fn creates_and_updates_grants_with_display_and_expiry_fields() {
         let mut server = Server::new_async().await;
         let grant_mock = server
@@ -2630,6 +2713,8 @@ mod tests {
             .await
             .unwrap();
         assert!(created.is_owner);
+        assert_eq!(created.subject_email, None);
+        assert!(!created.email_sent);
         assert_eq!(created.expires_at.as_deref(), Some("2026-08-01T00:00:00Z"));
         let updated = client
             .update_grant(

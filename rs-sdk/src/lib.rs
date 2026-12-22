@@ -168,16 +168,16 @@ pub use renders::{
     SpeakingVideoRequest, TextToImageRequest, TextToSpeechRequest, TextToVideoRequest,
 };
 pub use rooms::{
-    RoomPromptCreateOptions, RoomWithPrompt,
     canonical_uuid, room_attachment_from_wire, room_message_from_wire, room_parent_from_wire,
     room_record_from_wire, GrantPeriod, GrantResource, RoomAgent, RoomAttachment,
-    RoomAttachmentDelivery, RoomChild, RoomCreateOptions, RoomCreated,
-    RoomGrantSubject, RoomMemberTarget, RoomMessage, RoomMessageOptions, RoomPage, RoomParent,
-    RoomRecord, RoomUpdateOptions, RoomUser, RoomsClient, SessionBudgetPatch, SessionBudgets,
+    RoomAttachmentDelivery, RoomChild, RoomCreateOptions, RoomCreated, RoomGrantSubject,
+    RoomMemberTarget, RoomMessage, RoomMessageOptions, RoomPage, RoomParent,
+    RoomPromptCreateOptions, RoomRecord, RoomUpdateOptions, RoomUser, RoomWithPrompt, RoomsClient,
+    SessionBudgetPatch, SessionBudgets,
 };
 pub use routines::{
-    derive_routines_api_base, Routine, RoutineCreate, RoutinePatch, RoutinesApiClient,
-    RoutinesApiError,
+    derive_routines_api_base, Routine, RoutineChanges, RoutineCreate, RoutineCreateWithoutAgent,
+    RoutinePatch, RoutinesApiClient, RoutinesApiError,
 };
 pub use runners::{
     Runner, RunnerAvatar, RunnerAvatarPatch, RunnerDeleteError, RunnerDeletePartial,
@@ -188,19 +188,19 @@ pub use runtime_auth::{
     NativeRuntime, RuntimeAuthError, RuntimeAuthMethod, RuntimeAuthStatus, RuntimeLoginChallenge,
     RuntimeLoginResult, RuntimeLoginSession, RuntimeShellToken,
 };
+pub use self_update::{ReleaseTag, SelfUpdateError, SelfUpdateReport, SelfUpdateSpec};
 pub use session_observer::{SessionObserverEvent, SessionObserverOptions, SessionRoomActor};
 pub use session_opening::{
     session_opening_meta, session_opening_of, SessionOpeningError, SessionOpeningMetadata,
     SESSION_OPENING_META_KEY,
 };
 pub use sessions::{
-    RoomParticipant, RoomParticipants,
-    RoomReactionReceipt, SessionDiscoveryStatus, SessionImportOutcome, SessionListOptions,
-    SessionMessage, SessionMessagePage, SessionMessagesOptions, SessionMessagesWindow, SessionPage,
-    SessionParticipant, SessionReceipt, SessionRecord, SessionSearchHit, SessionSearchOptions,
-    SessionSetup, SessionSetupResponse, SessionUpdate, SessionsClient,
+    RoomParticipant, RoomParticipants, RoomReactionReceipt, SessionDiscoveryStatus,
+    SessionImportOutcome, SessionListOptions, SessionMessage, SessionMessagePage,
+    SessionMessagesOptions, SessionMessagesWindow, SessionPage, SessionParticipant, SessionReceipt,
+    SessionRecord, SessionSearchHit, SessionSearchOptions, SessionSetup, SessionSetupResponse,
+    SessionUpdate, SessionsClient,
 };
-pub use self_update::{ReleaseTag, SelfUpdateError, SelfUpdateReport, SelfUpdateSpec};
 pub use skills_catalog::{
     CatalogArtifactBody, CatalogSkill, CatalogSkillArtifact, CatalogSkillDocument,
     CatalogSkillList, SkillCatalogClient,
@@ -211,13 +211,11 @@ pub use types::{
     validate_docker_launch_options, AgentAccessIdentity, AgentCapacity, AgentCapturedLogsSnapshot,
     AgentCorsConfig, AgentDirectoryListing, AgentFileEntry, AgentInferenceTarget,
     AgentInferenceTargetInput, AgentInferenceTargetList, AgentInferenceTargetMutation,
-    AgentLaunchValueMutation, AgentLogCapture, AgentLogCaptureState, AgentLogFrame,
-    AgentSize, AgentSlot, AgentSlotInventory, AgentsMe,
-    ApiKey, AtlasCreateResult, AuthMe, BuzzLaunchConfig, BuzzLaunchError,
-    CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
+    AgentLaunchValueMutation, AgentLogCapture, AgentLogCaptureState, AgentLogFrame, AgentSize,
+    AgentSlot, AgentSlotInventory, AgentsMe, ApiKey, AtlasCreateResult, AuthMe, BuzzLaunchConfig,
+    BuzzLaunchError, CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
     DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentAvatarAudioResponse,
-    DeploymentEnvironment,
-    DeploymentEvent, DeploymentEventError, DeploymentFileWriteResponse,
+    DeploymentEnvironment, DeploymentEvent, DeploymentEventError, DeploymentFileWriteResponse,
     DeploymentImportStatusEvent, DeploymentLaunchConfig, DeploymentListFilters, DeploymentLogsRead,
     DeploymentLogsReadOptions, DeploymentLogsToken, DeploymentMeta, DeploymentMetaStatus,
     DeploymentProfileImageResponse, DeploymentRouteMap, DeploymentRoutes, DeploymentSecret,
@@ -234,9 +232,9 @@ pub use types::{
     HyperAgentSubscriptionTrial, HyperAgentSubscriptionUser, HyperAgentTokenMetrics,
     HyperAgentTypeCatalog, HyperAgentTypePlan, HyperAgentTypePreset, HyperAgentUsageHistory,
     HyperAgentUsageHistoryEntry, HyperAgentUsageSummary, HyperAgentX402CheckoutResponse,
-    JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable, RoomCreatedEvent,
-    RoomSessionTitleChangedEvent, RouteConfig, RunnerPresenceEvent, RunnerTargetSpec,
-    RuntimeIdentity, SetDeploymentRoutesRequest, SlackInstallStatus,
+    IntegrationOverride, JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable,
+    RoomCreatedEvent, RoomSessionTitleChangedEvent, RouteConfig, RunnerPresenceEvent,
+    RunnerTargetSpec, RuntimeIdentity, SetDeploymentRoutesRequest, SlackInstallStatus,
     SlackOAuthStartResult, StartDeploymentRequest, UpdateDeploymentRequest,
     AGENT_RUNTIME_INACTIVE_STATES, AGENT_STOPPING_DELETE_OFFER_SECONDS, AGENT_TRANSITIONAL_STATES,
     BUZZ_DEPLOYMENT_TAG, BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES,

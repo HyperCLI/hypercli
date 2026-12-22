@@ -15,6 +15,9 @@ use secrecy::ExposeSecret;
 
 use crate::{HyperCliClient, HyperCliError};
 
+mod clone;
+use clone::{speak_request, CloneResponse, REQUEST_ID};
+
 /// Options for the one-shot voice clone.
 pub struct VoiceCloneOptions<'clone_options> {
     /// Text to speak in the cloned voice.
@@ -249,20 +252,7 @@ impl HyperCliClient {
                 code: "transport".to_owned(),
                 detail: error.to_string(),
             })?;
-        // Incremental PCM by default for chunked streams, exactly like the
-        // sibling SDKs' automatic negotiation.
-        let speak = serde_json::json!({
-            "type": "speak",
-            "request_id": "rs-clone-request",
-            "op": "clone",
-            "format": options.response_format.unwrap_or("pcm"),
-            "chunks": true,
-            "stream_mode": "incremental_pcm",
-            "text": options.text,
-            "ref_audio_base64": encode_reference_audio(options.ref_audio),
-            "language": options.language.unwrap_or("auto"),
-            "x_vector_only": options.x_vector_only.unwrap_or(true),
-        });
+        let speak = speak_request(options);
         socket
             .send(Message::Text(speak.to_string().into()))
             .await
@@ -271,9 +261,7 @@ impl HyperCliClient {
                 detail: error.to_string(),
             })?;
         let deadline = tokio::time::Instant::now() + timeout;
-        let mut expected_seq: u64 = 0;
-        let mut received = 0u64;
-        let mut saw_final = false;
+        let mut response = CloneResponse::default();
         let mut metadata = serde_json::Map::new();
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -320,12 +308,9 @@ impl HyperCliClient {
                             });
                         }
                     };
-                    let frame_type = frame
-                        .get("type")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default();
-                    match frame_type {
+                    match clone::frame_type(&frame) {
                         "start" => {
+                            response.start(&speak, &frame);
                             for key in [
                                 "format",
                                 "content_type",
@@ -340,33 +325,8 @@ impl HyperCliClient {
                             }
                         }
                         "audio" => {
-                            if saw_final {
-                                return Err(VoiceStreamError {
-                                    code: "protocol".to_owned(),
-                                    detail: "Audio frame received after final chunk".to_owned(),
-                                });
-                            }
-                            let seq = frame
-                                .get("seq")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(u64::MAX);
-                            if seq != expected_seq {
-                                return Err(VoiceStreamError {
-                                    code: "protocol".to_owned(),
-                                    detail: format!(
-                                        "Unexpected audio sequence: expected {expected_seq}, got {seq}"
-                                    ),
-                                });
-                            }
-                            let expected_bytes = frame
-                                .get("bytes")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(u64::MAX);
-                            let final_chunk = frame
-                                .get("final")
-                                .and_then(serde_json::Value::as_bool)
-                                .unwrap_or(false);
-                            let total = frame.get("total").and_then(serde_json::Value::as_u64);
+                            let header = response.audio(&frame)?;
+                            let expected_bytes = header.bytes;
                             let payload = match tokio::time::timeout(
                                 deadline.saturating_duration_since(tokio::time::Instant::now()),
                                 socket.next(),
@@ -387,34 +347,16 @@ impl HyperCliClient {
                                     });
                                 }
                             };
-                            expected_seq += 1;
-                            received += 1;
-                            saw_final = final_chunk;
                             on_chunk(VoiceCloneChunk {
-                                request_id: "rs-clone-request".to_owned(),
-                                index: seq,
-                                total,
+                                request_id: REQUEST_ID.to_owned(),
+                                index: header.seq,
+                                total: header.total,
                                 audio: payload.to_vec(),
-                                final_chunk,
+                                final_chunk: header.final_chunk,
                                 metadata: metadata.clone(),
                             });
                         }
-                        "done" => {
-                            let total_done = frame
-                                .get("total_chunks")
-                                .or_else(|| frame.get("chunks"))
-                                .and_then(serde_json::Value::as_u64);
-                            if total_done.is_some_and(|count| count != received) {
-                                return Err(VoiceStreamError {
-                                    code: "protocol".to_owned(),
-                                    detail: format!(
-                                        "Done chunk count mismatch: expected {received}, got {}",
-                                        total_done.unwrap_or(0)
-                                    ),
-                                });
-                            }
-                            return Ok(());
-                        }
+                        "done" => return response.done(&frame),
                         "error" => {
                             return Err(VoiceStreamError {
                                 code: frame
