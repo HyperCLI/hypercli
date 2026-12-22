@@ -14,7 +14,7 @@ use serde_json::Value;
 use thiserror::Error;
 use url::Url;
 
-use crate::DEFAULT_AGENTS_API_BASE;
+use crate::{HyperCliClient, DEFAULT_AGENTS_API_BASE};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -269,6 +269,17 @@ pub struct RoutinesApiClient {
     api_base: Url,
     api_key: SecretString,
     http: reqwest::Client,
+}
+
+impl HyperCliClient {
+    /// Use the resolved Agents origin, credential and async HTTP transport.
+    pub fn routines(&self) -> RoutinesApiClient {
+        RoutinesApiClient {
+            api_base: self.sibling_api_base("routines"),
+            api_key: self.api_key.clone(),
+            http: self.async_http.clone(),
+        }
+    }
 }
 
 impl RoutinesApiClient {

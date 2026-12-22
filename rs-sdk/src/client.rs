@@ -3864,6 +3864,17 @@ impl HyperCliClient {
         &self.api_base
     }
 
+    /// Resolve a sibling service from the selected Agents endpoint without discovery.
+    pub(crate) fn sibling_api_base(&self, service: &str) -> Url {
+        let mut base = self.api_base.clone();
+        let path = self.api_base.path().trim_end_matches('/');
+        let prefix = path.strip_suffix("/agents").unwrap_or(path);
+        base.set_path(&format!("{prefix}/{service}"));
+        base.set_query(None);
+        base.set_fragment(None);
+        base
+    }
+
     /// Product endpoint: explicit override, canonical env/config, then default.
     /// The Agents constructor endpoint never determines the product endpoint.
     pub fn product_api_base(&self) -> String {
@@ -4269,6 +4280,47 @@ mod file_transport_tests;
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn resolved_sibling_clients_share_agents_routing_auth_and_transport() {
+        let mut server = mockito::Server::new_async().await;
+        let mut mocks = Vec::new();
+        for path in ["/tenant/agents/v1/routines", "/tenant/agents/v1/workspaces"] {
+            mocks.push(
+                server
+                    .mock("GET", path)
+                    .match_header("authorization", "Bearer synthetic")
+                    .match_header("x-test-transport", "parent")
+                    .with_body("[]")
+                    .create_async()
+                    .await,
+            );
+        }
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-test-transport", "parent".parse().unwrap());
+        let client = HyperCliClient::with_http_builders(
+            ClientConfig {
+                api_base: Url::parse(&format!(
+                    "{}/tenant/agents/v1/agents/?ignored=1#fragment",
+                    server.url()
+                ))
+                .unwrap(),
+                api_key: "synthetic".to_owned().into(),
+                timeout: None,
+                trace_file: None,
+            },
+            Url::parse("https://product.invalid").unwrap(),
+            reqwest::blocking::Client::builder(),
+            reqwest::Client::builder()
+                .no_proxy()
+                .default_headers(headers),
+        )
+        .unwrap();
+        assert!(client.routines().list(None).await.unwrap().is_empty());
+        assert!(client.workspaces().list().await.unwrap().is_empty());
+        for mock in mocks {
+            mock.assert_async().await;
+        }
+    }
 
     #[test]
     fn deployment_extras_update_resize_reset_logs_and_desktop_url() {

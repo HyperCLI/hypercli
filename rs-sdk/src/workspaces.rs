@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use url::Url;
 
-use crate::{Nullable, DEFAULT_AGENTS_API_BASE};
+use crate::{HyperCliClient, Nullable, DEFAULT_AGENTS_API_BASE};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
@@ -856,6 +856,18 @@ pub struct WorkspacesApiClient {
     upload_timeout: Duration,
 }
 
+impl HyperCliClient {
+    /// Use the resolved Agents origin, credential and async HTTP transport.
+    pub fn workspaces(&self) -> WorkspacesApiClient {
+        WorkspacesApiClient {
+            api_base: self.sibling_api_base("workspaces"),
+            api_key: self.api_key.clone(),
+            http: self.async_http.clone(),
+            upload_timeout: self.request_timeout.max(DEFAULT_UPLOAD_TIMEOUT),
+        }
+    }
+}
+
 impl WorkspacesApiClient {
     pub fn new(
         api_base: Url,
@@ -1624,6 +1636,28 @@ impl WorkspacesApiClient {
 mod tests {
     use super::*;
     use mockito::{Matcher, Server};
+
+    #[test]
+    fn resolved_workspace_upload_timeout_respects_floor_and_longer_parent_timeout() {
+        for (seconds, expected) in [(5, 120), (180, 180)] {
+            let client = HyperCliClient::new_with_product_api_base(
+                crate::ClientConfig {
+                    api_base: Url::parse("https://control.invalid/agents").unwrap(),
+                    api_key: "synthetic".to_owned().into(),
+                    timeout: Some(Duration::from_secs(seconds)),
+                    trace_file: None,
+                },
+                Url::parse("https://product.invalid").unwrap(),
+            )
+            .unwrap();
+            let workspaces = client.workspaces();
+            assert_eq!(
+                workspaces.base_url().as_str(),
+                "https://control.invalid/workspaces"
+            );
+            assert_eq!(workspaces.upload_timeout, Duration::from_secs(expected));
+        }
+    }
 
     #[test]
     fn search_mismatch_omits_response_data() {
