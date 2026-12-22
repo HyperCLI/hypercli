@@ -480,7 +480,7 @@ export class HTTPClient {
     path: string,
     body: any,
     contentType: string,
-    options: RequestOverrides & Pick<RequestOptions, 'singleTransmission'> & ResponseCheck = {},
+    options: JsonOverrides & Pick<RequestOptions, 'singleTransmission'> & ResponseCheck = {},
   ): Promise<T> {
     return requestWithRetryHandled({
       method: 'POST',
@@ -500,7 +500,7 @@ export class HTTPClient {
       signal: options.signal,
       retryStatuses: options.retryStatuses,
       redirect: options.redirect,
-    }, handleResponse<T>);
+    }, (response, method) => handleResponse<T>(response, method, options.expectedStatus));
   }
 
   async patch<T = any>(path: string, body?: any, options: MutationOverrides = {}): Promise<T> {

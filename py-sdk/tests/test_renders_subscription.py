@@ -62,13 +62,16 @@ def test_audio_routing(kind):
     assert http.calls[-1] == ("post", f"/api/flow/{kind}", {})
 
 
-def test_status_preserves_result():
+def test_status_preserves_result_without_exposing_url_or_error_in_repr():
     http = DummyHTTP()
+    url = "https://storage.invalid/?sig=private-url"
     http.get = lambda path: {"render": True} if path.endswith("/access") else {
-        "id": "r", "result_file_id": "f", "result_url": "link", "error": "details",
+        "id": "r", "state": "failed", "result_file_id": "f", "result_url": url, "error": "private-error",
     }
     status = Renders(http).status("r")
-    assert (status.result_file_id, status.result_url, status.error) == ("f", "link", "details")
+    assert (status.result_file_id, status.result_url, status.error) == ("f", url, "private-error")
+    assert "failed" in repr(status)
+    assert "private" not in repr(status)
 
 
 class Clock:
@@ -146,6 +149,8 @@ def test_get_status_and_cancel_prefer_subscription_render_routes():
 
     assert render.render_id == "render-123"
     assert status.progress == 0.5
+    assert status.result_url is None and status.error is None
+    assert "result_url" not in repr(status) and "error" not in repr(status)
     assert cancelled["status"] == "cancelled"
     assert ("get", "/agents/flow/renders/render-123", None) in http.calls
     assert ("get", "/agents/flow/renders/render-123/status", None) in http.calls

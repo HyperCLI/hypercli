@@ -135,6 +135,21 @@ describe('SessionFilesAPI.syncToDir', () => {
     expect(new Uint8Array(readFileSync(join(dest, 'docs/c.txt')))).toEqual(remote);
   });
 
+  it('refuses partial, malformed, or repeated pages before any write or prune', async () => {
+    const bytes = new Uint8Array([5]);
+    const item = statWire('a.txt', bytes);
+    const http = pagedHttp([page([item])], new Map([[item.file_id, bytes]]));
+    await new SessionFilesAPI(http).syncToDir(id, dest);
+    for (const pages of [
+      [page([null])], [page([], 'g', 'c')], [{ ...page([]), has_more: true }],
+      [page([item], 'g', 'c'), page([item], 'g', 'c')], [page([item, item])],
+    ]) {
+      const api = new SessionFilesAPI(pagedHttp(pages, new Map()));
+      await expect(api.syncToDir(id, dest, { remove: true })).rejects.toThrow(TypeError);
+      expect([...readFileSync(join(dest, 'a.txt'))]).toEqual([5]);
+    }
+  });
+
   it('aborts before writing when a later page drifts off the first page generation', async () => {
     const a = new TextEncoder().encode('alpha');
     const bodies = new Map<string, Uint8Array>([['file-docs-a-txt', a]]);

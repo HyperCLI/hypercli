@@ -82,18 +82,37 @@ export interface SessionFileListOptions {
 export interface SessionFileUploadOptions {
   /** Deduplication key for publication retries; generated when omitted. */
   requestId?: string;
-  /** Overrides the multipart filename (the original name is kept separately). */
+  /** Overrides the upload filename (the original name is kept separately). */
   filename?: string;
   contentType?: string;
 }
 
 export interface SessionFileShareOptions {
-  /** Link lifetime in seconds; the backend caps and defaults to seven days. */
+  /** Link lifetime in seconds; defaults to 24 hours on the server, capped at seven days. */
   ttlSeconds?: number;
+  partNumber?: number;
+}
+
+export interface SessionFileTask {
+  sessionId: string;
+  requestId: string;
+  revisionId: string;
+  kind: 'tomd' | 'summary';
+  status: SessionFileProcessingState;
+  replay: boolean;
+}
+
+export interface SessionFileWithdrawal {
+  shareId: string;
+  withdrawn: true;
+  withdrawnAt: string;
 }
 
 /** A minted public link. Deliberate output: keep it out of ordinary metadata. */
 export interface SessionFileShare {
+  shareId: string;
+  revisionId: string;
+  partNumber: number | null;
   url: string;
   expiresAt: string;
 }
@@ -194,11 +213,11 @@ function pageFromWire(payload: unknown): SessionFilePage {
   const more = pick<unknown>(row, 'has_more', 'hasMore');
   if (!(more === true || more === false) ||
       !(cursor === undefined || cursor === null || (typeof cursor === 'string' && cursor.length > 0)) ||
-      (more && (typeof cursor !== 'string' || cursor.length === 0))) {
+      more !== Boolean(cursor) || (more && !(row.items as unknown[]).length)) {
     throw new TypeError('Invalid session file page');
   }
   return {
-    items: (row.items as unknown[]).filter((item): item is Record<string, unknown> => !!item && typeof item === 'object').map(statFromWire),
+    items: (row.items as unknown[]).map(item => statFromWire(item as Record<string, unknown>)),
     nextCursor: typeof cursor === 'string' && cursor ? cursor : null,
     hasMore: more === true,
     generation: requireText(row.generation, 'generation'),
@@ -216,13 +235,21 @@ export function resolveSessionFileModifiedSince(value: string | undefined, now: 
   return new Date(now().getTime() - amount * unitMs).toISOString();
 }
 
+type TaskOptions = { revisionId?: string; requestId?: string };
+
+function checkReceipt(row: Record<string, unknown>, sessionId: string, requestId: string): asserts row is Record<string, unknown> & { replay: boolean } {
+  if (!row || row.session_id !== sessionId || row.request_id !== requestId || typeof row.replay !== 'boolean') {
+    throw new TypeError('Invalid session file request receipt');
+  }
+}
+
 function selectorParams(selector: SessionFileSelector, revisionId?: string): Record<string, string> {
   const params: Record<string, string> = {};
   if (selector.path !== undefined && selector.fileId !== undefined) {
     throw new TypeError('Pass exactly one of path or fileId');
   }
   if (selector.path !== undefined) {
-    if (!selector.path) throw new TypeError('Invalid session file path');
+    checkedRelativePath(selector.path);
     params.path = selector.path;
   } else if (selector.fileId !== undefined) {
     if (!selector.fileId) throw new TypeError('Invalid session file id');
@@ -244,7 +271,7 @@ function selectorParams(selector: SessionFileSelector, revisionId?: string): Rec
 export class SessionFilesAPI {
   constructor(
     private readonly http: Pick<HTTPClient, 'get' | 'getStream' | 'base' | 'credential'> &
-      Partial<Pick<HTTPClient, 'post' | 'postForm'>>,
+      Partial<Pick<HTTPClient, 'post' | 'postRaw' | 'delete'>>,
   ) {}
 
   /** Whether this revision carries a committed summary. Derived, never a second stored flag. */
@@ -261,30 +288,41 @@ export class SessionFilesAPI {
     const row = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files/stat`, selectorParams(selector, options.revisionId),
       { retries: 1, expectedStatus: 200, redirect: 'error' });
     if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file stat');
-    return statFromWire(row as Record<string, unknown>);
+    const stat = statFromWire(row as Record<string, unknown>);
+    if (stat.sessionId !== sessionId || (selector.path !== undefined && stat.path !== selector.path) ||
+        (selector.fileId !== undefined && stat.fileId !== selector.fileId) ||
+        (options.revisionId !== undefined && stat.revisionId !== options.revisionId)) {
+      throw new TypeError('Mismatched session file stat');
+    }
+    return stat;
   }
 
   /** One authorized listing page. Filters and ordering apply across the whole listing before pagination. */
   async list(sessionId: string, options: SessionFileListOptions = {}): Promise<SessionFilePage> {
     if (options.sort !== undefined && options.sort !== 'modified') throw new TypeError("sort must be 'modified'");
-    if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1)) {
+    if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 1000)) {
       throw new TypeError('Invalid session file limit');
     }
     const params: Record<string, string | number> = {};
     if (options.prefix !== undefined) {
       if (!options.prefix) throw new TypeError('Invalid session file prefix');
-      params.prefix = options.prefix;
+      params.prefix = options.prefix.replace(/\/$/, '');
+      checkedRelativePath(params.prefix);
     }
     if (options.summarized === true) params.summarized = 'true';
     const modifiedSince = resolveSessionFileModifiedSince(options.modifiedSince);
     if (modifiedSince !== undefined) params.modified_since = modifiedSince;
     if (options.sort !== undefined) params.sort = options.sort;
-    if (options.desc === true) params.desc = 'true';
+    if (options.desc === true) params.descending = 'true';
     if (options.limit !== undefined) params.limit = options.limit;
     if (options.cursor) params.cursor = options.cursor;
     const payload = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files`, params,
       { retries: 1, expectedStatus: 200, redirect: 'error' });
-    return pageFromWire(payload);
+    const page = pageFromWire(payload);
+    if (page.items.some(item => item.sessionId !== sessionId || !withinPrefix(item.path, options.prefix))) {
+      throw new TypeError('Invalid session file listing: foreign session or prefix');
+    }
+    return page;
   }
 
   /**
@@ -312,16 +350,42 @@ export class SessionFilesAPI {
     destPath: string,
     options: SessionFileUploadOptions = {},
   ): Promise<SessionFileStat> {
-    if (!this.http.postForm) throw new Error('Session file upload requires a writable HTTP client');
-    if (!destPath) throw new TypeError('Invalid session file destination path');
-    const requestId = options.requestId ?? SessionFilesAPI.randomUUID();
+    if (!this.http.postRaw || !this.http.post) throw new Error('Session file upload requires a writable HTTP client');
+    checkedRelativePath(destPath);
+    const requestId = SessionFilesAPI.requestId(options.requestId);
     const filename = options.filename ?? defaultUploadFilename(destPath);
     const contentType = options.contentType ?? 'application/octet-stream';
-    const row = await this.http.postForm(`/sessions/${encodeURIComponent(sessionId)}/files`,
-      { path: destPath, request_id: requestId },
-      [{ field: 'file', filename, blob: new Blob([new Uint8Array(content)], { type: contentType }) }]);
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file upload receipt');
-    return statFromWire(row as Record<string, unknown>);
+    const query = new URLSearchParams({ path: destPath, request_id: requestId, filename, content_type: contentType });
+    const bytes = new Uint8Array(content);
+    const digest = await sha256Hex(bytes);
+    const draft = await this.http.postRaw<Record<string, unknown>>(
+      `/sessions/${encodeURIComponent(sessionId)}/files/upload?${query}`, bytes, 'application/octet-stream',
+      { singleTransmission: true, expectedStatus: 202 });
+    checkReceipt(draft, sessionId, requestId);
+    if (typeof draft.published !== 'boolean' || (draft.published && draft.replay !== true) ||
+        draft.path !== destPath || draft.filename !== filename ||
+        draft.content_type !== contentType || draft.size_bytes !== bytes.length || draft.sha256 !== digest ||
+        !nullableTimestamp(draft.expires_at, 'expires_at')) throw new TypeError('Invalid session file draft');
+    const stat = await this.publish(sessionId, requestId, destPath);
+    if (stat.sha256 !== digest || stat.sizeBytes !== bytes.length || stat.filename !== filename || stat.contentType !== contentType) {
+      throw new TypeError('Mismatched session file publication');
+    }
+    return stat;
+  }
+
+  /** Retry publication with the original request identity, without re-staging. */
+  async publish(sessionId: string, requestId: string, expectedPath?: string): Promise<SessionFileStat> {
+    if (!this.http.post) throw new Error('Session file publication requires a writable HTTP client');
+    const row = await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/files/publish`,
+      { request_id: SessionFilesAPI.requestId(requireText(requestId, 'request_id')) }, { singleTransmission: true, expectedStatus: 201 });
+    checkReceipt(row, sessionId, requestId);
+    const path = requireText(row.path, 'path');
+    if (row.published !== true || (expectedPath !== undefined && expectedPath !== path) || !nullableTimestamp(row.published_at, 'published_at')) {
+      throw new TypeError('Invalid session file publication');
+    }
+    const stat = await this.stat(sessionId, { fileId: requireText(row.file_id, 'file_id') }, { revisionId: requireText(row.revision_id, 'revision_id') });
+    if (stat.path !== path || stat.publishedAt !== row.published_at) throw new TypeError('Mismatched session file publication');
+    return stat;
   }
 
   /** Fetch one immutable original's bytes over the authenticated member transport. */
@@ -341,21 +405,27 @@ export class SessionFilesAPI {
       { ...selectorParams(selector, options.revisionId), part });
   }
 
-  /**
-   * The only operation that queues Markdown conversion. Existing results are
-   * returned for committed revisions; the response stat reflects the queued
-   * (or already committed) `tomdStatus`.
-   */
-  async requestTomd(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
-    return this.postStat(`/sessions/${encodeURIComponent(sessionId)}/files/tomd`, selectorParams(selector, options.revisionId));
+  async requestTomd(sessionId: string, selector: SessionFileSelector, options: TaskOptions = {}): Promise<SessionFileTask> {
+    return this.task('tomd', sessionId, selector, options);
   }
 
-  /**
-   * The only operation that queues summarization. One fire-and-forget full
-   * operation — no variants; status is read through `stat`.
-   */
-  async requestSummarize(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
-    return this.postStat(`/sessions/${encodeURIComponent(sessionId)}/files/summarize`, selectorParams(selector, options.revisionId));
+  async requestSummarize(sessionId: string, selector: SessionFileSelector, options: TaskOptions = {}): Promise<SessionFileTask> {
+    return this.task('summary', sessionId, selector, options);
+  }
+
+  private async task(kind: SessionFileTask['kind'], sessionId: string, selector: SessionFileSelector, options: TaskOptions): Promise<SessionFileTask> {
+    if (!this.http.post) throw new Error('Session file requests require a writable HTTP client');
+    const requestId = SessionFilesAPI.requestId(options.requestId);
+    const action = kind === 'summary' ? 'summarize' : 'tomd';
+    const row = await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/files/${action}`,
+      { ...selectorParams(selector, options.revisionId), request_id: requestId }, { singleTransmission: true, expectedStatus: 202 });
+    checkReceipt(row, sessionId, requestId);
+    const revisionId = requireText(row.revision_id, 'revision_id');
+    const status = processingState(row.status, 'status');
+    if (status === 'notrun' || row.kind !== kind || (options.revisionId !== undefined && options.revisionId !== revisionId)) {
+      throw new TypeError('Invalid session file task receipt');
+    }
+    return { sessionId, requestId, revisionId, kind, status, replay: row.replay };
   }
 
   /**
@@ -366,28 +436,46 @@ export class SessionFilesAPI {
   async share(sessionId: string, selector: SessionFileSelector, options: SessionFileShareOptions & { revisionId?: string } = {}): Promise<SessionFileShare> {
     if (!this.http.post) throw new Error('Session file share requires a writable HTTP client');
     if (options.ttlSeconds !== undefined &&
-        (!Number.isSafeInteger(options.ttlSeconds) || options.ttlSeconds < 1)) {
+        (!Number.isSafeInteger(options.ttlSeconds) || options.ttlSeconds < 1 || options.ttlSeconds > 604800)) {
       throw new TypeError('Invalid share ttl');
     }
-    const row = await this.http.post<Record<string, unknown>>(
-      `/sessions/${encodeURIComponent(sessionId)}/files/share`,
-      { ...selectorParams(selector, options.revisionId), ...(options.ttlSeconds !== undefined ? { ttl_seconds: options.ttlSeconds } : {}) });
-    const url = pick<unknown>(row, 'url', 'url');
-    const expiresAt = nullableTimestamp(pick<unknown>(row, 'expires_at', 'expiresAt'), 'share expires_at');
-    if (typeof url !== 'string' || !/^https:\/\//.test(url)) throw new TypeError('Invalid session file share receipt');
-    return { url, expiresAt: expiresAt ?? '' };
+    const partNumber = options.partNumber ?? null;
+    if (partNumber !== null && (!Number.isSafeInteger(partNumber) || partNumber < 1)) throw new TypeError('Invalid share part');
+    const row = await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/files/share`, {
+      ...selectorParams(selector, options.revisionId),
+      ...(options.ttlSeconds !== undefined ? { ttl_seconds: options.ttlSeconds } : {}),
+      ...(partNumber !== null ? { part_number: partNumber } : {}),
+    }, { singleTransmission: true, expectedStatus: 201, trace: false });
+    const shareId = requireText(row.share_id, 'share_id');
+    const revisionId = requireText(row.revision_id, 'revision_id');
+    const expiresAt = requireText(nullableTimestamp(row.expires_at, 'expires_at'), 'expires_at');
+    if (typeof row.url !== 'string' || !row.url.startsWith('https://') || row.part_number !== partNumber ||
+        (options.revisionId !== undefined && revisionId !== options.revisionId)) throw new TypeError('Invalid session file share receipt');
+    return { shareId, revisionId, partNumber, url: row.url, expiresAt };
+  }
+
+  async withdrawShare(sessionId: string, shareId: string): Promise<SessionFileWithdrawal> {
+    if (!this.http.delete) throw new Error('Session file withdrawal requires a writable HTTP client');
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(shareId)) throw new TypeError('Invalid share ID');
+    shareId = shareId.toLowerCase();
+    const row = await this.http.delete<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/files/shares/${shareId}`,
+      undefined, { singleTransmission: true, expectedStatus: 200 });
+    if (row.share_id !== shareId || row.withdrawn !== true) throw new TypeError('Invalid session file withdrawal');
+    return { shareId, withdrawn: true, withdrawnAt: requireText(nullableTimestamp(row.withdrawn_at, 'withdrawn_at'), 'withdrawn_at') };
   }
 
   private async getBytes(path: string, params: Record<string, string | number>): Promise<Uint8Array> {
     const query = new URLSearchParams(Object.entries(params).map(([key, value]): [string, string] => [key, String(value)]));
-    return this.http.getStream(`${path}?${query.toString()}`, async (response) => new Uint8Array(await response.arrayBuffer()));
+    return this.http.getStream(`${path}?${query}`, async response => {
+      if (response.status !== 200) throw new TypeError('Incomplete session file download');
+      return new Uint8Array(await response.arrayBuffer());
+    });
   }
 
-  private async postStat(path: string, body: Record<string, string>): Promise<SessionFileStat> {
-    if (!this.http.post) throw new Error('Session file requests require a writable HTTP client');
-    const row = await this.http.post<Record<string, unknown>>(path, body);
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file request receipt');
-    return statFromWire(row as Record<string, unknown>);
+  private static requestId(value?: string): string {
+    if (value === undefined) return SessionFilesAPI.randomUUID();
+    if (typeof value !== 'string' || !/^[ -~]{1,128}$/.test(value)) throw new TypeError('Invalid session file request_id');
+    return value;
   }
 
   private static randomUUID(): string {
@@ -455,20 +543,21 @@ export class SessionFilesAPI {
     const listing: SessionFileStat[] = [];
     let generation = '';
     let cursor: string | null = null;
+    const seen = new Set<string>();
     do {
       const page = await this.list(sessionId, { prefix: options.prefix, ...(cursor ? { cursor } : {}) });
       if (!generation) generation = page.generation;
       if (page.generation !== generation) {
         throw new Error(`session file listing changed during sync (generation ${generation} → ${page.generation}); nothing was written or pruned`);
       }
-      for (const stat of page.items) {
-        if (stat.sessionId !== sessionId) throw new TypeError('Invalid session file listing: foreign session');
-        listing.push(stat);
-      }
+      for (const stat of page.items) listing.push(stat);
       cursor = page.nextCursor;
+      if (cursor && seen.has(cursor)) throw new TypeError('Repeated session file cursor');
+      if (cursor) seen.add(cursor);
     } while (cursor);
     const listedPaths = new Set(listing.map(stat => stat.path));
 
+    if (listedPaths.size !== listing.length) throw new TypeError('Duplicate session file path');
     let transferFailure = false;
     for (const stat of listing) {
       let segments: string[];
@@ -492,7 +581,7 @@ export class SessionFilesAPI {
       }
       try {
         const existing = SessionFilesAPI.readLocalFile(fs, target);
-        if (existing !== null && await sha256Hex(existing) === stat.sha256) {
+        if (existing !== null && existing.length === stat.sizeBytes && await sha256Hex(existing) === stat.sha256) {
           report.unchanged.push(stat.path);
           continue;
         }
@@ -502,12 +591,12 @@ export class SessionFilesAPI {
         }
         const body = await this.getOriginal(sessionId, { fileId: stat.fileId }, { revisionId: stat.revisionId });
         const digest = await sha256Hex(body);
-        if (digest !== stat.sha256) {
+        if (body.length !== stat.sizeBytes || digest !== stat.sha256) {
           report.failed.push({ path: stat.path, reason: 'downloaded body failed digest verification' });
           transferFailure = true;
           continue;
         }
-        SessionFilesAPI.atomicWrite(fs, path, target, body);
+        SessionFilesAPI.atomicWrite(fs, path, root, target, body);
         report.written.push(stat.path);
       } catch (error) {
         report.failed.push({ path: stat.path, reason: error instanceof Error ? error.message : String(error) });
@@ -518,7 +607,7 @@ export class SessionFilesAPI {
 
     // Track synced paths, revisions and digests: exact syncs overwrite their
     // entry; conflicts and failures keep the last-synced entry.
-    const entries: Record<string, SyncManifestEntry> = {};
+    const entries: Record<string, SyncManifestEntry> = Object.create(null);
     for (const stat of listing) {
       if (report.written.includes(stat.path) || report.unchanged.includes(stat.path)) {
         entries[stat.path] = { revision_id: stat.revisionId, sha256: stat.sha256 };
@@ -590,8 +679,10 @@ export class SessionFilesAPI {
         typeof row.entries !== 'object' || row.entries === null || Array.isArray(row.entries)) {
       return null;
     }
-    for (const entry of Object.values(row.entries)) {
-      if (!entry || typeof entry !== 'object' || typeof entry.revision_id !== 'string' || typeof entry.sha256 !== 'string') return null;
+    for (const [filePath, entry] of Object.entries(row.entries)) {
+      try { checkedRelativePath(filePath); } catch { return null; }
+      if (!entry || typeof entry !== 'object' || typeof entry.revision_id !== 'string' || !entry.revision_id ||
+          typeof entry.sha256 !== 'string' || !HEX64.test(entry.sha256)) return null;
     }
     return row;
   }
@@ -611,7 +702,7 @@ export class SessionFilesAPI {
   /** True when any path component between root and target is a symlink. */
   private static symlinkOnPath(fs: typeof import('node:fs'), root: string, target: string): boolean {
     let current = root;
-    const segments = target.slice(root.length + 1).split('/').filter(Boolean);
+    const segments = target.slice(root.length + 1).split(/[\\/]/).filter(Boolean);
     for (const segment of segments) {
       current = `${current}/${segment}`;
       let info: import('node:fs').Stats;
@@ -626,9 +717,9 @@ export class SessionFilesAPI {
   }
 
   /** Write to a unique temp file beside the target, then rename atomically into place. */
-  private static atomicWrite(fs: typeof import('node:fs'), path: typeof import('node:path'), target: string, body: Uint8Array): void {
+  private static atomicWrite(fs: typeof import('node:fs'), path: typeof import('node:path'), root: string, target: string, body: Uint8Array): void {
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (SessionFilesAPI.symlinkOnPath(fs, path.resolve(path.dirname(target)), target)) {
+    if (SessionFilesAPI.symlinkOnPath(fs, root, target)) {
       throw new Error(`refusing to write through a symlink: ${target}`);
     }
     const temp = path.join(path.dirname(target), `.${path.basename(target)}.${SessionFilesAPI.randomUUID()}.hyper-sync-tmp`);
@@ -650,11 +741,11 @@ function defaultUploadFilename(destPath: string): string {
 
 /** A safe session-relative path: no absolute form, no empty or dot segments, no traversal. */
 function checkedRelativePath(value: string): string[] {
-  if (!value || value.includes('\\') || value.includes('\0') || value.startsWith('/')) {
+  if (!value || /^[A-Za-z]:/.test(value) || value.includes('\\') || value.includes('\0') || value.startsWith('/')) {
     throw new TypeError(`unsafe session file path: ${value}`);
   }
-  const segments = value.split('/').filter(Boolean);
-  if (!segments.length || segments.some(segment => segment === '.' || segment === '..')) {
+  const segments = value.split('/');
+  if (segments[0] === '.tomd' || segments.some(segment => !segment || segment === '.' || segment === '..')) {
     throw new TypeError(`unsafe session file path: ${value}`);
   }
   return segments;
@@ -668,11 +759,11 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Directory-boundary prefix scope: `research` excludes `research-old`, and a file may sit at the prefix itself. */
+/** Directory-boundary prefix scope: `research` excludes `research-old`. */
 function withinPrefix(relPath: string, prefix: string | undefined): boolean {
   if (!prefix) return true;
   const boundary = prefix.endsWith('/') ? prefix : `${prefix}/`;
-  return relPath === prefix.replace(/\/+$/, '') || relPath.startsWith(boundary);
+  return relPath.startsWith(boundary);
 }
 
 /** The five-bucket local sync report. Paths are relative to the destination root. */

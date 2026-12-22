@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 """Renders API"""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from json import JSONDecodeError
 import time
@@ -49,8 +49,8 @@ class RenderStatus:
     state: str
     progress: float | None = None
     result_file_id: str | None = None
-    result_url: str | None = None
-    error: str | None = None
+    result_url: str | None = field(default=None, repr=False)
+    error: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_dict(cls, data: dict) -> "RenderStatus":

@@ -32,8 +32,8 @@ describe('session files cross-language contract fixture', () => {
         .mockResolvedValueOnce(fixture.stat_example_agent_no_enrichment),
       getStream: vi.fn(),
     } as never);
-    const user = await api.stat(id, { fileId: 'x' });
-    const agent = await api.stat(id, { fileId: 'y' });
+    const user = await api.stat(id, { fileId: String(fixture.stat_example_user.file_id) });
+    const agent = await api.stat(id, { fileId: String(fixture.stat_example_agent_no_enrichment.file_id) });
     expect(user.uploadedBy).toEqual({ userId: '00000000-0000-4000-8000-000000000001' });
     expect(agent.uploadedBy).toEqual({ agentId: '00000000-0000-4000-8000-000000000002' });
     expect(user.keywords).toEqual(['q4', 'report']);

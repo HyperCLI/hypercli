@@ -89,8 +89,8 @@ describe('SessionFilesAPI', () => {
     expect(() => resolveSessionFileModifiedSince('24x')).toThrow(TypeError);
     await api.list(id, { prefix: 'research/', summarized: true, modifiedSince: '24h', sort: 'modified', desc: true, limit: 1 });
     expect(get).toHaveBeenCalledExactlyOnceWith(`/sessions/${id}/files`, expect.objectContaining({
-      prefix: 'research/', summarized: 'true', modified_since: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-      sort: 'modified', desc: 'true', limit: 1,
+      prefix: 'research', summarized: 'true', modified_since: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      sort: 'modified', descending: 'true', limit: 1,
     }), expect.anything());
   });
 
@@ -122,39 +122,60 @@ describe('SessionFilesAPI', () => {
   });
 
   it('uploads publication-committed bytes with a request id and parses the receipt', async () => {
-    const postForm = vi.fn().mockResolvedValueOnce({ ...statWire, path: 'research/report.pdf' });
-    const api = new SessionFilesAPI({ get: vi.fn(), getStream: vi.fn(), postForm });
-    const stat = await api.uploadBytes(id, new Uint8Array([1]), 'research/report.pdf', { requestId: 'req-1' });
-    expect(stat.path).toBe('research/report.pdf');
-    const [path, fields, files] = postForm.mock.calls[0];
-    expect(path).toBe(`/sessions/${id}/files`);
-    expect(fields).toEqual({ path: 'research/report.pdf', request_id: 'req-1' });
-    expect(files[0].field).toBe('file');
-    (postForm as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ items: [statWire] });
-    await expect(api.uploadBytes(id, new Uint8Array([1]), 'p')).rejects.toThrow(TypeError);
+    const common = { session_id: id, path: statWire.path, request_id: 'req-1', replay: false };
+    const wire = { ...statWire, size_bytes: 1, sha256: '4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a' };
+    const stage = { ...common, filename: wire.filename, content_type: wire.content_type, size_bytes: 1,
+      sha256: wire.sha256, published: false, expires_at: wire.created_at };
+    const postRaw = vi.fn().mockResolvedValue(stage);
+    const post = vi.fn().mockResolvedValue({ ...common, published: true, published_at: wire.published_at, file_id: fileId, revision_id: revisionId });
+    const get = vi.fn().mockResolvedValue(wire);
+    const api = new SessionFilesAPI({ get, getStream: vi.fn(), postRaw, post } as never);
+    const bytes = new Uint8Array([1]);
+    const options = { requestId: 'req-1', contentType: wire.content_type };
+    expect((await api.uploadBytes(id, bytes, wire.path, options)).revisionId).toBe(revisionId);
+    const [url, body] = postRaw.mock.calls[0];
+    expect(body).toEqual(bytes);
+    expect(url.split('?')[0]).toBe(`/sessions/${id}/files/upload`);
+    expect(Object.fromEntries(new URLSearchParams(url.split('?')[1]))).toEqual({ path: wire.path, request_id: 'req-1', filename: wire.filename, content_type: wire.content_type });
+    expect(post.mock.calls[0].slice(0, 2)).toEqual([`/sessions/${id}/files/publish`, { request_id: 'req-1' }]);
+    expect(get.mock.calls[0][1]).toEqual({ file_id: fileId, revision_id: revisionId });
+    for (const [published, replay] of [[true, false], [true, 1], [1, true]]) {
+      postRaw.mockResolvedValueOnce({ ...stage, published, replay });
+      await expect(api.uploadBytes(id, bytes, wire.path, options)).rejects.toThrow(TypeError);
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+
+    postRaw.mockResolvedValueOnce({ ...stage, published: true, replay: true });
+    post.mockResolvedValueOnce({ ...common, published: true, replay: true, published_at: wire.published_at, file_id: fileId, revision_id: revisionId });
+    expect((await api.uploadBytes(id, bytes, wire.path, options)).revisionId).toBe(revisionId);
+    postRaw.mockResolvedValueOnce({ ...stage, request_id: 'other' });
+    await expect(api.uploadBytes(id, bytes, wire.path, options)).rejects.toThrow(TypeError);
+    expect(post).toHaveBeenCalledTimes(2);
+    get.mockResolvedValueOnce({ ...wire, revision_id: 'other' });
+    await expect(api.publish(id, 'req-1')).rejects.toThrow(TypeError);
   });
 
-  it('queues tomd and summarize through explicit requests only', async () => {
-    const post = vi.fn()
-      .mockResolvedValueOnce({ ...statWire, tomd_status: 'queued' })
-      .mockResolvedValueOnce({ ...statWire, summary_status: 'queued' });
-    const api = new SessionFilesAPI({ get: vi.fn(), getStream: vi.fn(), post });
-    expect(await api.requestTomd(id, { fileId })).toMatchObject({ tomdStatus: 'queued' });
-    expect(await api.requestSummarize(id, { fileId }, { revisionId: revisionId })).toMatchObject({ summaryStatus: 'queued' });
-    expect(post.mock.calls[0]).toEqual([`/sessions/${id}/files/tomd`, { file_id: fileId }]);
-    expect(post.mock.calls[1]).toEqual([`/sessions/${id}/files/summarize`, { file_id: fileId, revision_id: revisionId }]);
+  it('correlates processing receipts and rejects mismatched replies', async () => {
+    const post = vi.fn();
+    const api = new SessionFilesAPI({ post } as never);
+    for (const [kind, method] of [['tomd', 'requestTomd'], ['summary', 'requestSummarize']] as const) {
+      post.mockResolvedValue({ session_id: id, request_id: 'key', revision_id: revisionId, kind, status: 'queued', replay: false });
+      expect(await api[method](id, { fileId }, { revisionId, requestId: 'key' })).toMatchObject({ kind, status: 'queued' });
+      expect(post.mock.lastCall?.[1]).toEqual({ file_id: fileId, revision_id: revisionId, request_id: 'key' });
+      await expect(api[method](id, { fileId }, { requestId: 'other' })).rejects.toThrow(TypeError);
+    }
   });
 
-  it('mints a share receipt only from the explicit share operation', async () => {
-    const post = vi.fn().mockResolvedValueOnce({ url: 'https://files.hypercli.com/file-content/download/x/r.pdf?sig=abc', expires_at: '2026-12-29T00:00:00Z' });
-    const api = new SessionFilesAPI({ get: vi.fn(), getStream: vi.fn(), post });
-    const share = await api.share(id, { fileId }, { ttlSeconds: 3600 });
-    expect(share.url).toContain('sig=');
-    expect(share.expiresAt).toBe('2026-12-29T00:00:00Z');
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/${id}/files/share`, { file_id: fileId, ttl_seconds: 3600 });
-    await expect(api.share(id, { fileId }, { ttlSeconds: 0 })).rejects.toThrow(TypeError);
-    (post as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ url: 'javascript:alert(1)', expires_at: null });
-    await expect(api.share(id, { fileId })).rejects.toThrow(TypeError);
+  it('preserves the server share lifetime and withdrawal identity', async () => {
+    const expires_at = '2026-12-29T00:00:00Z';
+    const post = vi.fn().mockResolvedValue({ share_id: id, revision_id: revisionId, part_number: 1, url: 'https://example.test/x', expires_at });
+    const del = vi.fn().mockResolvedValue({ share_id: id, withdrawn: true, withdrawn_at: expires_at });
+    const api = new SessionFilesAPI({ post, delete: del } as never);
+    expect(await api.share(id, { fileId }, { partNumber: 1 })).toMatchObject({ shareId: id, revisionId, partNumber: 1 });
+    expect(post.mock.calls[0][1]).toEqual({ file_id: fileId, part_number: 1 });
+    expect((await api.withdrawShare(id, id)).withdrawn).toBe(true);
+    expect(del.mock.calls[0][0]).toBe(`/sessions/${id}/files/shares/${id}`);
+    await expect(api.share(id, { fileId }, { ttlSeconds: 604801 })).rejects.toThrow(TypeError);
   });
 
   it('propagates denials and entitlement failures without falling back', async () => {

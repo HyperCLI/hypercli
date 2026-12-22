@@ -601,6 +601,8 @@ export {
   type SessionFileProcessingState,
   type SessionFileUploadOptions,
   type SessionFileShare,
+  type SessionFileTask,
+  type SessionFileWithdrawal,
   type SessionFileShareOptions,
   type SessionFileSyncOptions,
   type SessionFileSyncReport,

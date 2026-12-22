@@ -26,10 +26,11 @@
  * the explicit share command and is redacted from every error.
  */
 
+import { createHash } from 'node:crypto';
 import { access, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
-import { APIError } from '@hypercli.com/sdk';
-import type { File as HyperFile, SessionFileStat, SessionFileSyncReport, HyperCLI } from '@hypercli.com/sdk';
+import { APIError, resolveSessionFileModifiedSince } from '@hypercli.com/sdk';
+import type { File as HyperFile, SessionFileStat, SessionFileShare, SessionFileSyncReport, HyperCLI } from '@hypercli.com/sdk';
 import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import { CliError, redactDownloadLinks, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
@@ -39,18 +40,19 @@ import type { CommandContext } from '../core/types.js';
 export const name = 'files';
 export const summary = 'Upload, inspect, download, and delete files.';
 export const usage = [
-  'hyper files upload <path> [--json]',
-  'hyper files get <id> [--json]',
+  'hyper files upload <path> [--account] [--json]',
+  'hyper files get <id> [--account] [--json]',
   'hyper files download-url <id> [--json]',
   'hyper files delete <id> [--yes] [--json]',
   'hyper files ls [prefix] [--id SESSION_ID] [--summarized] [--modified-since 24h] [--sort modified] [--desc] [--limit N] [--json]',
   'hyper files stat <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--json]',
   'hyper files get <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--markdown] [--part N] [--out PATH] [--json]',
-  'hyper files upload <path> --dest REL [--id SESSION_ID] [--json]',
+  'hyper files upload <path> --dest REL [--id SESSION_ID] [--request-id KEY] [--json]',
   'hyper files sync [--dest DIR] [--prefix PREFIX] [--id SESSION_ID] [--overwrite] [--rm] [--json]',
-  'hyper files tomd <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--json]',
-  'hyper files summarize <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--json]',
-  'hyper files share <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--ttl-seconds N] [--json]',
+  'hyper files tomd <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--request-id KEY] [--json]',
+  'hyper files summarize <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--request-id KEY] [--json]',
+  'hyper files withdraw <share-id> [--id SESSION_ID] [--json]',
+  'hyper files share <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--part N] [--ttl-seconds N] [--json]',
 ];
 
 function describeError(err: unknown): string {
@@ -119,13 +121,22 @@ function requireSession(values: Record<string, unknown>): string {
 /** The positional is a session-relative path or a file UUID, never a session. */
 function fileSelector(positional: string | undefined): { path: string; fileId?: never } | { fileId: string; path?: never } {
   if (!positional) throw new UsageError('expected a session-relative path or file UUID');
-  return FULL_UUID.test(positional) ? { fileId: positional } : { path: positional };
+  if (FULL_UUID.test(positional)) return { fileId: positional.toLowerCase() };
+  checkedPath(positional);
+  return { path: positional };
+}
+
+function checkedPath(path: string): void {
+  const parts = path.split('/');
+  if (path.includes('\\') || parts[0] === '.tomd' || parts.some(segment => !segment || segment === '.' || segment === '..')) {
+    throw new UsageError('destination must be a session-relative path');
+  }
 }
 
 function revisionOption(values: Record<string, unknown>): { revisionId?: string } {
   const revision = values.revision as string | undefined;
   if (revision !== undefined && !FULL_UUID.test(revision)) throw new UsageError('Invalid revision UUID');
-  return revision === undefined ? {} : { revisionId: revision };
+  return revision === undefined ? {} : { revisionId: revision.toLowerCase() };
 }
 
 function sessionError(action: string, err: unknown): CliError {
@@ -173,6 +184,7 @@ async function upload(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, {
     ...sessionOptions,
     dest: { type: 'string' },
+    'request-id': { type: 'string' },
   });
   if (parsed.help) {
     process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
@@ -186,6 +198,7 @@ async function upload(ctx: CommandContext, args: string[]): Promise<void> {
   if (sessionId) {
     return sessionUpload(ctx, path, parsed.values, sessionId);
   }
+  if (parsed.values['request-id'] !== undefined) throw new UsageError('--request-id requires a session');
   if (parsed.values.dest !== undefined) {
     throw new UsageError('--dest publishes into a session: pass --id SESSION_ID or set HYPER_SESSION_ID');
   }
@@ -239,6 +252,10 @@ async function get(ctx: CommandContext, args: string[]): Promise<void> {
     return sessionGet(ctx, id, parsed.values, sessionId);
   }
 
+  if (parsed.values.markdown || parsed.values.part !== undefined || parsed.values.out !== undefined || parsed.values.revision !== undefined) {
+    throw new UsageError('--markdown/--part/--out/--revision require a session');
+  }
+  accountId(id);
   const client = await ctx.client();
   let file: HyperFile;
   try {
@@ -253,10 +270,15 @@ async function get(ctx: CommandContext, args: string[]): Promise<void> {
   });
 }
 
+function accountId(id: string): void {
+  if (!/^[a-zA-Z0-9._~-]+$/.test(id) || id === '.' || id === '..') throw new UsageError('Invalid account file ID');
+}
+
 async function downloadUrl(ctx: CommandContext, args: string[]): Promise<void> {
   const { positionals } = parseCommandArgs(args);
   const [id, ...rest] = positionals;
   if (!id || rest.length) throw new UsageError('usage: hyper files download-url <id> [--json]');
+  accountId(id);
   const client = await ctx.client();
   try {
     const url = await client.files.downloadUrl(id);
@@ -289,6 +311,7 @@ async function del(ctx: CommandContext, args: string[]): Promise<void> {
     throw new UsageError('usage: hyper files delete <id> [--yes] [--json]');
   }
 
+  accountId(id);
   const skipPrompt = parsed.values.yes === true || parsed.format === 'json';
   if (!skipPrompt) {
     if (!process.stdin.isTTY) {
@@ -342,18 +365,29 @@ async function ls(ctx: CommandContext, args: string[]): Promise<void> {
   const stats: SessionFileStat[] = [];
   try {
     let cursor: string | null = null;
+    const seen = new Set<string>();
+    let generation: string | undefined;
+    const modifiedSince = resolveSessionFileModifiedSince(parsed.values['modified-since'] as string | undefined);
     do {
       const page = await client.sessionFiles.list(sessionId, {
         ...(prefix ? { prefix } : {}),
         ...(parsed.values.summarized === true ? { summarized: true } : {}),
-        ...('modified-since' in parsed.values ? { modifiedSince: parsed.values['modified-since'] as string } : {}),
+        ...(modifiedSince ? { modifiedSince } : {}),
         ...(parsed.values.sort !== undefined ? { sort: 'modified' as const } : {}),
         ...(parsed.values.desc === true ? { desc: true } : {}),
-        ...(limit !== undefined ? { limit } : {}),
+        ...(limit !== undefined ? { limit: Math.min(1000, limit) } : {}),
         ...(cursor ? { cursor } : {}),
       });
+      generation ??= page.generation;
+      if (page.generation !== generation) throw new Error('Session file listing changed');
       stats.push(...page.items);
+      if (limit !== undefined && stats.length >= limit) {
+        stats.length = limit;
+        break;
+      }
       cursor = page.nextCursor;
+      if (cursor && seen.has(cursor)) throw new Error('Repeated session file cursor');
+      if (cursor) seen.add(cursor);
     } while (cursor);
   } catch (err) {
     throw sessionError('list session files', err);
@@ -399,15 +433,14 @@ async function statCommand(ctx: CommandContext, args: string[]): Promise<void> {
 
 async function sessionUpload(ctx: CommandContext, localPath: string, values: Record<string, unknown>, sessionId: string): Promise<void> {
   const dest = values.dest as string | undefined;
-  if (!dest) throw new UsageError('usage: hyper files upload <path> --dest REL [--id SESSION_ID] [--json]');
-  if (dest.startsWith('/') || dest.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) {
-    throw new UsageError('destination must be a session-relative path');
-  }
+  if (!dest) throw new UsageError('usage: hyper files upload <path> --dest REL [--id SESSION_ID] [--request-id KEY] [--json]');
+  checkedPath(dest);
   await assertReadable(localPath);
   const client = await ctx.client();
   let stat: SessionFileStat;
   try {
-    stat = await client.sessionFiles.upload(sessionId, localPath, dest);
+    const requestId = values['request-id'] as string | undefined;
+    stat = await client.sessionFiles.upload(sessionId, localPath, dest, { requestId });
   } catch (err) {
     throw sessionError(`publish ${dest}`, err);
   }
@@ -425,6 +458,7 @@ async function sessionGet(ctx: CommandContext, target: string, values: Record<st
   const out = values.out as string | undefined;
   let part = 1;
   if (partText !== undefined) {
+    if (!markdown) throw new UsageError('--part requires --markdown');
     part = Number(partText);
     if (!Number.isSafeInteger(part) || part < 1) throw new UsageError('Invalid Markdown part');
   }
@@ -444,13 +478,19 @@ async function sessionGet(ctx: CommandContext, target: string, values: Record<st
       if (stat.partCount !== null && part > stat.partCount) {
         throw new CliError(`part ${part} does not exist; this revision has ${stat.partCount} Markdown parts`);
       }
-      bytes = await client.sessionFiles.getMarkdownPart(sessionId, selector, part, revisionOption(values));
+      bytes = await client.sessionFiles.getMarkdownPart(sessionId, { fileId: stat.fileId }, part, { revisionId: stat.revisionId });
     } else {
-      bytes = await client.sessionFiles.getOriginal(sessionId, selector, revisionOption(values));
+      bytes = await client.sessionFiles.getOriginal(sessionId, { fileId: stat.fileId }, { revisionId: stat.revisionId });
+      if (bytes.length !== stat.sizeBytes || createHash('sha256').update(bytes).digest('hex') !== stat.sha256) {
+        throw new CliError('Downloaded original does not match the selected revision');
+      }
     }
   } catch (err) {
     if (err instanceof CliError) throw err;
     throw sessionError('download session file', err);
+  }
+  if (out === undefined && (!stat.filename || /[\\/:\0]/.test(stat.filename) || ['.', '..'].includes(stat.filename))) {
+    throw new CliError('Unsafe download filename; specify --out');
   }
   const localPath = out ?? (markdown
     ? `${(stat.filename || 'file').replace(/(\.[^./]*)?$/, '')}.part${part}.md`
@@ -535,50 +575,35 @@ async function sync(ctx: CommandContext, args: string[]): Promise<void> {
     `${report.conflicting.length} conflicting, ${report.removed.length} removed, ${report.failed.length} failed`);
 }
 
-async function tomd(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { ...sessionOptions, revision: { type: 'string' } });
-  if (parsed.help) {
-    process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
-    return;
-  }
+async function processFile(ctx: CommandContext, args: string[], action: 'tomd' | 'summarize'): Promise<void> {
+  const parsed = parseCommandArgs(args, { ...sessionOptions, revision: { type: 'string' }, 'request-id': { type: 'string' } });
   const sessionId = requireSession(parsed.values);
   const [target, ...rest] = parsed.positionals;
-  if (!target || rest.length) throw new UsageError('usage: hyper files tomd <path-or-file-id> [--id SESSION_ID] [--json]');
+  if (!target || rest.length) throw new UsageError(`usage: hyper files ${action} <path-or-file-id> [--id SESSION_ID] [--request-id KEY]`);
   const client = await ctx.client();
-  let stat: SessionFileStat;
+  const method = action === 'tomd' ? 'requestTomd' : 'requestSummarize';
   try {
-    stat = await client.sessionFiles.requestTomd(sessionId, fileSelector(target), revisionOption(parsed.values));
+    const task = await client.sessionFiles[method](sessionId, fileSelector(target), {
+      ...revisionOption(parsed.values), requestId: parsed.values['request-id'] as string | undefined,
+    });
+    ctx.output.result(task, `${task.kind} ${task.status} for revision ${task.revisionId} (request ${task.requestId})`);
   } catch (err) {
-    throw sessionError('queue Markdown conversion', err);
+    throw sessionError(`queue ${action}`, err);
   }
-  ctx.output.info(`conversion ${stat.tomdStatus} for ${stat.path}`);
-  ctx.output.result({ ...stat }, {
-    columns: ['FIELD', 'VALUE'],
-    rows: [...statRows(stat)],
-  });
 }
 
-async function summarize(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { ...sessionOptions, revision: { type: 'string' } });
-  if (parsed.help) {
-    process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
-    return;
-  }
+async function withdraw(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseCommandArgs(args, sessionOptions);
   const sessionId = requireSession(parsed.values);
-  const [target, ...rest] = parsed.positionals;
-  if (!target || rest.length) throw new UsageError('usage: hyper files summarize <path-or-file-id> [--id SESSION_ID] [--json]');
+  const [id, ...rest] = parsed.positionals;
+  if (!id || rest.length || !FULL_UUID.test(id)) throw new UsageError('usage: hyper files withdraw <share-id> [--id SESSION_ID]');
   const client = await ctx.client();
-  let stat: SessionFileStat;
   try {
-    stat = await client.sessionFiles.requestSummarize(sessionId, fileSelector(target), revisionOption(parsed.values));
+    const receipt = await client.sessionFiles.withdrawShare(sessionId, id);
+    ctx.output.result(receipt, `Withdrew share ${receipt.shareId} at ${receipt.withdrawnAt}`);
   } catch (err) {
-    throw sessionError('queue summarization', err);
+    throw sessionError('withdraw share', err);
   }
-  ctx.output.info(`summarization ${stat.summaryStatus} for ${stat.path}`);
-  ctx.output.result({ ...stat }, {
-    columns: ['FIELD', 'VALUE'],
-    rows: [...statRows(stat)],
-  });
 }
 
 async function share(ctx: CommandContext, args: string[]): Promise<void> {
@@ -586,6 +611,7 @@ async function share(ctx: CommandContext, args: string[]): Promise<void> {
     ...sessionOptions,
     revision: { type: 'string' },
     'ttl-seconds': { type: 'string' },
+    part: { type: 'string' },
   });
   if (parsed.help) {
     process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
@@ -593,21 +619,23 @@ async function share(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const sessionId = requireSession(parsed.values);
   const [target, ...rest] = parsed.positionals;
-  if (!target || rest.length) throw new UsageError('usage: hyper files share <path-or-file-id> [--id SESSION_ID] [--ttl-seconds N] [--json]');
+  if (!target || rest.length) throw new UsageError('usage: hyper files share <path-or-file-id> [--id SESSION_ID] [--part N] [--ttl-seconds N] [--json]');
   let ttlSeconds: number | undefined;
   if (parsed.values['ttl-seconds'] !== undefined) {
     ttlSeconds = Number(parsed.values['ttl-seconds']);
-    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1) throw new UsageError('Invalid ttl-seconds');
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 604800) throw new UsageError('Invalid ttl-seconds');
   }
+  const partNumber = parsed.values.part === undefined ? undefined : Number(parsed.values.part);
+  if (partNumber !== undefined && (!Number.isSafeInteger(partNumber) || partNumber < 1)) throw new UsageError('Invalid part');
   const client = await ctx.client();
-  let link: { url: string; expiresAt: string };
+  let link: SessionFileShare;
   try {
-    link = await client.sessionFiles.share(sessionId, fileSelector(target), { ...revisionOption(parsed.values), ...(ttlSeconds !== undefined ? { ttlSeconds } : {}) });
+    link = await client.sessionFiles.share(sessionId, fileSelector(target), { ...revisionOption(parsed.values), ttlSeconds, partNumber });
   } catch (err) {
     // Never let a rejected mint echo a signed URL into the error channel.
     throw new CliError(redactDownloadLinks(`failed to mint share link: ${describeError(err)}`));
   }
-  ctx.output.result({ url: link.url, expiresAt: link.expiresAt }, `Share link (expires ${relativeAge(link.expiresAt)}): ${link.url}`);
+  ctx.output.result(link, `Share ${link.shareId} (expires ${link.expiresAt}): ${link.url}`);
 }
 
 // ---------- dispatcher ----------
@@ -620,9 +648,10 @@ const COMMANDS: Record<string, (ctx: CommandContext, args: string[]) => Promise<
   ls,
   stat: statCommand,
   sync,
-  tomd,
-  summarize,
+  tomd: (ctx, args) => processFile(ctx, args, 'tomd'),
+  summarize: (ctx, args) => processFile(ctx, args, 'summarize'),
   share,
+  withdraw,
 };
 
 export async function run(ctx: CommandContext, args: string[]): Promise<void> {

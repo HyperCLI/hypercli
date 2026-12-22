@@ -59,7 +59,7 @@ pub use session_files::{
     resolve_session_file_modified_since, SessionFileListOptions, SessionFilePage,
     SessionFileProcessingState, SessionFileSelector, SessionFileShare, SessionFileStat,
     SessionFileSyncFailure, SessionFileSyncOptions, SessionFileSyncReport, SessionFileUploader,
-    SessionFilesClient,
+    SessionFileTask, SessionFileWithdrawal, SessionFilesClient,
 };
 mod sessions;
 mod skills_catalog;

@@ -91,6 +91,16 @@ class TestContractFixture:
     def test_covers_exactly_the_pinned_wire_field_list(self):
         assert sorted(self.fixture["stat_example_user"].keys()) == sorted(self.fixture["stat_fields"])
 
+    def test_listing_uses_backend_parameter_names_and_empty_generation(self):
+        http = fake_http()
+        http.get.return_value = self.fixture["page_example"]
+        page = SessionFiles(http).list(SESSION, prefix="research/", summarized=True, sort="modified",
+                                       desc=True, modified_since="2026-12-21T00:00:00Z",
+                                       limit=1, cursor="opaque-cursor")
+        assert page.items == [] and page.generation == "0" and not page.has_more
+        query = self.fixture["list_params"]
+        assert http.get.call_args.kwargs["params"] == {**query, "descending": "true", "summarized": "true"}
+
     def test_pins_the_five_state_enum_for_both_states(self):
         assert self.fixture["processing_states"] == ["notrun", "queued", "running", "errored", "done"]
         for state in self.fixture["processing_states"]:
@@ -120,7 +130,7 @@ class TestContractFixture:
     def test_share_url_is_hidden_from_repr(self):
         from hypercli.session_files import SessionFileShare
 
-        share = SessionFileShare.from_dict({"url": "https://files.hypercli.com/x?sig=secret", "expires_at": "2026-12-29T00:00:00Z"})
+        share = SessionFileShare.from_dict({"share_id": SESSION, "revision_id": "r", "part_number": None, "url": "https://files.hypercli.com/x?sig=secret", "expires_at": "2026-12-29T00:00:00Z"})
         assert "sig=secret" not in repr(share)
         assert share.url.endswith("sig=secret")
 
@@ -133,10 +143,10 @@ class TestApiSurface:
         assert result.generation == "gen-1"
         path, kwargs = get.call_args
         assert path[0] == f"/sessions/{SESSION}/files"
-        assert kwargs["params"]["prefix"] == "docs/"
+        assert kwargs["params"]["prefix"] == "docs"
         assert kwargs["params"]["summarized"] == "true"
         assert kwargs["params"]["sort"] == "modified"
-        assert kwargs["params"]["desc"] == "true"
+        assert kwargs["params"]["descending"] == "true"
         assert kwargs["params"]["limit"] == 1
         assert "modified_since" in kwargs["params"]
 
@@ -151,19 +161,65 @@ class TestApiSurface:
             api.stat(SESSION, path="a", file_id="b")
 
     def test_tomd_summarize_share_wire(self):
-        post = MagicMock(side_effect=lambda path, json=None: (
-            {"url": "https://files.hypercli.com/x?sig=s", "expires_at": "2026-12-29T00:00:00Z"}
-            if path.endswith("/share") else stat_wire("docs/a.txt", b"x", tomd_status="queued")
-        ))
-        api = SessionFiles(fake_http(post=post))
-        stat = api.request_tomd(SESSION, file_id="f1")
-        assert stat.tomd_status == "queued"
-        share = api.share(SESSION, file_id="f1", ttl_seconds=3600)
-        assert share.expires_at == "2026-12-29T00:00:00Z"
-        assert post.call_args_list[-1][0][0].endswith("/share")
-        assert post.call_args_list[-1][1]["json"] == {"file_id": "f1", "ttl_seconds": 3600}
+        http = fake_http()
+        api = SessionFiles(http)
+        for kind, method in (("tomd", api.request_tomd), ("summary", api.request_summarize)):
+            http.post.return_value = dict(session_id=SESSION, request_id="req", kind=kind,
+                                          revision_id="rev", status="queued", replay=False)
+            task = method(SESSION, file_id="f1", revision_id="rev", request_id="req")
+            assert task.status == "queued" and task.kind == kind
+            assert http.post.call_args.kwargs["json"] == dict(file_id="f1", revision_id="rev", request_id="req")
+            with pytest.raises(TypeError):
+                method(SESSION, file_id="f1", request_id="different")
+        http.post.return_value = dict(share_id=SESSION, revision_id="rev", part_number=2,
+                                      url="https://example.test/x", expires_at="2026-12-29T00:00:00Z")
+        share = api.share(SESSION, file_id="f1", part_number=2)
+        assert share.share_id == SESSION and share.part_number == 2
+        assert http.post.call_args.kwargs["json"] == {"file_id": "f1", "part_number": 2}
+        http.delete.return_value = dict(share_id=SESSION, withdrawn=True, withdrawn_at=share.expires_at)
+        assert api.withdraw_share(SESSION, SESSION).withdrawn
+        http.delete.assert_called_once_with(f"/sessions/{SESSION}/files/shares/{SESSION}")
+        for ttl in (0, 604801):
+            with pytest.raises(TypeError):
+                api.share(SESSION, file_id="f1", ttl_seconds=ttl)
+
+    def test_upload_and_publish_replay(self, monkeypatch):
+        import httpx
+        wire = stat_wire("docs/a.txt", b"x")
+        common = dict(request_id="req", session_id=SESSION, path=wire["path"], replay=False)
+        stage = dict(common, filename="a.txt", content_type=wire["content_type"], size_bytes=1,
+                     sha256=sha(b"x"), published=False, expires_at=wire["created_at"])
+        raw = MagicMock(side_effect=lambda *a, **kw: httpx.Response(202, json=stage))
+        monkeypatch.setattr(httpx.Client, "post", raw)
+        http = fake_http()
+        http.post.return_value = dict(common, published=True, published_at=wire["published_at"],
+                                      file_id=wire["file_id"], revision_id=wire["revision_id"])
+        http.get.return_value = wire
+        api = SessionFiles(http)
+        assert api.upload_bytes(SESSION, b"x", wire["path"], request_id="req").sha256 == sha(b"x")
+        assert raw.call_args.args[0].endswith("/files/upload")
+        assert raw.call_args.kwargs["content"] == b"x"
+        assert raw.call_args.kwargs["params"] == {key: stage[key] for key in ("path", "request_id", "content_type", "filename")}
+        http.post.assert_called_once_with(f"/sessions/{SESSION}/files/publish", json={"request_id":"req"})
+        assert http.get.call_args.kwargs["params"] == dict(file_id=wire["file_id"], revision_id=wire["revision_id"])
+        http.post.return_value["replay"] = True
+        assert api.publish(SESSION, "req").revision_id == wire["revision_id"]
+        assert raw.call_count == 1
+        for published, replay in [(True, False), (True, 1), (1, True)]:
+            stage.update(published=published, replay=replay)
+            with pytest.raises(TypeError):
+                api.upload_bytes(SESSION, b"x", wire["path"], request_id="req")
+        assert http.post.call_count == 2
+
+        stage.update(published=True, replay=True)
+        assert api.upload_bytes(SESSION, b"x", wire["path"], request_id="req").sha256 == sha(b"x")
+        stage["sha256"] = sha(b"wrong")
         with pytest.raises(TypeError):
-            api.share(SESSION, file_id="f1", ttl_seconds=0)
+            api.upload_bytes(SESSION, b"x", wire["path"], request_id="req")
+        assert http.post.call_count == 3
+        wire["revision_id"] = "different"
+        with pytest.raises(TypeError):
+            api.publish(SESSION, "req")
 
     def test_modified_since_durations(self):
         assert resolve_modified_since(None) is None
@@ -203,6 +259,16 @@ class TestSyncEngine:
 
         api._get_bytes = fake_get_bytes  # noqa: SLF001
         return api
+
+    def test_partial_or_repeated_pages_cannot_prune(self):
+        listing = page([stat_wire("docs/a.txt", b"x")])
+        self._http([listing], {"file-docs-a-txt": b"x"}).sync_to_dir(SESSION, str(self.dest))
+        for pages in ([page([], next_cursor="c"), page([], next_cursor="c")],
+                      [dict(page([]), has_more=True)], [dict(page([]), items=[None])],
+                      [dict(page([]), has_more=False, next_cursor="c")]):
+            with pytest.raises(TypeError):
+                self._http(pages, {}).sync_to_dir(SESSION, str(self.dest), remove=True)
+            assert (self.dest / "docs/a.txt").read_bytes() == b"x"
 
     def test_writes_and_repeat_noop(self):
         alpha, beta = b"alpha", b"beta"

@@ -75,19 +75,22 @@ impl std::fmt::Debug for Render {
     }
 }
 
+fn diagnostic_state(state: &str) -> &str {
+    if !state.is_empty()
+        && state.len() <= 64
+        && state
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        state
+    } else {
+        "unknown"
+    }
+}
+
 impl Render {
     fn diagnostic_state(&self) -> &str {
-        let state = self.state.as_str();
-        if !state.is_empty()
-            && state.len() <= 64
-            && state
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        {
-            state
-        } else {
-            "unknown"
-        }
+        diagnostic_state(&self.state)
     }
 
     /// Tolerant wire parse: accepts `id` or `render_id`, `type` or
@@ -165,7 +168,7 @@ impl RenderWire {
 }
 
 /// Lightweight render status from the polling endpoint.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RenderStatus {
     pub render_id: String,
     pub state: String,
@@ -173,6 +176,14 @@ pub struct RenderStatus {
     pub result_file_id: Option<String>,
     pub result_url: Option<String>,
     pub error: Option<String>,
+}
+
+impl std::fmt::Debug for RenderStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RenderStatus")
+            .field("state", &diagnostic_state(&self.state))
+            .finish_non_exhaustive()
+    }
 }
 
 impl RenderStatus {
@@ -960,6 +971,32 @@ mod tests {
         assert!(row.result_url.as_deref().unwrap().contains("private-url"));
         assert_eq!(row.error.as_deref(), Some("private-error"));
         assert!(!format!("{row:?} {row:#?}").contains("private"));
+    }
+
+    #[test]
+    fn render_status_debug_only_shows_safe_state() {
+        let url = "https://storage.invalid/?sig=private-url";
+        let status = RenderStatus::from_value(&json!({
+            "id": "private-id", "state": "failed", "result_file_id": "private-file",
+            "result_url": url, "error": "private-error"
+        }))
+        .unwrap();
+        assert_eq!(status.result_url.as_deref(), Some(url));
+        assert_eq!(status.error.as_deref(), Some("private-error"));
+        for output in [format!("{status:?}"), format!("{status:#?}")] {
+            assert!(output.contains("failed"));
+            assert!(!output.contains("private"));
+        }
+
+        for state in ["", "failed\nprivate", &"x".repeat(65)] {
+            let status = RenderStatus::from_value(&json!({"state": state})).unwrap();
+            assert_eq!(status.state, state);
+            assert!(status.result_url.is_none() && status.error.is_none());
+            assert_eq!(
+                format!("{status:?}"),
+                "RenderStatus { state: \"unknown\", .. }"
+            );
+        }
     }
 
     #[test]

@@ -191,14 +191,14 @@ fn stat_and_page_wire_contract() {
         .mock("GET", format!("/agents/sessions/{SESSION}/files/stat").as_str())
         .match_query(Matcher::AllOf(vec![
             Matcher::UrlEncoded("path".into(), "docs/a.txt".into()),
-            Matcher::UrlEncoded("revision_id".into(), "rev-1".into()),
+            Matcher::UrlEncoded("revision_id".into(), "rev-docs/a.txt".into()),
         ]))
         .with_body(serde_json::to_string(&stat_body).unwrap())
         .expect(1)
         .create();
     let files = sdk.session_files(SESSION).unwrap();
     let stat = files
-        .stat(SessionFileSelector::Path("docs/a.txt"), Some("rev-1"))
+        .stat(SessionFileSelector::Path("docs/a.txt"), Some("rev-docs/a.txt"))
         .unwrap();
     assert_eq!(stat.path, "docs/a.txt");
     stat_mock.assert();
@@ -206,10 +206,10 @@ fn stat_and_page_wire_contract() {
     let list_mock = server
         .mock("GET", format!("/agents/sessions/{SESSION}/files").as_str())
         .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("prefix".into(), "docs/".into()),
+            Matcher::UrlEncoded("prefix".into(), "docs".into()),
             Matcher::UrlEncoded("summarized".into(), "true".into()),
             Matcher::UrlEncoded("sort".into(), "modified".into()),
-            Matcher::UrlEncoded("desc".into(), "true".into()),
+            Matcher::UrlEncoded("descending".into(), "true".into()),
         ]))
         .with_body(serde_json::to_string(&page(&[stat_body], "gen-1", None)).unwrap())
         .expect(1)
@@ -227,6 +227,8 @@ fn stat_and_page_wire_contract() {
     assert_eq!(listed.items.len(), 1);
     list_mock.assert();
 
+    assert!(files.stat(SessionFileSelector::Path("docs//x"), None).is_err());
+    assert!(files.stat(SessionFileSelector::FileId(""), None).is_err());
     // Invalid session UUIDs are rejected once, at construction.
     assert!(sdk.session_files("not-a-uuid").is_err());
     assert!(sdk.session_files("..").is_err());
@@ -236,21 +238,23 @@ fn stat_and_page_wire_contract() {
 fn tomd_summarize_and_share_round_trips() {
     let mut server = Server::new();
     let sdk = client(&server);
-    let mut stat_body = stat_wire("docs/a.txt", b"alpha");
-    stat_body["tomd_status"] = json!("queued");
     let tomd = server
         .mock("POST", format!("/agents/sessions/{SESSION}/files/tomd").as_str())
-        .with_body(serde_json::to_string(&stat_body).unwrap())
-        .expect(1)
+        .match_body(Matcher::Json(json!({"file_id":"f1","request_id":"req"})))
+        .with_status(202)
+        .with_body(json!({"session_id":SESSION,"request_id":"req","revision_id":"r","kind":"tomd","status":"queued","replay":false}).to_string())
         .create();
     let share = server
         .mock("POST", format!("/agents/sessions/{SESSION}/files/share").as_str())
-        .with_body(r#"{"url":"https://files.hypercli.com/file-content/download/x/report.pdf?sig=secret","expires_at":"2026-12-29T00:00:00Z"}"#)
-        .expect(1)
+        .match_body(Matcher::Json(json!({"file_id":"f1","ttl_seconds":3600})))
+        .with_status(201)
+        .with_body(json!({"share_id":SESSION,"revision_id":"r","part_number":null,"url":"https://example.test/x?sig=test","expires_at":"2026-12-29T00:00:00Z"}).to_string())
         .create();
+    let withdraw = server.mock("DELETE", format!("/agents/sessions/{SESSION}/files/shares/{SESSION}").as_str())
+        .with_body(json!({"share_id":SESSION,"withdrawn":true,"withdrawn_at":"2026-12-29T00:00:00Z"}).to_string()).create();
     let files = sdk.session_files(SESSION).unwrap();
-    let queued = files.request_tomd(SessionFileSelector::FileId("f1"), None).unwrap();
-    assert_eq!(queued.tomd_status, hypercli_sdk::SessionFileProcessingState::Queued);
+    let queued = files.request_tomd_with_id(SessionFileSelector::FileId("f1"), None, Some("req")).unwrap();
+    assert_eq!(queued.status, hypercli_sdk::SessionFileProcessingState::Queued);
     let link = files.share(SessionFileSelector::FileId("f1"), None, Some(3600)).unwrap();
     assert_eq!(link.expires_at, "2026-12-29T00:00:00Z");
     // The share URL is hidden from Debug output.
@@ -258,6 +262,59 @@ fn tomd_summarize_and_share_round_trips() {
     assert!(link.url.contains("sig="));
     tomd.assert();
     share.assert();
+    assert!(files.withdraw_share(&link.share_id).unwrap().withdrawn);
+    withdraw.assert();
+}
+
+#[test]
+fn raw_upload_publishes_and_pins_stat() {
+    let mut server = Server::new();
+    let sdk = client(&server);
+    let files = sdk.session_files(SESSION).unwrap();
+    let base = format!("/agents/sessions/{SESSION}/files");
+    let wire = stat_wire("docs/a.txt", b"alpha");
+    let stage = server.mock("POST", format!("{base}/upload").as_str())
+        .match_query(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("path".into(), "docs/a.txt".into()),
+            Matcher::UrlEncoded("filename".into(), "a.txt".into()),
+            Matcher::UrlEncoded("content_type".into(), "application/octet-stream".into()),
+            Matcher::UrlEncoded("request_id".into(), "key".into()),
+        ])).match_body("alpha").with_status(202)
+        .with_body(json!({"session_id":SESSION,"path":wire["path"],"filename":"a.txt","content_type":wire["content_type"],
+            "size_bytes":5,"sha256":wire["sha256"],"request_id":"key","published":true,"replay":true,"expires_at":wire["created_at"]}).to_string()).create();
+    let publish = server.mock("POST", format!("{base}/publish").as_str())
+        .match_body(Matcher::Json(json!({"request_id":"key"}))).with_status(201)
+        .with_body(json!({"session_id":SESSION,"request_id":"key","published":true,"replay":true,"published_at":wire["published_at"],
+            "path":wire["path"],"file_id":wire["file_id"],"revision_id":wire["revision_id"]}).to_string()).expect(2).create();
+    let stat = server.mock("GET", format!("{base}/stat").as_str()).match_query(Matcher::AllOf(vec![
+        Matcher::UrlEncoded("file_id".into(), "file-docs-a-txt".into()),
+        Matcher::UrlEncoded("revision_id".into(), "rev-docs/a.txt".into()),
+    ])).with_body(wire.to_string()).expect(2).create();
+    let result = files.upload_bytes(b"alpha", "docs/a.txt", None, None, Some("key")).unwrap();
+    assert_eq!(files.publish("key").unwrap(), result);
+    stage.assert();
+    publish.assert();
+    stat.assert();
+}
+
+#[test]
+fn upload_rejects_invalid_committed_replay_flags() {
+    let wire = stat_wire("docs/a.txt", b"alpha");
+    for (published, replay) in [(json!(true), json!(false)), (json!(true), json!(1)), (json!(1), json!(true))] {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let stage = server.mock("POST", format!("/agents/sessions/{SESSION}/files/upload").as_str())
+            .match_query(Matcher::Any).with_status(202)
+            .with_body(json!({
+                "session_id": SESSION, "request_id": "key", "path": wire["path"], "filename": "a.txt",
+                "content_type": wire["content_type"], "size_bytes": 5, "sha256": wire["sha256"],
+                "expires_at": wire["created_at"], "published": published, "replay": replay
+            }).to_string()).create();
+        let err = sdk.session_files(SESSION).unwrap()
+            .upload_bytes(b"alpha", "docs/a.txt", None, None, Some("key")).unwrap_err();
+        assert!(err.to_string().contains("Invalid session file draft receipt"));
+        stage.assert();
+    }
 }
 
 // ---------- sync engine ----------

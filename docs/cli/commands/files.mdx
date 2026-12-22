@@ -23,6 +23,7 @@ With a platform session selected (`--session-id`, or the `HYPER_SESSION_ID` work
 | `hyper files tomd <path-or-file-id> --session-id ID` | Queues Markdown conversion for one file | Queues conversion |
 | `hyper files summarize <path-or-file-id> --session-id ID` | Queues summarization for one file | Queues summary |
 | `hyper files share <path-or-file-id> --session-id ID` | Mints one expiring public link | Mints a link |
+| `hyper files withdraw <share-id> --session-id ID` | Revokes one link you issued | Withdraws a link |
 
 No command is hidden from `hyper files --help`, and there is no `download` command: the CLI prints a link, and you download from it with any HTTP tool. Every command accepts `--json`.
 
@@ -79,7 +80,8 @@ published file. Session selection is flags-only:
   is always a session-relative path or a file UUID, never a session ID.
 - `--account` keeps `get`/`upload` on account files inside a bound
   environment. The session-only commands (`ls`, `stat`, `sync`, `tomd`,
-  `summarize`, `share`) reject it.
+  `summarize`, `share`, `withdraw`) reject it. Account `get` accepts a file ID
+  only. Download options (`--out`, `--revision`, `--markdown`, `--part`) require a session.
 - Human table output shows relative ages (`2h ago`); `--json` keeps exact UTC
   timestamps.
 
@@ -90,6 +92,9 @@ hyper files stat research/report.pdf --session-id <session-id> --json
 hyper files get research/report.pdf --session-id <session-id>
 hyper files get research/report.pdf --session-id <session-id> --markdown --part 2
 hyper files upload ./report.pdf --dest research/report.pdf --session-id <session-id>
+hyper files tomd research/report.pdf --session-id <session-id> --request-id <request-id>
+hyper files share research/report.pdf --session-id <session-id> --json
+hyper files withdraw <share-id> --session-id <session-id>
 ```
 
 - `stat` resolves a path (or file UUID) to its current revision and returns
@@ -97,18 +102,41 @@ hyper files upload ./report.pdf --dest research/report.pdf --session-id <session
   SHA-256, uploader, timestamps, summary and conversion state
   (`notrun`/`queued`/`running`/`errored`/`done`), and committed Markdown part
   count. It never downloads bytes or starts processing.
-- `get` writes the original next to your working directory (`--out` overrides)
+- `ls` applies `--limit` to the total number of rows printed. It keeps the same
+  modification cutoff and listing generation while reading successive pages.
+- `get` writes the original in your working directory (`--out` overrides)
   and reports the local path, revision, conversion state, and available parts.
-  `--markdown --part N` fetches one committed, ordered Markdown part.
-- `upload --dest` is the explicit publish: it returns only after the backend
-  commits the publication, with the uploader's identity recorded on the
-  revision.
+  Downloads use the exact file and revision returned by `stat`. The CLI
+  checks the original's size and SHA-256 before writing it. `--markdown --part N`
+  fetches one committed part, starting at 1.
+- `upload --dest` stages the bytes, publishes the draft and reads the committed
+  revision. Supply `--request-id KEY` to make an interrupted operation repeatable.
+  Retry with the same key, session, caller, destination, filename and bytes.
+  A conflicting upload is refused. The SDKs also expose `publish` to resume a
+  known staged request by its key without uploading the bytes again.
 - `tomd` and `summarize` are the only operations that queue conversion or
-  summarization. Both are one-at-a-time requests; read status back with
-  `stat` and retry explicitly after `errored`.
-- `share` mints one expiring public link (default and cap: seven days, user
-  principals only). The link prints **only** from this command and is
-  redacted from every error message; treat it as a credential.
+  summarization. The receipt includes session, request and revision IDs,
+  kind (`tomd` or `summary`), status and replay flag. Use the same `--request-id`
+  and `--revision` to repeat a request. Check `stat` for progress; after
+  `errored`, start an explicit retry with a new request ID.
+- `share` is user-only. Omit `--ttl-seconds` for the server default (normally
+  24 hours), or specify 1–604800 seconds. `--part N` shares a committed
+  Markdown part instead of the original. `--json` includes `shareId`,
+  `revisionId`, `partNumber`, `expiresAt` and `url`. Keep the URL private.
+- `withdraw` takes the **share ID**. Only the issuing user can revoke that link.
+
+### SDK equivalents
+
+Use `client.session_files` in Python, `client.sessionFiles` in TypeScript,
+or `client.session_files(session_id)` in Rust. For an explicit retry key:
+
+| Operation | Python | TypeScript | Rust |
+| --- | --- | --- | --- |
+| Upload bytes | `upload_bytes(..., request_id=key)` | `uploadBytes(..., { requestId: key })` | `upload_bytes(..., Some(key))` |
+| Resume publication | `publish(session_id, key)` | `publish(sessionId, key)` | `publish(key)` |
+| Request processing | `request_tomd` / `request_summarize` with `request_id` | `requestTomd` / `requestSummarize` with `requestId` | `request_tomd_with_id` / `request_summarize_with_id` |
+| Share one part | `share(..., part_number=1)` | `share(..., { partNumber: 1 })` | `share_part(..., Some(1))` |
+| Withdraw | `withdraw_share(session_id, share_id)` | `withdrawShare(sessionId, shareId)` | `withdraw_share(share_id)` |
 
 ### Sync
 
@@ -141,6 +169,6 @@ hyper files sync --prefix research/reports --overwrite --rm
 - **`upload <id> did not become ready`.** The file exists remotely. Check it with `get` before uploading it again.
 - **`failed to resolve download`.** The file is missing, expired, or not yours.
 - **`hyper files --help` disagrees with this page.** Follow the help and report the difference.
-- **Session-only commands without a session.** `ls`, `stat`, `sync`, `tomd`, `summarize` and `share` need `--id`/`--session-id` or `HYPER_SESSION_ID`. Nothing is guessed.
+- **Session-only commands without a session.** `ls`, `stat`, `sync`, `tomd`, `summarize`, `share` and `withdraw` need `--id`/`--session-id` or `HYPER_SESSION_ID`.
 - **`conversion is not committed`.** `tomd_status` is not `done`; request conversion explicitly with `hyper files tomd` and read the status back with `stat`.
 - **Sync pruned nothing with `--rm`.** The run's report names the blocked prune (invalid tracking manifest, a changed listing, or a transfer failure). Nothing was deleted.

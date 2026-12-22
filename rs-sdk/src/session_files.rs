@@ -161,7 +161,7 @@ impl SessionFilePage {
             return Err(invalid("generation"));
         }
         match (&self.next_cursor, self.has_more) {
-            (Some(cursor), true) if !cursor.is_empty() => {}
+            (Some(cursor), true) if !cursor.is_empty() && !self.items.is_empty() => {}
             (None, false) => {}
             _ => return Err(invalid("page")),
         }
@@ -176,7 +176,9 @@ impl SessionFilePage {
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct SessionFileShare {
     pub url: String,
-    #[serde(default)]
+    pub share_id: String,
+    pub revision_id: String,
+    pub part_number: Option<u32>,
     pub expires_at: String,
 }
 
@@ -190,10 +192,35 @@ impl std::fmt::Debug for SessionFileShare {
 
 impl SessionFileShare {
     fn validate(&self) -> Result<(), HyperCliError> {
-        if !self.url.starts_with("https://") {
+        if !self.url.starts_with("https://") || self.share_id.is_empty() || self.revision_id.is_empty() || !rfc3339(&self.expires_at) {
             return Err(invalid("share url"));
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SessionFileTask {
+    pub session_id: String,
+    pub request_id: String,
+    pub revision_id: String,
+    pub kind: String,
+    pub status: SessionFileProcessingState,
+    pub replay: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SessionFileWithdrawal {
+    pub share_id: String,
+    pub withdrawn: bool,
+    pub withdrawn_at: String,
+}
+
+fn request_key(value: Option<&str>) -> Result<String, HyperCliError> {
+    match value {
+        None => Ok(Uuid::new_v4().to_string()),
+        Some(key) if (1..=128).contains(&key.len()) && key.bytes().all(|b| (32..=126).contains(&b)) => Ok(key.to_owned()),
+        _ => Err(invalid("request_id")),
     }
 }
 
@@ -205,15 +232,20 @@ pub enum SessionFileSelector<'a> {
 }
 
 impl SessionFileSelector<'_> {
-    fn params(&self, revision_id: Option<&str>) -> Vec<(&'static str, String)> {
+    fn params(&self, revision_id: Option<&str>) -> Result<Vec<(&'static str, String)>, HyperCliError> {
         let mut params = match self {
-            Self::Path(path) => vec![("path", (*path).to_owned())],
+            Self::Path(path) => {
+                checked_relative_path(path)?;
+                vec![("path", (*path).to_owned())]
+            }
+            Self::FileId("") => return Err(invalid("file_id")),
             Self::FileId(file_id) => vec![("file_id", (*file_id).to_owned())],
         };
         if let Some(revision) = revision_id {
+            if revision.is_empty() { return Err(invalid("revision_id")); }
             params.push(("revision_id", revision.to_owned()));
         }
-        params
+        Ok(params)
     }
 }
 
@@ -345,26 +377,24 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 fn checked_relative_path(value: &str) -> Result<Vec<String>, HyperCliError> {
     if value.is_empty()
+        || (value.as_bytes().get(1) == Some(&b':') && value.as_bytes()[0].is_ascii_alphabetic())
         || value.contains('\\')
         || value.contains('\0')
         || value.starts_with('/')
-        || value.split('/').any(|segment| segment == "." || segment == "..")
+        || value.split('/').next() == Some(".tomd")
+        || value.split('/').any(|segment| matches!(segment, "" | "." | ".."))
     {
         return Err(HyperCliError::InvalidResponse(format!(
             "unsafe session file path: {value}"
         )));
     }
-    let segments: Vec<String> = value.split('/').filter(|segment| !segment.is_empty()).map(str::to_owned).collect();
-    if segments.is_empty() {
-        return Err(HyperCliError::InvalidResponse(format!("unsafe session file path: {value}")));
-    }
-    Ok(segments)
+    Ok(value.split('/').map(str::to_owned).collect())
 }
 
 fn within_prefix(rel_path: &str, prefix: Option<&str>) -> bool {
     let Some(prefix) = prefix else { return true; };
     let boundary = if prefix.ends_with('/') { prefix.to_owned() } else { format!("{prefix}/") };
-    rel_path == prefix.trim_end_matches('/') || rel_path.starts_with(&boundary)
+    rel_path.starts_with(&boundary)
 }
 
 fn hyper_home() -> PathBuf {
@@ -417,8 +447,16 @@ impl SessionFilesClient<'_> {
         selector: SessionFileSelector<'_>,
         revision_id: Option<&str>,
     ) -> Result<SessionFileStat, HyperCliError> {
-        let row = self.get_json("files/stat", &selector.params(revision_id))?;
-        Self::parse_stat(row)
+        let row = self.get_json("files/stat", &selector.params(revision_id)?)?;
+        let stat = Self::parse_stat(row)?;
+        let matches = match selector {
+            SessionFileSelector::FileId(id) => id == stat.file_id,
+            SessionFileSelector::Path(path) => path == stat.path,
+        };
+        if !matches || stat.session_id != self.session_id || revision_id.is_some_and(|id| id != stat.revision_id) {
+            return Err(invalid("mismatched stat"));
+        }
+        Ok(stat)
     }
 
     /// One authorized listing page. Filters and ordering apply across the
@@ -426,10 +464,9 @@ impl SessionFilesClient<'_> {
     pub fn list(&self, options: &SessionFileListOptions) -> Result<SessionFilePage, HyperCliError> {
         let mut params: Vec<(&str, String)> = Vec::new();
         if let Some(prefix) = &options.prefix {
-            if prefix.is_empty() {
-                return Err(invalid("prefix"));
-            }
-            params.push(("prefix", prefix.clone()));
+            let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
+            checked_relative_path(prefix)?;
+            params.push(("prefix", prefix.to_owned()));
         }
         if options.summarized {
             params.push(("summarized", "true".to_owned()));
@@ -441,9 +478,10 @@ impl SessionFilesClient<'_> {
             params.push(("sort", "modified".to_owned()));
         }
         if options.desc {
-            params.push(("desc", "true".to_owned()));
+            params.push(("descending", "true".to_owned()));
         }
         if let Some(limit) = options.limit {
+            if !(1..=1000).contains(&limit) { return Err(invalid("limit")); }
             params.push(("limit", limit.to_string()));
         }
         if let Some(cursor) = &options.cursor {
@@ -453,6 +491,9 @@ impl SessionFilesClient<'_> {
         let page: SessionFilePage = serde_json::from_value(row)
             .map_err(|_| invalid("page"))?;
         page.validate()?;
+        if page.items.iter().any(|item| item.session_id != self.session_id || !within_prefix(&item.path, options.prefix.as_deref())) {
+            return Err(invalid("listing: foreign session or prefix"));
+        }
         Ok(page)
     }
 
@@ -484,41 +525,50 @@ impl SessionFilesClient<'_> {
         content_type: Option<&str>,
         request_id: Option<&str>,
     ) -> Result<SessionFileStat, HyperCliError> {
-        if dest_path.is_empty() {
-            return Err(invalid("destination path"));
+        checked_relative_path(dest_path)?;
+        let request_id = request_key(request_id)?;
+        let filename = filename.unwrap_or_else(|| dest_path.rsplit('/').next().unwrap_or("file"));
+        let content_type = content_type.unwrap_or("application/octet-stream");
+        let query = [("path", dest_path.to_owned()), ("filename", filename.to_owned()),
+                     ("content_type", content_type.to_owned()), ("request_id", request_id.clone())];
+        let url = self.url("files/upload", &query);
+        let row = self.mutate(self.client.http.post(url)
+            .header("Content-Type", "application/octet-stream").body(content.to_vec()), 202)?;
+        let digest = sha256_hex(content);
+        if row["session_id"] != self.session_id || query.iter().any(|(key, value)| row[*key].as_str() != Some(value))
+            || !row["published"].is_boolean() || !row["replay"].is_boolean()
+            || (row["published"] == true && row["replay"] != true) || row["sha256"] != digest
+            || row["size_bytes"].as_u64() != Some(content.len() as u64)
+            || !row["expires_at"].as_str().is_some_and(rfc3339) {
+            return Err(invalid("draft receipt"));
         }
-        let request_id = request_id
-            .map(str::to_owned)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let filename = filename
-            .map(str::to_owned)
-            .unwrap_or_else(|| dest_path.rsplit('/').next().unwrap_or("file").to_owned());
-        let part = reqwest::blocking::multipart::Part::bytes(content.to_vec())
-            .file_name(filename.clone());
-        let part = match content_type {
-            Some(content_type) => match part.mime_str(content_type) {
-                Ok(part) => part,
-                Err(error) => return Err(HyperCliError::InvalidResponse(error.to_string())),
-            },
-            None => part,
-        };
-        let form = reqwest::blocking::multipart::Form::new()
-            .text("path", dest_path.to_owned())
-            .text("request_id", request_id.clone())
-            .part("file", part);
-        let url = self.url("files", &[]);
-        let row: Value = self.client.send_json(
-            "session_files.upload",
-            "POST",
-            &url,
-            Some(json!({"path": dest_path, "request_id": request_id, "size": content.len()})),
-            self.client
-                .http
-                .post(&url)
-                .bearer_auth(self.client.api_key.expose_secret())
-                .multipart(form),
-        )?;
-        Self::parse_stat(row)
+        let stat = self.publish_checked(&request_id, Some(dest_path))?;
+        if stat.sha256 != digest || stat.size_bytes != content.len() as u64 || stat.filename != filename
+            || stat.content_type.as_deref() != Some(content_type) {
+            return Err(invalid("mismatched publication"));
+        }
+        Ok(stat)
+    }
+
+    /// Publish or retry a staged request without uploading its bytes again.
+    pub fn publish(&self, request_id: &str) -> Result<SessionFileStat, HyperCliError> {
+        self.publish_checked(&request_key(Some(request_id))?, None)
+    }
+
+    fn publish_checked(&self, request_id: &str, path: Option<&str>) -> Result<SessionFileStat, HyperCliError> {
+        let row = self.post("files/publish", json!({"request_id": request_id}), 201)?;
+        if row["session_id"] != self.session_id || row["request_id"] != request_id || row["published"] != true
+            || !row["replay"].is_boolean() || path.is_some_and(|expected| row["path"] != expected)
+            || !row["published_at"].as_str().is_some_and(rfc3339) {
+            return Err(invalid("publication receipt"));
+        }
+        let file = row["file_id"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| invalid("file_id"))?;
+        let rev = row["revision_id"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| invalid("revision_id"))?;
+        let stat = self.stat(SessionFileSelector::FileId(file), Some(rev))?;
+        if row["path"] != stat.path || stat.published_at.as_deref() != row["published_at"].as_str() {
+            return Err(invalid("mismatched publication"));
+        }
+        Ok(stat)
     }
 
     /// Fetch one immutable original's bytes over the authenticated member transport.
@@ -527,7 +577,7 @@ impl SessionFilesClient<'_> {
         selector: SessionFileSelector<'_>,
         revision_id: Option<&str>,
     ) -> Result<Vec<u8>, HyperCliError> {
-        self.get_bytes("files/original", &selector.params(revision_id))
+        self.get_bytes("files/original", &selector.params(revision_id)?)
     }
 
     /// Fetch one committed, ordered Markdown part (one-based).
@@ -540,66 +590,81 @@ impl SessionFilesClient<'_> {
         if part == 0 {
             return Err(invalid("Markdown part"));
         }
-        let mut params = selector.params(revision_id);
+        let mut params = selector.params(revision_id)?;
         params.push(("part", part.to_string()));
         self.get_bytes("files/markdown", &params)
     }
 
-    /// The only operation that queues Markdown conversion. The response stat
-    /// reflects the queued (or already committed) `tomd_status`.
-    pub fn request_tomd(
-        &self,
-        selector: SessionFileSelector<'_>,
-        revision_id: Option<&str>,
-    ) -> Result<SessionFileStat, HyperCliError> {
-        self.post_stat("files/tomd", &selector.params(revision_id))
+    pub fn request_tomd(&self, selector: SessionFileSelector<'_>, revision: Option<&str>) -> Result<SessionFileTask, HyperCliError> {
+        self.request_tomd_with_id(selector, revision, None)
     }
 
-    /// The only operation that queues summarization (one fire-and-forget full
-    /// operation); status is read through [`Self::stat`].
-    pub fn request_summarize(
-        &self,
-        selector: SessionFileSelector<'_>,
-        revision_id: Option<&str>,
-    ) -> Result<SessionFileStat, HyperCliError> {
-        self.post_stat("files/summarize", &selector.params(revision_id))
+    pub fn request_tomd_with_id(&self, selector: SessionFileSelector<'_>, revision: Option<&str>, request_id: Option<&str>) -> Result<SessionFileTask, HyperCliError> {
+        self.task("tomd", selector, revision, request_id)
     }
 
-    /// Mint one expiring public link for an immutable original or part. Only a
-    /// user principal may mint; the link is printed only by the explicit
-    /// share command and never appears in ordinary metadata.
-    pub fn share(
-        &self,
-        selector: SessionFileSelector<'_>,
-        revision_id: Option<&str>,
-        ttl_seconds: Option<u64>,
-    ) -> Result<SessionFileShare, HyperCliError> {
-        let mut body: Vec<(&str, Value)> = selector
-            .params(revision_id)
-            .into_iter()
-            .map(|(key, value)| (key, Value::String(value)))
-            .collect();
-        if let Some(ttl) = ttl_seconds {
-            if ttl == 0 {
-                return Err(invalid("share ttl_seconds"));
-            }
-            body.push(("ttl_seconds", json!(ttl)));
+    pub fn request_summarize(&self, selector: SessionFileSelector<'_>, revision: Option<&str>) -> Result<SessionFileTask, HyperCliError> {
+        self.request_summarize_with_id(selector, revision, None)
+    }
+
+    pub fn request_summarize_with_id(&self, selector: SessionFileSelector<'_>, revision: Option<&str>, request_id: Option<&str>) -> Result<SessionFileTask, HyperCliError> {
+        self.task("summary", selector, revision, request_id)
+    }
+
+    fn task(&self, kind: &str, selector: SessionFileSelector<'_>, revision: Option<&str>, request_id: Option<&str>) -> Result<SessionFileTask, HyperCliError> {
+        let key = request_key(request_id)?;
+        let mut body = json!({"request_id": key});
+        for (name, value) in selector.params(revision)? {
+            body[name] = Value::String(value);
         }
-        let row: Value = self.client.send_json(
-            "session_files.share",
-            "POST",
-            &self.url("files/share", &[]),
-            Some(serde_json::to_value(&body).unwrap_or_default()),
-            self.client
-                .http
-                .post(self.url("files/share", &[]))
-                .bearer_auth(self.client.api_key.expose_secret())
-                .json(&body),
-        )?;
-        let share: SessionFileShare = serde_json::from_value(row)
-            .map_err(|_| invalid("share receipt"))?;
+        let leaf = if kind == "summary" { "files/summarize" } else { "files/tomd" };
+        let task: SessionFileTask = serde_json::from_value(self.post(leaf, body, 202)?)
+            .map_err(|_| invalid("task receipt"))?;
+        if task.session_id != self.session_id || task.request_id != key || task.kind != kind
+            || task.revision_id.is_empty() || revision.is_some_and(|id| id != task.revision_id)
+            || task.status == SessionFileProcessingState::Notrun {
+            return Err(invalid("task receipt"));
+        }
+        Ok(task)
+    }
+
+    pub fn share(&self, selector: SessionFileSelector<'_>, revision: Option<&str>, ttl_seconds: Option<u64>) -> Result<SessionFileShare, HyperCliError> {
+        self.share_part(selector, revision, ttl_seconds, None)
+    }
+
+    /// Omit the lifetime for the server default; parts are one-based.
+    pub fn share_part(&self, selector: SessionFileSelector<'_>, revision: Option<&str>, ttl_seconds: Option<u64>, part: Option<u32>) -> Result<SessionFileShare, HyperCliError> {
+        let mut body = json!({});
+        for (name, value) in selector.params(revision)? {
+            body[name] = Value::String(value);
+        }
+        if let Some(ttl) = ttl_seconds {
+            if !(1..=604800).contains(&ttl) { return Err(invalid("share ttl_seconds")); }
+            body["ttl_seconds"] = json!(ttl);
+        }
+        if let Some(number) = part {
+            if number == 0 { return Err(invalid("share part_number")); }
+            body["part_number"] = json!(number);
+        }
+        let row = self.post("files/share", body, 201)?;
+        if row.get("part_number").is_none() { return Err(invalid("share part_number")); }
+        let share: SessionFileShare = serde_json::from_value(row).map_err(|_| invalid("share receipt"))?;
         share.validate()?;
+        if share.part_number != part || revision.is_some_and(|id| id != share.revision_id) {
+            return Err(invalid("share receipt"));
+        }
         Ok(share)
+    }
+
+    pub fn withdraw_share(&self, share_id: &str) -> Result<SessionFileWithdrawal, HyperCliError> {
+        let id = canonical_uuid(share_id).ok_or_else(|| invalid("share_id"))?;
+        let url = self.url(&format!("files/shares/{id}"), &[]);
+        let receipt: SessionFileWithdrawal = serde_json::from_value(self.mutate(self.client.http.delete(url), 200)?)
+            .map_err(|_| invalid("withdrawal receipt"))?;
+        if !receipt.withdrawn || receipt.share_id != id || !rfc3339(&receipt.withdrawn_at) {
+            return Err(invalid("withdrawal receipt"));
+        }
+        Ok(receipt)
     }
 
     /// One explicit run pulling the session's published originals into
@@ -695,7 +760,7 @@ impl SessionFilesClient<'_> {
             .send()
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
         let status = response.status();
-        if !status.is_success() {
+        if status.as_u16() != 200 {
             return Err(HyperCliError::Status(status));
         }
         let body = response
@@ -704,23 +769,18 @@ impl SessionFilesClient<'_> {
         Ok(body.to_vec())
     }
 
-    fn post_stat(&self, leaf: &str, params: &[(&str, String)]) -> Result<SessionFileStat, HyperCliError> {
-        let body: Vec<(&str, Value)> = params
-            .iter()
-            .map(|(key, value)| (*key, Value::String(value.clone())))
-            .collect();
-        let row: Value = self.client.send_json(
-            &format!("session_files.{leaf}"),
-            "POST",
-            &self.url(leaf, &[]),
-            Some(serde_json::to_value(&body).unwrap_or_default()),
-            self.client
-                .http
-                .post(self.url(leaf, &[]))
-                .bearer_auth(self.client.api_key.expose_secret())
-                .json(&body),
-        )?;
-        Self::parse_stat(row)
+    fn post(&self, leaf: &str, body: Value, status: u16) -> Result<Value, HyperCliError> {
+        self.mutate(self.client.http.post(self.url(leaf, &[])).json(&body), status)
+    }
+
+    // Keep signed share links and upload bytes out of traces. Never retry a mutation.
+    fn mutate(&self, request: reqwest::blocking::RequestBuilder, expected: u16) -> Result<Value, HyperCliError> {
+        let response = request.bearer_auth(self.client.api_key.expose_secret()).send()
+            .map_err(|_| HyperCliError::Transport("Session file request failed".into()))?;
+        if response.status().as_u16() != expected {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        response.json().map_err(|_| invalid("receipt"))
     }
 
     fn parse_stat(row: Value) -> Result<SessionFileStat, HyperCliError> {
@@ -773,7 +833,10 @@ impl SessionFilesClient<'_> {
         if manifest.version != MANIFEST_VERSION || manifest.session_id != self.session_id {
             return None;
         }
-        if manifest.generation.is_empty() {
+        if manifest.generation.is_empty() || manifest.entries.iter().any(|(path, entry)| {
+            checked_relative_path(path).is_err() || entry.revision_id.is_empty() || entry.sha256.len() != 64
+                || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        }) {
             return None;
         }
         Some(manifest)
@@ -845,6 +908,7 @@ impl SessionFilesClient<'_> {
         let mut listing: Vec<SessionFileStat> = Vec::new();
         let mut generation = String::new();
         let mut cursor: Option<String> = None;
+        let mut seen = std::collections::BTreeSet::new();
         loop {
             let page = self.list(&SessionFileListOptions {
                 prefix: options.prefix.clone(),
@@ -860,20 +924,15 @@ impl SessionFilesClient<'_> {
                     page.generation
                 )));
             }
-            for item in page.items {
-                if item.session_id != self.session_id {
-                    return Err(invalid("listing: foreign session"));
-                }
-                listing.push(item);
-            }
+            listing.extend(page.items);
             cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
+            let Some(token) = &cursor else { break; };
+            if !seen.insert(token.clone()) { return Err(invalid("repeated listing cursor")); }
         }
         let listed_paths: std::collections::BTreeSet<String> =
             listing.iter().map(|stat| stat.path.clone()).collect();
 
+        if listed_paths.len() != listing.len() { return Err(invalid("duplicate listing path")); }
         let mut transfer_failure = false;
         for stat in &listing {
             let target = match checked_relative_path(&stat.path)
@@ -898,7 +957,7 @@ impl SessionFilesClient<'_> {
                 continue;
             }
             match Self::read_local_file(&target) {
-                Some(existing) if sha256_hex(&existing) == stat.sha256 => {
+                Some(existing) if existing.len() as u64 == stat.size_bytes && sha256_hex(&existing) == stat.sha256 => {
                     report.unchanged.push(stat.path.clone());
                     continue;
                 }
@@ -911,7 +970,7 @@ impl SessionFilesClient<'_> {
             let fetch = self
                 .get_original(SessionFileSelector::FileId(&stat.file_id), Some(&stat.revision_id))
                 .and_then(|body| {
-                    if sha256_hex(&body) == stat.sha256 {
+                    if body.len() as u64 == stat.size_bytes && sha256_hex(&body) == stat.sha256 {
                         Ok(body)
                     } else {
                         Err(invalid("downloaded body failed digest verification"))

@@ -100,6 +100,8 @@ from .files import File
 from .session_files import (
     SessionFilePage,
     SessionFileShare,
+    SessionFileTask,
+    SessionFileWithdrawal,
     SessionFileStat,
     SessionFileSyncReport,
     SessionFileUploader,
@@ -380,6 +382,8 @@ __all__ = [
     # Session files API
     "SessionFilePage",
     "SessionFileShare",
+    "SessionFileTask",
+    "SessionFileWithdrawal",
     "SessionFileStat",
     "SessionFileSyncReport",
     "SessionFileUploader",
