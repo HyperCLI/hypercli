@@ -33,6 +33,9 @@ DEFAULT_OPEN_TIMEOUT = 30.0
 DEFAULT_CLIENT_INFO = {"name": "hypercli-py-sdk", "version": ""}
 ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE = 4404
 ACP_TERMINAL_CLOSE_CODES = frozenset({4401, 4403, 4404, 4408})
+_NOTICE_QUEUE_ERRORS = (asyncio.QueueFull,)
+if hasattr(asyncio, "QueueShutDown"):  # Python 3.13+
+    _NOTICE_QUEUE_ERRORS += (asyncio.QueueShutDown,)
 UpdateListener = Callable[[dict[str, Any]], Any]
 RequestListener = Callable[..., Any]
 # ts acp.ts:503 — typed elicitation responder refusal carries this code/message.
@@ -144,8 +147,11 @@ class _Transport:
                 notices = self.owner._artifact_notices
                 sid = message.get("sessionId")
                 if (notices is not None and set(message) == {"type", "sessionId"}
-                        and isinstance(sid, str) and sid and not notices.full()):
-                    notices.put_nowait(sid)
+                        and isinstance(sid, str) and sid):
+                    try:
+                        notices.put_nowait(sid)
+                    except _NOTICE_QUEUE_ERRORS:
+                        pass  # Optional notices must not interrupt ACP responses.
                 continue
             if isinstance(message, dict) and message.get("type") == "sessionStartupError" \
                     and await self._refuse_startup(message):

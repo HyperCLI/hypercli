@@ -166,6 +166,31 @@ async def server():
             await asyncio.gather(*peer.tasks, return_exceptions=True)
 
 
+@pytest.mark.parametrize("state", [
+    "active", "full",
+    *(["graceful", "immediate"] if hasattr(asyncio.Queue, "shutdown") else []),
+])
+async def test_artifact_notice_queue_preserves_next_acp_response(state):
+    notices = asyncio.Queue(maxsize=1)
+    updates = []
+    async with server() as (peer, url), await ACPClient.connect(
+        url, artifact_notices=notices, on_update=updates.append
+    ) as client:
+        if state == "full":
+            notices.put_nowait("prior")
+        elif state in ("graceful", "immediate"):
+            notices.shutdown(immediate=state == "immediate")
+        await peer.socket.send(json.dumps({"type": "artifactPublished", "sessionId": "published"}))
+        assert await asyncio.wait_for(client.new_session(cwd="/workspace"), 5) == "opaque/runtime:id"
+        assert not updates
+        if state in ("graceful", "immediate"):
+            with pytest.raises(asyncio.QueueShutDown):
+                notices.get_nowait()
+        else:
+            assert notices.get_nowait() == ("prior" if state == "full" else "published")
+        assert notices.empty()
+
+
 async def test_v1_handshake_source_and_setup_use_standard_shapes():
     async with server() as (peer, url), await ACPClient.connect(url, source="routines") as client:
         assert client.initialize_response["protocolVersion"] == 1
