@@ -20,7 +20,7 @@ from .config import (
     get_agents_api_base_url,
     get_agents_ws_url,
 )
-from .http import APIError, AsyncHTTPClient
+from .http import APIError
 from .instances import GPUType, GPUConfig, Region, GPUPricing, PricingTier, AvailableGPU
 from .jobs import (
     Job,
@@ -98,7 +98,6 @@ from .workspaces import (
     strip_workspace_tomd_generated_sections,
 )
 from .routines import Routine, RoutinesAPI
-from .runners import Runner, RunnerMeta, RunnerUiMeta, RunnersAPI
 from .webhooks import (
     Webhook,
     WebhookKind,
@@ -141,7 +140,6 @@ from .agents import (
     CANONICAL_AGENT_STATES,
     DEFAULT_AGENT_RUNTIME_SCOPES,
     DEFAULT_BUZZ_AGENT_IMAGE,
-    DEFAULT_BUZZ_CODING_AGENT_IMAGES,
     DEFAULT_HERMES_AGENT_IMAGE,
     DEFAULT_HERMES_AGENT_SYNC_EXCLUDE,
     DEFAULT_HERMES_AGENT_SYNC_GID,
@@ -398,7 +396,6 @@ __all__ = [
     "AuthMe",
     "UserProfile",
     "RuntimeIdentity",
-    "AsyncHTTPClient",
     # Job lookup utils
     "find_job",
     "find_by_id",
@@ -461,7 +458,6 @@ __all__ = [
     "DEFAULT_BUZZ_AGENT_IMAGE",
     "DEFAULT_CODING_AGENT_IMAGES",
     "DEFAULT_CODING_AGENT_SYNC_INCLUDES",
-    "DEFAULT_BUZZ_CODING_AGENT_IMAGES",
     "DEFAULT_HERMES_AGENT_IMAGE",
     "DEFAULT_HERMES_AGENT_SYNC_EXCLUDE",
     "DEFAULT_HERMES_AGENT_SYNC_GID",

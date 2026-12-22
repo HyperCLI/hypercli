@@ -1,5 +1,4 @@
-/// Normalize a Slack relay base URL (ts channels.ts
-/// `normalizeSlackRelayBaseUrl`): http or https only, public alias hosts
+/// Normalize a Slack relay base URL: http or https only, public alias hosts
 /// fold to the relay hosts, and query/fragment/path are dropped. Empty or
 /// invalid input errors; it never silently defaults.
 pub fn normalize_slack_relay_base_url(relay_base_url: &str) -> Result<String, String> {

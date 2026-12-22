@@ -11,8 +11,6 @@ from hypercli.agents import (
     Agent,
     DEFAULT_AGENT_RUNTIME_SCOPES,
     DEFAULT_BUZZ_AGENT_IMAGE,
-    DEFAULT_BUZZ_CODING_AGENT_IMAGES,
-    DEFAULT_BUZZ_OPENCODE_IMAGE,
     DEFAULT_CLAUDE_CODE_IMAGE,
     DEFAULT_CODING_AGENT_IMAGES,
     DEFAULT_CODEX_IMAGE,
@@ -43,7 +41,7 @@ _CODEX_0146_DEVICE_AUTH_PROMPT = (
 )
 
 
-def test_generic_and_buzz_image_catalogs_are_explicit():
+def test_coding_agent_image_catalog_includes_buzz():
     assert DEFAULT_CODING_AGENT_IMAGES == {
         "buzz-agent": DEFAULT_BUZZ_AGENT_IMAGE,
         "opencode": DEFAULT_OPENCODE_IMAGE,
@@ -53,16 +51,6 @@ def test_generic_and_buzz_image_catalogs_are_explicit():
         "kimi-code": DEFAULT_KIMI_CODE_IMAGE,
         "pi": DEFAULT_PI_IMAGE,
     }
-    assert DEFAULT_BUZZ_CODING_AGENT_IMAGES == {
-        "buzz-agent": DEFAULT_BUZZ_AGENT_IMAGE,
-        "opencode": DEFAULT_BUZZ_OPENCODE_IMAGE,
-        "codex": DEFAULT_CODEX_IMAGE,
-        "claude-code": DEFAULT_CLAUDE_CODE_IMAGE,
-        "goose": DEFAULT_GOOSE_IMAGE,
-        "kimi-code": DEFAULT_KIMI_CODE_IMAGE,
-        "pi": DEFAULT_PI_IMAGE,
-    }
-    assert DEFAULT_BUZZ_CODING_AGENT_IMAGES == DEFAULT_CODING_AGENT_IMAGES
 
 
 def _agent_payload(runtime: str) -> dict:

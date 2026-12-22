@@ -602,7 +602,8 @@ Buzz launches keep `sync_root=/home/node` and reserve `/home/node/shared` for
 Workspace projections, and run from the image-managed `/home/node/.buzz` nest.
 The nest is reconciled after the persistent home mount. The plugin sends ordinary
 ACP turns; native runtime configuration supplies instructions, not a compiled
-Buzz prompt. An explicit `image=` overrides the default.
+Buzz prompt. `DEFAULT_CODING_AGENT_IMAGES["buzz-agent"]` gives the default
+Buzz image. An explicit `image=` overrides it.
 
 Set Goose-specific provider environment explicitly when needed. Use
 authenticated HyperCLI lifecycle APIs to stop or delete deployments.
@@ -644,7 +645,9 @@ Backend-authored: a completed namespace scan found the agent's namespace
 missing, and only an explicit restore or delete leaves the state.
 
 ```python
-agents = client.deployments.list()
+capacity = client.deployments.list_with_capacity()
+agents = capacity.items
+print(capacity.running_agents, capacity.max_agents_per_account)
 current = client.deployments.get(agent.id)
 
 agent = client.deployments.start(agent.id)

@@ -1122,7 +1122,6 @@ class HyperAgent:
     ):
         self._http = http
         self._api_key = agent_api_key or http.api_key
-        self._dev = dev
         product_base = getattr(http, "base_url", None)
         if not isinstance(product_base, str):
             product_base = get_api_url()

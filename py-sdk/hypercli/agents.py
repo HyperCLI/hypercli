@@ -149,8 +149,6 @@ class GrantPeriod(TypedDict):
 
 
 AGENTS_API_PREFIX = "/deployments"
-AGENTS_ACP_PROXY_WS_URL = "wss://api.agents.hypercli.com/ws/acp"
-DEV_AGENTS_ACP_PROXY_WS_URL = "wss://api.agents.dev.hypercli.com/ws/acp"
 DEFAULT_OPENCLAW_IMAGE = "ghcr.io/hypercli/hypercli-openclaw:prod"
 DEFAULT_HERMES_AGENT_IMAGE = "ghcr.io/hypercli/hypercli-hermes:prod"
 DEFAULT_OPENCODE_IMAGE = "ghcr.io/hypercli/hypercli-opencode:prod"
@@ -160,12 +158,6 @@ DEFAULT_GOOSE_IMAGE = "ghcr.io/hypercli/hypercli-goose:prod"
 DEFAULT_KIMI_CODE_IMAGE = "ghcr.io/hypercli/hypercli-kimi-code:prod"
 DEFAULT_PI_IMAGE = "ghcr.io/hypercli/hypercli-pi:prod"
 DEFAULT_BUZZ_AGENT_IMAGE = "ghcr.io/hypercli/hypercli-buzz-agent:prod"
-DEFAULT_BUZZ_OPENCODE_IMAGE = DEFAULT_OPENCODE_IMAGE
-DEFAULT_BUZZ_CODEX_IMAGE = DEFAULT_CODEX_IMAGE
-DEFAULT_BUZZ_CLAUDE_CODE_IMAGE = DEFAULT_CLAUDE_CODE_IMAGE
-DEFAULT_BUZZ_GOOSE_IMAGE = DEFAULT_GOOSE_IMAGE
-DEFAULT_BUZZ_KIMI_CODE_IMAGE = DEFAULT_KIMI_CODE_IMAGE
-DEFAULT_BUZZ_PI_IMAGE = DEFAULT_PI_IMAGE
 
 
 DEFAULT_AGENT_RUNTIME_SCOPES = [
@@ -403,15 +395,6 @@ DEFAULT_CODING_AGENT_SYNC_INCLUDES: dict[CodingAgentRuntime, tuple[str, ...] | N
     "goose": (".goose", ".hypercli/skills", ".hypercli/personas"),
     "kimi-code": (".kimi-code", ".hypercli/skills", ".hypercli/personas"),
     "pi": (".pi", ".hypercli/skills", ".hypercli/personas"),
-}
-DEFAULT_BUZZ_CODING_AGENT_IMAGES: dict[CodingAgentRuntime, str] = {
-    "buzz-agent": DEFAULT_BUZZ_AGENT_IMAGE,
-    "opencode": DEFAULT_BUZZ_OPENCODE_IMAGE,
-    "codex": DEFAULT_BUZZ_CODEX_IMAGE,
-    "claude-code": DEFAULT_BUZZ_CLAUDE_CODE_IMAGE,
-    "goose": DEFAULT_BUZZ_GOOSE_IMAGE,
-    "kimi-code": DEFAULT_BUZZ_KIMI_CODE_IMAGE,
-    "pi": DEFAULT_BUZZ_PI_IMAGE,
 }
 
 # Public file access uses backend discovery for Reef or native runner transport. S3 is reserved
@@ -997,33 +980,6 @@ def _truthy_env(value: object) -> bool:
 
 def _falsey_env(value: object) -> bool:
     return str(value or "").strip().lower() in {"0", "false", "no", "off", "disabled"}
-
-
-def _flatten_config_value(value: object, prefix: str, out: dict[str, Any]) -> None:
-    if not prefix:
-        if isinstance(value, dict):
-            for key, child in value.items():
-                _flatten_config_value(child, str(key), out)
-            return
-        out[""] = value
-        return
-
-    out[prefix] = value
-    if isinstance(value, list):
-        for index, child in enumerate(value):
-            _flatten_config_value(child, f"{prefix}[{index}]", out)
-        return
-    if isinstance(value, dict):
-        for key, child in value.items():
-            _flatten_config_value(child, f"{prefix}.{key}", out)
-
-
-def flatten_launch_config(launch_config: object) -> dict[str, Any]:
-    flat: dict[str, Any] = {}
-    if not isinstance(launch_config, dict):
-        return flat
-    _flatten_config_value(launch_config, "", flat)
-    return flat
 
 
 def _path_parts(path: str | list[str | int] | tuple[str | int, ...]) -> list[str | int]:
@@ -1956,11 +1912,6 @@ class AgentCapacity:
     agent_slots: list[AgentSlot] = field(default_factory=list)
     pooled_tpd: int = 0
 
-    @property
-    def agents(self) -> list["Agent"]:
-        """Readable alias for the wire-compatible ``items`` field."""
-        return self.items
-
 
 @dataclass
 class Agent:
@@ -2619,7 +2570,6 @@ class Deployments:
         agents_ws_url: str = None,
         timeout: float = None,
     ):
-        self._http = http
         self._api_key = api_key or http.api_key
         self._timeout = timeout if timeout is not None else getattr(http, "timeout", 30.0)
         self._api_base = _normalize_agents_api_base(api_base or get_agents_api_base_url()).rstrip(

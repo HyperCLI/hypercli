@@ -40,7 +40,6 @@ from hypercli.agents import (
     build_hermes_cron_env,
     build_openclaw_cron_env,
     build_openclaw_trusted_proxies_env,
-    flatten_launch_config,
     launch_config_has_desktop,
     is_agent_runtime_inactive_state,
     is_agent_transitional_state,
@@ -1268,15 +1267,7 @@ def test_launch_config_desktop_detection_uses_explicit_config_not_image():
     )
 
 
-def test_flatten_launch_config_and_agent_has_desktop():
-    launch_config = {
-        "env": {"HYPER_DESKTOP_ENABLED": "0"},
-        "routes": {"openclaw": {"port": 18789, "prefix": ""}},
-    }
-
-    assert flatten_launch_config(launch_config)["env.HYPER_DESKTOP_ENABLED"] == "0"
-    assert flatten_launch_config(launch_config)["routes.openclaw.port"] == 18789
-
+def test_agent_has_desktop_with_custom_route_prefix():
     agent = Agent.from_dict(
         {
             "id": "agent-123",
