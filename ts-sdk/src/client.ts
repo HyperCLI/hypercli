@@ -24,6 +24,7 @@ import { RoutinesAPI } from './routines.js';
 import { RunnersAPI } from './runners.js';
 import { WebhooksAPI } from './webhooks.js';
 import { SessionsAPI } from './sessions.js';
+import { SessionFilesAPI } from './session-files.js';
 import { KeychainAPI } from './keychain.js';
 import { MemoryAPI } from './memory.js';
 import { IntegrationsAPI } from './integrations.js';
@@ -110,6 +111,8 @@ export class HyperCLI {
   public readonly webhooks: WebhooksAPI;
   /** §15 session read surface (catalog + history); the `/ws/acp` proxy is the write path. */
   public readonly sessions: SessionsAPI;
+  /** Durable, published conversation files (stat, listing, transfers, sync). */
+  public readonly sessionFiles: SessionFilesAPI;
   /** The private-sessions keychain (087): register, audit view, pending admissions, bag read/write. */
   public readonly keychain: KeychainAPI;
   public readonly memory: MemoryAPI;
@@ -169,6 +172,7 @@ export class HyperCLI {
       timeout: options.timeout,
     });
     this.sessions = new SessionsAPI(this._agentsHttp, resolvedAgentsWsUrl);
+    this.sessionFiles = new SessionFilesAPI(this._agentsHttp);
     this.keychain = new KeychainAPI(this._agentsHttp);
     this.memory = new MemoryAPI(this._agentsHttp);
     this.integrations = new IntegrationsAPI(this._apiKey, {

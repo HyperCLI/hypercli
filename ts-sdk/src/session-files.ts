@@ -1,0 +1,413 @@
+/**
+ * Session files — durable, published conversation file metadata and transfers.
+ *
+ * Backend surface (PLAN.files.md): every published file of a platform session
+ * is visible to every current member through the agents gateway under
+ * `/sessions/{id}/files`. `stat` and `list` read the same committed metadata;
+ * `upload` returns only after the Backend commits the publication (a staged
+ * draft is not a publication); `tomd`/`summarize` are the only operations that
+ * queue conversion or summarization; `share` mints an expiring public link as
+ * a deliberate user action. Listing pages carry a listing `generation` that
+ * pagination must echo for a run to count as complete.
+ *
+ * Wire DTOs are snake_case; client records are camelCase (the sessions.ts
+ * `pick()` convention). Every DTO parse is strict — a malformed payload is a
+ * contract change and throws a loud `TypeError`.
+ */
+import type { HTTPClient } from './http.js';
+
+/** The five independent processing states, shared by `tomd_status` and `summary_status`. */
+export type SessionFileProcessingState = 'notrun' | 'queued' | 'running' | 'errored' | 'done';
+
+/** Exactly one of the verified uploader's identities (never both, never neither). */
+export type SessionFileUploader = { userId: string; agentId?: never } | { agentId: string; userId?: never };
+
+/** File metadata for one immutable revision of a session file (backend `stat`). */
+export interface SessionFileStat {
+  sessionId: string;
+  fileId: string;
+  revisionId: string;
+  /** Session-relative logical path of this revision. */
+  path: string;
+  /** Original file name at upload, independent of the current path. */
+  filename: string;
+  contentType: string | null;
+  sizeBytes: number;
+  /** Lowercase hex SHA-256 of the original bytes. */
+  sha256: string;
+  uploadedBy: SessionFileUploader;
+  createdAt: string | null;
+  uploadedAt: string | null;
+  publishedAt: string | null;
+  deletedAt: string | null;
+  /** Last content or path change; reads and processing never move it. */
+  modifiedAt: string | null;
+  summary: string | null;
+  keywords: string[];
+  summaryMd: string | null;
+  keywordsMd: string | null;
+  summaryStatus: SessionFileProcessingState;
+  summarizedAt: string | null;
+  tomdStatus: SessionFileProcessingState;
+  /** Committed ordered Markdown part count; null until a manifest commits. */
+  partCount: number | null;
+}
+
+/** One page of the session file listing; the generation pins the listing snapshot. */
+export interface SessionFilePage {
+  items: SessionFileStat[];
+  /** Opaque server cursor for the next page; null when exhausted. */
+  nextCursor: string | null;
+  hasMore: boolean;
+  /** Listing snapshot identity; pagination must echo the first page's value. */
+  generation: string;
+}
+
+/** Resolve a file by current path or by immutable file id, never both. */
+export type SessionFileSelector = { path: string; fileId?: never } | { fileId: string; path?: never };
+
+export interface SessionFileListOptions {
+  /** Directory-boundary prefix match, preserved exactly once. */
+  prefix?: string;
+  /** Only revisions with `summaryStatus === 'done'`. */
+  summarized?: boolean;
+  /** UTC RFC 3339 timestamp, or a duration (`24h`, `30m`, `90s`, `7d`) resolved once client-side. */
+  modifiedSince?: string;
+  sort?: 'modified';
+  desc?: boolean;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface SessionFileUploadOptions {
+  /** Deduplication key for publication retries; generated when omitted. */
+  requestId?: string;
+  /** Overrides the multipart filename (the original name is kept separately). */
+  filename?: string;
+  contentType?: string;
+}
+
+export interface SessionFileShareOptions {
+  /** Link lifetime in seconds; the backend caps and defaults to seven days. */
+  ttlSeconds?: number;
+}
+
+/** A minted public link. Deliberate output: keep it out of ordinary metadata. */
+export interface SessionFileShare {
+  url: string;
+  expiresAt: string;
+}
+
+const PROCESSING_STATES: readonly SessionFileProcessingState[] = ['notrun', 'queued', 'running', 'errored', 'done'];
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const DURATION = /^(\d{1,10})([dhms])$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+
+function pick<T>(row: Record<string, unknown>, snake: string, camel: string): T | undefined {
+  const value = row[snake] ?? row[camel];
+  return value as T | undefined;
+}
+
+function requireText(value: unknown, what: string): string {
+  if (typeof value !== 'string' || value.length === 0) throw new TypeError(`Invalid session file ${what}`);
+  return value;
+}
+
+function nullableTimestamp(value: unknown, what: string): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || !RFC3339.test(value) || !Number.isFinite(Date.parse(value))) {
+    throw new TypeError(`Invalid session file ${what}`);
+  }
+  return value;
+}
+
+function processingState(value: unknown, what: string): SessionFileProcessingState {
+  if (typeof value !== 'string' || !PROCESSING_STATES.includes(value as SessionFileProcessingState)) {
+    throw new TypeError(`Invalid session file ${what}`);
+  }
+  return value as SessionFileProcessingState;
+}
+
+function uploaderFromWire(value: unknown): SessionFileUploader {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('Invalid session file uploaded_by');
+  const row = value as Record<string, unknown>;
+  const userId = pick<string>(row, 'user_id', 'userId');
+  const agentId = pick<string>(row, 'agent_id', 'agentId');
+  const keys = Object.keys(row).filter(key => ['user_id', 'userId', 'agent_id', 'agentId'].includes(key));
+  if (keys.length !== 1) throw new TypeError('Invalid session file uploaded_by');
+  if (typeof userId === 'string' && userId) return { userId };
+  if (typeof agentId === 'string' && agentId) return { agentId };
+  throw new TypeError('Invalid session file uploaded_by');
+}
+
+function statFromWire(row: Record<string, unknown>): SessionFileStat {
+  const keywords = pick<unknown>(row, 'keywords', 'keywords');
+  const sizeBytes = pick<unknown>(row, 'size_bytes', 'sizeBytes');
+  const partCount = pick<unknown>(row, 'part_count', 'partCount');
+  if (typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0) {
+    throw new TypeError('Invalid session file size_bytes');
+  }
+  if (!(partCount === undefined || partCount === null ||
+      (typeof partCount === 'number' && Number.isSafeInteger(partCount) && partCount >= 0))) {
+    throw new TypeError('Invalid session file part_count');
+  }
+  return {
+    sessionId: requireText(pick<unknown>(row, 'session_id', 'sessionId'), 'session_id'),
+    fileId: requireText(pick<unknown>(row, 'file_id', 'fileId'), 'file_id'),
+    revisionId: requireText(pick<unknown>(row, 'revision_id', 'revisionId'), 'revision_id'),
+    path: requireText(row.path, 'path'),
+    filename: requireText(row.filename, 'filename'),
+    contentType: pick<string>(row, 'content_type', 'contentType') ?? null,
+    sizeBytes,
+    sha256: (() => {
+      const sha = pick<unknown>(row, 'sha256', 'sha256');
+      if (typeof sha !== 'string' || !HEX64.test(sha)) throw new TypeError('Invalid session file sha256');
+      return sha;
+    })(),
+    uploadedBy: uploaderFromWire(row.uploaded_by ?? row.uploadedBy),
+    createdAt: nullableTimestamp(pick<unknown>(row, 'created_at', 'createdAt'), 'created_at'),
+    uploadedAt: nullableTimestamp(pick<unknown>(row, 'uploaded_at', 'uploadedAt'), 'uploaded_at'),
+    publishedAt: nullableTimestamp(pick<unknown>(row, 'published_at', 'publishedAt'), 'published_at'),
+    deletedAt: nullableTimestamp(pick<unknown>(row, 'deleted_at', 'deletedAt'), 'deleted_at'),
+    modifiedAt: nullableTimestamp(pick<unknown>(row, 'modified_at', 'modifiedAt'), 'modified_at'),
+    summary: pick<string>(row, 'summary', 'summary') ?? null,
+    keywords: (() => {
+      if (keywords === undefined || keywords === null) return [];
+      if (!Array.isArray(keywords)) throw new TypeError('Invalid session file keywords');
+      return keywords.map((keyword) => requireText(keyword, 'keywords'));
+    })(),
+    summaryMd: pick<string>(row, 'summary_md', 'summaryMd') ?? null,
+    keywordsMd: pick<string>(row, 'keywords_md', 'keywordsMd') ?? null,
+    summaryStatus: processingState(pick<unknown>(row, 'summary_status', 'summaryStatus'), 'summary_status'),
+    summarizedAt: nullableTimestamp(pick<unknown>(row, 'summarized_at', 'summarizedAt'), 'summarized_at'),
+    tomdStatus: processingState(pick<unknown>(row, 'tomd_status', 'tomdStatus'), 'tomd_status'),
+    partCount: typeof partCount === 'number' ? partCount : null,
+  };
+}
+
+function pageFromWire(payload: unknown): SessionFilePage {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload) || !Array.isArray((payload as { items?: unknown }).items)) {
+    throw new TypeError('Invalid session file page');
+  }
+  const row = payload as Record<string, unknown>;
+  const cursor = pick<unknown>(row, 'next_cursor', 'nextCursor');
+  const more = pick<unknown>(row, 'has_more', 'hasMore');
+  if (!(more === true || more === false) ||
+      !(cursor === undefined || cursor === null || (typeof cursor === 'string' && cursor.length > 0)) ||
+      (more && (typeof cursor !== 'string' || cursor.length === 0))) {
+    throw new TypeError('Invalid session file page');
+  }
+  return {
+    items: (row.items as unknown[]).filter((item): item is Record<string, unknown> => !!item && typeof item === 'object').map(statFromWire),
+    nextCursor: typeof cursor === 'string' && cursor ? cursor : null,
+    hasMore: more === true,
+    generation: requireText(row.generation, 'generation'),
+  };
+}
+
+/** Resolve `--modified-since` once per listing: RFC 3339 passes through, durations become a cutoff. */
+export function resolveSessionFileModifiedSince(value: string | undefined, now: () => Date = () => new Date()): string | undefined {
+  if (value === undefined) return undefined;
+  if (RFC3339.test(value) && Number.isFinite(Date.parse(value))) return value;
+  const match = DURATION.exec(value);
+  if (!match) throw new TypeError('Invalid modified-since: pass a UTC RFC 3339 timestamp or a duration like 24h');
+  const amount = Number(match[1]);
+  const unitMs = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000 }[match[2] as 'd' | 'h' | 'm' | 's'];
+  return new Date(now().getTime() - amount * unitMs).toISOString();
+}
+
+function selectorParams(selector: SessionFileSelector, revisionId?: string): Record<string, string> {
+  const params: Record<string, string> = {};
+  if (selector.path !== undefined && selector.fileId !== undefined) {
+    throw new TypeError('Pass exactly one of path or fileId');
+  }
+  if (selector.path !== undefined) {
+    if (!selector.path) throw new TypeError('Invalid session file path');
+    params.path = selector.path;
+  } else if (selector.fileId !== undefined) {
+    if (!selector.fileId) throw new TypeError('Invalid session file id');
+    params.file_id = selector.fileId;
+  } else {
+    throw new TypeError('Pass exactly one of path or fileId');
+  }
+  if (revisionId !== undefined) {
+    if (!revisionId) throw new TypeError('Invalid session file revision');
+    params.revision_id = revisionId;
+  }
+  return params;
+}
+
+/**
+ * Session file metadata and transfers on the agents gateway base. The CLI and
+ * MCP surfaces are thin projections of these methods.
+ */
+export class SessionFilesAPI {
+  constructor(
+    private readonly http: Pick<HTTPClient, 'get' | 'getStream' | 'base' | 'credential'> &
+      Partial<Pick<HTTPClient, 'post' | 'postForm'>>,
+  ) {}
+
+  /** Whether this revision carries a committed summary. Derived, never a second stored flag. */
+  isSummarized(stat: SessionFileStat): boolean {
+    return stat.summaryStatus === 'done';
+  }
+
+  /**
+   * Resolve one file's committed metadata by current path or file id — even
+   * when it has never been synced locally. Never downloads bytes, mints a
+   * link, or starts conversion or summarization.
+   */
+  async stat(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
+    const row = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files/stat`, selectorParams(selector, options.revisionId),
+      { retries: 1, expectedStatus: 200, redirect: 'error' });
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file stat');
+    return statFromWire(row as Record<string, unknown>);
+  }
+
+  /** One authorized listing page. Filters and ordering apply across the whole listing before pagination. */
+  async list(sessionId: string, options: SessionFileListOptions = {}): Promise<SessionFilePage> {
+    if (options.sort !== undefined && options.sort !== 'modified') throw new TypeError("sort must be 'modified'");
+    if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1)) {
+      throw new TypeError('Invalid session file limit');
+    }
+    const params: Record<string, string | number> = {};
+    if (options.prefix !== undefined) {
+      if (!options.prefix) throw new TypeError('Invalid session file prefix');
+      params.prefix = options.prefix;
+    }
+    if (options.summarized === true) params.summarized = 'true';
+    const modifiedSince = resolveSessionFileModifiedSince(options.modifiedSince);
+    if (modifiedSince !== undefined) params.modified_since = modifiedSince;
+    if (options.sort !== undefined) params.sort = options.sort;
+    if (options.desc === true) params.desc = 'true';
+    if (options.limit !== undefined) params.limit = options.limit;
+    if (options.cursor) params.cursor = options.cursor;
+    const payload = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files`, params,
+      { retries: 1, expectedStatus: 200, redirect: 'error' });
+    return pageFromWire(payload);
+  }
+
+  /**
+   * Publish a local file at a session-relative destination. Returns only the
+   * publication-committed metadata; a staged draft never resolves this
+   * promise. `requestId` deduplicates retries of the same publication.
+   */
+  async upload(sessionId: string, localPath: string, destPath: string, options: SessionFileUploadOptions = {}): Promise<SessionFileStat> {
+    // Node-only: keep this module browser-importable by loading fs lazily
+    // with an opaque specifier so browser bundles skip these imports.
+    const fs = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:fs')>('node:fs');
+    const path = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:path')>('node:path');
+    const content = fs.readFileSync(localPath);
+    const filename = options.filename ?? path.basename(localPath);
+    return this.uploadBytes(sessionId, content, destPath, { ...options, filename });
+  }
+
+  /**
+   * Publish in-memory bytes at a session-relative destination. Same
+   * publication-commit and requestId-dedup contract as `upload`.
+   */
+  async uploadBytes(
+    sessionId: string,
+    content: Uint8Array,
+    destPath: string,
+    options: SessionFileUploadOptions = {},
+  ): Promise<SessionFileStat> {
+    if (!this.http.postForm) throw new Error('Session file upload requires a writable HTTP client');
+    if (!destPath) throw new TypeError('Invalid session file destination path');
+    const requestId = options.requestId ?? SessionFilesAPI.randomUUID();
+    const filename = options.filename ?? defaultUploadFilename(destPath);
+    const contentType = options.contentType ?? 'application/octet-stream';
+    const row = await this.http.postForm(`/sessions/${encodeURIComponent(sessionId)}/files`,
+      { path: destPath, request_id: requestId },
+      [{ field: 'file', filename, blob: new Blob([new Uint8Array(content)], { type: contentType }) }]);
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file upload receipt');
+    return statFromWire(row as Record<string, unknown>);
+  }
+
+  /** Fetch one immutable original's bytes over the authenticated member transport. */
+  async getOriginal(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<Uint8Array> {
+    return this.getBytes(`/sessions/${encodeURIComponent(sessionId)}/files/original`, selectorParams(selector, options.revisionId));
+  }
+
+  /** Fetch one committed, ordered Markdown part (one-based). */
+  async getMarkdownPart(
+    sessionId: string,
+    selector: SessionFileSelector,
+    part: number,
+    options: { revisionId?: string } = {},
+  ): Promise<Uint8Array> {
+    if (!Number.isSafeInteger(part) || part < 1) throw new TypeError('Invalid Markdown part');
+    return this.getBytes(`/sessions/${encodeURIComponent(sessionId)}/files/markdown`,
+      { ...selectorParams(selector, options.revisionId), part });
+  }
+
+  /**
+   * The only operation that queues Markdown conversion. Existing results are
+   * returned for committed revisions; the response stat reflects the queued
+   * (or already committed) `tomdStatus`.
+   */
+  async requestTomd(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
+    return this.postStat(`/sessions/${encodeURIComponent(sessionId)}/files/tomd`, selectorParams(selector, options.revisionId));
+  }
+
+  /**
+   * The only operation that queues summarization. One fire-and-forget full
+   * operation — no variants; status is read through `stat`.
+   */
+  async requestSummarize(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
+    return this.postStat(`/sessions/${encodeURIComponent(sessionId)}/files/summarize`, selectorParams(selector, options.revisionId));
+  }
+
+  /**
+   * Mint one expiring public link for an immutable original or part. Only a
+   * user principal may mint; the link is printed only by the explicit share
+   * command and never appears in ordinary metadata.
+   */
+  async share(sessionId: string, selector: SessionFileSelector, options: SessionFileShareOptions & { revisionId?: string } = {}): Promise<SessionFileShare> {
+    if (!this.http.post) throw new Error('Session file share requires a writable HTTP client');
+    if (options.ttlSeconds !== undefined &&
+        (!Number.isSafeInteger(options.ttlSeconds) || options.ttlSeconds < 1)) {
+      throw new TypeError('Invalid share ttl');
+    }
+    const row = await this.http.post<Record<string, unknown>>(
+      `/sessions/${encodeURIComponent(sessionId)}/files/share`,
+      { ...selectorParams(selector, options.revisionId), ...(options.ttlSeconds !== undefined ? { ttl_seconds: options.ttlSeconds } : {}) });
+    const url = pick<unknown>(row, 'url', 'url');
+    const expiresAt = nullableTimestamp(pick<unknown>(row, 'expires_at', 'expiresAt'), 'share expires_at');
+    if (typeof url !== 'string' || !/^https:\/\//.test(url)) throw new TypeError('Invalid session file share receipt');
+    return { url, expiresAt: expiresAt ?? '' };
+  }
+
+  private async getBytes(path: string, params: Record<string, string | number>): Promise<Uint8Array> {
+    const query = new URLSearchParams(Object.entries(params).map(([key, value]): [string, string] => [key, String(value)]));
+    return this.http.getStream(`${path}?${query.toString()}`, async (response) => new Uint8Array(await response.arrayBuffer()));
+  }
+
+  private async postStat(path: string, body: Record<string, string>): Promise<SessionFileStat> {
+    if (!this.http.post) throw new Error('Session file requests require a writable HTTP client');
+    const row = await this.http.post<Record<string, unknown>>(path, body);
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file request receipt');
+    return statFromWire(row as Record<string, unknown>);
+  }
+
+  private static randomUUID(): string {
+    const crypto = globalThis.crypto;
+    if (crypto?.randomUUID) return crypto.randomUUID();
+    throw new Error('Session file upload requires a runtime UUID source');
+  }
+
+  /** Node-only builtins load through an opaque specifier so browser bundles skip them. */
+  private static async loadNodeBuiltin<T>(moduleName: string): Promise<T> {
+    try {
+      return (await import(/* webpackIgnore: true */ moduleName)) as T;
+    } catch {
+      throw new Error(`Session file sync requires a Node.js runtime (${moduleName} is unavailable)`);
+    }
+  }
+}
+
+/** Original filename default for byte uploads without an explicit name. */
+function defaultUploadFilename(destPath: string): string {
+  const segments = destPath.split('/').filter(Boolean);
+  return segments.length ? segments[segments.length - 1] : 'file';
+}

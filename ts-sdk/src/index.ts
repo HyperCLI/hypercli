@@ -591,6 +591,19 @@ export {
   type RoomUser,
   type AcpSessionNativeConfig,
 } from './sessions.js';
+export {
+  SessionFilesAPI,
+  resolveSessionFileModifiedSince,
+  type SessionFileStat,
+  type SessionFilePage,
+  type SessionFileListOptions,
+  type SessionFileSelector,
+  type SessionFileUploader,
+  type SessionFileProcessingState,
+  type SessionFileUploadOptions,
+  type SessionFileShare,
+  type SessionFileShareOptions,
+} from './session-files.js';
 export { getRoomModel, resumeRoomSession, setRoomModel } from './room-config.js';
 export {
   KeychainAPI,
