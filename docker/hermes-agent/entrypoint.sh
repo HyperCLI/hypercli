@@ -5,7 +5,12 @@ set -euo pipefail
 
 export HOME="${HOME:-/home/hermes}"
 export HERMES_HOME="${HERMES_HOME:-${HOME}/.hermes}"
-export HYPER_WORKSPACES_DIR="${HYPER_WORKSPACES_DIR:-${HOME}/shared}"
+# The resident workspaces-sync mirror is retired; a caller-supplied
+# HYPER_WORKSPACES_DIR override still passes through verbatim (never a
+# shared/ default).
+if [[ -n "${HYPER_WORKSPACES_DIR:-}" ]]; then
+  export HYPER_WORKSPACES_DIR
+fi
 export CONFIG_PATH="${HERMES_HOME}/config.yaml"
 export CONFIG_TEMPLATE="${HERMES_CONFIG_TEMPLATE:-/opt/hypercli-hermes/config.yaml}"
 export MEM0_CONFIG_PATH="${HERMES_HOME}/mem0.json"

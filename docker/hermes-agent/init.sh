@@ -31,7 +31,10 @@ if ! path_ancestors_are_safe "${HERMES_HOME}/."; then
   exit 1
 fi
 
-mkdir -p "${HOME}" "${HERMES_HOME}" "${HERMES_SKILLS_DIR}" "${HYPER_WORKSPACES_DIR}"
+mkdir -p "${HOME}" "${HERMES_HOME}" "${HERMES_SKILLS_DIR}"
+if [[ -n "${HYPER_WORKSPACES_DIR:-}" ]]; then
+  mkdir -p "${HYPER_WORKSPACES_DIR}"
+fi
 chown -R -- "${HERMES_OWNER_UID}:${HERMES_OWNER_GID}" "${HERMES_MANAGED_DIR}"
 
 if [[ ! -e "${CONFIG_PATH}" ]]; then
@@ -54,4 +57,6 @@ if [[ -e "${MEM0_CONFIG_PATH}" || -L "${MEM0_CONFIG_PATH}" ]]; then
   chown -h -- "${HERMES_OWNER_UID}:${HERMES_OWNER_GID}" "${MEM0_CONFIG_PATH}"
 fi
 chown -h -- "${HERMES_OWNER_UID}:${HERMES_OWNER_GID}" "${HOME}" "${HERMES_HOME}" "${HERMES_SKILLS_DIR}"
-chown -h -- "${HERMES_OWNER_UID}:${HERMES_OWNER_GID}" "${HYPER_WORKSPACES_DIR}"
+if [[ -n "${HYPER_WORKSPACES_DIR:-}" ]]; then
+  chown -h -- "${HERMES_OWNER_UID}:${HERMES_OWNER_GID}" "${HYPER_WORKSPACES_DIR}"
+fi

@@ -136,10 +136,11 @@ the pinned Buzz Sprig multicall binary, the `compute_auth_tag` helper, and
 their selected runtime CLI and provider-specific configuration. Config seeds,
 the runtime marker, and Buzz provenance live in `/opt/hypercli/share/runtime`.
 
-The persistent sync root remains `/home/node`. When enabled, Workspace sync
-uses `/home/node/shared` by default. The main process initializes the
+The persistent sync root remains `/home/node`. The main process initializes the
 workspace directly under `/home/node`. It seeds only missing files, so restored
-user content is preserved.
+user content is preserved. The retired workspaces mirror no longer creates or
+advertises a `shared/` directory; a caller-supplied `HYPER_WORKSPACES_DIR`
+override still points Workspace projections wherever the caller chooses.
 
 Coding images discover current HyperCLI skills live: through the CLI —
 `hyper skills` list and inspect, plus artifact fetch with
@@ -174,12 +175,13 @@ surface is attached to hosted OpenCode sessions only, so for these runtimes
 the CLI is the surface.
 
 Coding images keep their retained runtime root mounted as the runtime user's
-home directory and reserve `$HOME/shared` for HyperCLI Workspace projections.
-`shared/` lives on the retained PVC, so restarted containers can still see it,
-but OpenClaw and Hermes SDK launch defaults exclude `shared/**` from Reef/S3
-backup. When Workspace sync is enabled, projections can change during a
-session. Backing them up as normal home state can restore stale copies and
-increase backup size.
+home directory. The resident workspaces-sync mirror is retired: images no
+longer create or advertise a `shared/` directory, and SDK launch defaults no
+longer exclude `shared/**` from Reef/S3 backup. A caller-supplied
+`HYPER_WORKSPACES_DIR` override still directs Workspace projections where the
+caller wants them; projections can change during a session, so backing such a
+directory up as normal home state can restore stale copies and increase
+backup size.
 
 OpenClaw and Hermes seed the bare HyperCLI chat aliases into their runtime
 config and boot with `default` over OpenAI Chat Completions. That default is
@@ -256,7 +258,9 @@ Model inference retains its independent canonical credential
 resolution. Existing user-managed OpenCode configuration is preserved.
 
 OpenClaw `memory.search` defaults to native file search, including Markdown in
-`~/shared`, using `qwen3-embedding-4b` at `${HYPER_INFERENCE_BASE}/v1`. On fresh
+`~/shared` when that directory exists (the memory-search extra path remains
+configured for retained homes), using `qwen3-embedding-4b` at
+`${HYPER_INFERENCE_BASE}/v1`. On fresh
 and retained homes the image defaults `rememberAcrossConversations` to `false`
 and preserves explicit global and per-agent settings. Backend indexes conversation
 history separately.

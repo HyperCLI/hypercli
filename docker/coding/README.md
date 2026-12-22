@@ -303,7 +303,7 @@ The image must provide:
 - `/opt/hypercli/share/runtime`, containing `.buzz-commit` provenance, the
   concrete image's `runtime` marker, and runtime-specific config seeds;
 - `/opt/hypercli/bin/entrypoint` and runtime-specific `*-entrypoint` scripts;
-- `/home/node/shared` and `/home/node/.coding-agent`,
+- `/home/node/.coding-agent`,
   owned by UID/GID 1000.
 
 Runtime entrypoints create only the hidden state/config directories required by
@@ -514,7 +514,7 @@ The provider must inject and protect these categories:
 | Prompt and model | Retired `BUZZ_ACP_SYSTEM_PROMPT` / `BUZZ_ACP_SYSTEM_PROMPT_FILE` are stripped; instructions belong to native runtime configuration. Provider mints only `BUZZ_ACP_MODEL`. |
 | Observer | none; retired `BUZZ_ACP_RELAY_OBSERVER` is stripped |
 | Event handling | Distinct admitted relay events queue behind the local Buzz turn. Event-ID deduplication remains; failed turns are not automatically resubmitted. |
-| Workspace directory | `HYPER_WORKSPACES_DIR=/home/node/shared`. The image no longer uses `HYPER_WORKSPACES_BOOT_SYNC` or `HYPER_WORKSPACES_SYNC_READY_ONLY`. Lagoon runs a separate sync Pod only when the agent launch config sets `workspaces_sync.enabled` to `true`. |
+| Workspaces | no baked default — the resident `workspaces-sync` mirror is retired, and image boot-sync envs (`HYPER_WORKSPACES_BOOT_SYNC`, `HYPER_WORKSPACES_SYNC_READY_ONLY`) are gone; a caller-supplied `HYPER_WORKSPACES_DIR` still passes through |
 | ACP WebSocket | outbound `HYPER_ACP_WS_URL`, authenticated only with platform `HYPER_AGENTS_API_KEY` |
 
 The provider also projects validated non-reserved `launch.env` values. It must
@@ -632,8 +632,11 @@ sync to canonical runtime state such as `.claude`, `.codex`, `.goose`, or other
 explicit authentication/configuration directories is a separate storage
 change. Do not describe that proposal as shipped behavior.
 
-Initializing runtime state under `/home/node` does not enable Workspace sync.
-When enabled, sync uses `/home/node/shared` by default.
+Workspace initialization and HyperCLI workspace sync are distinct. Runtime state
+lives under `/home/node`. The resident workspaces mirror is retired: the image
+creates no `shared/` directory and bakes no `HYPER_WORKSPACES_DIR`; a
+caller-supplied override still points synced workspaces where the caller wants
+them.
 
 ## Regression Gates
 

@@ -106,7 +106,7 @@ COPY --chmod=0755 env.py /opt/hypercli-hermes/env.py
 COPY --chmod=0755 models.py /opt/hypercli-hermes/models.py
 
 RUN usermod -d /home/hermes hermes \
-    && mkdir -p /home/hermes/.hermes /home/hermes/shared /tmp/hermes-runtime \
+    && mkdir -p /home/hermes/.hermes /tmp/hermes-runtime \
     && chmod 0700 /tmp/hermes-runtime \
     && sed -i \
       -e 's#export HOME=/opt/data#export HOME=/home/hermes#g' \
@@ -135,7 +135,6 @@ ENV HYPER_EMBEDDING_MODELS=${HYPER_EMBEDDING_MODELS}
 ENV HOME=/home/hermes
 ENV HERMES_HOME=/home/hermes/.hermes
 ENV HERMES_WRITE_SAFE_ROOT=/home/hermes
-ENV HYPER_WORKSPACES_DIR=/home/hermes/shared
 # Container-scoped XDG runtime the upstream s6 boot (dashboard/webapp) seeds
 # and chowns; profiled under /tmp so it survives no volume mount.
 ENV XDG_RUNTIME_DIR=/tmp/hermes-runtime

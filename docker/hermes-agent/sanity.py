@@ -71,7 +71,7 @@ def main() -> None:
     assert "HOME=/home/hermes" in inspect["Env"]
     assert "HERMES_HOME=/home/hermes/.hermes" in inspect["Env"]
     assert "HERMES_WRITE_SAFE_ROOT=/home/hermes" in inspect["Env"]
-    assert "HYPER_WORKSPACES_DIR=/home/hermes/shared" in inspect["Env"]
+    assert not any(value.startswith("HYPER_WORKSPACES_DIR=") for value in inspect["Env"])
     assert "HYPER_DESKTOP_ENABLED=0" in inspect["Env"]
     assert "HYPER_DESKTOP_PORT=3000" in inspect["Env"]
     assert "HYPER_DESKTOP_GEOMETRY=1280x800x24" in inspect["Env"]
@@ -80,16 +80,21 @@ def main() -> None:
     home_contract = run(
         "docker", "run", "--rm", "--user", "hermes", "--entrypoint", "/bin/sh", IMAGE,
         "-c",
-        "printf '%s\n' \"$HOME\" \"$HERMES_HOME\" \"$HYPER_WORKSPACES_DIR\" "
+        "printf '%s\n' \"$HOME\" \"$HERMES_HOME\" "
         "$(getent passwd hermes | cut -d: -f6) \"$PWD\"",
     ).stdout.splitlines()
     assert home_contract == [
         "/home/hermes",
         "/home/hermes/.hermes",
-        "/home/hermes/shared",
         "/home/hermes",
         "/home/hermes",
     ]
+    override_contract = run(
+        "docker", "run", "--rm", "--user", "hermes", "-e", "HYPER_WORKSPACES_DIR=/home/hermes/docs",
+        "--entrypoint", "/bin/sh", IMAGE,
+        "-c", "echo \"$HYPER_WORKSPACES_DIR\"",
+    ).stdout.splitlines()
+    assert override_contract == ["/home/hermes/docs"]
 
     sudo = run(
         "docker", "run", "--rm", "--user", "hermes", "--entrypoint", "/bin/sh", IMAGE,
@@ -400,14 +405,13 @@ def main() -> None:
             "grep -qx edited /home/hermes/.hermes/skills/hypercli/SKILL.md && "
             "stat -c '%u:%g' /home/hermes/.hermes/skills/hypercli/SKILL.md "
             "/home/hermes/.hermes/config.yaml "
-            "/home/hermes/.hermes/skills/hypercli/user-extra.txt /home/hermes/shared",
+            "/home/hermes/.hermes/skills/hypercli/user-extra.txt",
         ).stdout.splitlines()
         repaired = [line for line in repaired_output if re.fullmatch(r"\d+:\d+", line)]
         assert repaired == [
             "0:0",
             "12345:12346",
             "0:0",
-            "12345:12346",
         ]
 
         run(

@@ -7,7 +7,6 @@ CONFIG_TEMPLATE="${OPENCLAW_CONFIG_TEMPLATE:-/opt/hypercli-openclaw/openclaw.jso
 CONFIG_PATH="${OPENCLAW_CONFIG_PATH:-${STATE_DIR}/openclaw.json}"
 WORKSPACE_DIR="${STATE_DIR}/workspace"
 SESSIONS_DIR="${STATE_DIR}/agents/default/sessions"
-HYPER_WORKSPACES_DIR="${HYPER_WORKSPACES_DIR:-${USER_HOME}/shared}"
 OPENCLAW_SKILLS_DIR="${OPENCLAW_SKILLS_DIR:-${STATE_DIR}/skills}"
 
 # Restores can broaden store modes even on a doctor checkpoint hit. OpenClaw
@@ -72,7 +71,12 @@ if control is not None:
     private(control, "services.sqlite", 0o700, tighten_on=stat.S_IRWXG | stat.S_IRWXO)
 PY
 
-mkdir -p "${WORKSPACE_DIR}" "${SESSIONS_DIR}" "${HYPER_WORKSPACES_DIR}" "${OPENCLAW_SKILLS_DIR}"
+mkdir -p "${WORKSPACE_DIR}" "${SESSIONS_DIR}" "${OPENCLAW_SKILLS_DIR}"
+# A caller may still point the Workspaces directory elsewhere; only that
+# caller-supplied directory is created (never a shared/ default).
+if [[ -n "${HYPER_WORKSPACES_DIR:-}" ]]; then
+  mkdir -p "${HYPER_WORKSPACES_DIR}"
+fi
 
 # Doctor 2026.12.8 refuses to run its state-migration steps when $HOME is
 # writable by group or others, and the platform's agent pods deliver exactly

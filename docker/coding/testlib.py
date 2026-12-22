@@ -12,7 +12,6 @@ from typing import Any
 
 
 WORKSPACE = Path("/home/node")
-WORKSPACES = Path("/home/node/shared")
 STATE_DIR = Path("/home/node/.coding-agent")
 ENTRYPOINT_EXIT_CODE = 42
 ENTRYPOINT_EXIT_TIMEOUT_SECONDS = 30
@@ -270,7 +269,6 @@ from pathlib import Path
 workspace = Path("/home/node")
 runtime_dirs = [
     Path("/home/node/.coding-agent"),
-    Path("/home/node/shared"),
 ]
 removed_layout_paths = [
     workspace / "GUIDES",
@@ -358,7 +356,6 @@ payload = {
         text=True,
     ).stdout,
     "hidden_sprig": Path("/usr/local/lib/acp/buzz/sprig").is_file(),
-    "workspaces_is_dir": Path("/home/node/shared").is_dir(),
     "legacy_buzz_nest_exists": (workspace / ".buzz").exists(),
     "base_prompt_in_workspace": (workspace / "base_prompt.md").exists(),
     "runtime_state_dir": runtime_state_dir,
@@ -401,7 +398,8 @@ def assert_common_contract(
     assert labels.get("org.hypercli.coding_runtime") == runtime
     assert env.get("CODING_AGENT_WORKSPACE_DIR") == str(WORKSPACE)
     assert env.get("CODING_AGENT_STATE_DIR") == str(STATE_DIR)
-    assert env.get("HYPER_WORKSPACES_DIR") == str(WORKSPACES)
+    # The resident workspaces mirror is retired: no baked default.
+    assert env.get("HYPER_WORKSPACES_DIR") is None
     assert env.get("HOME") == "/home/node"
     assert env.get("HYPER_ACP_AGENT_COMMAND") == agent_command
     assert env.get("HYPER_ACP_AGENT_ARGS") == agent_args
@@ -444,7 +442,6 @@ def assert_common_contract(
     assert payload["acp_compat_link"] == "/opt/hypercli/bin/hyper-acp"
     assert payload["acp_compat_help"] is True
     assert payload["hidden_sprig"] is True
-    assert payload["workspaces_is_dir"] is True
     assert payload["legacy_buzz_nest_exists"] is False
     assert payload["base_prompt_in_workspace"] is False
     runtime_state_dir = RUNTIME_STATE_DIRS.get(runtime)
