@@ -603,6 +603,8 @@ export {
   type SessionFileUploadOptions,
   type SessionFileShare,
   type SessionFileShareOptions,
+  type SessionFileSyncOptions,
+  type SessionFileSyncReport,
 } from './session-files.js';
 export { getRoomModel, resumeRoomSession, setRoomModel } from './room-config.js';
 export {

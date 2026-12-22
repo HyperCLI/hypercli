@@ -404,10 +404,335 @@ export class SessionFilesAPI {
       throw new Error(`Session file sync requires a Node.js runtime (${moduleName} is unavailable)`);
     }
   }
+
+  /**
+   * One explicit run pulling the selected session's published originals into
+   * `destDir`. No watcher, no scheduled refresh, no upload, no remote
+   * deletion. The listing resolves once before any write; every page must
+   * echo the first page's generation or the run aborts. Writes are
+   * temp-plus-atomic-rename, never through symlinks, and every fetched body
+   * is verified against the stat digest. `remove` prunes only unchanged,
+   * previously synced paths absent from that complete listing; an invalid or
+   * missing manifest, partial pagination, authorization loss, a changed
+   * listing, or any transfer failure blocks pruning.
+   */
+  async syncToDir(sessionId: string, destDir: string, options: SessionFileSyncOptions = {}): Promise<SessionFileSyncReport> {
+    const fs = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:fs')>('node:fs');
+    const path = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:path')>('node:path');
+    const os = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:os')>('node:os');
+    const nodeCrypto = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:crypto')>('node:crypto');
+    const root = path.resolve(destDir);
+    fs.mkdirSync(root, { recursive: true });
+    const rootStat = fs.lstatSync(root);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      throw new Error(`session file sync destination is not a directory: ${destDir}`);
+    }
+    const state = syncStatePaths(fs, path, os, nodeCrypto, this.http.base, this.http.credential, sessionId, root);
+    const lock = await SessionFilesAPI.acquireLock(fs, state.lock, options.lockWaitMs ?? LOCK_WAIT_MS);
+    try {
+      return await this.syncToDirLocked(sessionId, root, options, state, fs, path);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+  }
+
+  private async syncToDirLocked(
+    sessionId: string,
+    root: string,
+    options: SessionFileSyncOptions,
+    state: { manifest: string },
+    fs: typeof import('node:fs'),
+    path: typeof import('node:path'),
+  ): Promise<SessionFileSyncReport> {
+    const report: SessionFileSyncReport = { written: [], unchanged: [], conflicting: [], removed: [], failed: [], pruneBlockedReason: null };
+    let manifest = SessionFilesAPI.readManifest(fs, state.manifest);
+    if (!manifest || manifest.session_id !== sessionId) {
+      manifest = null;
+      report.pruneBlockedReason = 'missing or invalid local sync manifest';
+    }
+
+    // Resolve the complete listing once, generation-locked, before any write.
+    const listing: SessionFileStat[] = [];
+    let generation = '';
+    let cursor: string | null = null;
+    do {
+      const page = await this.list(sessionId, { prefix: options.prefix, ...(cursor ? { cursor } : {}) });
+      if (!generation) generation = page.generation;
+      if (page.generation !== generation) {
+        throw new Error(`session file listing changed during sync (generation ${generation} → ${page.generation}); nothing was written or pruned`);
+      }
+      for (const stat of page.items) {
+        if (stat.sessionId !== sessionId) throw new TypeError('Invalid session file listing: foreign session');
+        listing.push(stat);
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    const listedPaths = new Set(listing.map(stat => stat.path));
+
+    let transferFailure = false;
+    for (const stat of listing) {
+      let segments: string[];
+      try {
+        segments = checkedRelativePath(stat.path);
+      } catch {
+        report.failed.push({ path: stat.path, reason: 'unsafe path from listing' });
+        transferFailure = true;
+        continue;
+      }
+      const target = path.resolve(root, ...segments);
+      if (!target.startsWith(root + path.sep)) {
+        report.failed.push({ path: stat.path, reason: 'unsafe path from listing' });
+        transferFailure = true;
+        continue;
+      }
+      if (SessionFilesAPI.symlinkOnPath(fs, root, target)) {
+        report.failed.push({ path: stat.path, reason: 'refusing to write through a symlink' });
+        transferFailure = true;
+        continue;
+      }
+      try {
+        const existing = SessionFilesAPI.readLocalFile(fs, target);
+        if (existing !== null && await sha256Hex(existing) === stat.sha256) {
+          report.unchanged.push(stat.path);
+          continue;
+        }
+        if (existing !== null && !options.overwrite) {
+          report.conflicting.push(stat.path);
+          continue;
+        }
+        const body = await this.getOriginal(sessionId, { fileId: stat.fileId }, { revisionId: stat.revisionId });
+        const digest = await sha256Hex(body);
+        if (digest !== stat.sha256) {
+          report.failed.push({ path: stat.path, reason: 'downloaded body failed digest verification' });
+          transferFailure = true;
+          continue;
+        }
+        SessionFilesAPI.atomicWrite(fs, path, target, body);
+        report.written.push(stat.path);
+      } catch (error) {
+        report.failed.push({ path: stat.path, reason: error instanceof Error ? error.message : String(error) });
+        transferFailure = true;
+      }
+    }
+    if (transferFailure) report.pruneBlockedReason ??= 'a transfer failed during this run';
+
+    // Track synced paths, revisions and digests: exact syncs overwrite their
+    // entry; conflicts and failures keep the last-synced entry.
+    const entries: Record<string, SyncManifestEntry> = {};
+    for (const stat of listing) {
+      if (report.written.includes(stat.path) || report.unchanged.includes(stat.path)) {
+        entries[stat.path] = { revision_id: stat.revisionId, sha256: stat.sha256 };
+      }
+    }
+    for (const [entryPath, entry] of Object.entries(manifest?.entries ?? {})) {
+      if (!entries[entryPath]) entries[entryPath] = entry;
+    }
+
+    if (options.remove && manifest && !report.pruneBlockedReason) {
+      for (const entryPath of Object.keys(manifest.entries)) {
+        if (!withinPrefix(entryPath, options.prefix) || listedPaths.has(entryPath)) continue;
+        try {
+          const target = path.resolve(root, ...checkedRelativePath(entryPath));
+          if (SessionFilesAPI.symlinkOnPath(fs, root, target)) {
+            report.failed.push({ path: entryPath, reason: 'refusing to prune a symlink' });
+            continue;
+          }
+          const existing = SessionFilesAPI.readLocalFile(fs, target);
+          if (existing === null) {
+            delete entries[entryPath];
+            continue;
+          }
+          if (await sha256Hex(existing) !== manifest.entries[entryPath].sha256) {
+            report.conflicting.push(entryPath);
+            continue;
+          }
+          fs.rmSync(target);
+          report.removed.push(entryPath);
+          delete entries[entryPath];
+        } catch (error) {
+          report.failed.push({ path: entryPath, reason: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+
+    const next: SyncManifest = { version: MANIFEST_VERSION, session_id: sessionId, generation, entries };
+    fs.writeFileSync(state.manifest, JSON.stringify(next, null, 2));
+    return report;
+  }
+
+  /** Exclusive create with a bounded wait; the sibling lock serializes overlapping runs. */
+  private static async acquireLock(fs: typeof import('node:fs'), lockPath: string, waitMs: number): Promise<string> {
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      try {
+        fs.closeSync(fs.openSync(lockPath, 'wx'));
+        return lockPath;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error('another session file sync holds the lock for this destination');
+      }
+      await new Promise(resolve => setTimeout(resolve, LOCK_POLL_MS));
+    }
+  }
+
+  private static readManifest(fs: typeof import('node:fs'), manifestPath: string): SyncManifest | null {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch {
+      return null;
+    }
+    const row = parsed as SyncManifest;
+    if (!row || typeof row !== 'object' || row.version !== MANIFEST_VERSION || typeof row.session_id !== 'string' ||
+        typeof row.generation !== 'string' || row.generation === '' ||
+        typeof row.entries !== 'object' || row.entries === null || Array.isArray(row.entries)) {
+      return null;
+    }
+    for (const entry of Object.values(row.entries)) {
+      if (!entry || typeof entry !== 'object' || typeof entry.revision_id !== 'string' || typeof entry.sha256 !== 'string') return null;
+    }
+    return row;
+  }
+
+  /** A local file's bytes, or null when absent. Refuses symlinks and non-regular files. */
+  private static readLocalFile(fs: typeof import('node:fs'), target: string): Uint8Array | null {
+    let info: import('node:fs').Stats;
+    try {
+      info = fs.lstatSync(target);
+    } catch {
+      return null;
+    }
+    if (info.isSymbolicLink() || !info.isFile()) return null;
+    return new Uint8Array(fs.readFileSync(target));
+  }
+
+  /** True when any path component between root and target is a symlink. */
+  private static symlinkOnPath(fs: typeof import('node:fs'), root: string, target: string): boolean {
+    let current = root;
+    const segments = target.slice(root.length + 1).split('/').filter(Boolean);
+    for (const segment of segments) {
+      current = `${current}/${segment}`;
+      let info: import('node:fs').Stats;
+      try {
+        info = fs.lstatSync(current);
+      } catch {
+        continue;
+      }
+      if (info.isSymbolicLink()) return true;
+    }
+    return false;
+  }
+
+  /** Write to a unique temp file beside the target, then rename atomically into place. */
+  private static atomicWrite(fs: typeof import('node:fs'), path: typeof import('node:path'), target: string, body: Uint8Array): void {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (SessionFilesAPI.symlinkOnPath(fs, path.resolve(path.dirname(target)), target)) {
+      throw new Error(`refusing to write through a symlink: ${target}`);
+    }
+    const temp = path.join(path.dirname(target), `.${path.basename(target)}.${SessionFilesAPI.randomUUID()}.hyper-sync-tmp`);
+    try {
+      fs.writeFileSync(temp, body);
+      fs.renameSync(temp, target);
+    } catch (error) {
+      fs.rmSync(temp, { force: true });
+      throw error;
+    }
+  }
 }
 
 /** Original filename default for byte uploads without an explicit name. */
 function defaultUploadFilename(destPath: string): string {
   const segments = destPath.split('/').filter(Boolean);
   return segments.length ? segments[segments.length - 1] : 'file';
+}
+
+/** A safe session-relative path: no absolute form, no empty or dot segments, no traversal. */
+function checkedRelativePath(value: string): string[] {
+  if (!value || value.includes('\\') || value.includes('\0') || value.startsWith('/')) {
+    throw new TypeError(`unsafe session file path: ${value}`);
+  }
+  const segments = value.split('/').filter(Boolean);
+  if (!segments.length || segments.some(segment => segment === '.' || segment === '..')) {
+    throw new TypeError(`unsafe session file path: ${value}`);
+  }
+  return segments;
+}
+
+/** SHA-256 hex digest via the runtime WebCrypto implementation. */
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('Session file sync requires a runtime SHA-256 implementation');
+  const digest = new Uint8Array(await subtle.digest('SHA-256', bytes as unknown as ArrayBuffer));
+  return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Directory-boundary prefix scope: `research` excludes `research-old`, and a file may sit at the prefix itself. */
+function withinPrefix(relPath: string, prefix: string | undefined): boolean {
+  if (!prefix) return true;
+  const boundary = prefix.endsWith('/') ? prefix : `${prefix}/`;
+  return relPath === prefix.replace(/\/+$/, '') || relPath.startsWith(boundary);
+}
+
+/** The five-bucket local sync report. Paths are relative to the destination root. */
+export interface SessionFileSyncReport {
+  written: string[];
+  unchanged: string[];
+  conflicting: string[];
+  removed: string[];
+  failed: { path: string; reason: string }[];
+  /** Set when `remove` was requested but pruning was blocked; removed stays empty. */
+  pruneBlockedReason: string | null;
+}
+
+export interface SessionFileSyncOptions {
+  /** Directory-boundary listing prefix; omitted selects the session root. */
+  prefix?: string;
+  /** Atomically replace differing local files at matching remote paths. */
+  overwrite?: boolean;
+  /** Prune unchanged, previously synced paths absent from the complete listing. */
+  remove?: boolean;
+  /** Bounded wait for the sibling lock before failing; default 10 seconds. */
+  lockWaitMs?: number;
+}
+
+interface SyncManifestEntry {
+  revision_id: string;
+  sha256: string;
+}
+
+interface SyncManifest {
+  version: 1;
+  session_id: string;
+  generation: string;
+  entries: Record<string, SyncManifestEntry>;
+}
+
+const MANIFEST_VERSION = 1;
+const LOCK_POLL_MS = 250;
+const LOCK_WAIT_MS = 10_000;
+
+function hyperHomeDir(os: typeof import('node:os'), path: typeof import('node:path')): string {
+  const override = typeof process !== 'undefined' ? process.env?.HYPER_HOME : undefined;
+  return (override && override.trim()) || path.join(os.homedir(), '.hypercli');
+}
+
+/** Local manifest and lock live outside the synced tree, keyed by (endpoint, principal, session, root). */
+function syncStatePaths(
+  fs: typeof import('node:fs'),
+  path: typeof import('node:path'),
+  os: typeof import('node:os'),
+  crypto: typeof import('node:crypto'),
+  endpoint: string,
+  principal: string,
+  sessionId: string,
+  root: string,
+): { manifest: string; lock: string; dir: string } {
+  const dir = path.join(hyperHomeDir(os, path), 'session-file-sync');
+  fs.mkdirSync(dir, { recursive: true });
+  const key = crypto.createHash('sha256')
+    .update(`${endpoint}\n${principal}\n${sessionId}\n${root}`)
+    .digest('hex');
+  return { manifest: path.join(dir, `${key}.json`), lock: path.join(dir, `${key}.lock`), dir };
 }
