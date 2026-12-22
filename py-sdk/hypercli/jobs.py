@@ -483,6 +483,7 @@ class Jobs:
         data = self._http.post(
             f"/api/jobs/{job_id}/exec",
             json={"command": list(command), "timeout": timeout},
+            timeout=max(self._http.timeout, timeout + 10),
         )
         return ExecResult.from_dict(data)
 

@@ -182,7 +182,10 @@ class HTTPClient:
         )
         return _handle_response(resp)
 
-    def post(self, path: str, json: dict = None, *, retries: int | None = None) -> Any:
+    def post(
+        self, path: str, json: dict = None, *,
+        retries: int | None = None, timeout: float | None = None,
+    ) -> Any:
         """POST once unless the caller explicitly requests more attempts."""
         job_mint = path.startswith("/api/jobs/") and path.endswith("/token")
         base = self.base_url
@@ -190,7 +193,8 @@ class HTTPClient:
             base = base.removesuffix("/api")
         resp = request_with_retry(
             "post", f"{base}{path}",
-            headers=self.headers, timeout=self.timeout, json=json, retries=retries
+            headers=self.headers, timeout=timeout if timeout is not None else self.timeout,
+            json=json, retries=retries
         )
         # A mint failure may echo either bearer. Don't pass its body to the
         # generic response logger or retain it on the exception.

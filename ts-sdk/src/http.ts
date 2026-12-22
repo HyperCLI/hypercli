@@ -329,7 +329,7 @@ async function handleBytesResponse(response: Response, method?: string): Promise
 export class HTTPClient {
   private baseUrl: string;
   private apiKey: string;
-  private timeout: number;
+  readonly timeout: number;
   /** One HYPER_HTTP_TRACE_FILE discovery per client; '' disables tracing. */
   private traceFile?: string;
 

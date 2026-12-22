@@ -526,7 +526,7 @@ export class Jobs {
     const data = await this.http.post(`/api/jobs/${jobId}/exec`, {
       command: execArgv(command),
       timeout,
-    });
+    }, { timeout: Math.max(this.http.timeout, (timeout + 10) * 1000) });
     return execResultFromDict(data);
   }
 

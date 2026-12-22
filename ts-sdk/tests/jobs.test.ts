@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { APIError } from '../src/errors.js';
 import { Jobs, TERMINAL_JOB_STATES } from '../src/jobs.js';
-import type { HTTPClient } from '../src/http.js';
+import { HTTPClient } from '../src/http.js';
 import { BaseJob } from '../src/job/base.js';
 
 const wsMock = vi.hoisted(() => {
@@ -118,7 +118,7 @@ describe('Jobs API', () => {
       stderr: '',
       exit_code: 0,
     });
-    const jobs = new Jobs({ post } as unknown as HTTPClient);
+    const jobs = new Jobs({ post, timeout: 30000 } as unknown as HTTPClient);
     const argv = ['tool', '-f', '  exact value  ', ''];
 
     await jobs.exec('job-1', argv, 9);
@@ -126,7 +126,40 @@ describe('Jobs API', () => {
     expect(post).toHaveBeenCalledWith('/api/jobs/job-1/exec', {
       command: argv,
       timeout: 9,
+    }, { timeout: 30000 });
+  });
+
+  it.each([
+    [100, 2, 12000],
+    [30000, 30, 40000],
+    [30000, 300, 310000],
+    [45000, 30, 45000],
+  ])('allows delayed exec replies (client %i ms, command %i s, deadline %i ms)', async (configured, command, deadline) => {
+    vi.useFakeTimers();
+    const http = new HTTPClient('http://127.0.0.1', 'synthetic', configured);
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      await new Promise(resolve => setTimeout(resolve, deadline - 1));
+      init?.signal?.throwIfAborted();
+      return Response.json({ job_id: 'job-1', stdout: 'ok', stderr: '', exit_code: 0 });
     });
+    const result = new Jobs(http).exec('job-1', ['true'], command);
+    vi.advanceTimersByTime(deadline - 1);
+    await expect(result).resolves.toMatchObject({ stdout: 'ok', exitCode: 0 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(http.timeout).toBe(configured);
+  });
+
+  it('times out a lost exec reply once at the buffered deadline', async () => {
+    vi.useFakeTimers();
+    const http = new HTTPClient('http://127.0.0.1', 'synthetic', 100);
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((_, init) => {
+      const signal = init!.signal!;
+      return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    });
+    const result = new Jobs(http).exec('job-1', ['true'], 2);
+    vi.advanceTimersByTime(12000);
+    await expect(result).rejects.toThrow('12 seconds');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('rejects non-argv exec commands before HTTP', async () => {

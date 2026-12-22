@@ -1,9 +1,13 @@
 import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import httpx
 import pytest
 
 from hypercli.jobs import Jobs
-from hypercli.http import APIError
+from hypercli.http import APIError, HTTPClient
 from hypercli.agents import (
     AGENT_EXEC_OUTPUT_MAX_BYTES,
     AGENT_EXEC_RESULT_MAX_MESSAGE_BYTES,
@@ -15,6 +19,7 @@ from hypercli.agents import (
 class DummyHTTP:
     def __init__(self):
         self.api_key = "hyper_api_test_key"
+        self.timeout = 30.0
         self.base_url = "https://api.hypercli.com"
         self.calls = []
 
@@ -81,6 +86,52 @@ def test_jobs_exec():
     assert result.stdout == "ok\n"
     assert http.calls[0][1] == "/api/jobs/job-1/exec"
     assert http.calls[0][2] == {"command": ["echo", "ok"], "timeout": 15}
+    assert http.calls[0][3] == 30
+
+
+def test_jobs_exec_outlasts_short_http_timeout(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            time.sleep(0.25)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"job_id":"job-1","stdout":"ok","stderr":"","exit_code":0}')
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.timeout = 2
+        worker = threading.Thread(target=server.handle_request)
+        http = HTTPClient(f"http://127.0.0.1:{server.server_port}", "synthetic", timeout=0.1)
+        worker.start()
+        try:
+            result = Jobs(http).exec("job-1", ["true"], timeout=2)
+            assert (result.stdout, result.exit_code) == ("ok", 0)
+            assert calls == [{"command": ["true"], "timeout": 2}]
+            assert http.timeout == 0.1
+        finally:
+            worker.join()
+            http.close()
+
+
+@pytest.mark.parametrize("configured,command,deadline", [(30, 30, 40), (30, 300, 310), (45, 30, 45)])
+def test_jobs_exec_lost_reply_uses_buffered_timeout_once(monkeypatch, configured, command, deadline):
+    attempts = []
+
+    def lost_reply(self, request, **kwargs):
+        attempts.append(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("lost reply")
+
+    monkeypatch.setattr(httpx.Client, "send", lost_reply)
+    http = HTTPClient("http://127.0.0.1", "synthetic", timeout=configured)
+    try:
+        with pytest.raises(httpx.ReadTimeout, match="lost reply"):
+            Jobs(http).exec("job-1", ["true"], timeout=command)
+        assert attempts == [deadline]
+    finally:
+        http.close()
 
 
 @pytest.mark.parametrize("timeout", [0, 301, 1.5, True])
