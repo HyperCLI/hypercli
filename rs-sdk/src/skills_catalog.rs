@@ -4,8 +4,12 @@
 
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, io::Read};
 
 use crate::{HyperCliClient, HyperCliError};
+
+// Same per-artifact bound as the catalog assembler and Backend SkillArtifact.
+const MAX_ARTIFACT_BYTES: u64 = 1024 * 1024;
 
 fn default_skill_version() -> u32 {
     1
@@ -14,11 +18,8 @@ fn default_skill_version() -> u32 {
 /// One catalog skill entry.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct CatalogSkill {
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub commands: Vec<String>,
     /// Authored catalog revision; a legacy catalog without one reads as 1.
     #[serde(default = "default_skill_version")]
@@ -65,22 +66,16 @@ impl Default for CatalogSkill {
 /// One declared artifact: its rel-path, digest, and size.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct CatalogSkillArtifact {
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
     pub sha256: String,
-    #[serde(default)]
     pub bytes: u64,
 }
 
 /// A full skill document, with its declared artifact manifest.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct CatalogSkillDocument {
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub commands: Vec<String>,
     /// Authored catalog revision; a legacy catalog without one reads as 1.
     #[serde(default = "default_skill_version")]
@@ -104,7 +99,6 @@ pub struct CatalogSkillDocument {
     /// Length of the served Markdown in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
-    #[serde(default)]
     pub markdown: String,
     /// Declared artifacts with name (= rel-path), sha256 and size.
     #[serde(default)]
@@ -158,6 +152,92 @@ fn valid_artifact_path(path: &str) -> bool {
         .all(|segment| segment.split('.').all(valid_skill_name))
 }
 
+fn digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn marker(value: &str) -> bool {
+    value.len() <= 256
+        && value.split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part.len() <= 128
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        })
+}
+
+fn unique_names(values: &[String]) -> bool {
+    let mut seen = HashSet::new();
+    values
+        .iter()
+        .all(|name| valid_skill_name(name) && seen.insert(name))
+}
+
+fn invalid_catalog() -> HyperCliError {
+    HyperCliError::InvalidResponse("invalid skills catalog".into())
+}
+
+impl CatalogSkill {
+    /// Validate metadata from either the authenticated catalog or its packaged projection.
+    pub fn validate(&self) -> Result<(), HyperCliError> {
+        if !valid_skill_name(&self.name)
+            || self.description.is_empty()
+            || self.version == 0
+            || !unique_names(&self.related_skills)
+            || self.related_skills.contains(&self.name)
+            || self
+                .persona
+                .as_deref()
+                .is_some_and(|s| crate::personas::assert_persona_id(s).is_err())
+            || self
+                .tools
+                .as_ref()
+                .is_some_and(|names| !unique_names(names))
+            || self.firstrun_path.as_deref().is_some_and(|s| !marker(s))
+            || self.sha256.as_deref().is_some_and(|s| !digest(s))
+        {
+            return Err(invalid_catalog());
+        }
+        Ok(())
+    }
+}
+
+impl CatalogSkillDocument {
+    /// Validate the metadata and the complete artifact manifest.
+    pub fn validate(&self) -> Result<(), HyperCliError> {
+        let metadata = CatalogSkill {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            commands: self.commands.clone(),
+            version: self.version,
+            firstrun: self.firstrun,
+            related_skills: self.related_skills.clone(),
+            persona: self.persona.clone(),
+            tools: self.tools.clone(),
+            firstrun_path: self.firstrun_path.clone(),
+            sha256: self.sha256.clone(),
+            bytes: self.bytes,
+        };
+        metadata.validate()?;
+        let mut paths = HashSet::new();
+        if self.markdown.is_empty()
+            || self.artifacts.iter().any(|a| {
+                a.bytes > MAX_ARTIFACT_BYTES
+                    || !valid_artifact_path(&a.name)
+                    || !paths.insert(&a.name)
+                    || !digest(&a.sha256)
+            })
+        {
+            return Err(invalid_catalog());
+        }
+        Ok(())
+    }
+}
+
 /// Blocking skill-catalog reader on the agents base.
 pub struct SkillCatalogClient<'a> {
     pub(crate) client: &'a HyperCliClient,
@@ -199,8 +279,28 @@ impl SkillCatalogClient<'_> {
         if let Some(value) = persona {
             builder = builder.query(&[("persona", value)]);
         }
-        self.client
-            .send_json("skills_catalog.list", "GET", &url, None, builder)
+        self.client.send_json_checked(
+            "skills_catalog.list",
+            "GET",
+            &url,
+            None,
+            builder,
+            |list: CatalogSkillList| {
+                let mut seen = HashSet::new();
+                for skill in &list.skills {
+                    skill.validate()?;
+                    if !seen.insert(skill.name.to_ascii_lowercase())
+                        || skill
+                            .persona
+                            .as_deref()
+                            .is_some_and(|id| Some(id) != persona)
+                    {
+                        return Err(invalid_catalog());
+                    }
+                }
+                Ok(list)
+            },
+        )
     }
 
     /// Read one skill document (`GET /skills/{name}`).
@@ -209,7 +309,7 @@ impl SkillCatalogClient<'_> {
             return Err(HyperCliError::InvalidResponse("Invalid skill name".into()));
         }
         let url = self.client.endpoint(&format!("skills/{name}"));
-        self.client.send_json(
+        self.client.send_json_checked(
             "skills_catalog.get",
             "GET",
             &url,
@@ -218,6 +318,10 @@ impl SkillCatalogClient<'_> {
                 .http
                 .get(&url)
                 .bearer_auth(self.client.api_key.expose_secret()),
+            |doc: CatalogSkillDocument| {
+                doc.validate()?;
+                Ok(doc)
+            },
         )
     }
 
@@ -252,25 +356,45 @@ impl SkillCatalogClient<'_> {
         if !response.status().is_success() {
             return Err(HyperCliError::Status(response.status()));
         }
-        let sha256 = response
+        let mut headers = response
             .headers()
-            .get("x-skills-artifact-sha256")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let bytes = response
-            .bytes()
-            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
-        Ok(CatalogArtifactBody {
-            bytes: bytes.to_vec(),
-            sha256,
-        })
+            .get_all("x-skills-artifact-sha256")
+            .iter();
+        let sha256 = headers
+            .next()
+            .map(|value| {
+                value
+                    .to_str()
+                    .ok()
+                    .filter(|s| digest(s))
+                    .map(str::to_owned)
+                    .ok_or_else(invalid_catalog)
+            })
+            .transpose()?;
+        if headers.next().is_some() {
+            return Err(invalid_catalog());
+        }
+        if response
+            .content_length()
+            .is_some_and(|n| n > MAX_ARTIFACT_BYTES)
+        {
+            return Err(invalid_catalog());
+        }
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_ARTIFACT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| HyperCliError::Transport("artifact transfer failed".into()))?;
+        if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
+            return Err(invalid_catalog());
+        }
+        Ok(CatalogArtifactBody { bytes, sha256 })
     }
 }
 
 /// The catalog listing.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct CatalogSkillList {
-    #[serde(default)]
     pub skills: Vec<CatalogSkill>,
 }
 
@@ -282,6 +406,123 @@ mod tests {
     use secrecy::SecretString;
     use serde_json::json;
     use url::Url;
+
+    #[test]
+    fn artifact_limit_applies_to_manifest_and_fixed_or_chunked_responses() {
+        let mut server = Server::new();
+        let client = HyperCliClient::new(ClientConfig {
+            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_key: SecretString::from("test-key"),
+            trace_file: None,
+            timeout: None,
+        })
+        .unwrap();
+        for size in [MAX_ARTIFACT_BYTES, MAX_ARTIFACT_BYTES + 1] {
+            let doc: CatalogSkillDocument = serde_json::from_value(json!({
+                "name":"demo","description":"A","commands":[],"markdown":"body",
+                "artifacts":[{"name":"x","bytes":size,"sha256":"a".repeat(64)}]
+            }))
+            .unwrap();
+            assert_eq!(doc.validate().is_ok(), size == MAX_ARTIFACT_BYTES);
+            for chunked in [false, true] {
+                let path = format!("data-{size}-{chunked}");
+                let mock = server.mock(
+                    "GET",
+                    format!("/agents/skills/demo/artifacts/{path}").as_str(),
+                );
+                let bytes = vec![0x42; size as usize];
+                let body = if chunked {
+                    mock.with_chunked_body(move |writer| writer.write_all(&bytes))
+                } else {
+                    mock.with_body(bytes)
+                }
+                .create();
+                let result = client.skills_catalog().artifact("demo", &path);
+                if size == MAX_ARTIFACT_BYTES {
+                    assert_eq!(result.unwrap().bytes.len(), size as usize);
+                } else {
+                    assert!(matches!(result, Err(HyperCliError::InvalidResponse(_))));
+                }
+                body.assert();
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_catalog_fields_fail_before_delivery() {
+        let valid = json!({"name":"alpha","commands":[],"description":"A","markdown":"body"});
+        for (field, value) in [
+            ("name", json!("bad/name")),
+            ("version", json!(0)),
+            ("description", json!("")),
+            ("markdown", json!("")),
+            ("related_skills", json!(["alpha"])),
+            ("related_skills", json!(["beta", "beta"])),
+            ("persona", json!("Writer")),
+            ("tools", json!(["read", "read"])),
+            ("tools", json!(["https://example.invalid/?sig=SENTINEL"])),
+            ("firstrun_path", json!("../bad")),
+            ("firstrun_path", json!("a".repeat(129))),
+            ("sha256", json!("F".repeat(64))),
+            (
+                "artifacts",
+                json!([{"name":"bad..path","sha256":"a".repeat(64),"bytes":0}]),
+            ),
+            ("artifacts", json!([{"name":"x","sha256":"bad","bytes":0}])),
+            (
+                "artifacts",
+                json!([{"name":"x","sha256":"a".repeat(64),"bytes":0},
+                                 {"name":"x","sha256":"a".repeat(64),"bytes":0}]),
+            ),
+        ] {
+            let mut row = valid.clone();
+            row[field] = value;
+            let document: CatalogSkillDocument = serde_json::from_value(row).unwrap();
+            assert!(document.validate().is_err(), "{field}");
+        }
+        assert!(serde_json::from_value::<CatalogSkillList>(json!({})).is_err());
+        assert!(serde_json::from_value::<CatalogSkillDocument>(json!({})).is_err());
+        assert!(serde_json::from_value::<CatalogSkillArtifact>(
+            json!({"name":"x","sha256":"a".repeat(64)})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn wire_rejects_bad_metadata_and_repeated_digest_headers() {
+        let mut server = Server::new();
+        let client = HyperCliClient::new(ClientConfig {
+            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_key: SecretString::from("test-key"),
+            trace_file: None,
+            timeout: None,
+        })
+        .unwrap();
+        let list = server
+            .mock("GET", "/agents/skills")
+            .with_body(
+                r#"{"skills":[{"name":"alpha","description":"A","commands":[],"version":0}]}"#,
+            )
+            .create();
+        let doc = server.mock("GET", "/agents/skills/alpha")
+            .with_body(r#"{"name":"alpha","description":"A","commands":[],"markdown":"body","firstrun_path":"../SENTINEL"}"#).create();
+        let artifact = server
+            .mock("GET", "/agents/skills/alpha/artifacts/file")
+            .with_header("x-skills-artifact-sha256", &"a".repeat(64))
+            .with_header("x-skills-artifact-sha256", &"b".repeat(64))
+            .create();
+        let catalog = client.skills_catalog();
+        assert!(catalog.list().is_err());
+        assert!(!catalog
+            .get("alpha")
+            .unwrap_err()
+            .to_string()
+            .contains("SENTINEL"));
+        assert!(catalog.artifact("alpha", "file").is_err());
+        list.assert();
+        doc.assert();
+        artifact.assert();
+    }
 
     #[test]
     fn listing_round_trips_optional_skill_metadata() {
@@ -333,7 +574,7 @@ mod tests {
                 json!({
                     "name": "release-notes", "description": "Draft notes",
                     "commands": ["notes draft"], "markdown": "# Release notes",
-                    "artifacts": [{"name": "prompt.md", "sha256": "cafe", "bytes": 17}],
+                    "artifacts": [{"name": "prompt.md", "sha256": "cafe".repeat(16), "bytes": 17}],
                 })
                 .to_string(),
             )
@@ -344,7 +585,7 @@ mod tests {
             .match_header("authorization", "Bearer test-key")
             .with_status(200)
             .with_header("content-type", "application/octet-stream")
-            .with_header("x-skills-artifact-sha256", "cafe")
+            .with_header("x-skills-artifact-sha256", &"cafe".repeat(16))
             .with_body("# Release notes")
             .expect(1)
             .create();
@@ -378,7 +619,7 @@ mod tests {
         }
         let body = catalog.artifact("release-notes", "prompt.md").unwrap();
         assert_eq!(body.bytes, b"# Release notes");
-        assert_eq!(body.sha256.as_deref(), Some("cafe"));
+        assert_eq!(body.sha256, Some("cafe".repeat(16)));
         listing.assert();
         document.assert();
         artifact.assert();
