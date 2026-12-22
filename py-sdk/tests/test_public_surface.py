@@ -95,6 +95,8 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "File",
         "SessionFilePage",
         "SessionFileShare",
+        "SessionFileTask",
+        "SessionFileWithdrawal",
         "SessionFileStat",
         "SessionFileSyncReport",
         "SessionFileUploader",
