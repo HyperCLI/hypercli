@@ -17,7 +17,6 @@ jsonwebtoken = { version = "11", default-features = false, features = ["rust_cry
 getrandom = "0.3"
 # Tungstenite's diagnostic logs can contain handshake URLs, frames and close reasons.
 log = { version = "0.4", features = ["max_level_info"] }
-nostr.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true

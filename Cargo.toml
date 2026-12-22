@@ -12,7 +12,6 @@ repository = "https://github.com/HyperCLI/hypercli"
 [workspace.dependencies]
 dirs = "6"
 futures-util = "0.3"
-nostr = "0.44"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 secrecy = "0.10"
