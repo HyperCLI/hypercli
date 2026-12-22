@@ -146,6 +146,22 @@ impl GpuPricing {
     }
 }
 
+/// One regional GPU configuration with optional hourly catalog prices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AvailableGpu {
+    pub gpu_type: String,
+    pub gpu_name: String,
+    pub gpu_count: u32,
+    pub cpu_cores: f64,
+    pub memory_gb: f64,
+    pub storage_gb: f64,
+    pub region: String,
+    pub region_name: String,
+    pub country: String,
+    pub price_spot: Option<f64>,
+    pub price_on_demand: Option<f64>,
+}
+
 /// Blocking client for the instance catalog, obtained through
 /// [`HyperCliClient::instances`].
 pub struct InstancesClient<'a> {
@@ -222,6 +238,49 @@ impl InstancesClient<'_> {
             .into_iter()
             .map(|(key, tiers)| (key.clone(), GpuPricing::from_key(&key, tiers)))
             .collect())
+    }
+
+    /// List catalog configurations by exact GPU type and region IDs.
+    /// Each configuration contributes one row per matching region, independent
+    /// of live [`Self::capacity`].
+    pub fn list_available(
+        &self,
+        gpu_type: Option<&str>,
+        region: Option<&str>,
+    ) -> Result<Vec<AvailableGpu>, HyperCliError> {
+        let types = self.types()?;
+        let regions = self.regions()?;
+        let pricing = self.pricing()?;
+        let mut rows = Vec::new();
+        for (id, gpu) in types {
+            if gpu_type.is_some_and(|filter| filter != id) {
+                continue;
+            }
+            for config in gpu.configs {
+                let prices = pricing.get(&format!("{id}_x{}", config.gpu_count));
+                for code in config.regions {
+                    if region.is_some_and(|filter| filter != code) {
+                        continue;
+                    }
+                    let info = regions.get(&code);
+                    let tier = prices.and_then(|p| p.tiers.iter().find(|t| t.region == code));
+                    rows.push(AvailableGpu {
+                        gpu_type: id.clone(),
+                        gpu_name: gpu.name.clone(),
+                        gpu_count: config.gpu_count,
+                        cpu_cores: config.cpu_cores,
+                        memory_gb: config.memory_gb,
+                        storage_gb: config.storage_gb,
+                        region_name: info.map_or_else(|| code.clone(), |r| r.description.clone()),
+                        region: code,
+                        country: info.map(|r| r.country.clone()).unwrap_or_default(),
+                        price_spot: tier.and_then(|t| t.interruptible),
+                        price_on_demand: tier.and_then(|t| t.on_demand),
+                    });
+                }
+            }
+        }
+        Ok(rows)
     }
 
     /// One GPU type by ID.

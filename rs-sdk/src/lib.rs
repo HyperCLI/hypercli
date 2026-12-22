@@ -115,7 +115,9 @@ pub use gpu::{
     NvidiaSmi, NvidiaSmiRow, NvtopGraph, NvtopGraphPoint, NvtopGraphSeries, VllmRecipe,
     VllmRecipeOptions, VllmStats, DEFAULT_VLLM_IMAGE, NVIDIA_SMI_ARGV,
 };
-pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
+pub use instances::{
+    AvailableGpu, GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region,
+};
 pub use integrations::{
     connection_tags, derive_integrations_api_base, ConnectCompletion, ConnectSession,
     ConnectionEntry, ConnectionInfo, ConnectionListFilters, CredentialsResponse, DisconnectReceipt,
