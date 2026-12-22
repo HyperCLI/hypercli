@@ -10665,18 +10665,6 @@
             "title": "Runtime Scopes",
             "description": "Runtime key scopes; omitted values use the backend default allowlist"
           },
-          "workspaces_sync": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Workspaces Sync"
-          },
           "private": {
             "type": "boolean",
             "title": "Private",
