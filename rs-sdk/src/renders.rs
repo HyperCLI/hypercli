@@ -445,19 +445,39 @@ impl RendersClient<'_> {
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
         // A reader body cannot be cloned by send_with_retry.
         let len = bytes.len() as u64;
-        let data = self.client.send_json(
-            operation,
-            "POST",
-            url,
-            None,
-            self.client
-                .http
-                .post(url)
-                .bearer_auth(self.client.api_key.expose_secret())
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(Body::sized(Cursor::new(bytes), len)),
-        )?;
-        Render::from_value(&data)
+        let invalid = || {
+            HyperCliError::InvalidResponse(
+                "Invalid render receipt; submission outcome unknown".into(),
+            )
+        };
+        let data: Value = self
+            .client
+            .send_json(
+                operation,
+                "POST",
+                url,
+                None,
+                self.client
+                    .http
+                    .post(url)
+                    .bearer_auth(self.client.api_key.expose_secret())
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(Body::sized(Cursor::new(bytes), len)),
+            )
+            .map_err(|error| match error {
+                HyperCliError::InvalidResponse(_) => invalid(),
+                other => other,
+            })?;
+        let receipt = data.as_object().ok_or_else(invalid)?;
+        let id = match (receipt.get("id"), receipt.get("render_id")) {
+            (Some(id), None) | (None, Some(id)) => id,
+            (Some(id), Some(alias)) if id == alias => id,
+            _ => return Err(invalid()),
+        };
+        if !id.as_str().is_some_and(|s| !s.trim().is_empty()) {
+            return Err(invalid());
+        }
+        Render::from_value(&data).map_err(|_| invalid())
     }
 
     /// Submit once to Agents for included renders or to the account API

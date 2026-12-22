@@ -13,7 +13,7 @@ def request_with_retry(
     method: str,
     url: str,
     headers: dict = None,
-    retries: int = 3,
+    retries: int | None = None,
     backoff: float = 1.0,
     timeout: float = 30.0,
     **kwargs,
@@ -24,7 +24,7 @@ def request_with_retry(
         method: HTTP method (get, post, etc.)
         url: Full URL to request
         headers: Request headers
-        retries: Number of retry attempts
+        retries: Total attempts (default: three for GET/HEAD, one otherwise)
         backoff: Backoff multiplier between retries
         timeout: Request timeout in seconds
         **kwargs: Additional args passed to httpx (json, params, etc.)
@@ -35,6 +35,8 @@ def request_with_retry(
     Raises:
         Last exception if all retries fail
     """
+    if retries is None:
+        retries = 3 if method.lower() in ("get", "head") else 1
     last_error = None
     for attempt in range(retries):
         try:
@@ -178,8 +180,8 @@ class HTTPClient:
         )
         return _handle_response(resp)
 
-    def post(self, path: str, json: dict = None, *, retries: int = 3) -> Any:
-        """POST with a total attempt budget; retries=1 disables automatic retries."""
+    def post(self, path: str, json: dict = None, *, retries: int | None = None) -> Any:
+        """POST once unless the caller explicitly requests more attempts."""
         job_mint = path.startswith("/api/jobs/") and path.endswith("/token")
         base = self.base_url
         if job_mint and path.count("/") == 4 and urlsplit(base).path.endswith("/api"):

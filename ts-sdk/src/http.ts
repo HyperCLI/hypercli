@@ -11,6 +11,7 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   body?: any;
   params?: Record<string, string | number | Array<string | number>>;
+  /** Total SDK attempts. Defaults to three for GET/HEAD and one otherwise. */
   retries?: number;
   backoff?: number;
   timeout?: number;
@@ -105,7 +106,8 @@ async function requestWithRetryHandled<T>(
     singleTransmission = false,
     trace,
   } = options;
-  const retries = singleTransmission ? 1 : options.retries ?? 3;
+  const read = ['GET', 'HEAD'].includes(method.toUpperCase());
+  const retries = singleTransmission ? 1 : options.retries ?? (read ? 3 : 1);
   const redirect = singleTransmission ? 'error' : options.redirect;
   if (singleTransmission && (rawBody || !['POST', 'PATCH', 'DELETE'].includes(method))) {
     throw new TypeError('singleTransmission requires a JSON POST, PATCH or DELETE');

@@ -72,7 +72,7 @@ export class Renders {
   async submit(family: string, template: string, inputs: Record<string, unknown> = {}): Promise<Render> {
     const params = { family, template, inputs };
     if (await this.hasIncludedRender()) {
-      return renderFromDict(await this.http.post('/agents/flow/catalog', params, renderSubmissionOptions));
+      return this.submitOnce('/agents/flow/catalog', params);
     }
     return this.create(params);
   }
@@ -85,11 +85,29 @@ export class Renders {
     return access.render;
   }
 
-  private async postFlow(flowType: string, payload: Record<string, any>): Promise<any> {
+  private async submitOnce(path: string, payload: Record<string, unknown>): Promise<Render> {
+    const invalid = 'Invalid render receipt; submission outcome unknown';
+    let data: unknown;
+    try {
+      data = await this.http.post(path, payload, renderSubmissionOptions);
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new Error(invalid);
+      throw error;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(invalid);
+    const receipt = data as Record<string, unknown>;
+    const ids = ['id', 'render_id'].filter(key => Object.hasOwn(receipt, key)).map(key => receipt[key]);
+    if (!ids.length || ids.some(id => typeof id !== 'string' || !id.trim() || id !== ids[0])) {
+      throw new Error(invalid);
+    }
+    return renderFromDict(receipt);
+  }
+
+  private async postFlow(flowType: string, payload: Record<string, any>): Promise<Render> {
     const primary = (await this.hasIncludedRender())
       ? `/agents/flow/${flowType}`
       : `/api/flow/${flowType}`;
-    return this.http.post(primary, payload, renderSubmissionOptions);
+    return this.submitOnce(primary, payload);
   }
 
   private async getRender(renderId: string, status: boolean = false): Promise<any> {
@@ -173,8 +191,7 @@ export class Renders {
       payload.tags = [...tags];
     }
 
-    const data = await this.http.post('/api/renders', payload, renderSubmissionOptions);
-    return renderFromDict(data);
+    return this.submitOnce('/api/renders', payload);
   }
 
   /**
@@ -264,8 +281,7 @@ export class Renders {
       }
     }
 
-    const data = await this.postFlow(flowType, payload);
-    return renderFromDict(data);
+    return this.postFlow(flowType, payload);
   }
 
   /**

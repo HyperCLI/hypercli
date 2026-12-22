@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use hypercli_sdk::{
-    ClientConfig, HyperCliClient, HyperCliError, Render, RenderCatalog, RenderCatalogFamily,
-    RenderCatalogInput, RenderCatalogOutput, RenderCatalogTemplate,
+    ClientConfig, CreateRenderRequest, HyperCliClient, HyperCliError, Render, RenderCatalog,
+    RenderCatalogFamily, RenderCatalogInput, RenderCatalogOutput, RenderCatalogTemplate,
 };
 use mockito::{Matcher, Server};
 use serde_json::{json, Map};
@@ -23,6 +23,65 @@ fn client(agents: &Server, product: &Server) -> HyperCliClient {
         format!("{}/product/", product.url()).parse().unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn submission_receipts_are_strict_on_every_route_but_reads_stay_tolerant() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        status: usize,
+        body: String,
+        expected: Option<String>,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("fixtures/render-receipts.json")).unwrap();
+    for (included, path) in [
+        (Some(true), CATALOG),
+        (Some(false), ACCOUNT),
+        (Some(true), "/tenant/agents/flow/text-to-image"),
+        (Some(false), "/product/api/flow/text-to-image"),
+        (None, ACCOUNT),
+    ] {
+        for case in &cases {
+            let mut server = Server::new();
+            let client = client(&server, &server);
+            let renders = client.renders();
+            let access = server
+                .mock("GET", ACCESS)
+                .with_body(json!({"render":included}).to_string())
+                .expect(usize::from(included.is_some()))
+                .create();
+            let post = server
+                .mock("POST", path)
+                .with_status(case.status)
+                .with_body(case.body.as_bytes())
+                .expect(1)
+                .create();
+            let extra = server.mock("POST", Matcher::Any).expect(0).create();
+            let result = match (included, path) {
+                (None, _) => renders.create(&CreateRenderRequest::new(json!({}))),
+                (_, CATALOG | ACCOUNT) => renders.submit("family", "template", &Map::new()),
+                _ => renders.create_flow("text-to-image", &json!({})),
+            };
+            if let Some(id) = &case.expected {
+                assert_eq!(&result.unwrap().render_id, id);
+            } else if case.status >= 400 {
+                assert_eq!(
+                    result.unwrap_err().status().unwrap().as_u16() as usize,
+                    case.status
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(HyperCliError::InvalidResponse(message))
+                    if message == "Invalid render receipt; submission outcome unknown")
+                );
+            }
+            access.assert();
+            post.assert();
+            extra.assert();
+        }
+    }
+    assert_eq!(Render::from_value(&json!({})).unwrap().render_id, "");
 }
 
 #[test]

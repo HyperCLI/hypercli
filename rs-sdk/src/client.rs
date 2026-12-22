@@ -64,10 +64,8 @@ const DEFAULT_DEPLOYMENT_STATE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// [`HyperCliClient::new_with_timeout`].
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Total send attempts per request when the transport fails, matching the
-/// Python SDK's `request_with_retry(retries=3)`. HTTP status failures are
-/// never retried; only pre-response transport errors (connect/proxy/timeout)
-/// are.
+/// Total GET/HEAD attempts on transient transport failures. HTTP status
+/// failures are never retried.
 const TRANSPORT_RETRY_ATTEMPTS: u32 = 3;
 /// Base for the linear backoff between transport retries (attempt 1 waits
 /// 1x, attempt 2 waits 2x), matching the Python SDK.
@@ -3643,26 +3641,31 @@ impl HyperCliClient {
         )
     }
 
-    /// Send with transport-error retries (3 attempts with a linear backoff),
-    /// matching the Python SDK's `request_with_retry`. Requests whose body
-    /// cannot be replayed are sent once.
+    /// Retry cloneable reads only. A timeout can follow an accepted mutation.
     pub(crate) fn send_with_retry(
         &self,
         builder: RequestBuilder,
     ) -> Result<reqwest::blocking::Response, reqwest::Error> {
-        let mut current = builder;
+        let (client, request) = builder.build_split();
+        let mut current = request?;
+        if !matches!(
+            *current.method(),
+            reqwest::Method::GET | reqwest::Method::HEAD
+        ) {
+            return client.execute(current);
+        }
         let mut attempts_used = 0u32;
         loop {
-            let retry_builder = if attempts_used + 1 < TRANSPORT_RETRY_ATTEMPTS {
+            let retry_request = if attempts_used + 1 < TRANSPORT_RETRY_ATTEMPTS {
                 current.try_clone()
             } else {
                 None
             };
-            match current.send() {
+            match client.execute(current) {
                 Ok(response) => return Ok(response),
                 Err(error) => {
                     attempts_used += 1;
-                    match retry_builder.filter(|_| transport_error_is_retryable(&error)) {
+                    match retry_request.filter(|_| transport_error_is_retryable(&error)) {
                         Some(next) => {
                             current = next;
                             std::thread::sleep(TRANSPORT_RETRY_BACKOFF * attempts_used);
@@ -7485,6 +7488,34 @@ mod tests {
             fs::metadata(trace_file).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn balance_purchase_is_not_replayed_after_response_timeout() {
+        let mut server = Server::new();
+        let purchase = server
+            .mock("POST", "/agents/billing/balance/team")
+            .match_body(Matcher::Json(json!({"duration": 3600})))
+            .with_body_from_request(|_| {
+                // Accept the complete request but withhold headers past the deadline.
+                std::thread::sleep(Duration::from_millis(500));
+                b"{}".to_vec()
+            })
+            .expect(1)
+            .create();
+        let client = HyperCliClient::new_with_product_api_base(
+            ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_key: SecretString::from("synthetic"),
+                trace_file: None,
+                timeout: Some(Duration::from_millis(250)),
+            },
+            Url::parse(&server.url()).unwrap(),
+        )
+        .unwrap();
+        let result = client.purchase_entitlement_from_balance("team", 3600, None, None);
+        assert!(matches!(result, Err(HyperCliError::Transport(_))));
+        purchase.assert();
     }
 
     #[test]

@@ -5,9 +5,63 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Renders } from '../src/renders.js';
 import { HTTPClient } from '../src/http.js';
 import { APIError } from '../src/errors.js';
+import receipts from '../../rs-sdk/tests/fixtures/render-receipts.json';
 
 describe('render catalog transport', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it('validates submission receipts once on every route and keeps reads tolerant', async () => {
+    const calls: string[] = [];
+    const access = 'GET /agents/flow/access';
+    let included: boolean | undefined;
+    let receipt = receipts[0];
+    const server = createServer((req, res) => {
+      req.resume();
+      const call = `${req.method} ${req.url}`;
+      calls.push(call);
+      if (req.method === 'GET') {
+        res.end(JSON.stringify(call === access ? { render: included } : {}));
+      } else {
+        res.statusCode = receipt.status;
+        res.end(receipt.body);
+      }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const renders = new Renders(new HTTPClient(base, 'synthetic'));
+      const submit = () => renders.submit('family', 'template');
+      const flow = () => renders.flow('text-to-image', {});
+      for (const [decision, run, path] of [
+        [true, submit, '/agents/flow/catalog'],
+        [false, submit, '/api/renders'],
+        [true, flow, '/agents/flow/text-to-image'],
+        [false, flow, '/api/flow/text-to-image'],
+        [undefined, () => renders.create({}), '/api/renders'],
+      ] as const) {
+        included = decision;
+        for (receipt of receipts) {
+          calls.length = 0;
+          if (receipt.expected) {
+            expect((await run()).renderId).toBe(receipt.expected);
+          } else if (receipt.status >= 400) {
+            await expect(run()).rejects.toMatchObject({ statusCode: receipt.status });
+          } else {
+            await expect(run()).rejects.toMatchObject({
+              message: 'Invalid render receipt; submission outcome unknown',
+            });
+          }
+          expect(calls).toEqual([...(included === undefined ? [] : [access]), `POST ${path}`]);
+        }
+      }
+      included = true;
+      expect((await renders.get('historical')).renderId).toBe('');
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
 
   it.each([
     [301, true], [302, true], [303, true], [307, true], [308, true],

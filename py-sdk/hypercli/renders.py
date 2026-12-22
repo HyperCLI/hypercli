@@ -3,6 +3,7 @@ from __future__ import annotations
 """Renders API"""
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from json import JSONDecodeError
 import time
 from typing import TYPE_CHECKING, Any, List
 
@@ -89,8 +90,23 @@ class Renders:
         """Submit upstream input names; media values are owned file_id bindings."""
         params = {"family": family, "template": template, "inputs": inputs or {}}
         if self._has_included_render():
-            return Render.from_dict(self._http.post("/agents/flow/catalog", json=params, retries=1))
+            return self._submit_once("/agents/flow/catalog", params)
         return self.create(params)
+
+    def _submit_once(self, path: str, payload: dict[str, Any]) -> Render:
+        try:
+            data = self._http.post(path, json=payload, retries=1)
+        except (JSONDecodeError, UnicodeDecodeError):
+            # Raise outside the handler so the decoder's body isn't retained.
+            data = None
+        if isinstance(data, dict):
+            ids = [data[key] for key in ("id", "render_id") if key in data]
+            if ids and all(isinstance(value, str) and value.strip() and value == ids[0] for value in ids):
+                try:
+                    return Render.from_dict(data)
+                except (AttributeError, TypeError):
+                    pass
+        raise ValueError("Invalid render receipt; submission outcome unknown")
 
     def _has_included_render(self) -> bool:
         access = self._auth_http.get("/agents/flow/access")
@@ -98,9 +114,9 @@ class Renders:
             raise ValueError("Invalid render entitlement response")
         return access["render"]
 
-    def _post_flow(self, flow_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post_flow(self, flow_type: str, payload: dict[str, Any]) -> Render:
         primary = f"/agents/flow/{flow_type}" if self._has_included_render() else f"/api/flow/{flow_type}"
-        return self._http.post(primary, json=payload, retries=1)
+        return self._submit_once(primary, payload)
 
     def _get_render(self, render_id: str, *, status: bool = False) -> dict[str, Any]:
         suffix = "/status" if status else ""
@@ -179,8 +195,7 @@ class Renders:
         if tags:
             payload["tags"] = list(tags)
 
-        data = self._http.post("/api/renders", json=payload, retries=1)
-        return Render.from_dict(data)
+        return self._submit_once("/api/renders", payload)
 
     def cancel(self, render_id: str) -> dict:
         """Cancel a render"""
@@ -242,8 +257,7 @@ class Renders:
     def create_flow(self, flow_type: str, **kwargs) -> Render:
         """Create a flow render via subscription flow when available, otherwise paid flow."""
         payload = {k: v for k, v in kwargs.items() if v is not None}
-        data = self._post_flow(flow_type, payload)
-        return Render.from_dict(data)
+        return self._post_flow(flow_type, payload)
 
     def text_to_image(
         self,
