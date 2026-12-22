@@ -5,9 +5,8 @@
 
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
-use crate::types::Nullable;
+use crate::types::{account_timestamp, Nullable};
 use crate::{HyperCliClient, HyperCliError};
 
 /// Current user profile.
@@ -21,11 +20,11 @@ pub struct ApiUser {
     pub name: Option<String>,
     #[serde(default = "default_active")]
     pub is_active: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "account_timestamp")]
     pub created_at: String,
     #[serde(default)]
     pub email_verified: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "account_timestamp")]
     pub updated_at: String,
     #[serde(default)]
     pub user_type: Option<String>,
@@ -47,6 +46,16 @@ pub struct UserProfile {
     #[serde(default)]
     pub profile: String,
     #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+/// Omitted fields are left unchanged. `Nullable::Null` clears the profile;
+/// a blank display name clears the name on the server.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct UserProfilePatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Nullable<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
 }
 
@@ -98,17 +107,8 @@ impl UserClient<'_> {
     /// Update the current user (ts `update`, `PATCH /api/user`).
     pub fn update(&self, options: &UserUpdate) -> Result<ApiUser, HyperCliError> {
         let url = self.client.product_endpoint("api/user");
-        self.client.send_json(
-            "user.update",
-            "PATCH",
-            &url,
-            serde_json::to_value(options).ok(),
-            self.client
-                .http
-                .patch(&url)
-                .bearer_auth(self.client.api_key.expose_secret())
-                .json(options),
-        )
+        self.client
+            .account_write(self.client.http.patch(url).json(options))
     }
 
     /// Read the authoritative canonical USER profile through the Agents
@@ -121,19 +121,25 @@ impl UserClient<'_> {
     /// Backend requires user-family write access; `None` clears it
     /// (storage stays canonical in `User.meta.profile`).
     pub fn update_profile(&self, profile: Option<&str>) -> Result<UserProfile, HyperCliError> {
+        self.patch_profile(&UserProfilePatch {
+            profile: Some(match profile {
+                Some(text) => Nullable::Value(text.to_owned()),
+                None => Nullable::Null,
+            }),
+            display_name: None,
+        })
+    }
+
+    /// Update either or both canonical profile fields in one Agents request.
+    pub fn patch_profile(&self, patch: &UserProfilePatch) -> Result<UserProfile, HyperCliError> {
         let url = self.client.endpoint("users/profile");
-        let body = json!({ "profile": profile });
-        self.client.send_json(
-            "user.update_profile",
-            "PATCH",
-            &url,
-            Some(body.clone()),
-            self.client
-                .http
-                .patch(&url)
-                .bearer_auth(self.client.api_key.expose_secret())
-                .json(&body),
-        )
+        let result: UserProfile = self
+            .client
+            .account_write(self.client.http.patch(url).json(patch))?;
+        if result.id.is_empty() {
+            return Err(HyperCliError::InvalidResponse("missing profile ID".into()));
+        }
+        Ok(result)
     }
 
     /// Read the account-level profile image
@@ -141,6 +147,49 @@ impl UserClient<'_> {
     /// and delete live on [`HyperCliClient::upload_deployment_profile_image`].
     pub fn get_profile_image(&self) -> Result<UserProfileImage, HyperCliError> {
         self.client.get_json("users/profile-image")
+    }
+
+    /// Upload raw account image bytes. The server checks MIME type and size.
+    pub fn upload_profile_image(
+        &self,
+        content: &[u8],
+        content_type: &str,
+    ) -> Result<UserProfileImage, HyperCliError> {
+        let url = self.client.endpoint("users/profile-image");
+        let result: UserProfileImage = self.client.account_write(
+            self.client
+                .http
+                .post(url)
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(content.to_vec()),
+        )?;
+        if result.id.is_empty()
+            || result.avatar_url.as_deref().is_none_or(str::is_empty)
+            || result.s3_key.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid uploaded profile image".into(),
+            ));
+        }
+        Ok(result)
+    }
+
+    /// Remove the authenticated account's profile image.
+    pub fn delete_profile_image(&self) -> Result<UserProfileImage, HyperCliError> {
+        let url = self.client.endpoint("users/profile-image");
+        // The read projection tolerates missing fields. A delete receipt must
+        // explicitly confirm that both the URL and the storage key were cleared.
+        let wire: serde_json::Value = self.client.account_write(self.client.http.delete(url))?;
+        let invalid = || HyperCliError::InvalidResponse("invalid cleared profile image".into());
+        if wire.get("avatar_url") != Some(&serde_json::Value::Null)
+            || wire.get("s3_key") != Some(&serde_json::Value::Null)
+        {
+            return Err(invalid());
+        }
+        serde_json::from_value::<UserProfileImage>(wire)
+            .ok()
+            .filter(|image| !image.id.is_empty())
+            .ok_or_else(invalid)
     }
 }
 

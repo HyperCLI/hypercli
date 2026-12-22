@@ -1,11 +1,9 @@
-//! Account billing product API (`{product}/api/balance`, `{product}/api/tx`).
-//!
-//! Mirrors the Python SDK's `hypercli/billing.py`.
+//! Account balances, transactions, enterprise invoices and top-ups.
 
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 
-use crate::{HyperCliClient, HyperCliError};
+use crate::{client::encode_path_key, types::account_timestamp, HyperCliClient, HyperCliError};
 
 /// Account balance (string amounts, `currency`/`decimals`-annotated).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -126,7 +124,26 @@ impl TopUpCodeRedemption {
     }
 }
 
-/// One balance transaction.
+fn optional_timestamp<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::<serde_json::Value>::deserialize(d)?
+        .map(account_timestamp)
+        .transpose()
+        .map_err(serde::de::Error::custom)
+}
+
+fn transaction_usd<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    let amount = match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s.parse::<f64>().ok(),
+        serde_json::Value::Number(n) => n.as_f64(),
+        _ => None,
+    };
+    amount
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| serde::de::Error::custom("expected a finite USD amount"))
+}
+
+/// One balance transaction. Use `amount` for exact integer units;
+/// `amount_usd` retains the historical floating-point display value.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Transaction {
     #[serde(default)]
@@ -135,7 +152,7 @@ pub struct Transaction {
     pub user_id: String,
     #[serde(default)]
     pub amount: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "transaction_usd")]
     pub amount_usd: f64,
     #[serde(default)]
     pub transaction_type: String,
@@ -145,13 +162,13 @@ pub struct Transaction {
     pub rewards: bool,
     #[serde(default)]
     pub job_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "account_timestamp")]
     pub created_at: String,
     /// Last status transition; absent on older rows.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "account_timestamp")]
     pub updated_at: String,
     /// Expiry of a reserved debit; None once settled.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional_timestamp")]
     pub expires_at: Option<String>,
     /// Backend-defined transaction metadata, sparsely populated.
     #[serde(default)]
@@ -180,6 +197,42 @@ pub struct TransactionListResponse {
     pub transactions: Vec<Transaction>,
     #[serde(default)]
     pub total_count: u64,
+}
+
+/// Enterprise invoice. `id` is the lookup UUID; `invoice_id` is a reference.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Invoice {
+    pub id: String,
+    pub invoice_id: Option<String>,
+    pub user_id: String,
+    pub amount: i64,
+    pub amount_usd: String,
+    pub status: String,
+    pub notes: Option<String>,
+    #[serde(default, deserialize_with = "optional_timestamp")]
+    pub due_date: Option<String>,
+    pub meta: Option<serde_json::Value>,
+    #[serde(deserialize_with = "account_timestamp")]
+    pub created_at: String,
+    #[serde(deserialize_with = "account_timestamp")]
+    pub updated_at: String,
+    pub transactions: Vec<Transaction>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct InvoiceFilters {
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+    /// Backend filter values are uppercase, e.g. `PAID`.
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct InvoiceListResponse {
+    pub invoices: Vec<Invoice>,
+    pub total_count: u64,
+    pub page: u32,
+    pub page_size: u32,
 }
 
 /// A Stripe Checkout session for balance top-ups.
@@ -321,6 +374,51 @@ impl BillingClient<'_> {
                 .get(&url)
                 .bearer_auth(self.client.api_key.expose_secret())
                 .query(&query),
+        )
+    }
+
+    /// List the authenticated account's enterprise invoices as JSON.
+    pub fn list_invoices(
+        &self,
+        filters: &InvoiceFilters,
+    ) -> Result<InvoiceListResponse, HyperCliError> {
+        let url = self.client.product_endpoint("api/billing/invoices");
+        let query = InvoiceFilters {
+            page: Some(filters.page.unwrap_or(1)),
+            page_size: Some(filters.page_size.unwrap_or(50)),
+            status: filters.status.clone(),
+        };
+        self.client.send_json(
+            "billing.list_invoices",
+            "GET",
+            &url,
+            None,
+            self.client
+                .http
+                .get(&url)
+                .bearer_auth(self.client.api_key.expose_secret())
+                .query(&query),
+        )
+    }
+
+    /// Read one enterprise invoice by its UUID, including its transactions.
+    pub fn get_invoice(&self, invoice_uuid: &str) -> Result<Invoice, HyperCliError> {
+        if matches!(invoice_uuid.trim(), "" | "." | "..") {
+            return Err(HyperCliError::InvalidResponse("invoice ID required".into()));
+        }
+        let url = self.client.product_endpoint(&format!(
+            "api/billing/invoices/{}",
+            encode_path_key(invoice_uuid)
+        ));
+        self.client.send_json(
+            "billing.get_invoice",
+            "GET",
+            &url,
+            None,
+            self.client
+                .http
+                .get(&url)
+                .bearer_auth(self.client.api_key.expose_secret()),
         )
     }
 

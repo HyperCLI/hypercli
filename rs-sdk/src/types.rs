@@ -99,6 +99,18 @@ pub enum DeploymentSize {
     Atlas,
 }
 
+// Product account endpoints emit epoch seconds. Keep legacy timestamp strings
+// (including ISO dates) intact and avoid converting integer epochs via f64.
+pub(crate) fn account_timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    match Value::deserialize(d)? {
+        Value::String(s) => Ok(s),
+        Value::Number(n) => Ok(n.to_string()),
+        _ => Err(serde::de::Error::custom(
+            "expected a timestamp string or epoch",
+        )),
+    }
+}
+
 /// A value that is explicitly present on the wire and may be JSON `null`.
 ///
 /// Request fields wrap this in `Option`: outer `None` means omit/inherit,
@@ -498,7 +510,7 @@ pub struct HyperAgentSubscriptionUser {
 }
 
 /// Effective entitlement and recurring-subscription summary, returned by
-/// `GET {agents}/subscriptions/summary` (and `GET {agents}/entitlements`).
+/// `GET {agents}/subscriptions/summary`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(from = "SubscriptionSummaryWire")]
 pub struct HyperAgentSubscriptionSummary {
@@ -2010,9 +2022,18 @@ pub struct DeploymentMeta {
 }
 
 /// Live route records may contain sensitive values and extensions beyond RouteConfig.
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(transparent)]
 pub struct DeploymentRouteMap(pub serde_json::Map<String, Value>);
+
+impl<'de> Deserialize<'de> for DeploymentRouteMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Serde's type errors can echo the offending scalar into HTTP traces.
+        serde_json::Map::deserialize(deserializer)
+            .map(Self)
+            .map_err(|_| serde::de::Error::custom("deployment routes must be an object"))
+    }
+}
 
 impl fmt::Debug for DeploymentRouteMap {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -2802,10 +2823,8 @@ struct AuthMeWire {
     turnkey_org_id: Option<String>,
     user_type: Option<String>,
     runtime_agent_id: Option<String>,
-    #[serde(default)]
-    team_id: String,
-    #[serde(default)]
-    plan_id: String,
+    team_id: Option<String>,
+    plan_id: Option<String>,
     #[serde(default)]
     email: Option<String>,
     #[serde(default)]
@@ -2912,8 +2931,8 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
             privy_user_id,
             wallet_address,
             user_type: wire.user_type.filter(nonempty),
-            team_id: wire.team_id,
-            plan_id: wire.plan_id,
+            team_id: wire.team_id.unwrap_or_default(),
+            plan_id: wire.plan_id.unwrap_or_default(),
             email: wire.email,
             auth_type: wire.auth_type,
             capabilities: wire.capabilities,

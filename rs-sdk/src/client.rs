@@ -688,7 +688,9 @@ impl HyperCliClient {
     }
 
     /// Construct with caller-configured HTTP builders and an explicit product base.
-    /// Builder timeouts, TLS and proxy settings are preserved. The SDK disables
+    /// Builder timeouts, TLS and proxy settings are preserved. Job exec overrides
+    /// the request timeout with the greater of `ClientConfig.timeout` and the
+    /// requested runtime plus ten seconds. The SDK disables
     /// redirects and reqwest retries on both transports. Operations with explicit
     /// SDK retry policies still follow those policies.
     /// This does not configure native WebSocket connections.
@@ -1512,6 +1514,30 @@ impl HyperCliClient {
                 .bearer_auth(self.api_key.expose_secret())
                 .json(&request),
         )
+    }
+
+    /// Create or resume the account's one-time Team trial checkout. Omitted
+    /// return URLs use the server defaults. The server decides eligibility.
+    pub fn create_stripe_trial_checkout(
+        &self,
+        success_url: Option<&str>,
+        cancel_url: Option<&str>,
+    ) -> Result<HyperAgentStripeCheckoutResponse, HyperCliError> {
+        let mut request = Map::new();
+        if let Some(url) = success_url {
+            request.insert("success_url".into(), json!(url));
+        }
+        if let Some(url) = cancel_url {
+            request.insert("cancel_url".into(), json!(url));
+        }
+        let result: HyperAgentStripeCheckoutResponse =
+            self.account_write(self.http.post(self.endpoint("stripe/trial")).json(&request))?;
+        if result.checkout_url.trim().is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "missing trial checkout URL".into(),
+            ));
+        }
+        Ok(result)
     }
 
     /// Create a Stripe Billing Portal session
@@ -3826,6 +3852,24 @@ impl HyperCliClient {
             result.as_ref().map(|_| ()),
         );
         result
+    }
+
+    /// Account writes carry profile data, image bytes or return URLs. Send
+    /// once on the no-redirect/no-retry client, outside the HTTP trace sink.
+    pub(crate) fn account_write<T: DeserializeOwned>(
+        &self,
+        builder: RequestBuilder,
+    ) -> Result<T, HyperCliError> {
+        let response = builder
+            .bearer_auth(self.api_key.expose_secret())
+            .send()
+            .map_err(|_| HyperCliError::Transport("account write outcome unknown".into()))?;
+        if !response.status().is_success() {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        response
+            .json()
+            .map_err(|_| HyperCliError::InvalidResponse("invalid account write response".into()))
     }
 
     pub(crate) fn send_json<T: DeserializeOwned>(
