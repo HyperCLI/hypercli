@@ -444,6 +444,12 @@
             "share",
             "--help"
           ]
+        },
+        {
+          "argv": [
+            "withdraw",
+            "--help"
+          ]
         }
       ]
     },

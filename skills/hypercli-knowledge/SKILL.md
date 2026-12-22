@@ -56,6 +56,7 @@ references are:
 | Convert to Markdown | `hyper files tomd <path-or-file-id> [--session-id ID] [--json]` | Remote; queues conversion once |
 | Summarize a session file | `hyper files summarize <path-or-file-id> [--session-id ID] [--json]` | Remote; queues one full summarization |
 | Share a session file | `hyper files share <path-or-file-id> [--session-id ID] [--ttl-seconds N] [--json]` | Remote; mints one expiring public link |
+| Withdraw a session file share | `hyper files withdraw <share-id> [--id SESSION_ID] [--json]` | Remote; revokes the public link |
 | Search session memory | `hyper memory search <query...> [--session-id ID] [--agent-id ID] [--cursor CURSOR] [--limit N] [--json]` | Remote read |
 | Read a session summary | `hyper memory summary <ID> [--json]` | Remote read |
 | Read indexed chunks | `hyper memory chunks <ID> [--cursor CURSOR] [--limit N] [--json]` | Remote read |
