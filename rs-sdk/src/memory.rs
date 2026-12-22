@@ -58,6 +58,9 @@ pub struct MemorySearchHit {
     pub id: String,
     #[serde(default)]
     pub session_id: String,
+    /// Agent attribution supplied for this hit, when available.
+    #[serde(default)]
+    pub agent_id: Option<String>,
     #[serde(default)]
     pub seq_start: u64,
     #[serde(default)]
@@ -480,6 +483,29 @@ mod tests {
             "summary_text": "Drafted the release notes outline.",
             "summary_keywords": ["release", "notes"]
         })
+    }
+
+    #[tokio::test]
+    async fn search_preserves_only_the_agent_attribution_returned_for_each_hit() {
+        let mut server = Server::new_async().await;
+        let agent = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let mock = server
+            .mock("GET", "/memory/search")
+            .match_query(Matcher::Any)
+            .with_body(json!({"items":[{"agent_id":agent},{"agent_id":null},{}]}).to_string())
+            .create_async()
+            .await;
+        let page = client(&server)
+            .search("test", &MemorySearchOptions::default())
+            .await
+            .unwrap();
+        let ids: Vec<_> = page
+            .items
+            .iter()
+            .map(|hit| hit.agent_id.as_deref())
+            .collect();
+        assert_eq!(ids, [Some(agent), None, None]);
+        mock.assert_async().await;
     }
 
     #[tokio::test]
