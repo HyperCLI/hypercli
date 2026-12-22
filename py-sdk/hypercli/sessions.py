@@ -11,6 +11,7 @@ from typing import Any, Literal, TypedDict
 from acp import schema
 
 from .room_prompt import _check_room_settings
+from .artifacts import ArtifactResolutionEvent, ArtifactRevision, _resolution_event, _revision
 
 
 TalkCause = Literal['host_dual_timeout', 'app_quiet_end', 'app_explicit_end', 'model_admit']
@@ -40,6 +41,22 @@ class SessionMessage:
     completed_at: str | None = None
     participant_kind: str | None = None
     participant_id: str | None = None
+
+    @property
+    def artifact_revision(self) -> ArtifactRevision | None:
+        """Supported publication projection; the original row stays intact."""
+        if self.acp.get("type") != "artifact":
+            return None
+        try:
+            revision = _revision(self.acp.get("revision"), self.session_id)
+            return revision if revision["artifact"]["v"] == 1 else None
+        except ValueError:
+            return None
+
+    @property
+    def artifact_resolution(self) -> ArtifactResolutionEvent | None:
+        """A committed resolution row, distinct from a publication."""
+        return _resolution_event(self.acp, self.session_id)
 
     @property
     def talk_receipt(self) -> TalkReceipt | None:
@@ -486,6 +503,18 @@ class SessionMessageEvent:
     type: str
     session_id: str
     message: SessionMessage
+
+    @property
+    def artifact_revision(self) -> ArtifactRevision | None:
+        if self.type != "sessionMessage" or self.session_id != self.message.session_id:
+            return None
+        return self.message.artifact_revision
+
+    @property
+    def artifact_resolution(self) -> ArtifactResolutionEvent | None:
+        if self.type != "sessionMessage" or self.session_id != self.message.session_id:
+            return None
+        return self.message.artifact_resolution
 
 
 def _parse_session_setup(setup: Any) -> dict[str, Any]:

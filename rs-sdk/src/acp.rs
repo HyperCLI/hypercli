@@ -82,7 +82,30 @@ impl HyperCliClient {
         token: &str,
         agent_id: &str,
     ) -> Result<AcpClient, AcpError> {
-        let mut client = AcpClient::connect(url, token).await?;
+        self.connect_proxy(url, token, agent_id, None).await
+    }
+
+    /// Opt in to best-effort product history hints on the platform proxy.
+    /// A full or dropped receiver never blocks native ACP traffic.
+    pub async fn connect_acp_with_artifact_notices(
+        &self,
+        url: &str,
+        token: &str,
+        agent_id: &str,
+        notices: mpsc::Sender<String>,
+    ) -> Result<AcpClient, AcpError> {
+        self.connect_proxy(url, token, agent_id, Some(notices))
+            .await
+    }
+
+    async fn connect_proxy(
+        &self,
+        url: &str,
+        token: &str,
+        agent_id: &str,
+        notices: Option<mpsc::Sender<String>>,
+    ) -> Result<AcpClient, AcpError> {
+        let mut client = AcpClient::connect_inner(url, token, notices).await?;
         client.setup_context = Some(crate::sessions::SessionSetupContext::new(self, agent_id));
         Ok(client)
     }
@@ -351,6 +374,7 @@ impl Drop for PendingGuard {
 
 struct ConnState {
     pending: Mutex<HashMap<u64, Pending>>,
+    artifact_notices: Option<mpsc::Sender<String>>,
     /// Set once the connection can no longer deliver frames. Taking a new
     /// request after this point is pre-prompt-send by definition, so such
     /// requests fail as [`AcpError::Retryable`].
@@ -458,8 +482,28 @@ impl AcpClient {
     /// as equivalent credentials). The `initialize` handshake is
     /// a separate explicit step; dial failures are [`AcpError::Retryable`].
     pub async fn connect(url: &str, token: &str) -> Result<Self, AcpError> {
-        let target = Url::parse(url)
+        Self::connect_inner(url, token, None).await
+    }
+
+    async fn connect_inner(
+        url: &str,
+        token: &str,
+        artifact_notices: Option<mpsc::Sender<String>>,
+    ) -> Result<Self, AcpError> {
+        let mut target = Url::parse(url)
             .map_err(|error| AcpError::Retryable(format!("ACP bridge URL is invalid: {error}")))?;
+        if artifact_notices.is_some() {
+            let query = target
+                .query_pairs()
+                .into_owned()
+                .filter(|(k, _)| k != "artifact_notices")
+                .collect::<Vec<_>>();
+            target
+                .query_pairs_mut()
+                .clear()
+                .extend_pairs(query)
+                .append_pair("artifact_notices", "1");
+        }
         let mut request =
             tokio_tungstenite::tungstenite::http::Request::builder().uri(target.as_str());
         if !token.is_empty() {
@@ -495,6 +539,7 @@ impl AcpClient {
 
         let state = Arc::new(ConnState {
             pending: Mutex::new(HashMap::new()),
+            artifact_notices,
             dead: AtomicBool::new(false),
         });
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
@@ -1320,6 +1365,19 @@ fn dispatch_frame(
     updates: &mpsc::UnboundedSender<Value>,
     config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
+    if frame.get("type").and_then(Value::as_str) == Some("artifactPublished")
+        && frame.get("jsonrpc").is_none()
+    {
+        if let (Some(notices), Some(id)) = (
+            &state.artifact_notices,
+            frame.get("sessionId").and_then(Value::as_str),
+        ) {
+            if !id.is_empty() && frame.as_object().is_some_and(|o| o.len() == 2) {
+                let _ = notices.try_send(id.to_owned());
+            }
+        }
+        return;
+    }
     // Product session-startup refusal: the host reports capacity refusals as a
     // product frame echoing the request id, not a JSON-RPC response, and keeps
     // the connection open. Consume it here so the pending request settles
@@ -1838,6 +1896,7 @@ mod tests {
     #[tokio::test]
     async fn permission_replies_preserve_upstream_request_id_types() {
         let state = ConnState {
+            artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
         };
@@ -1865,6 +1924,7 @@ mod tests {
     #[test]
     fn decoder_routes_batch_members_independently_and_never_answers_notifications() {
         let state = ConnState {
+            artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
         };
@@ -3415,6 +3475,7 @@ mod tests {
     #[test]
     fn dispatch_frame_folds_config_option_update_into_the_retained_catalog() {
         let state = ConnState {
+            artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
         };

@@ -7,6 +7,7 @@
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod acp;
+mod artifacts;
 mod billing;
 mod channels;
 mod chat_integrations;
@@ -63,6 +64,10 @@ mod workspaces;
 pub use acp::{
     AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, SessionConfigOption,
     ACP_PROTOCOL_VERSION, DEFAULT_OPEN_TIMEOUT,
+};
+pub use artifacts::{
+    ArtifactAnswer, ArtifactDecision, ArtifactInteraction, ArtifactOption, ArtifactReceipt,
+    ArtifactResolutionEvent, ArtifactResolutionRequest, ArtifactRevision, SessionArtifact,
 };
 pub use billing::{
     Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,

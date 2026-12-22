@@ -139,6 +139,14 @@ class _Transport:
                 async with self.writing:
                     self._observe_close()
                 return None
+            if (isinstance(message, dict) and message.get("type") == "artifactPublished"
+                    and "jsonrpc" not in message):
+                notices = self.owner._artifact_notices
+                sid = message.get("sessionId")
+                if (notices is not None and set(message) == {"type", "sessionId"}
+                        and isinstance(sid, str) and sid and not notices.full()):
+                    notices.put_nowait(sid)
+                continue
             if isinstance(message, dict) and message.get("type") == "sessionStartupError" \
                     and await self._refuse_startup(message):
                 # Product capacity refusal consumed here; the JSON-RPC reader
@@ -189,7 +197,8 @@ class ACPClient:
     """One connection using the pinned upstream v1 SDK runtime."""
     def __init__(self, transport, *, on_update=None, resolve_default_cwd=None,
                  resolve_session_setup=None, on_permission_request=None,
-                 on_elicitation_request=None):
+                 on_elicitation_request=None, artifact_notices: asyncio.Queue[str] | None = None):
+        self._artifact_notices = artifact_notices
         self._closed = False
         self._disconnected = False
         self._transport_error = None
@@ -210,7 +219,8 @@ class ACPClient:
     async def connect(cls, url, *, token=None, open_timeout=DEFAULT_OPEN_TIMEOUT, source=None,
                       client_info=None, client_capabilities=None, on_update=None,
                       resolve_default_cwd=None, resolve_session_setup=None,
-                      on_permission_request=None, on_elicitation_request=None):
+                      on_permission_request=None, on_elicitation_request=None,
+                      artifact_notices: asyncio.Queue[str] | None = None):
         """Connect with caller-declared capabilities (empty by default).
 
         Callers advertising filesystem or terminal support must register the
@@ -230,7 +240,7 @@ class ACPClient:
                 headers={"Authorization": f"Bearer {token}"} if token else None), open_timeout)
         except (TimeoutError, WebSocketException, OSError) as exc:
             raise RetryableACPError(f"ACP connect failed: {exc}") from exc
-        client = cls(transport, on_update=on_update,
+        client = cls(transport, on_update=on_update, artifact_notices=artifact_notices,
                      resolve_default_cwd=resolve_default_cwd,
                      resolve_session_setup=resolve_session_setup,
                      on_permission_request=on_permission_request,

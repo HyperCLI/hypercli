@@ -43,6 +43,10 @@ from .voice_transcription import (
     TalkEditResult, TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
 )
 from .room_prompt import format_room_prompt, unroll_room_prompt
+from .artifacts import (
+    ArtifactInteraction, ArtifactOption, ArtifactReceipt, ArtifactResolutionRequest,
+    ArtifactResolutionEvent, ArtifactRevision, ChoiceInteraction, SessionArtifact, TextInteraction,
+)
 from .sessions import (
     RoomAgent,
     RoomParticipant,
@@ -245,6 +249,8 @@ from .session_opening import (
 )
 __version__ = "0.19.0"
 __all__ = [
+    "ArtifactInteraction", "ArtifactOption", "ArtifactReceipt", "ArtifactResolutionRequest",
+    "ArtifactResolutionEvent", "ArtifactRevision", "ChoiceInteraction", "SessionArtifact", "TextInteraction",
     "CHAT_INTEGRATIONS",
     "build_chat_integration_config",
     "HyperCLI",

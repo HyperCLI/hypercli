@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
+import artifacts from '../../rs-sdk/tests/fixtures/session-artifacts.json';
 import context from '../../tests/fixtures/session-context.json';
 import { talkReceiptFromMessage } from '../src/sessions.js';
 
@@ -153,6 +154,39 @@ describe('canonical messages-page validation over HTTP', () => {
 });
 
 describe('product artifact polls', () => {
+  it('shares interaction, ordering and refusal contracts with Rust and Python', async () => {
+    const wire = artifacts.revision;
+    const {sessionId, artifactId, rev} = wire;
+    const get = vi.fn().mockResolvedValue(wire);
+    const post = vi.fn().mockResolvedValue(wire);
+    const api = new SessionsAPI({get, post, base: artifacts.base});
+    expect((await api.readArtifactReference(sessionId, wire.uri))?.receipt?.optionIds).toEqual(artifacts.canonical);
+    for (const [cases, supported] of [[artifacts.supported, true], [artifacts.inert, false]] as const) {
+      for (const interaction of cases) {
+        get.mockResolvedValueOnce({...wire, artifact: {...wire.artifact, interaction}});
+        const read = await api.artifactRevision(sessionId, artifactId, rev);
+        expect(read.artifact.interaction).toEqual(supported ? interaction : undefined);
+      }
+    }
+    for (const frame of [artifacts.expired, artifacts.privateRefusal]) {
+      const event = artifactEvent();
+      event.message.acp = frame;
+      expect(artifactRevisionFromSessionEvent(event)).toBeNull();
+    }
+    for (const invalid of artifacts.invalid) {
+      await expect(api.resolveArtifact(sessionId, artifactId, {v: 1, rev, requestId: 'bad', ...invalid} as never)).rejects.toThrow();
+    }
+    expect(post).not.toHaveBeenCalled();
+    for (const body of artifacts.requests) {
+      expect(await api.resolveArtifact(sessionId, artifactId, body as ArtifactResolutionRequest)).toEqual(wire);
+      expect(post).toHaveBeenLastCalledWith(`/sessions/${sessionId}/artifacts/${artifactId}/resolutions`, body);
+    }
+    for (const status of Object.values(artifacts.refusals)) {
+      post.mockRejectedValueOnce(new APIError(status, 'refused'));
+      await expect(api.resolveArtifact(sessionId, artifactId, artifacts.requests[0] as ArtifactResolutionRequest))
+        .rejects.toMatchObject({statusCode: status});
+    }
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   const artifactId = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';

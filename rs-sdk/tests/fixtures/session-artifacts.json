@@ -1,0 +1,98 @@
+{
+  "base": "https://example.test/agents",
+  "revision": {
+    "sessionId": "11111111-1111-4111-8111-111111111111",
+    "artifactId": "22222222-2222-4222-8222-222222222222",
+    "rev": 1,
+    "uri": "https://example.test/agents/sessions/11111111-1111-4111-8111-111111111111/artifacts/22222222-2222-4222-8222-222222222222/revisions/1",
+    "artifact": {
+      "v": 1, "title": "Sections", "data": {"count": 2}, "futureDisplay": true,
+      "interaction": {
+        "kind": "multi-select",
+        "options": [{"id": "z", "label": "Summary"}, {"id": "a", "label": "Details"}]
+      }
+    },
+    "provenance": [], "decision": "answered", "expiresAt": "2026-12-01T10:05:00Z",
+    "receipt": {
+      "requestId": "selection", "actorId": "owner", "resolvedAt": "2026-12-01T10:02:00Z",
+      "optionIds": ["a", "z"]
+    }
+  },
+  "canonical": ["z", "a"],
+  "versions": [1.0, 2, true],
+  "receipts": {
+    "identity": {"requestId": "reply", "actorId": "owner", "resolvedAt": "2026-12-01T10:02:00Z"},
+    "good": [
+      ["answered", {"optionId": " yes "}],
+      ["answered", {"optionIds": ["z", "a"]}],
+      ["answered", {"text": "🦀!"}],
+      ["dismissed", {}],
+      ["expired", null]
+    ],
+    "bad": [
+      ["answered", {}],
+      ["answered", null],
+      ["answered", {"text": ""}],
+      ["answered", {"text": "\ufeff "}],
+      ["answered", {"text": " untrimmed "}],
+      ["answered", {"text": "yes", "optionId": "a"}],
+      ["answered", {"optionId": "a", "optionIds": ["a"]}],
+      ["answered", {"optionId": "a", "text": null}],
+      ["answered", {"optionId": " "}],
+      ["answered", {"optionIds": []}],
+      ["answered", {"optionIds": ["a", "a"]}],
+      ["answered", {"optionIds": ["a", " "]}],
+      ["answered", {"optionIds": ["a","b","c","d","e","f","g","h","i"]}],
+      ["answered", {"optionId": "a", "requestId": " "}],
+      ["answered", {"optionId": "a", "actorId": ""}],
+      ["answered", {"optionId": "a", "resolvedAt": " "}],
+      ["dismissed", {"text": null}],
+      ["dismissed", {"optionId": "a"}],
+      ["dismissed", {"optionIds": ["a"]}],
+      ["dismissed", null],
+      ["expired", {}],
+      ["pending", null]
+    ]
+  },
+  "privateRefusal": {
+    "type": "artifactPublishResult", "ok": false, "id": "transport", "requestId": "private",
+    "error": "Artifacts are refused for private sessions"
+  },
+  "expired": {
+    "type": "artifact_resolution",
+    "sessionId": "11111111-1111-4111-8111-111111111111",
+    "artifactId": "22222222-2222-4222-8222-222222222222",
+    "rev": 1, "decision": "expired", "receipt": null
+  },
+  "supported": [
+    {"kind": "text", "label": "Details", "maxLength": 2, "placeholder": ""},
+    {"kind": "reply", "options": [{"id": " yes ", "label": "Yes"}]}
+  ],
+  "inert": [
+    {"kind": "vote", "options": []},
+    {"kind": "reply", "options": []},
+    {"kind": "multi-select", "options": [{"id": "1", "label": "Y"}, {"id": "1", "label": "N"}]},
+    {"kind": "reply", "options": [{"id": "1", "label": "Y", "action": "approve"}]},
+    {"kind": "text", "label": "Details", "maxLength": 241},
+    {"kind": "text", "label": "Details", "maxLength": null},
+    {"kind": "text", "label": " ", "maxLength": 1},
+    {"kind": "text", "label": "Details", "extra": true}
+  ],
+  "requests": [
+    {"v": 1, "rev": 1, "requestId": "selection", "intent": "choose", "optionIds": ["a", "z"]},
+    {"v": 1, "rev": 1, "requestId": "single", "intent": "choose", "optionId": " yes "},
+    {"v": 1, "rev": 1, "requestId": "answer", "intent": "answer", "text": "🦀!"},
+    {"v": 1, "rev": 1, "requestId": "dismiss", "intent": "dismiss"}
+  ],
+  "invalid": [
+    {"intent": "choose", "optionIds": []},
+    {"intent": "choose", "optionIds": ["a", "a"]},
+    {"intent": "choose", "optionId": " "},
+    {"intent": "choose", "optionIds": ["a"], "optionId": "a"},
+    {"intent": "answer", "text": "\ufeff "},
+    {"intent": "dismiss", "text": null},
+    {"intent": "dismiss", "actorId": "owner"}
+  ],
+  "refusals": {"owner": 403, "invisible": 404, "revisionOrKeyConflict": 409, "expired": 410, "invalidAnswer": 422},
+  "notice": {"type": "artifactPublished", "sessionId": "11111111-1111-4111-8111-111111111111"}
+}

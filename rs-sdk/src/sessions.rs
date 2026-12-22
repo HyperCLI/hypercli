@@ -376,11 +376,7 @@ impl SessionsClient<'_> {
             .await
     }
 
-    fn request(
-        &self,
-        method: Method,
-        segments: &[&str],
-    ) -> Result<reqwest::RequestBuilder, HyperCliError> {
+    pub(crate) fn session_url(&self, segments: &[&str]) -> Result<url::Url, HyperCliError> {
         if segments
             .iter()
             .any(|segment| matches!(*segment, "" | "." | ".."))
@@ -397,6 +393,15 @@ impl SessionsClient<'_> {
             .pop_if_empty()
             .push("sessions")
             .extend(segments.iter().copied());
+        Ok(url)
+    }
+
+    pub(crate) fn request(
+        &self,
+        method: Method,
+        segments: &[&str],
+    ) -> Result<reqwest::RequestBuilder, HyperCliError> {
+        let url = self.session_url(segments)?;
         Ok(self
             .client
             .async_http
@@ -404,7 +409,7 @@ impl SessionsClient<'_> {
             .bearer_auth(self.client.api_key.expose_secret()))
     }
 
-    async fn read<T: DeserializeOwned>(
+    pub(crate) async fn read<T: DeserializeOwned>(
         request: reqwest::RequestBuilder,
     ) -> Result<T, HyperCliError> {
         let response = request

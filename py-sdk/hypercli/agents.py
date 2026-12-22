@@ -52,6 +52,7 @@ from .room_prompt import _check_room_settings, _text as _room_text
 from .room_invitations import (
     RoomInvitation, RoomInvitationList, RoomInvitationSessionGrant, invitation_list, invitation_receipt, invitation_uuid,
 )
+from .artifacts import ArtifactResolutionRequest, ArtifactRevision, _positive, _resolution, _revision
 from .sessions import (
     _room_brief_from_wire,
     RoomAttachment,
@@ -4410,8 +4411,9 @@ class Deployments:
         """Read authoritative runtime paths without consulting the SDK host."""
         return self._get(f"{AGENTS_API_PREFIX}/{quote(agent_id, safe='')}/runtime-paths")
 
-    async def acp_connect(self, agent_id: str, **options):
-        """Connect with authenticated runtime-path and saved-setup resolvers."""
+    async def acp_connect(self, agent_id: str, *, artifact_notices: asyncio.Queue[str] | None = None,
+                          **options):
+        """Connect through the product proxy. Optional notices are best-effort session IDs."""
         from .acp import ACPClient
 
         async def default_cwd():
@@ -4425,6 +4427,9 @@ class Deployments:
         parts = urlsplit(self.acp_ws_url)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
         query["agent_id"] = agent_id
+        if artifact_notices is not None:
+            query["artifact_notices"] = "1"
+            options["artifact_notices"] = artifact_notices
         options.setdefault("token", self._api_key)
         options.setdefault("resolve_default_cwd", default_cwd)
         options.setdefault("resolve_session_setup", session_setup)
@@ -4454,6 +4459,54 @@ class Deployments:
         if not isinstance(data, dict) or "persona" not in data:
             raise ValueError("Invalid session persona resolution")
         return _persona_resolution_from_data(data, requested_agent_id=None)
+
+    @staticmethod
+    def _artifact_path(session_id: str, artifact_id: str) -> str:
+        if any(not value or value in (".", "..") for value in (session_id, artifact_id)):
+            raise ValueError("Invalid artifact path segment")
+        return f"/sessions/{quote(session_id, safe='')}/artifacts/{quote(artifact_id, safe='')}"
+
+    def get_artifact_revision(self, session_id: str, artifact_id: str,
+                              rev: int | None = None) -> ArtifactRevision:
+        """Read revision 1 by default, or the exact snapshot when rev is supplied."""
+        path = self._artifact_path(session_id, artifact_id)
+        if rev is not None:
+            if not _positive(rev):
+                raise ValueError("Invalid artifact revision")
+            path += f"/revisions/{rev}"
+        return _revision(self._get(path), session_id, artifact_id, 1 if rev is None else rev)
+
+    def read_artifact_reference(self, session_id: str, text: str) -> ArtifactRevision | None:
+        """Recognize only a final-line permalink to this client's session; never fetch input URLs."""
+        uri = text.rsplit("\n", 1)[-1]
+        prefix = f"{self._api_base}/sessions/{quote(session_id, safe='')}/artifacts/"
+        if not self._api_base.startswith("https://") or not uri.startswith(prefix):
+            return None
+        aid, _, suffix = uri[len(prefix):].partition("/")
+        if (suffix != "revisions/1" or not _SESSION_UUID.fullmatch(aid)
+                or str(UUID(aid)) != aid):
+            return None
+        wire = self._get(f"{self._artifact_path(session_id, aid)}/revisions/1")
+        try:
+            result = _revision(wire, session_id, aid, 1)
+        except ValueError:
+            return None
+        return result if result["uri"] == uri else None
+
+    def resolve_artifact(self, session_id: str, artifact_id: str,
+                         request: ArtifactResolutionRequest) -> ArtifactRevision:
+        """Submit once. Retain the same request ID and body for an uncertain retry."""
+        path = self._artifact_path(session_id, artifact_id)
+        body = _resolution(request)
+        try:
+            wire = self._post(f"{path}/resolutions", json=body)
+        except APIError as error:
+            # Validation details can echo the answer. Leave the handler before
+            # raising so the original response is not kept as exception context.
+            status = error.status_code
+        else:
+            return _revision(wire, session_id, artifact_id, body["rev"], evidence=True)
+        raise APIError(status, "Artifact resolution failed")
 
     def get_session_messages(self, session_id: str, *, cursor: str | None = None, limit: int = 20) -> SessionMessagePage:
         """Canonical history, newest first. Feed next_cursor back unchanged for older rows.
