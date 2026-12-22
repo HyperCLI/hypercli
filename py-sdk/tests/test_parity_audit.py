@@ -69,29 +69,31 @@ def test_text_to_speech_routes_through_flow_transport():
     assert post[2]["voice_description"] == "warm"
 
 
-def test_audio_to_text_uses_subscription_route_when_supported():
+@pytest.mark.parametrize("helper, kwargs", [
+    ("audio_to_text", {"audio_url": "https://example.com/a.mp3"}),
+    ("text_to_speech", {"text": "hello"}),
+])
+def test_included_audio_directs_to_voice_without_submission(helper, kwargs):
     renders, http = make_renders()
     http.access = {"render": True}
 
-    renders.audio_to_text(audio_url="https://example.com/a.mp3")
+    with pytest.raises(ValueError, match="Use Voice"):
+        getattr(renders, helper)(**kwargs)
 
-    assert http.calls == [
-        ("get", "/agents/flow/access", None),
-        ("post", "/agents/flow/audio-to-text", {"audio_url": "https://example.com/a.mp3"}),
-    ]
+    assert http.calls == [("get", "/agents/flow/access", None)]
 
 
 def test_media_flow_rechecks_entitlement_without_billing_or_account_scopes():
     renders, http = make_renders()
     http.access = {"render": True}
-    renders.text_to_speech("hello")
+    renders.text_to_image("hello")
     # A restricted/revoked credential must fail, not reuse cached access or pay.
     http.access = APIError(403, "Flow access denied")
     with pytest.raises(APIError):
-        renders.text_to_speech("again")
+        renders.text_to_image("again")
     assert [(method, path) for method, path, _ in http.calls] == [
         ("get", "/agents/flow/access"),
-        ("post", "/agents/flow/text-to-speech"),
+        ("post", "/agents/flow/text-to-image"),
         ("get", "/agents/flow/access"),
     ]
 
@@ -102,10 +104,10 @@ def test_media_rejection_never_silently_falls_back_to_paid_route(status):
     http.access = {"render": True}
     http.post_error = APIError(status, "Rejected")
     with pytest.raises(APIError):
-        renders.audio_to_text(audio_url="https://example.com/a.mp3")
+        renders.text_to_image("hello")
     assert http.calls == [
         ("get", "/agents/flow/access", None),
-        ("post", "/agents/flow/audio-to-text", {"audio_url": "https://example.com/a.mp3"}),
+        ("post", "/agents/flow/text-to-image", {"prompt": "hello"}),
     ]
 
 
