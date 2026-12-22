@@ -472,9 +472,8 @@ OpenClaw helpers only add defaults on top of that generic launch surface:
 - `syncRoot`
   defaults to `/home/node`
 - `syncExclude`
-  defaults to the OpenClaw cache policy: Workspace projections under
-  `shared/**`, nested package caches, memory-reindex scratch files, and browser
-  caches are excluded
+  defaults to the OpenClaw cache policy, which excludes nested package
+  caches, memory-reindex scratch files, and browser caches
 
 Memory search is configured by default, but automatic indexing is off unless you opt in. Use `memoryIndex` on the OpenClaw `createAgent(...)` call or an explicit `update(...)` before start:
 
@@ -595,8 +594,7 @@ A typed Buzz launch:
 - derives the selected runtime's ACP child command;
 - selects the normal coding runtime image; only native Buzz Agent uses
   `hypercli-buzz-agent`;
-- keeps `syncRoot: "/home/node"` and reserves `/home/node/shared` for
-  Workspace projections;
+- keeps `syncRoot: "/home/node"`;
 - runs from the image-managed `/home/node/.buzz` nest.
 
 The nest is reconciled after the persistent home mount. The plugin sends ordinary

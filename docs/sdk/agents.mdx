@@ -594,8 +594,8 @@ otherwise derive from the Agents base, using the product base only if no Agents
 base is supplied. External inference URLs/keys must not implicitly redirect
 platform callbacks or reconnects; ACP uses the separate platform runtime key.
 
-Buzz launches keep `sync_root=/home/node` and reserve `/home/node/shared` for
-Workspace projections, and run from the image-managed `/home/node/.buzz` nest.
+Buzz launches keep `sync_root=/home/node` and run from the image-managed
+`/home/node/.buzz` nest.
 The nest is reconciled after the persistent home mount. The plugin sends ordinary
 ACP turns; native runtime configuration supplies instructions, not a compiled
 Buzz prompt. `DEFAULT_CODING_AGENT_IMAGES["buzz-agent"]` gives the default

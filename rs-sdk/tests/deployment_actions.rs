@@ -69,6 +69,33 @@ fn managed_creation_matches_shared_process_contract() {
     }
 }
 
+#[test]
+fn managed_hermes_syncs_the_whole_root_unless_a_policy_is_supplied() {
+    for runtime in [ManagedRuntime::HermesAgent, ManagedRuntime::HermesAcp] {
+        for process in [false, true] {
+            let mut request = CreateDeploymentRequest::managed(runtime, process);
+            let defaults = json!(request);
+            assert_eq!(defaults["sync_root"], "/home/hermes");
+            assert!(defaults.get("sync_include").is_none());
+            assert!(
+                defaults.get("sync_exclude").is_none(),
+                "{runtime:?} process={process}"
+            );
+
+            request.sync_include = Some(vec!["work/**".into()]);
+            let included = json!(request);
+            assert_eq!(included["sync_include"], json!(["work/**"]));
+            assert!(included.get("sync_exclude").is_none());
+
+            request.sync_include = None;
+            request.sync_exclude = Some(vec!["shared/**".into(), "tmp/**".into()]);
+            let excluded = json!(request);
+            assert_eq!(excluded["sync_exclude"], json!(["shared/**", "tmp/**"]));
+            assert!(excluded.get("sync_include").is_none());
+        }
+    }
+}
+
 fn client(server: &Server) -> HyperCliClient {
     HyperCliClient::new_with_product_api_base(
         ClientConfig {

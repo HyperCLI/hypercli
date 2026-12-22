@@ -4,8 +4,9 @@ description: TypeScript SDK helpers for creating, starting, and calling Hermes A
 ---
 
 Use `client.deployments.createAgent("hermes_acp", ...)` for the managed
-Hermes runtime. The helper selects the [Hermes image family](/agents/images), sync root `/home/hermes`,
-`syncExclude: ["shared/**"]`, and UID/GID `10000`.
+Hermes runtime. The helper selects the [Hermes image family](/agents/images)
+and UID/GID `10000`. New deployments sync all of `/home/hermes` by default.
+Use `syncInclude` or `syncExclude` to select which paths to sync.
 
 ## Create
 

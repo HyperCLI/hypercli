@@ -431,8 +431,7 @@ deployments that only carry `buzz_agent=<public-key>`. The SDK exposes list,
 start, stop, and delete lifecycle calls; callers must keep delete limited to
 the backend's `stopped` state.
 
-`/home/node` remains the persistence and Files API root, and
-`/home/node/shared` remains reserved for Workspace projections. The
+`/home/node` remains the persistence and Files API root.
 Buzz-specialized images reconcile their nest after mount and run the harness
 from `/home/node/.buzz`. OpenCode and Codex consume its `AGENTS.md`; Claude
 Code receives `CLAUDE.md -> AGENTS.md`. The Buzz plugin supplies no compiled
