@@ -111,6 +111,21 @@ Wait until `JOB_HOST` is nonempty and the logs show application readiness. `hype
 
 ## Manage
 
+Preview a cancellation, runtime change, token request or remote command locally:
+
+```bash
+hyper jobs cancel "$JOB_ID" --dry-run --json
+hyper jobs extend "$JOB_ID" --seconds 10800 --dry-run
+hyper jobs exec "$JOB_ID" --dry-run -- nvidia-smi
+```
+
+These previews skip confirmation, even with `--yes`. They use the supplied
+reference without resolving it or checking permissions, availability or cost.
+JSON previews include `dry_run: true` and `executed: false`. Put `--dry-run`
+**before** `--`; everything after the separator goes to the remote program.
+
+To perform the operations:
+
 ```bash
 hyper jobs exec "$JOB_ID" --timeout 120 -- nvidia-smi
 hyper jobs extend "$JOB_ID" --seconds 10800

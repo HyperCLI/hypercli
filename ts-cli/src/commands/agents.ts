@@ -48,6 +48,7 @@ import {
   type RoutineUpdateOptions,
 } from '@hypercli.com/sdk';
 import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js';
+import { parseAction, preview, previewExec } from '../core/dry-run.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import {
   cliPrivateKeysPath, ensurePrivateCustody, loadNextSenderIdx, PrivateChatLane,
@@ -67,24 +68,24 @@ export const usage = [
   'hyper agents status <id> [--verbose]',
   'hyper agents wait <id> [--state X] [--timeout S] [--interval S]',
   'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--private] [--dry-run] [-- CMD [ARGS...]]',
-  'hyper agents start <id>',
-  'hyper agents set runtime <id> <runtime>  (resets the launch image to the runtime default)',
-  'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream]',
+  'hyper agents start <id> [--dry-run]',
+  'hyper agents set runtime <id> <runtime> [--dry-run]  (resets the launch image to the runtime default)',
+  'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream] [--dry-run]',
   'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
-  'hyper agents stop <id> [--yes]',
-  'hyper agents delete <id> [--yes]',
-  'hyper agents exec <id> [--] CMD [ARGS...]',
-  'hyper agents login <id> [--flow F] [--provider X] [--session SECS] [--key-stdin] [--from-host-creds]',
-  'hyper agents shell <id>',
+  'hyper agents stop <id> [--yes] [--dry-run]',
+  'hyper agents delete <id> [--yes] [--dry-run]',
+  'hyper agents exec <id> [--dry-run] [--timeout SEC] [--] CMD [ARGS...]',
+  'hyper agents login <id> [--flow F] [--provider X] [--session SECS] [--key-stdin] [--from-host-creds] [--dry-run]',
+  'hyper agents shell <id> [--dry-run]',
   'hyper agents logs <id> [-f|--follow] [-n LINES] [--source both|stdout|stderr] [--generation current|previous] [--max-bytes N] [--max-lines N]',
-  'hyper agents cp <src> <dst>   (exactly one side must be <id>:<path>; use a workspace-relative or absolute remote path)',
-  'hyper agents activate <code> [--extend-existing]',
+  'hyper agents cp <src> <dst> [--dry-run]   (exactly one side must be <id>:<path>; use a workspace-relative or absolute remote path)',
+  'hyper agents activate <code> [--extend-existing] [--dry-run]',
   'hyper agents routines list [--agent ID]',
-  'hyper agents routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled]',
-  'hyper agents routines delete <routine-id> [--yes]',
+  'hyper agents routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled] [--dry-run]',
+  'hyper agents routines delete <routine-id> [--yes] [--dry-run]',
   'hyper agents inference list <id>',
-  'hyper agents inference set <id> <coding|default|decision> --base-url URL [--model M] [--key-stdin | --key-file F]',
-  'hyper agents inference remove <id> <coding|default|decision>',
+  'hyper agents inference set <id> <coding|default|decision> --base-url URL [--model M] [--key-stdin | --key-file F] [--dry-run]',
+  'hyper agents inference remove <id> <coding|default|decision> [--dry-run]',
 ];
 
 /** Hidden commands work but stay out of the help listing. */
@@ -730,9 +731,10 @@ async function startAgentForRuntime(d: Deployments, agent: Agent): Promise<Agent
 }
 
 async function cmdStart(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args);
+  const parsed = parseAction(args);
   if (parsed.help) return printHelp();
   const ref = onePositional(parsed, 'agent id');
+  if (parsed.dryRun) return preview(ctx, 'agents start', ref, 'start agent');
   const { d } = await adopt(ctx);
   const agent = await api('get agent', async () => d.get(await resolveAgentRef(d, ref)));
   const started = await startAgentForRuntime(d, agent);
@@ -769,7 +771,7 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
   if (field !== 'runtime') {
     throw new UsageError(`unknown agents set field '${field}' (expected: runtime)`);
   }
-  const parsed = parseCommandArgs(rest, {});
+  const parsed = parseAction(rest);
   if (parsed.help) return printHelp();
   if (parsed.positionals.length < 2) throw new UsageError('missing agent id or runtime');
   if (parsed.positionals.length > 2) {
@@ -782,6 +784,9 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
       `unknown runtime '${runtime}' (expected one of: ${[...MANAGED_RUNTIMES].join(', ')})`,
     );
   }
+  if (parsed.dryRun) return preview(ctx, 'agents set runtime', ref, 'change runtime for agent', {
+    runtime, reset_launch_image_on_change: true,
+  });
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
   // The backend 409s a runtime PATCH against an active agent; refuse early with
@@ -823,9 +828,10 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function cmdStop(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { yes: { type: 'boolean', short: 'y', default: false } });
+  const parsed = parseAction(args, { yes: { type: 'boolean', short: 'y', default: false } });
   if (parsed.help) return printHelp();
   const ref = onePositional(parsed, 'agent id');
+  if (parsed.dryRun) return preview(ctx, 'agents stop', ref, 'stop agent');
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
   if (needsConfirmation(ctx, parsed.values.yes === true)) {
@@ -844,9 +850,10 @@ async function cmdStop(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 async function cmdDelete(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { yes: { type: 'boolean', short: 'y', default: false } });
+  const parsed = parseAction(args, { yes: { type: 'boolean', short: 'y', default: false } });
   if (parsed.help) return printHelp();
   const ref = onePositional(parsed, 'agent id');
+  if (parsed.dryRun) return preview(ctx, 'agents delete', ref, 'delete agent');
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
   if (needsConfirmation(ctx, parsed.values.yes === true)) {
@@ -864,9 +871,10 @@ async function cmdArchiveRestore(
   args: string[],
   verb: 'archive' | 'restore',
 ): Promise<void> {
-  const parsed = parseCommandArgs(args);
+  const parsed = parseAction(args);
   if (parsed.help) return printHelp();
   const ref = onePositional(parsed, 'agent id');
+  if (parsed.dryRun) return preview(ctx, `agents ${verb}`, ref, `${verb} storage for agent`);
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
   const agent = await api(`${verb} agent`, () => (verb === 'archive' ? d.archive(id) : d.restore(id)));
@@ -894,8 +902,8 @@ async function readPipedExecStdin(): Promise<Uint8Array | undefined> {
 /** Test seam: tests replace `collect` instead of piping process.stdin. */
 export const execStdin = { collect: readPipedExecStdin };
 
-async function cmdExec(ctx: CommandContext, args: string[]): Promise<number> {
-  const parsed = parseCommandArgs(args, { timeout: { type: 'string' } });
+async function cmdExec(ctx: CommandContext, args: string[]): Promise<number | void> {
+  const parsed = parseAction(args, { timeout: { type: 'string' } });
   if (parsed.help) {
     printHelp();
     return 0;
@@ -913,6 +921,7 @@ async function cmdExec(ctx: CommandContext, args: string[]): Promise<number> {
   if (command.length === 0) {
     throw new UsageError(`usage: hyper agents exec <id> [--] CMD [ARGS...]`);
   }
+  if (parsed.dryRun) return previewExec(ctx, 'agents', ref, command, timeout);
 
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
@@ -933,13 +942,14 @@ async function cmdExec(ctx: CommandContext, args: string[]): Promise<number> {
 // shell — raw-mode passthrough over the SDK shell WebSocket (no node-pty)
 // ---------------------------------------------------------------------------
 
-async function cmdShell(ctx: CommandContext, args: string[]): Promise<number> {
-  const parsed = parseCommandArgs(args, { shell: { type: 'string' } });
+async function cmdShell(ctx: CommandContext, args: string[]): Promise<number | void> {
+  const parsed = parseAction(args, { shell: { type: 'string' } });
   if (parsed.help) {
     printHelp();
     return 0;
   }
   const ref = onePositional(parsed, 'agent id');
+  if (parsed.dryRun) return preview(ctx, 'agents shell', ref, 'open an interactive shell on agent');
   // No half-broken TTY: without a real terminal we refuse, pointing at exec.
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
     throw new UsageError(
@@ -1231,7 +1241,7 @@ async function cpDownViaExec(d: Deployments, id: string, podPath: string, localP
 }
 
 async function cmdCp(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args);
+  const parsed = parseAction(args);
   if (parsed.help) return printHelp();
   if (parsed.positionals.length !== 2) {
     throw new UsageError('usage: hyper agents cp <src> <dst> (exactly one side must be <id>:<path>)');
@@ -1244,6 +1254,12 @@ async function cmdCp(ctx: CommandContext, args: string[]): Promise<void> {
 
   // A runtime cwd is not its home, and an image family does not establish HOME.
   validateRemotePath(dst.agentRef ? dst.path : src.path);
+  if (parsed.dryRun) {
+    if (!src.path || !dst.path) throw new UsageError('missing copy path');
+    return preview(ctx, 'agents cp', dst.agentRef ?? src.agentRef!, dst.agentRef ? 'upload to agent' : 'download from agent', {
+      direction: dst.agentRef ? 'up' : 'down', may_overwrite: dst.agentRef ? 'remote' : 'local',
+    });
+  }
   const { d } = await adopt(ctx);
   if (dst.agentRef) {
     const id = await resolveAgentRef(d, dst.agentRef);
@@ -1300,11 +1316,18 @@ async function cmdCp(ctx: CommandContext, args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function cmdActivate(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     'extend-existing': { type: 'boolean', default: false },
   });
   if (parsed.help) return printHelp();
+  if (parsed.positionals.length > 1) throw new UsageError('expected exactly one activation code');
   const code = onePositional(parsed, 'code');
+  if (parsed.dryRun) {
+    if (!code.trim()) throw new UsageError('missing code');
+    return preview(ctx, 'agents activate', null, 'redeem an agent grant', {
+      extend_existing: parsed.values['extend-existing'] === true,
+    });
+  }
   const { client } = await adopt(ctx);
   const result = await api('redeem code', () =>
     client.agent.redeemGrantCode(code, {
@@ -1383,7 +1406,7 @@ async function cmdRoutines(ctx: CommandContext, args: string[]): Promise<void> {
     }
 
     case 'create': {
-      const parsed = parseCommandArgs(rest, {
+      const parsed = parseAction(rest, {
         name: { type: 'string' },
         cron: { type: 'string' },
         'run-at': { type: 'string' },
@@ -1404,6 +1427,9 @@ async function cmdRoutines(ctx: CommandContext, args: string[]): Promise<void> {
         throw new UsageError('exactly one of --cron or --run-at is required');
       }
       const agentRef = str(parsed, 'agent');
+      if (parsed.dryRun) return preview(ctx, 'agents routines create', agentRef ?? null, 'create an agent routine', {
+        schedule: cron !== undefined ? 'cron' : 'once', enabled: !parsed.values.disabled,
+      });
 
       const { client, d } = await adopt(ctx);
       const body = {
@@ -1430,9 +1456,10 @@ async function cmdRoutines(ctx: CommandContext, args: string[]): Promise<void> {
     }
 
     case 'delete': {
-      const parsed = parseCommandArgs(rest, { yes: { type: 'boolean', short: 'y', default: false } });
+      const parsed = parseAction(rest, { yes: { type: 'boolean', short: 'y', default: false } });
       if (parsed.help) return printHelp();
       const routineId = onePositional(parsed, 'routine id');
+      if (parsed.dryRun) return preview(ctx, 'agents routines delete', routineId, 'delete routine');
       if (needsConfirmation(ctx, parsed.values.yes === true)) {
         if (!(await confirm(`Delete routine ${routineId}? [y/N] `))) {
           ctx.output.info('aborted');
@@ -1447,7 +1474,7 @@ async function cmdRoutines(ctx: CommandContext, args: string[]): Promise<void> {
 
     // Hidden: works, stays out of the help listing.
     case 'update': {
-      const parsed = parseCommandArgs(rest, {
+      const parsed = parseAction(rest, {
         name: { type: 'string' },
         cron: { type: 'string' },
         'run-at': { type: 'string' },
@@ -1474,6 +1501,18 @@ async function cmdRoutines(ctx: CommandContext, args: string[]): Promise<void> {
       if (Object.keys(body).length === 0) {
         throw new UsageError('nothing to update; pass --name, --cron, --run-at, --prompt, --session, --enable or --disable');
       }
+      if (parsed.dryRun) {
+        if (body.cron?.trim() && body.runAt?.trim()) {
+          throw new UsageError('pass only one of --cron or --run-at');
+        }
+        return preview(ctx, 'agents routines update', routineId, 'update routine', {
+          changes: Object.keys(body),
+          ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+          ...(body.cron !== undefined ? { cron: body.cron.trim() ? 'replace' : 'clear' } : {}),
+          ...(body.runAt !== undefined ? { run_at: body.runAt.trim() ? 'replace' : 'clear' } : {}),
+          ...(body.sessionId !== undefined ? { session: body.sessionId.trim() ? 'replace' : 'clear' } : {}),
+        });
+      }
       const { client } = await adopt(ctx);
       const routine = await api('update routine', () => client.routines.update(routineId, body));
       ctx.output.result(routineJson(routine), `updated ${routine.id}`);
@@ -1490,11 +1529,12 @@ async function cmdRoutines(ctx: CommandContext, args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function cmdToken(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { scope: { type: 'string', multiple: true } });
+  const parsed = parseAction(args, { scope: { type: 'string', multiple: true } });
   if (parsed.help) return printHelp();
   const ref = onePositional(parsed, 'agent id');
   const scopes = strList(parsed, 'scope');
   if (scopes.some((scope) => !scope.trim())) throw new UsageError('--scope must not be empty');
+  if (parsed.dryRun) return preview(ctx, 'agents token', ref, 'create a key for agent');
 
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
@@ -1706,7 +1746,7 @@ async function readChatMcpServers(file: string): Promise<McpServer[]> {
 }
 
 async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     session: { type: 'string', short: 's' },
     'first-message': { type: 'string' },
     timeout: { type: 'string' },
@@ -1737,6 +1777,10 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
   const timeoutMs = secondsFlag(parsed, 'timeout', 120);
   const cwd = str(parsed, 'cwd');
   const mcpFile = str(parsed, 'mcp-servers');
+  if (parsed.dryRun) return preview(ctx, 'agents chat', ref, 'send a chat prompt to agent', {
+    start_if_needed: true, session: sessionName === undefined ? 'new' : 'resume',
+    timeout_seconds: timeoutMs / 1000, ...(permissions ? { permissions } : {}),
+  });
   const mcpServers = mcpFile === undefined ? undefined : await readChatMcpServers(mcpFile);
 
   const { client, d } = await adopt(ctx);
@@ -2085,7 +2129,7 @@ async function cmdRoutes(ctx: CommandContext, args: string[]): Promise<void> {
       return;
     }
     case 'add': {
-      const parsed = parseCommandArgs(rest, {
+      const parsed = parseAction(rest, {
         port: { type: 'string' },
         prefix: { type: 'string' },
         auth: { type: 'boolean', default: false },
@@ -2110,6 +2154,9 @@ async function cmdRoutes(ctx: CommandContext, args: string[]): Promise<void> {
       if (prefix !== undefined) route.prefix = prefix;
       if (parsed.values.auth === true) route.auth = true;
       if (parsed.values['no-auth'] === true) route.auth = false;
+      if (parsed.dryRun) return preview(ctx, 'agents routes add', ref, 'publish a route on agent', {
+        route: routeName, port, may_overwrite: true, ...(route.auth !== undefined ? { auth: route.auth } : {}),
+      });
 
       const { d } = await adopt(ctx);
       const id = ref.trim().toLowerCase() === 'self' ? 'self' : await resolveAgentRef(d, ref);
@@ -2118,12 +2165,13 @@ async function cmdRoutes(ctx: CommandContext, args: string[]): Promise<void> {
       return;
     }
     case 'remove': {
-      const parsed = parseCommandArgs(rest);
+      const parsed = parseAction(rest);
       if (parsed.help) return printHelp();
       const [ref, routeName] = parsed.positionals;
       if (!ref || !routeName || parsed.positionals.length > 2) {
         throw new UsageError('usage: hyper agents routes remove <id> <name>');
       }
+      if (parsed.dryRun) return preview(ctx, 'agents routes remove', ref, 'remove a route from agent', { route: routeName });
       const { d } = await adopt(ctx);
       const id = ref.trim().toLowerCase() === 'self' ? 'self' : await resolveAgentRef(d, ref);
       const state = await api('remove route', () => d.removeRoute(id, routeName));
@@ -2174,9 +2222,7 @@ async function readInferenceKeyStdin(): Promise<string> {
   return (await collectExecStdin('inference key')).toString('utf8');
 }
 
-async function readTargetKey(
-  parsed: ParsedCommand,
-): Promise<string | undefined> {
+function validateTargetKey(parsed: ParsedCommand): void {
   const keyStdin = parsed.values['key-stdin'] === true;
   const keyFile = str(parsed, 'key-file');
   if (keyStdin && keyFile) {
@@ -2185,7 +2231,11 @@ async function readTargetKey(
   if (parsed.values['key-env'] !== undefined || parsed.values['key'] !== undefined) {
     throw new UsageError('key material must arrive over stdin or a key file, never argv');
   }
-  if (keyStdin) {
+}
+
+async function readTargetKey(parsed: ParsedCommand): Promise<string | undefined> {
+  const keyFile = str(parsed, 'key-file');
+  if (parsed.values['key-stdin'] === true) {
     const key = (await inferenceKeyStdin.read()).trim();
     if (!key) throw new UsageError('inference key read from stdin was empty');
     return key;
@@ -2205,6 +2255,11 @@ async function readTargetKey(
     return key;
   }
   return undefined;
+}
+
+function previewSlot(slot: string): string {
+  if (!['coding', 'default', 'decision'].includes(slot)) throw new UsageError('invalid inference slot');
+  return slot;
 }
 
 async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> {
@@ -2229,7 +2284,7 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
         'key-file': { type: 'string' },
         'key-env': { type: 'string' },
       } satisfies ParseArgsOptionsConfig;
-      const parsed = parseCommandArgs(rest, options);
+      const parsed = parseAction(rest, options);
       if (parsed.help) return printHelp();
       const [ref, slot] = parsed.positionals;
       if (!ref || !slot || parsed.positionals.length > 2) {
@@ -2239,6 +2294,13 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
       }
       const baseUrl = str(parsed, 'base-url');
       if (!baseUrl) throw new UsageError('--base-url is required');
+      validateTargetKey(parsed);
+      if (parsed.dryRun) {
+        if (parsed.values['key-file'] === '') throw new UsageError('missing key file path');
+        return preview(ctx, 'agents inference set', ref, 'set an inference override on agent', {
+          slot: previewSlot(slot), may_overwrite: true, key_source_selected: Boolean(parsed.values['key-stdin'] || parsed.values['key-file']),
+        });
+      }
       const key = await readTargetKey(parsed);
       const input: AgentInferenceTargetInput = { base_url: baseUrl };
       const model = str(parsed, 'model');
@@ -2254,12 +2316,15 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
       return;
     }
     case 'remove': {
-      const parsed = parseCommandArgs(rest);
+      const parsed = parseAction(rest);
       if (parsed.help) return printHelp();
       const [ref, slot] = parsed.positionals;
       if (!ref || !slot || parsed.positionals.length > 2) {
         throw new UsageError('usage: hyper agents inference remove <id> <coding|default|decision>');
       }
+      if (parsed.dryRun) return preview(ctx, 'agents inference remove', ref, 'remove an inference override from agent', {
+        slot: previewSlot(slot),
+      });
       const { d } = await adopt(ctx);
       const id = ref.trim().toLowerCase() === 'self' ? 'self' : await resolveAgentRef(d, ref);
       const state = await api('remove inference target', () => d.removeInferenceTarget(id, slot));
@@ -2336,6 +2401,7 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
 
 function printHelp(): void {
   process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
+  process.stdout.write('--dry-run previews locally without contacting the service. Put it before -- and the command.\n');
   process.stdout.write('Chat permissions: omission preserves the mode of an existing session; new sessions default to ask.\n'
     + 'Explicit auto/none updates the session mode over HTTP before prompting and persists until changed.\n'
     + 'ask needs an interactive permission UI and is unsupported; unanswered requests are cancelled.\n');

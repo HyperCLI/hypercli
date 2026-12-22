@@ -9,6 +9,7 @@ import {
   type Jobs,
 } from '@hypercli.com/sdk';
 import { parseCommandArgs, parseUniversal } from '../core/argv.js';
+import { parseAction, preview, previewExec } from '../core/dry-run.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { closestMatch, renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
@@ -20,10 +21,10 @@ export const usage = [
   'hyper jobs create --image IMG [options] -- CMD...',
   'hyper jobs list [--state S] [--json]',
   'hyper jobs get <id> [--json]',
-  'hyper jobs token <id> [--json]',
+  'hyper jobs token <id> [--dry-run] [--json]',
   'hyper jobs logs <id> [-f|--follow] [--tail N]',
-  'hyper jobs exec <id> [--timeout SEC] -- CMD...',
-  'hyper jobs cancel <id> [--yes] [--json]',
+  'hyper jobs exec <id> [--dry-run] [--timeout SEC] -- CMD...',
+  'hyper jobs cancel <id> [--yes] [--dry-run] [--json]',
 ];
 
 const HIDDEN_COMMANDS = ['extend'];
@@ -47,6 +48,7 @@ const CREATE_OPTIONS_HELP = `Create options:
 
 function printHelp(): void {
   process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n\n${CREATE_OPTIONS_HELP}\n`);
+  process.stdout.write('--dry-run previews locally without contacting the service. Put it before -- and the command.\n');
 }
 
 function describeError(err: unknown): string {
@@ -358,10 +360,11 @@ async function get(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 async function token(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args);
+  const parsed = parseAction(args);
   if (parsed.help) return printHelp();
   const [id, ...rest] = parsed.positionals;
   if (!id || rest.length > 0) throw new UsageError('usage: hyper jobs token <id> [--json]');
+  if (parsed.dryRun) return preview(ctx, 'jobs token', id, 'mint a service token for job');
 
   const client = await ctx.client();
   const jobId = await resolveJobId(client.jobs, id);
@@ -476,13 +479,14 @@ async function confirm(question: string): Promise<boolean> {
 }
 
 async function cancel(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     yes: { type: 'boolean', short: 'y', default: false },
   });
   if (parsed.help) return printHelp();
   const [id, ...rest] = parsed.positionals;
   if (!id || rest.length > 0) throw new UsageError('usage: hyper jobs cancel <id> [--yes] [--json]');
 
+  if (parsed.dryRun) return preview(ctx, 'jobs cancel', id, 'cancel job');
   const skipPrompt = parsed.values.yes === true || parsed.format === 'json';
   if (!skipPrompt) {
     if (!process.stdin.isTTY) {
@@ -505,7 +509,7 @@ async function cancel(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 async function extend(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     seconds: { type: 'string' },
   });
   if (parsed.help) return printHelp();
@@ -513,6 +517,7 @@ async function extend(ctx: CommandContext, args: string[]): Promise<void> {
   if (!id || rest.length > 0) throw new UsageError('usage: hyper jobs extend <id> --seconds N');
   if (parsed.values.seconds === undefined) throw new UsageError('extend requires --seconds N');
   const seconds = positiveInt(parsed.values.seconds, 'seconds');
+  if (parsed.dryRun) return preview(ctx, 'jobs extend', id, 'extend job', { total_runtime_seconds: seconds });
 
   const client = await ctx.client();
   const jobId = await resolveJobId(client.jobs, id);
@@ -527,7 +532,7 @@ async function extend(ctx: CommandContext, args: string[]): Promise<void> {
 
 async function exec(ctx: CommandContext, args: string[]): Promise<number | void> {
   const { flags, command } = splitCommand(args);
-  const parsed = parseCommandArgs(flags, {
+  const parsed = parseAction(flags, {
     timeout: { type: 'string', short: 't' },
   });
   if (parsed.help) return printHelp();
@@ -542,6 +547,7 @@ async function exec(ctx: CommandContext, args: string[]): Promise<number | void>
     timeout = positiveInt(parsed.values.timeout, 'timeout');
     if (timeout > 300) throw new UsageError('--timeout must be between 1 and 300 seconds');
   }
+  if (parsed.dryRun) return previewExec(ctx, 'jobs', id, command, timeout);
 
   const client = await ctx.client();
   const jobId = await resolveJobId(client.jobs, id);

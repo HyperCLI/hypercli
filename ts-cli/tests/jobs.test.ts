@@ -483,7 +483,7 @@ describe('hyper jobs', () => {
     await jobs.run(ctx, ['exec', '--help']);
 
     expect(ctx.client).not.toHaveBeenCalled();
-    expect(stdout()).toContain('hyper jobs exec <id> [--timeout SEC] -- CMD...');
+    expect(stdout()).toContain('hyper jobs exec <id> [--dry-run] [--timeout SEC] -- CMD...');
   });
 
   it('suggests exec for a near miss', async () => {

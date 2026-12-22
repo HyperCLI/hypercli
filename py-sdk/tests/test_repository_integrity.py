@@ -60,12 +60,15 @@ def test_conflict_scan_detects_a_seeded_marker():
         assert _merge_conflict_markers(seeded) == []
 
 
-def test_agents_openapi_uses_bodyless_restore():
+def test_agents_openapi_restore_accepts_optional_lifecycle_action():
     repo_root = Path(__file__).resolve().parents[2]
     schema = json.loads((repo_root / "docs" / "agents-openapi.json").read_text())
     restore = schema["paths"]["/agents/deployments/{agent_id}/restore"]["post"]
 
-    assert "requestBody" not in restore
+    body = restore["requestBody"]
+    assert body.get("required", False) is False
+    schema_options = body["content"]["application/json"]["schema"]["anyOf"]
+    assert {"$ref": "#/components/schemas/LifecycleActionRequest"} in schema_options
 
 
 def test_agents_openapi_voice_surface_is_clone_and_transcribe():

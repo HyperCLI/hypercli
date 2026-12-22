@@ -67,8 +67,19 @@ hyper agents shell my-agent
 That example uses managed compute. See [Agents](/agents/index) for runtimes
 and sizes, or [Self-hosted runners](/agents/runners) to use your own machine.
 
+Preview a stop, deletion or cancellation locally before running it:
+
+```bash
+hyper agents stop docs-demo --dry-run
+hyper agents delete docs-demo --dry-run --json
+hyper jobs cancel "$JOB_ID" --dry-run
+```
+
+The preview shows the reference you supplied. Check the full ID with
+`hyper agents status` or `hyper jobs get` before acting on a short reference.
+
 <Warning>
-`--yes` skips a confirmation prompt, and the two command families behave
+Without `--dry-run`, `--yes` skips a confirmation prompt, and the two command families behave
 differently without it. `hyper agents stop`, `hyper agents delete`,
 `hyper agents routines delete` and `hyper routines delete` prompt only when
 stdout is a terminal, so from a script they run immediately. `hyper jobs

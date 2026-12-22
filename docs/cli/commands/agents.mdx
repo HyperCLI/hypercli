@@ -119,8 +119,30 @@ hyper agents wait docs-demo --state STOPPED
 - `stop` keeps the record and the synced files. `stopping` means accepted, not
   finished: wait for `STOPPED` before you reuse the slot.
 
+## Preview changes
+
+```bash
+hyper agents stop docs-demo --dry-run
+hyper agents delete docs-demo --dry-run --json
+hyper agents set runtime docs-demo opencode --dry-run
+hyper agents cp ./settings.json docs-demo:settings.json --dry-run
+hyper agents exec docs-demo --dry-run -- pwd
+```
+
+`--dry-run` previews the action locally, even with `--yes`. It also works
+for start, archive, restore, route and inference changes, routine writes,
+chat, shell, login, activation and token requests. The CLI checks local
+arguments and leaves the target unresolved. It cannot confirm permissions,
+remote state, file contents or what an arbitrary program would do.
+For `exec`, place `--dry-run` before `--` and the command. A flag after
+`--` belongs to the remote program.
+
+These action previews include `dry_run: true` and `executed: false` in JSON.
+The existing `create` preview prints the proposed payload; use dummy values
+for environment variables, configuration and command arguments.
+
 <Warning>
-`stop` and `delete` ask for confirmation only when stdout is a terminal. With
+Without `--dry-run`, `stop` and `delete` ask for confirmation only when stdout is a terminal. With
 `--yes` (or `-y`), with `--json`, or when output goes to a file or a pipe,
 they run immediately.
 </Warning>

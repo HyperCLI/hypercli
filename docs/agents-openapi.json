@@ -2280,7 +2280,7 @@
           "deployments"
         ],
         "summary": "Restore Agent Storage",
-        "description": "Materialize canonical storage without starting the Agent runtime.",
+        "description": "Materialize canonical storage without starting the Agent runtime.\n\nWith dry_run=true, return the current Agent without attempting a restore.",
         "operationId": "restore_agent_storage_agents_deployments__agent_id__restore_post",
         "parameters": [
           {
@@ -2303,6 +2303,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LifecycleActionRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",

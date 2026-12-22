@@ -65,8 +65,10 @@ future ISO timestamp with an explicit UTC offset.
 `create` takes no positional arguments. Recurring cron times are evaluated in
 UTC.
 
-There is no `--dry-run` on this surface: the command itself is the request, so
-check it before you press Enter and send it once. Keep the returned routine id.
+Use `--dry-run` on `create`, `run` or `delete` to preview a request locally.
+This also works with `agents routines create`, `update` and `delete`.
+The preview neither schedules work nor sends a turn. It does not check the
+remote schedule or resolve the target. Keep the routine id from a real create.
 `get`, `run` and `delete` take that id, never the agent's.
 
 ## Read it back
@@ -116,6 +118,7 @@ the outcome is unknown until you read the session.
 ## Delete
 
 ```bash
+hyper routines delete <routine-id> --dry-run --json
 hyper routines delete <routine-id> --yes
 ```
 
@@ -124,7 +127,7 @@ memory. Deleting ends the schedule; it does not recall a turn that has already
 run.
 
 <Warning>
-`delete` asks for confirmation only when stdout is a terminal. With `--yes`
+Without `--dry-run`, `delete` asks for confirmation only when stdout is a terminal. With `--yes`
 (or `-y`), with `--json`, or when output goes to a file or a pipe, it deletes
 at once.
 </Warning>

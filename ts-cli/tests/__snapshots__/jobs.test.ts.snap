@@ -105,10 +105,10 @@ Usage:
   hyper jobs create --image IMG [options] -- CMD...
   hyper jobs list [--state S] [--json]
   hyper jobs get <id> [--json]
-  hyper jobs token <id> [--json]
+  hyper jobs token <id> [--dry-run] [--json]
   hyper jobs logs <id> [-f|--follow] [--tail N]
-  hyper jobs exec <id> [--timeout SEC] -- CMD...
-  hyper jobs cancel <id> [--yes] [--json]
+  hyper jobs exec <id> [--dry-run] [--timeout SEC] -- CMD...
+  hyper jobs cancel <id> [--yes] [--dry-run] [--json]
 
 Universal flags:
   --json            machine output: single JSON value on stdout
@@ -130,6 +130,7 @@ Create options:
   --cpu-vendor VENDOR   Shorthand for --constraint cpu_vendor=VENDOR
   --dockerfile, -f PATH Build from a Dockerfile (no build context)
   --dry-run             Print the request without creating a job
+--dry-run previews locally without contacting the service. Put it before -- and the command.
 ",
   },
   "list": {

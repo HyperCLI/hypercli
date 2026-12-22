@@ -32,7 +32,8 @@ import {
   type AgentExecResult,
   type Deployments,
 } from '@hypercli.com/sdk';
-import { parseCommandArgs, type ParsedCommand } from '../core/argv.js';
+import type { ParsedCommand } from '../core/argv.js';
+import { parseAction, preview } from '../core/dry-run.js';
 import { CliError, UsageError } from '../core/errors.js';
 import type { CommandContext } from '../core/types.js';
 import { resolveAgentRef } from './agents.js';
@@ -495,7 +496,7 @@ const NATIVE_LOGIN_HINTS: Readonly<Record<string, string>> = {
 // ---------------------------------------------------------------------------
 
 const LOGIN_USAGE = [
-  'hyper agents login <id> [--flow F] [--provider X] [--session SECS] [--key-stdin] [--from-host-creds] [--json]',
+  'hyper agents login <id> [--flow F] [--provider X] [--session SECS] [--key-stdin] [--from-host-creds] [--dry-run] [--json]',
   '',
   'flows by runtime:',
   '  codex        device-auth (default), env',
@@ -568,13 +569,22 @@ function makeIO(
   };
 }
 
+function validateHostFlow(flowName: string | undefined, fromHostCreds: boolean): void {
+  if (fromHostCreds && flowName !== undefined && flowName !== 'host-creds') {
+    throw new UsageError('--from-host-creds only pairs with --flow host-creds');
+  }
+  if (flowName === 'host-creds' && !fromHostCreds) {
+    throw new UsageError('the host-creds flow copies your local Claude credentials into the pod; pass --from-host-creds to allow this explicitly');
+  }
+}
+
 /** Exported for `hyper agents login` wiring in agents.ts. */
 export async function cmdAgentsLogin(
   ctx: CommandContext,
   args: string[],
   hooks: { readInput?: (prompt: string) => Promise<string>; now?: () => number } = {},
 ): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     flow: { type: 'string' },
     provider: { type: 'string' },
     session: { type: 'string' },
@@ -594,6 +604,15 @@ export async function cmdAgentsLogin(
   const keyStdin = parsed.values['key-stdin'] === true;
   const fromHostCreds = parsed.values['from-host-creds'] === true;
   const sessionSec = positiveSeconds(parsed, 'session', 900);
+  if (parsed.dryRun) {
+    validateHostFlow(flowName, fromHostCreds);
+    if (flowName !== undefined && !Array.from(LOGIN_FLOWS.values()).some(flows => flows.some(flow => flow.name === flowName))) {
+      throw new UsageError('unknown --flow; see hyper agents login --help');
+    }
+    return preview(ctx, 'agents login', ref, 'request login on agent', {
+      host_credentials: fromHostCreds, timeout_seconds: sessionSec,
+    });
+  }
 
   const io = makeIO(ctx, hooks);
   const client = await ctx.client();
@@ -608,18 +627,11 @@ export async function cmdAgentsLogin(
   const runtime = (agent.runtime ?? '').toLowerCase();
   if (!runtime) throw new CliError('login: the agent record carries no runtime');
 
-  if (fromHostCreds) {
-    if (runtime !== 'claude-code') {
-      throw new UsageError('--from-host-creds is only valid for claude-code agents');
-    }
-    if (flowName !== undefined && flowName !== 'host-creds') {
-      throw new UsageError('--from-host-creds only pairs with --flow host-creds');
-    }
-    flowName = 'host-creds';
+  if (fromHostCreds && runtime !== 'claude-code') {
+    throw new UsageError('--from-host-creds is only valid for claude-code agents');
   }
-  if (flowName === 'host-creds' && !fromHostCreds) {
-    throw new UsageError('the host-creds flow copies your local Claude credentials into the pod; pass --from-host-creds to allow this explicitly');
-  }
+  validateHostFlow(flowName, fromHostCreds);
+  if (fromHostCreds) flowName = 'host-creds';
 
   // --key-stdin never runs exec stdin today (exec-stdin support lands
   // separately): refuse clearly, except on claude-code where the answer is

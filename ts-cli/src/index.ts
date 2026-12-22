@@ -19,9 +19,9 @@ import { createOutput } from './core/output.js';
 import type { CommandContext } from './core/types.js';
 import { findGroup, GROUPS, REGISTRY } from './registry.js';
 
-function buildContext(format: 'table' | 'json'): CommandContext {
+function buildContext(format: 'table' | 'json', deferConfig: boolean): CommandContext {
   return {
-    client: lazyClient(),
+    client: lazyClient(deferConfig ? applyCliConfigFile : undefined),
     output: createOutput(format),
     format,
   };
@@ -44,7 +44,10 @@ async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const top = parseUniversal(argv);
   // The loopback listener knows only the runtime's launch credentials.
-  if (top.positionals[0] !== 'acp') applyCliConfigFile();
+  // These groups support local previews. Let their strict leaf parsers decide
+  // whether a client is needed, including when --dry-run is a child argument.
+  const deferConfig = ['jobs', 'agents', 'routines'].includes(top.positionals[0]);
+  if (!deferConfig && top.positionals[0] !== 'acp') applyCliConfigFile();
 
   if (argv[0] === '--version' || argv[0] === '-v') {
     process.stdout.write(`hyper ${APP_VERSION}\n`);
@@ -72,7 +75,7 @@ async function main(): Promise<number> {
   const groupArgs = [...argv];
   groupArgs.splice(top.firstPositionalIndex, 1);
 
-  const ctx = buildContext(top.format);
+  const ctx = buildContext(top.format, deferConfig);
   const code = await group.run(ctx, groupArgs);
   return typeof code === 'number' ? code : 0;
 }

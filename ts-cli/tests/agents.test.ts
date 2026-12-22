@@ -20,6 +20,9 @@ import {
   type Routine,
 } from '@hypercli.com/sdk';
 import * as agents from '../src/commands/agents.js';
+import * as jobs from '../src/commands/jobs.js';
+import * as routines from '../src/commands/routines.js';
+import { parseUniversal } from '../src/core/argv.js';
 import { CliError, UsageError, exitCodeFor } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
@@ -70,6 +73,119 @@ afterEach(() => {
   stderrSpy.mockRestore();
   vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true });
+});
+
+describe('local action previews', () => {
+  const groups = { agents, jobs, routines };
+  const cases: [string, string[], string | null, Record<string, unknown>?][] = [
+    ['jobs cancel', ['job'], 'job'],
+    ['jobs cancel', ['job', '--yes'], 'job'],
+    ['jobs extend', ['job', '--seconds', '7200'], 'job', { total_runtime_seconds: 7200 }],
+    ['jobs token', ['job'], 'job'],
+    ['jobs exec', ['job', '-t', '12', '--', 'canary', '--dry-run'], 'job', { argument_count: 2, timeout_seconds: 12 }],
+    ['agents start', ['name'], 'name'],
+    ['agents stop', ['name', '-y'], 'name'],
+    ['agents delete', ['name', '--yes'], 'name'],
+    ['agents archive', ['name'], 'name'],
+    ['agents restore', ['name'], 'name'],
+    ['agents set runtime', ['name', 'generic'], 'name', { runtime: 'generic', reset_launch_image_on_change: true }],
+    ['agents chat', ['name', 'canary', '--first-message', 'canary', '--mcp-servers', '/missing/canary'], 'name', { start_if_needed: true }],
+    ['agents exec', ['name', '--', 'canary', '--json', '--dry-run'], 'name', { argument_count: 3, timeout_seconds: 30 }],
+    ['agents exec', ['name', 'canary'], 'name', { argument_count: 1 }],
+    ['agents login', ['name', '--from-host-creds'], 'name', { host_credentials: true }],
+    ['agents login', ['name', '--flow', 'device-auth'], 'name'],
+    ['agents login', ['name', '--flow', 'paste-back'], 'name'],
+    ['agents shell', ['name', '--shell', 'canary'], 'name'],
+    ['agents cp', ['/missing/canary', 'name:/canary'], 'name', { direction: 'up', may_overwrite: 'remote' }],
+    ['agents cp', ['name:canary', '/missing/canary'], 'name', { direction: 'down', may_overwrite: 'local' }],
+    ['agents activate', ['canary', '--extend-existing'], null, { extend_existing: true }],
+    ['agents token', ['name', '--scope', 'canary'], 'name'],
+    ['agents routes add', ['self', 'web', '--port', '8080', '--no-auth', '--prefix', 'canary'], 'self', { route: 'web', port: 8080, auth: false }],
+    ['agents routes remove', ['name', 'web'], 'name', { route: 'web' }],
+    ['agents inference set', ['self', 'coding', '--base-url', 'https://canary', '--key-stdin'], 'self', { slot: 'coding' }],
+    ['agents inference set', ['name', 'decision', '--base-url', 'https://canary', '--key-file', '/missing/canary'], 'name', { slot: 'decision' }],
+    ['agents inference remove', ['self', 'default'], 'self', { slot: 'default' }],
+    ['agents routines create', ['--agent', 'name', '--prompt', 'canary', '--cron', '* * * * *'], 'name', { schedule: 'cron' }],
+    ['agents routines delete', ['routine'], 'routine'],
+    ['agents routines update', ['routine', '--disable', '--prompt', 'canary', '--session', 'null'], 'routine', { session: 'clear', enabled: false }],
+    ['agents routines update', ['routine', '--cron', '', '--run-at', '2030-01-01T00:00:00Z'], 'routine', { cron: 'clear', run_at: 'replace' }],
+    ['routines create', ['--run-at', '2030-01-01T00:00:00Z', '--prompt', 'canary', '--disabled'], null, { schedule: 'once', enabled: false }],
+    ['routines run', ['routine', '--wait'], 'routine', { wait: true }],
+    ['routines delete', ['routine', '-y'], 'routine'],
+  ];
+
+  const forbidden = vi.fn((): never => { throw new Error('unexpected client or stdin access'); });
+  beforeEach(() => {
+    forbidden.mockClear();
+    vi.spyOn(agents.execStdin, 'collect').mockImplementation(forbidden);
+    vi.spyOn(agents.inferenceKeyStdin, 'read').mockImplementation(forbidden);
+  });
+  afterEach(() => {
+    vi.mocked(agents.execStdin.collect).mockRestore();
+    vi.mocked(agents.inferenceKeyStdin.read).mockRestore();
+  });
+
+  async function invoke(line: string, args: string[]) {
+    const [group, ...leaf] = line.split(' ');
+    const argv = [...leaf, ...args];
+    const { format } = parseUniversal(argv);
+    await groups[group as keyof typeof groups].run({ client: forbidden, format, output: createOutput(format) }, argv);
+  }
+
+  it.each(cases)('%s previews safely in both formats', async (operation, args, target, details) => {
+    for (const flags of [[], ['--json'], ['--output', 'json'], ['-o', 'json']]) {
+      stdoutChunks.length = 0;
+      await invoke(operation, ['--dry-run', ...flags, ...args]);
+      expect(forbidden).not.toHaveBeenCalled();
+      expect(stderr()).toBe('');
+      expect(stdout()).not.toContain('canary');
+      if (flags.length) {
+        expect(JSON.parse(stdout())).toMatchObject({ dry_run: true, executed: false, operation, target, ...details });
+      } else {
+        expect(stdout()).toMatch(/^Dry run: would /);
+        if (target) expect(stdout()).toContain(target);
+      }
+    }
+  });
+
+  it.each([
+    'jobs cancel', 'jobs extend abc --seconds 0', 'jobs exec abc --timeout 301 -- tool',
+    'agents delete a b', 'agents set runtime a invalid', 'agents cp a b',
+    'agents exec a --', 'agents chat a prompt --permissions ask', 'agents login a --session 0',
+    'agents login a --flow host-creds', 'agents login a --from-host-creds --flow env',
+    'agents routes add self web --port 0', 'agents inference remove self invalid',
+    'agents inference set self coding --base-url https://example.invalid --key-stdin --key-file missing',
+    'agents routines update r --enable --disable', 'routines create --prompt text', 'routines run r --timeout 0',
+    'agents routines update r --cron daily --run-at tomorrow',
+    'jobs list', 'agents list', 'agents routes list self', 'routines get r',
+  ])('rejects invalid or unsupported preview: %s', async line => {
+    const parts = line.split(' ');
+    parts.splice(parts.includes('--') ? parts.indexOf('--') : parts.length, 0, '--dry-run');
+    await expect(invoke(parts.join(' '), [])).rejects.toBeInstanceOf(UsageError);
+    expect(forbidden).not.toHaveBeenCalled();
+    expect(stdout()).toBe('');
+  });
+
+  it.each([
+    ['agents activate', ['first-canary', 'extra-canary', '--dry-run'], 'expected exactly one activation code'],
+    ['agents activate', ['first-canary', 'extra-canary'], 'expected exactly one activation code'],
+    ['agents login', ['name', '--flow', 'unknown-canary', '--dry-run'], 'unknown --flow; see hyper agents login --help'],
+  ] as const)('%s rejects invalid input without echoing operands', async (operation, args, message) => {
+    await expect(invoke(operation, [...args])).rejects.toThrow(new UsageError(message));
+    expect(forbidden).not.toHaveBeenCalled();
+    expect(stdout() + stderr()).toBe('');
+  });
+
+  it.each(['jobs exec', 'agents exec'])('%s keeps --dry-run after -- literal', async operation => {
+    await expect(invoke(operation, ['name', '--', 'tool', '--dry-run'])).rejects.toThrow('unexpected client');
+    expect(forbidden).toHaveBeenCalledOnce();
+    expect(stdout()).toBe('');
+  });
+
+  it.each(['jobs exec', 'agents exec'])('%s validates UTF-8 byte length locally', async operation => {
+    await expect(invoke(operation, ['name', '--dry-run', '--', 'é'.repeat(32769)])).rejects.toBeInstanceOf(UsageError);
+    expect(forbidden).not.toHaveBeenCalled();
+  });
 });
 
 // ---------- fixtures ----------

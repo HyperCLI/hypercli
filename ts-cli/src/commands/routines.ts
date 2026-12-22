@@ -26,6 +26,7 @@ import {
   type RoutineCreateOptions,
 } from '@hypercli.com/sdk';
 import { parseCommandArgs, parseUniversal, type ParsedCommand } from '../core/argv.js';
+import { parseAction, preview } from '../core/dry-run.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { closestMatch, renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
@@ -36,9 +37,9 @@ export const summary = 'Manage scheduled agent routines and run them on demand.'
 export const usage = [
   'hyper routines list [--agent ID] [--json]',
   'hyper routines get <routine-id> [--json]',
-  'hyper routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled]',
-  'hyper routines run <routine-id> [--wait] [--timeout S] [--json]',
-  'hyper routines delete <routine-id> [--yes] [--json]',
+  'hyper routines create (--cron EXPR | --run-at ISO) --prompt TEXT [--agent ID] [--name N] [--session ID] [--disabled] [--dry-run]',
+  'hyper routines run <routine-id> [--wait] [--timeout S] [--dry-run] [--json]',
+  'hyper routines delete <routine-id> [--yes] [--dry-run] [--json]',
 ];
 
 const COMMANDS = ['list', 'ls', 'get', 'create', 'run', 'delete'];
@@ -56,6 +57,7 @@ const ACP_RUNTIMES: ReadonlySet<string> = new Set([
 
 function printHelp(): void {
   process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n`);
+  process.stdout.write('--dry-run previews locally without contacting the service.\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +293,7 @@ async function cmdGet(ctx: CommandContext, args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     name: { type: 'string' },
     cron: { type: 'string' },
     'run-at': { type: 'string' },
@@ -312,8 +314,11 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     throw new UsageError('exactly one of --cron or --run-at is required');
   }
 
-  const client = await ctx.client();
   const agentRef = str(parsed, 'agent');
+  if (parsed.dryRun) return preview(ctx, 'routines create', agentRef ?? null, 'create an agent routine', {
+    schedule: cron !== undefined ? 'cron' : 'once', enabled: !parsed.values.disabled,
+  });
+  const client = await ctx.client();
   const body = {
     ...(agentRef ? { agentId: await resolveAgentRef(client.deployments, agentRef) } : {}),
     prompt,
@@ -337,9 +342,10 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 async function cmdDelete(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, { yes: { type: 'boolean', short: 'y', default: false } });
+  const parsed = parseAction(args, { yes: { type: 'boolean', short: 'y', default: false } });
   if (parsed.help) return printHelp();
   const routineId = onePositional(parsed, 'routine id');
+  if (parsed.dryRun) return preview(ctx, 'routines delete', routineId, 'delete routine');
   if (needsConfirmation(ctx, parsed.values.yes === true)) {
     if (!(await confirm(`Delete routine ${routineId}? [y/N] `))) {
       ctx.output.info('aborted');
@@ -383,7 +389,7 @@ function acpContentText(content: unknown): string {
 }
 
 async function cmdRunNow(ctx: CommandContext, args: string[]): Promise<void> {
-  const parsed = parseCommandArgs(args, {
+  const parsed = parseAction(args, {
     wait: { type: 'boolean', short: 'w', default: false },
     timeout: { type: 'string' },
   });
@@ -391,6 +397,9 @@ async function cmdRunNow(ctx: CommandContext, args: string[]): Promise<void> {
   const routineId = onePositional(parsed, 'routine id');
   const wait = parsed.values.wait === true;
   const timeoutMs = secondsFlag(parsed, 'timeout', DEFAULT_RUN_TIMEOUT_SECONDS);
+  if (parsed.dryRun) return preview(ctx, 'routines run', routineId, 'run routine', {
+    wait, timeout_seconds: timeoutMs / 1000,
+  });
 
   const client = await ctx.client();
   const routine = await api('get routine', () => client.routines.get(routineId));

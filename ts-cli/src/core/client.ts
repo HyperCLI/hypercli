@@ -22,10 +22,11 @@ import {
 } from '@hypercli.com/sdk';
 
 /** Lazily-built singleton for CommandContext.client(). */
-export function lazyClient(): () => Promise<HyperCLI> {
+export function lazyClient(beforeCreate?: () => void): () => Promise<HyperCLI> {
   let cached: HyperCLI | undefined;
   return async () => {
     if (!cached) {
+      beforeCreate?.();
       cached = new HyperCLI({
         apiKey: getApiKey(),
         agentApiKey: getAgentApiKey(),
