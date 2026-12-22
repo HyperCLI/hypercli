@@ -7,13 +7,20 @@ related_skills:
   - hypercli-flows
 description: >
   Upload, inspect, download, and delete arbitrary account files in private
-  30-day storage (hyper files), search session memory, inspect history, and
-  request summary rebuilds. Use for hyper files and hyper memory commands. For media flow discovery, submission, and render tracking,
-  use hypercli-flows.
+  30-day storage (hyper files), stat, list, download, publish, convert,
+  summarize, share, and sync the durable published files of a platform
+  session (hyper files with --session-id), and search session memory,
+  inspect history, and request summary rebuilds. Use for hyper files and
+  hyper memory commands. For media flow discovery, submission, and render
+  tracking, use hypercli-flows.
 commands:
   - hyper files upload ./reference.png
   - hyper files get <file-id>
   - hyper files download-url <file-id>
+  - hyper files ls research/ --session-id <session-id> --json
+  - hyper files stat research/report.pdf --session-id <session-id> --json
+  - hyper files upload ./report.pdf --dest research/report.pdf --session-id <session-id> --json
+  - hyper files sync --session-id <session-id> --dest files --json
   - hyper memory search "launch notes" --session-id <session-id> --json
   - hyper memory summary <session-id> --json
   - hyper memory chunks <session-id> --limit 50 --json
@@ -41,6 +48,14 @@ references are:
 | Inspect a file | `hyper files get <id> [--json]` | Remote read; metadata, state, and retention expiry |
 | Resolve a download link | `hyper files download-url <id> [--json]` | Remote read; prints a time-limited signed URL |
 | Delete a file | `hyper files delete <id> [--yes] [--json]` | Remote, permanent deletion |
+| List session files | `hyper files ls [prefix] [--session-id ID] [--json]` | Remote read of the selected session's published files |
+| Inspect a session file | `hyper files stat <path-or-file-id> [--session-id ID] [--revision ID] [--json]` | Remote read; committed revision metadata |
+| Download a session file | `hyper files get <path-or-file-id> [--session-id ID] [--markdown] [--part N] [--out PATH] [--json]` | Local write; original or one Markdown part |
+| Publish into a session | `hyper files upload <path> --dest REL [--session-id ID] [--json]` | Remote, publication-committed |
+| Sync a session | `hyper files sync [--dest DIR] [--prefix P] [--session-id ID] [--overwrite] [--rm] [--json]` | Local write; one explicit pull |
+| Convert to Markdown | `hyper files tomd <path-or-file-id> [--session-id ID] [--json]` | Remote; queues conversion once |
+| Summarize a session file | `hyper files summarize <path-or-file-id> [--session-id ID] [--json]` | Remote; queues one full summarization |
+| Share a session file | `hyper files share <path-or-file-id> [--session-id ID] [--ttl-seconds N] [--json]` | Remote; mints one expiring public link |
 | Search session memory | `hyper memory search <query...> [--session-id ID] [--agent-id ID] [--cursor CURSOR] [--limit N] [--json]` | Remote read |
 | Read a session summary | `hyper memory summary <ID> [--json]` | Remote read |
 | Read indexed chunks | `hyper memory chunks <ID> [--cursor CURSOR] [--limit N] [--json]` | Remote read |
@@ -52,6 +67,8 @@ references are:
 | Need | Surface |
 | --- | --- |
 | Arbitrary private account files (30-day retention, 100 MB request budget, signed downloads, or flow/tool inputs) | `hyper files` |
+| Durable published conversation files, shared with every session member | `hyper files` with `--session-id` |
+
 | Indexed session memory, summaries, and recent conversation history | `hyper memory` |
 
 Platform file IDs and session IDs are distinct. Memory commands use the remote session-memory API.
@@ -82,6 +99,40 @@ downloading tool and never paste it into a reply or a log.
 `delete` asks for confirmation unless `--yes` (or `--json`); deletion is
 permanent and breaks any pending flow or caller still referencing that file
 ID. Resolve the exact ID and check its use before approval.
+
+## Session files
+
+With a platform session selected (`--session-id`, or the `HYPER_SESSION_ID`
+worker binding), `hyper files` operates on that session's durable published
+files: every current member sees every published file.
+
+```bash
+hyper files ls research/ --session-id <session-id>
+hyper files stat research/report.pdf --session-id <session-id> --json
+hyper files get research/report.pdf --session-id <session-id>
+hyper files upload ./report.pdf --dest research/report.pdf --session-id <session-id>
+hyper files sync --session-id <session-id> --dest files --prefix research/reports
+```
+
+- Session selection is flags-only: `--id`/`--session-id` wins over
+  `HYPER_SESSION_ID`, conflicting selectors are rejected, and the positional
+  is a session-relative path or file UUID, never a session ID. `--account`
+  stays on account files inside a bound environment.
+- `ls` lists the session's published files (`--summarized`, `--modified-since`,
+  `--sort modified --desc`, `--limit`); `stat` reads one file's committed
+  metadata. Human output shows relative ages; `--json` keeps exact UTC.
+- `get` downloads the original, or one committed Markdown part with
+  `--markdown --part N`. `upload --dest` publishes a local file and returns
+  only after the backend commits the publication.
+- `tomd` and `summarize` are the only operations that queue conversion or
+  summarization; read their status back with `stat`.
+- `sync` runs once: it writes missing files, skips unchanged ones, reports
+  conflicts unless `--overwrite`, and with `--rm` prunes only unchanged
+  previously synced paths absent from the complete listing. A repeat run
+  with no changes is a no-op.
+- `share` mints one expiring public link (default seven days). The link
+  prints only from the explicit share command; never paste it into a reply or
+  a log.
 
 ## Session memory
 

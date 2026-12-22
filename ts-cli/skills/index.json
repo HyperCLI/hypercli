@@ -289,11 +289,15 @@
     },
     {
       "name": "hypercli-knowledge",
-      "description": "Upload, inspect, download, and delete arbitrary account files in private 30-day storage (hyper files), search session memory, inspect history, and request summary rebuilds. Use for hyper files and hyper memory commands. For media flow discovery, submission, and render tracking, use hypercli-flows.",
+      "description": "Upload, inspect, download, and delete arbitrary account files in private 30-day storage (hyper files), stat, list, download, publish, convert, summarize, share, and sync the durable published files of a platform session (hyper files with --session-id), and search session memory, inspect history, and request summary rebuilds. Use for hyper files and hyper memory commands. For media flow discovery, submission, and render tracking, use hypercli-flows.",
       "commands": [
         "hyper files upload ./reference.png",
         "hyper files get <file-id>",
         "hyper files download-url <file-id>",
+        "hyper files ls research/ --session-id <session-id> --json",
+        "hyper files stat research/report.pdf --session-id <session-id> --json",
+        "hyper files upload ./report.pdf --dest research/report.pdf --session-id <session-id> --json",
+        "hyper files sync --session-id <session-id> --dest files --json",
         "hyper memory search \"launch notes\" --session-id <session-id> --json",
         "hyper memory summary <session-id> --json",
         "hyper memory chunks <session-id> --limit 50 --json",

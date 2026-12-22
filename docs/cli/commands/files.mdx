@@ -1,9 +1,11 @@
 ---
 title: hyper files
-description: Upload arbitrary files to private account storage, inspect metadata, resolve signed download links, and delete files.
+description: Upload arbitrary files to private account storage, inspect metadata, resolve signed download links, and delete files — and stat, list, transfer, convert, summarize, share, and sync the durable published files of a platform session.
 ---
 
 `hyper files` stores arbitrary account-owned files in private product storage with 30-day retention and a 100 MB HTTP request-body budget. An upload preserves its original file name and can be used on its own (for storage and signed downloads) or passed by file ID to flows and tools.
+
+With a platform session selected (`--session-id`, or the `HYPER_SESSION_ID` worker binding), the same `hyper files` group operates on that session's durable published files: every current member sees every published file, on any owner's Runner. `--account` forces account-file mode inside a bound environment.
 
 ## Commands
 
@@ -13,10 +15,18 @@ description: Upload arbitrary files to private account storage, inspect metadata
 | `hyper files get <file-id>` | Shows a file's metadata, state, and retention expiry | Read-only |
 | `hyper files download-url <file-id>` | Prints a fresh signed download link | Read-only |
 | `hyper files delete <file-id> --yes` | Removes a file permanently | Deletes |
+| `hyper files ls [prefix] --session-id ID` | Lists the session's published files | Read-only |
+| `hyper files stat <path-or-file-id> --session-id ID` | Shows one session file's committed metadata | Read-only |
+| `hyper files get <path-or-file-id> --session-id ID` | Downloads the original or one Markdown part | Local write |
+| `hyper files upload ./report.pdf --dest research/report.pdf --session-id ID` | Publishes a local file into the session | Publishes |
+| `hyper files sync --session-id ID` | One explicit pull of the session's files into a directory | Local write |
+| `hyper files tomd <path-or-file-id> --session-id ID` | Queues Markdown conversion for one file | Queues conversion |
+| `hyper files summarize <path-or-file-id> --session-id ID` | Queues summarization for one file | Queues summary |
+| `hyper files share <path-or-file-id> --session-id ID` | Mints one expiring public link | Mints a link |
 
 No command is hidden from `hyper files --help`, and there is no `download` command: the CLI prints a link, and you download from it with any HTTP tool. Every command accepts `--json`.
 
-A file ID is printed by `upload` or returned as a render's `result_file_id`. `get`, `download-url` and `delete` take the full ID.
+A file ID is printed by `upload` or returned as a render's `result_file_id`. `get`, `download-url` and `delete` take the full ID. Session commands take a session-relative path or a file UUID — never a session ID.
 
 ## Upload a file
 
@@ -58,6 +68,71 @@ On an interactive terminal, `delete` asks for confirmation. `--yes` (`-y`) skips
 
 `get --json` includes `expiresAt`, the 30-day retention deadline. Routine output from `upload` and `get` never includes a download link; only `download-url` prints one.
 
+## Session files
+
+A platform session's files are durable and published: every current member —
+including agents on other owners' Runners and late joiners — sees every
+published file. Session selection is flags-only:
+
+- `--id <uuid>` (or its alias `--session-id`) wins over the `HYPER_SESSION_ID`
+  worker binding; conflicting selectors are rejected. The positional argument
+  is always a session-relative path or a file UUID, never a session ID.
+- `--account` keeps `get`/`upload` on account files inside a bound
+  environment. The session-only commands (`ls`, `stat`, `sync`, `tomd`,
+  `summarize`, `share`) reject it.
+- Human table output shows relative ages (`2h ago`); `--json` keeps exact UTC
+  timestamps.
+
+```bash
+hyper files ls research/ --session-id <session-id>
+hyper files ls research/ --summarized --modified-since 24h --sort modified --desc --limit 5
+hyper files stat research/report.pdf --session-id <session-id> --json
+hyper files get research/report.pdf --session-id <session-id>
+hyper files get research/report.pdf --session-id <session-id> --markdown --part 2
+hyper files upload ./report.pdf --dest research/report.pdf --session-id <session-id>
+```
+
+- `stat` resolves a path (or file UUID) to its current revision and returns
+  metadata even when the file was never synced locally: identity, size,
+  SHA-256, uploader, timestamps, summary and conversion state
+  (`notrun`/`queued`/`running`/`errored`/`done`), and committed Markdown part
+  count. It never downloads bytes or starts processing.
+- `get` writes the original next to your working directory (`--out` overrides)
+  and reports the local path, revision, conversion state, and available parts.
+  `--markdown --part N` fetches one committed, ordered Markdown part.
+- `upload --dest` is the explicit publish: it returns only after the backend
+  commits the publication, with the uploader's identity recorded on the
+  revision.
+- `tomd` and `summarize` are the only operations that queue conversion or
+  summarization. Both are one-at-a-time requests; read status back with
+  `stat` and retry explicitly after `errored`.
+- `share` mints one expiring public link (default and cap: seven days, user
+  principals only). The link prints **only** from this command and is
+  redacted from every error message; treat it as a credential.
+
+### Sync
+
+`sync` runs once, pulling the session's published originals into
+`files/<session-id>` (`--dest` overrides):
+
+```bash
+hyper files sync --session-id <session-id> --prefix research/reports
+hyper files sync --prefix research/reports --overwrite --rm
+```
+
+- By default it writes missing files only and reports conflicts.
+  `--overwrite` permits atomic replacement of differing local files; neither
+  flag implies the other. `--prefix` matches a directory boundary
+  (`research` excludes `research-old`).
+- `--rm` prunes only unchanged, previously synced local files that are absent
+  from the complete authorized listing. Local edits, untracked files, sibling
+  prefixes and other sessions are preserved. A missing or invalid local
+  tracking manifest, a listing that changes mid-run, or any transfer failure
+  blocks pruning — the report says so.
+- The report carries five buckets: written, unchanged, conflicting, removed,
+  failed. Symlinks are never followed or written through. A repeat run with
+  no changes is a no-op.
+
 ## When something goes wrong
 
 - **Stop on `401` or `403`.** The key was rejected or lacks access to files. Fix the credential (see [Diagnosing 401 errors](/cli/configuration#diagnosing-401-errors)); retrying does not help.
@@ -66,3 +141,6 @@ On an interactive terminal, `delete` asks for confirmation. `--yes` (`-y`) skips
 - **`upload <id> did not become ready`.** The file exists remotely. Check it with `get` before uploading it again.
 - **`failed to resolve download`.** The file is missing, expired, or not yours.
 - **`hyper files --help` disagrees with this page.** Follow the help and report the difference.
+- **Session-only commands without a session.** `ls`, `stat`, `sync`, `tomd`, `summarize` and `share` need `--id`/`--session-id` or `HYPER_SESSION_ID`. Nothing is guessed.
+- **`conversion is not committed`.** `tomd_status` is not `done`; request conversion explicitly with `hyper files tomd` and read the status back with `stat`.
+- **Sync pruned nothing with `--rm`.** The run's report names the blocked prune (invalid tracking manifest, a changed listing, or a transfer failure). Nothing was deleted.

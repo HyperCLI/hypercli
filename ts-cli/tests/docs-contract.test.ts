@@ -176,4 +176,48 @@ describe('TS CLI documentation and generated skill contract', () => {
     expect(ownership.manifests['py-sdk/pyproject.toml']).toBe('app');
     expect(ownership.manifests['ts-cli/package.json']).toBe('app');
   });
+
+  it('publishes the session files surface with flags-only session selection', () => {
+    const page = read('docs/cli/commands/files.mdx');
+    for (const contract of [
+      'hyper files ls [prefix] --session-id ID',
+      'hyper files stat <path-or-file-id> --session-id ID',
+      'hyper files upload ./report.pdf --dest research/report.pdf --session-id ID',
+      'hyper files sync --session-id ID',
+      'hyper files tomd <path-or-file-id> --session-id ID',
+      'hyper files summarize <path-or-file-id> --session-id ID',
+      'hyper files share <path-or-file-id> --session-id ID',
+      'never a session ID',
+      '`--account` forces account-file mode inside a bound environment',
+      'exact UTC',
+      'changes is a no-op',
+    ]) expect(page, `files page missing ${contract}`).toContain(contract);
+    expect(read('skills/hypercli-knowledge/SKILL.md')).toContain('hyper files sync --session-id <session-id>');
+    const knowledge = JSON.parse(read('ts-cli/skills/hypercli-knowledge.json'));
+    expect(knowledge.commands).toEqual(expect.arrayContaining([
+      'hyper files ls research/ --session-id <session-id> --json',
+      'hyper files stat research/report.pdf --session-id <session-id> --json',
+      'hyper files sync --session-id <session-id> --dest files --json',
+    ]));
+    expect(knowledge.markdown).toContain('Session selection is flags-only');
+    const index = JSON.parse(read('ts-cli/skills/index.json'));
+    const entry = index.skills.find((skill: { name: string }) => skill.name === 'hypercli-knowledge');
+    expect(entry.commands).toContain('hyper files ls research/ --session-id <session-id> --json');
+  });
+
+  it('pins the session files stat contract against the shared cross-language fixture', () => {
+    const fixture = JSON.parse(read('rs-sdk/tests/fixtures/session-files-contract.json'));
+    expect(fixture.processing_states).toEqual(['notrun', 'queued', 'running', 'errored', 'done']);
+    expect(fixture.stat_fields).toContain('uploaded_by');
+    expect(fixture.stat_fields).toContain('tomd_status');
+    expect(fixture.stat_fields).toContain('part_count');
+    expect(fixture.empty_list_fields).toEqual(['keywords']);
+    expect(fixture.uploaded_by_variants).toHaveLength(2);
+    for (const path of ['ts-sdk/tests/session-files-contract.test.ts']) {
+      expect(read(path), path).toContain('session-files-contract.json');
+    }
+    for (const path of ['py-sdk/tests/test_session_files.py', 'rs-sdk/tests/session_files.rs']) {
+      expect(read(path), path).toContain(fixture.stat_example_user.session_id);
+    }
+  });
 });
