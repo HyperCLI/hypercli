@@ -4280,6 +4280,35 @@ mod file_transport_tests;
 
 #[cfg(test)]
 mod tests {
+    fn client_with_empty_key() -> HyperCliClient {
+        HyperCliClient::new_with_product_api_base(
+            ClientConfig {
+                api_base: Url::parse("https://control.invalid/agents").unwrap(),
+                api_key: String::new().into(),
+                timeout: None,
+                trace_file: None,
+            },
+            Url::parse("https://product.invalid").unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn resolved_routines_rejects_empty_api_key() {
+        assert!(matches!(
+            client_with_empty_key().routines(),
+            Err(crate::routines::RoutinesApiError::MissingApiKey)
+        ));
+    }
+
+    #[test]
+    fn resolved_workspaces_rejects_empty_api_key() {
+        assert!(matches!(
+            client_with_empty_key().workspaces(),
+            Err(crate::workspaces::WorkspacesApiError::MissingApiKey)
+        ));
+    }
+
     #[tokio::test]
     async fn resolved_sibling_clients_share_agents_routing_auth_and_transport() {
         let mut server = mockito::Server::new_async().await;
@@ -4315,8 +4344,10 @@ mod tests {
                 .default_headers(headers),
         )
         .unwrap();
-        assert!(client.routines().list(None).await.unwrap().is_empty());
-        assert!(client.workspaces().list().await.unwrap().is_empty());
+        let routines = client.routines().unwrap();
+        let workspaces = client.workspaces().unwrap();
+        assert!(routines.list(None).await.unwrap().is_empty());
+        assert!(workspaces.list().await.unwrap().is_empty());
         for mock in mocks {
             mock.assert_async().await;
         }

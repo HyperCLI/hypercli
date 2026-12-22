@@ -273,13 +273,21 @@ pub struct RoutinesApiClient {
 
 impl HyperCliClient {
     /// Use the resolved Agents origin, credential and async HTTP transport.
-    pub fn routines(&self) -> RoutinesApiClient {
-        RoutinesApiClient {
+    pub fn routines(&self) -> Result<RoutinesApiClient, RoutinesApiError> {
+        validate_api_key(&self.api_key)?;
+        Ok(RoutinesApiClient {
             api_base: self.sibling_api_base("routines"),
             api_key: self.api_key.clone(),
             http: self.async_http.clone(),
-        }
+        })
     }
+}
+
+fn validate_api_key(api_key: &SecretString) -> Result<(), RoutinesApiError> {
+    if api_key.expose_secret().is_empty() {
+        return Err(RoutinesApiError::MissingApiKey);
+    }
+    Ok(())
 }
 
 impl RoutinesApiClient {
@@ -296,9 +304,7 @@ impl RoutinesApiClient {
             return Err(RoutinesApiError::InvalidBaseUrl);
         }
         let api_key = api_key.into();
-        if api_key.expose_secret().is_empty() {
-            return Err(RoutinesApiError::MissingApiKey);
-        }
+        validate_api_key(&api_key)?;
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())

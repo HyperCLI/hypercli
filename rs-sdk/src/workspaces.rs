@@ -858,14 +858,22 @@ pub struct WorkspacesApiClient {
 
 impl HyperCliClient {
     /// Use the resolved Agents origin, credential and async HTTP transport.
-    pub fn workspaces(&self) -> WorkspacesApiClient {
-        WorkspacesApiClient {
+    pub fn workspaces(&self) -> Result<WorkspacesApiClient, WorkspacesApiError> {
+        validate_api_key(&self.api_key)?;
+        Ok(WorkspacesApiClient {
             api_base: self.sibling_api_base("workspaces"),
             api_key: self.api_key.clone(),
             http: self.async_http.clone(),
             upload_timeout: self.request_timeout.max(DEFAULT_UPLOAD_TIMEOUT),
-        }
+        })
     }
+}
+
+fn validate_api_key(api_key: &SecretString) -> Result<(), WorkspacesApiError> {
+    if api_key.expose_secret().is_empty() {
+        return Err(WorkspacesApiError::MissingApiKey);
+    }
+    Ok(())
 }
 
 impl WorkspacesApiClient {
@@ -886,9 +894,7 @@ impl WorkspacesApiClient {
             return Err(WorkspacesApiError::InvalidBaseUrl);
         }
         let api_key = api_key.into();
-        if api_key.expose_secret().is_empty() {
-            return Err(WorkspacesApiError::MissingApiKey);
-        }
+        validate_api_key(&api_key)?;
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -1650,7 +1656,7 @@ mod tests {
                 Url::parse("https://product.invalid").unwrap(),
             )
             .unwrap();
-            let workspaces = client.workspaces();
+            let workspaces = client.workspaces().unwrap();
             assert_eq!(
                 workspaces.base_url().as_str(),
                 "https://control.invalid/workspaces"
