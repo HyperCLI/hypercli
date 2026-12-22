@@ -68,7 +68,6 @@ references are:
 | --- | --- |
 | Arbitrary private account files (30-day retention, 100 MB request budget, signed downloads, or flow/tool inputs) | `hyper files` |
 | Durable published conversation files, shared with every session member | `hyper files` with `--session-id` |
-
 | Indexed session memory, summaries, and recent conversation history | `hyper memory` |
 
 Platform file IDs and session IDs are distinct. Memory commands use the remote session-memory API.

@@ -311,8 +311,8 @@
         "hypercli-flows"
       ],
       "firstrun_path": ".hypercli/skills/hypercli-knowledge/.firstrun",
-      "sha256": "b7be0a6e1423d6ab3bd1e7d985db05c726ceb99ada4c787a3629b1e561fd8b0f",
-      "bytes": 8005
+      "sha256": "4886e7ced5306bfeeb0f3c986f52da2973849d167e3994629f5d112e32e0cb0d",
+      "bytes": 8004
     },
     {
       "name": "hypercli-voice",
