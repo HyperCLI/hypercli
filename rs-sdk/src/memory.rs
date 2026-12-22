@@ -263,6 +263,28 @@ pub struct MemoryApiClient {
     http: reqwest::Client,
 }
 
+impl crate::HyperCliClient {
+    /// Use the selected Agents endpoint and its authenticated async transport.
+    pub fn memory(&self) -> Result<MemoryApiClient, MemoryApiError> {
+        validate_api_key(&self.api_key)?;
+        let mut api_base = self.api_base.clone();
+        api_base.set_query(None);
+        api_base.set_fragment(None);
+        Ok(MemoryApiClient {
+            api_base,
+            api_key: self.api_key.clone(),
+            http: self.async_http.clone(),
+        })
+    }
+}
+
+fn validate_api_key(api_key: &SecretString) -> Result<(), MemoryApiError> {
+    if api_key.expose_secret().is_empty() {
+        return Err(MemoryApiError::MissingApiKey);
+    }
+    Ok(())
+}
+
 impl MemoryApiClient {
     pub fn new(api_base: Url, api_key: impl Into<SecretString>) -> Result<Self, MemoryApiError> {
         Self::with_timeout(api_base, api_key, DEFAULT_TIMEOUT)
@@ -277,9 +299,7 @@ impl MemoryApiClient {
             return Err(MemoryApiError::InvalidBaseUrl);
         }
         let api_key = api_key.into();
-        if api_key.expose_secret().is_empty() {
-            return Err(MemoryApiError::MissingApiKey);
-        }
+        validate_api_key(&api_key)?;
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())

@@ -4291,6 +4291,14 @@ mod tests {
     }
 
     #[test]
+    fn resolved_memory_rejects_empty_api_key() {
+        assert!(matches!(
+            client_with_empty_key().memory(),
+            Err(crate::memory::MemoryApiError::MissingApiKey)
+        ));
+    }
+
+    #[test]
     fn resolved_routines_rejects_empty_api_key() {
         assert!(matches!(
             client_with_empty_key().routines(),
@@ -4307,8 +4315,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolved_sibling_clients_share_agents_routing_auth_and_transport() {
+    async fn resolved_clients_share_agents_routing_auth_and_transport() {
         let mut server = mockito::Server::new_async().await;
+        let summary = server
+            .mock("GET", "/tenant/agents/v1/agents/sessions/test/summary")
+            .match_header("authorization", "Bearer synthetic")
+            .match_header("x-test-transport", "parent")
+            .with_body(r#"{"session_id":"test"}"#)
+            .create_async()
+            .await;
         let mut mocks = Vec::new();
         for path in ["/tenant/agents/v1/routines", "/tenant/agents/v1/workspaces"] {
             mocks.push(
@@ -4343,6 +4358,9 @@ mod tests {
         .unwrap();
         let routines = client.routines().unwrap();
         let workspaces = client.workspaces().unwrap();
+        let memory = client.memory().unwrap();
+        assert_eq!(memory.get_summary("test").await.unwrap().session_id, "test");
+        summary.assert_async().await;
         assert!(routines.list(None).await.unwrap().is_empty());
         assert!(workspaces.list().await.unwrap().is_empty());
         for mock in mocks {
