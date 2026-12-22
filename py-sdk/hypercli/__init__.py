@@ -36,7 +36,7 @@ from .jobs import (
 )
 from .billing import TopUpCheckoutSession, TopUpCodeBalance, TopUpCodeRedemption, TransactionList
 from .renders import Render, RenderStatus
-from .voice import VoiceAPI
+from .voice import TranscriptionResult, VoiceAPI
 from .voice_stream import VoiceChunk, VoiceSession, VoiceStreamError
 from .voice_transcription import (
     TalkAssessment, TalkControlAction, TalkControlPosition, TalkEvent, TalkOutcome, TalkSealRequested,
@@ -333,6 +333,7 @@ __all__ = [
     "Render",
     "RenderStatus",
     "VoiceAPI",
+    "TranscriptionResult",
     "VoiceChunk",
     "VoiceSession",
     "VoiceStreamError",

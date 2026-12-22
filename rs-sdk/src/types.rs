@@ -500,43 +500,109 @@ pub struct HyperAgentSubscriptionUser {
 /// Effective entitlement and recurring-subscription summary, returned by
 /// `GET {agents}/subscriptions/summary` (and `GET {agents}/entitlements`).
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(from = "SubscriptionSummaryWire")]
 pub struct HyperAgentSubscriptionSummary {
-    #[serde(default)]
+    /// Slot inventory was supplied without either active count. Plan status is unknown.
+    pub inventory_only: bool,
+    /// Billing fields supplied by the server, including explicitly null values.
+    pub reported_billing_fields: Vec<&'static str>,
     pub effective_plan_id: String,
-    #[serde(default)]
     pub current_subscription_id: Option<String>,
-    #[serde(default)]
     pub current_entitlement_id: Option<String>,
-    #[serde(default)]
     pub pooled_tpm_limit: u64,
-    #[serde(default)]
     pub pooled_rpm_limit: u64,
-    #[serde(default)]
     pub pooled_tpd: u64,
-    #[serde(default)]
     pub slot_inventory: BTreeMap<String, AgentSlotInventory>,
-    #[serde(default)]
     pub billing_reset_at: Option<String>,
-    #[serde(default)]
     pub active_subscription_count: u32,
-    #[serde(default)]
     pub active_entitlement_count: u32,
-    #[serde(default)]
     pub entitlements: HyperAgentEntitlementsSummary,
-    #[serde(default)]
     pub entitlement_items: Vec<HyperAgentEntitlement>,
-    #[serde(default)]
     pub active_subscriptions: Vec<HyperAgentSubscription>,
-    #[serde(default)]
     pub subscriptions: Vec<HyperAgentSubscription>,
-    #[serde(default)]
     pub user: HyperAgentSubscriptionUser,
-    #[serde(default)]
     pub agent_slots: Vec<AgentSlot>,
+}
+
+// The outer option distinguishes a missing field from an explicit null.
+fn reported<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SubscriptionSummaryWire {
+    effective_plan_id: String,
+    #[serde(deserialize_with = "reported")]
+    current_subscription_id: Option<Option<String>>,
+    #[serde(deserialize_with = "reported")]
+    current_entitlement_id: Option<Option<String>>,
+    pooled_tpm_limit: u64,
+    pooled_rpm_limit: u64,
+    pooled_tpd: u64,
+    slot_inventory: Option<BTreeMap<String, AgentSlotInventory>>,
+    #[serde(deserialize_with = "reported")]
+    billing_reset_at: Option<Option<String>>,
+    active_subscription_count: Option<u32>,
+    active_entitlement_count: Option<u32>,
+    entitlements: HyperAgentEntitlementsSummary,
+    #[serde(deserialize_with = "reported")]
+    entitlement_items: Option<Option<Vec<HyperAgentEntitlement>>>,
+    active_subscriptions: Vec<HyperAgentSubscription>,
+    subscriptions: Vec<HyperAgentSubscription>,
+    user: HyperAgentSubscriptionUser,
+    agent_slots: Vec<AgentSlot>,
+}
+
+impl From<SubscriptionSummaryWire> for HyperAgentSubscriptionSummary {
+    fn from(wire: SubscriptionSummaryWire) -> Self {
+        let reported_billing_fields = [
+            ("entitlement_items", wire.entitlement_items.is_some()),
+            (
+                "current_subscription_id",
+                wire.current_subscription_id.is_some(),
+            ),
+            ("billing_reset_at", wire.billing_reset_at.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+        .collect();
+        let current_subscription_id = wire.current_subscription_id.flatten();
+        Self {
+            inventory_only: wire.slot_inventory.is_some()
+                && wire.active_subscription_count.is_none()
+                && wire.active_entitlement_count.is_none(),
+            reported_billing_fields,
+            effective_plan_id: wire.effective_plan_id,
+            current_entitlement_id: wire
+                .current_entitlement_id
+                .unwrap_or_else(|| current_subscription_id.clone()),
+            current_subscription_id,
+            pooled_tpm_limit: wire.pooled_tpm_limit,
+            pooled_rpm_limit: wire.pooled_rpm_limit,
+            pooled_tpd: wire.pooled_tpd,
+            slot_inventory: wire.slot_inventory.unwrap_or_default(),
+            billing_reset_at: wire.billing_reset_at.flatten(),
+            active_subscription_count: wire.active_subscription_count.unwrap_or_default(),
+            active_entitlement_count: wire
+                .active_entitlement_count
+                .or(wire.active_subscription_count)
+                .unwrap_or_default(),
+            entitlements: wire.entitlements,
+            entitlement_items: wire.entitlement_items.flatten().unwrap_or_default(),
+            active_subscriptions: wire.active_subscriptions,
+            subscriptions: wire.subscriptions,
+            user: wire.user,
+            agent_slots: wire.agent_slots,
+        }
+    }
 }
 
 impl HyperAgentSubscriptionSummary {
     /// Whether any subscription or direct entitlement is currently active.
+    /// Check `inventory_only` first when distinguishing unknown from inactive.
     pub fn has_active_plan(&self) -> bool {
         self.active_subscription_count > 0 || self.active_entitlement_count > 0
     }
@@ -1943,11 +2009,38 @@ pub struct DeploymentMeta {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Live route records may contain sensitive values and extensions beyond RouteConfig.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct DeploymentRouteMap(pub serde_json::Map<String, Value>);
+
+impl fmt::Debug for DeploymentRouteMap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("DeploymentRouteMap([REDACTED])")
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Deployment {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<DeploymentRouteMap>,
     #[serde(default)]
     pub handle: Option<String>,
     #[serde(default)]
@@ -2458,6 +2551,17 @@ pub struct AgentInferenceTargetMutation {
 }
 
 impl Deployment {
+    /// Live routes replace stored routes even when empty. Redact before display.
+    pub fn routes(&self) -> &serde_json::Map<String, Value> {
+        static EMPTY: std::sync::LazyLock<serde_json::Map<String, Value>> =
+            std::sync::LazyLock::new(serde_json::Map::new);
+        self.routes
+            .as_ref()
+            .map(|routes| &routes.0)
+            .or_else(|| self.launch_config.as_map().get("routes")?.as_object())
+            .unwrap_or(&EMPTY)
+    }
+
     /// True for new stable-tag deployments and legacy deployments that only
     /// carry the per-agent Buzz public-key tag.
     pub fn is_buzz_managed(&self) -> bool {
@@ -2668,6 +2772,11 @@ pub struct RuntimeIdentity {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthMe {
     pub user_id: String,
+    pub orchestra_user_id: Option<String>,
+    pub external_id: Option<String>,
+    pub privy_user_id: Option<String>,
+    pub wallet_address: Option<String>,
+    pub user_type: Option<String>,
     pub team_id: String,
     pub plan_id: String,
     pub email: Option<String>,
@@ -2686,6 +2795,13 @@ pub struct AuthMe {
 #[derive(Deserialize)]
 struct AuthMeWire {
     user_id: String,
+    orchestra_user_id: Option<String>,
+    external_id: Option<String>,
+    privy_user_id: Option<String>,
+    wallet_address: Option<String>,
+    turnkey_org_id: Option<String>,
+    user_type: Option<String>,
+    runtime_agent_id: Option<String>,
     #[serde(default)]
     team_id: String,
     #[serde(default)]
@@ -2732,6 +2848,24 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
         D: serde::Deserializer<'de>,
     {
         let wire = AuthMeWire::deserialize(deserializer)?;
+        let nonempty = |s: &String| !s.is_empty();
+        let privy_user_id = wire.privy_user_id.filter(nonempty);
+        let wallet_address = wire.wallet_address.filter(nonempty);
+        let external_id = wire
+            .external_id
+            .filter(nonempty)
+            .or_else(|| privy_user_id.clone())
+            .or_else(|| {
+                wallet_address
+                    .as_ref()
+                    .map(|address| format!("wallet:{}", address.to_lowercase()))
+            })
+            .or_else(|| {
+                wire.turnkey_org_id
+                    .filter(nonempty)
+                    .map(|id| format!("turnkey:{id}"))
+            })
+            .or_else(|| (!wire.user_id.is_empty()).then(|| format!("orchestra:{}", wire.user_id)));
         let runtime = match wire.runtime {
             Some(Value::Object(object)) => {
                 let runtime = object
@@ -2743,6 +2877,7 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
                 let agent_id = object
                     .get("agent_id")
                     .and_then(Value::as_str)
+                    .or_else(|| object.get("agentId").and_then(Value::as_str))
                     .or(wire.agent_id.as_deref())
                     .map(ToOwned::to_owned);
                 if runtime.is_empty() {
@@ -2758,7 +2893,7 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
                 } else {
                     Some(RuntimeIdentity {
                         runtime,
-                        agent_id: wire.agent_id.clone(),
+                        agent_id: wire.agent_id.or(wire.runtime_agent_id),
                     })
                 }
             }
@@ -2766,6 +2901,11 @@ impl<'de> serde::Deserialize<'de> for AuthMe {
         };
         Ok(Self {
             user_id: wire.user_id,
+            orchestra_user_id: wire.orchestra_user_id.filter(nonempty),
+            external_id,
+            privy_user_id,
+            wallet_address,
+            user_type: wire.user_type.filter(nonempty),
             team_id: wire.team_id,
             plan_id: wire.plan_id,
             email: wire.email,
@@ -2887,22 +3027,70 @@ where
     })
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct AgentCapacity {
-    #[serde(default)]
     pub items: Vec<Deployment>,
-    #[serde(default)]
     pub total_agents: u32,
-    #[serde(default)]
     pub max_agents_per_account: u32,
-    #[serde(default)]
     pub running_agents: u32,
-    #[serde(default)]
     pub slots: BTreeMap<String, AgentSlotInventory>,
-    #[serde(default)]
     pub agent_slots: Vec<AgentSlot>,
-    #[serde(default)]
     pub pooled_tpd: u64,
+}
+
+impl<'de> Deserialize<'de> for AgentCapacity {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{value, MapAccess, SeqAccess, Visitor};
+
+        // Dispatch by shape so malformed rows retain their original decode errors.
+        struct Inventory;
+        impl<'de> Visitor<'de> for Inventory {
+            type Value = AgentCapacity;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a deployment array or an object containing items")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                let items = Vec::deserialize(value::SeqAccessDeserializer::new(seq))?;
+                Ok(AgentCapacity {
+                    total_agents: u32::try_from(items.len()).map_err(serde::de::Error::custom)?,
+                    items,
+                    ..Default::default()
+                })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                #[derive(Deserialize)]
+                struct Envelope {
+                    items: Vec<Deployment>,
+                    #[serde(default)]
+                    total_agents: u32,
+                    #[serde(default)]
+                    max_agents_per_account: u32,
+                    #[serde(default)]
+                    running_agents: u32,
+                    #[serde(default)]
+                    slots: BTreeMap<String, AgentSlotInventory>,
+                    #[serde(default)]
+                    agent_slots: Vec<AgentSlot>,
+                    #[serde(default)]
+                    pooled_tpd: u64,
+                }
+                let page = Envelope::deserialize(value::MapAccessDeserializer::new(map))?;
+                Ok(AgentCapacity {
+                    items: page.items,
+                    total_agents: page.total_agents,
+                    max_agents_per_account: page.max_agents_per_account,
+                    running_agents: page.running_agents,
+                    slots: page.slots,
+                    agent_slots: page.agent_slots,
+                    pooled_tpd: page.pooled_tpd,
+                })
+            }
+        }
+        deserializer.deserialize_any(Inventory)
+    }
 }
 
 impl AgentCapacity {

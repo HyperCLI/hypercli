@@ -1,15 +1,45 @@
 from __future__ import annotations
 
 """Voice API client."""
-import os
-from pathlib import Path
-from typing import TYPE_CHECKING, AsyncIterator, Literal
 import base64
+import json
+import mimetypes
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, AsyncIterator, Literal
+
+from .http import APIError, _retry_after_seconds, request_with_retry
 
 if TYPE_CHECKING:
     from .http import HTTPClient
     from .voice_stream import VoiceChunk, VoiceSession
     from .voice_transcription import VoiceTranscriptionSession
+
+
+@dataclass
+class TranscriptionResult:
+    """Transcript text and any additional fields returned by the service."""
+
+    text: str
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def _decode_transcription(body: bytes, content_type: str) -> TranscriptionResult:
+    mime = content_type.partition(";")[0].strip().lower()
+    try:
+        content = body.decode("utf-8")
+        if mime == "text/plain":
+            return TranscriptionResult(content)
+        if mime == "application/json":
+            data = json.loads(content)
+            if isinstance(data, dict):
+                text = data.pop("text", data.get("transcript"))
+                if isinstance(text, str):
+                    return TranscriptionResult(text, data)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    raise ValueError("Invalid transcription response")
 
 
 def _encode_reference_audio(ref_audio: bytes | str | Path) -> str:
@@ -40,6 +70,42 @@ class VoiceAPI:
 
     def __init__(self, http: "HTTPClient"):
         self._http = http
+
+    def transcribe(
+        self,
+        audio: bytes | str | Path,
+        *,
+        filename: str | None = None,
+        content_type: str | None = None,
+        language: str | None = None,
+        model: str | None = None,
+        response_format: Literal["json", "text"] | None = None,
+        prompt: str | None = None,
+        timeout: float | None = None,
+    ) -> TranscriptionResult:
+        """Transcribe encoded audio bytes or a local file in one multipart POST."""
+        if not isinstance(audio, bytes):
+            path = Path(audio)
+            filename = filename or path.name
+            audio = path.read_bytes()
+        filename = filename or "audio"
+        content_type = content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        if "\r" in content_type or "\n" in content_type:
+            raise ValueError("Invalid audio content type")
+        fields = {"language": language, "model": model, "response_format": response_format,
+                  "prompt": prompt}
+        response = request_with_retry(
+            "post", f"{self._http.base_url}/voice/transcribe",
+            headers={"Authorization": f"Bearer {self._http.api_key}"},
+            files={"file": (filename, audio, content_type)},
+            data={key: value for key, value in fields.items() if value is not None},
+            timeout=_resolve_voice_timeout(timeout), retries=1, follow_redirects=False,
+        )
+        if not response.is_success:
+            # An upstream error can echo credentials or private audio metadata.
+            raise APIError(response.status_code, "Voice transcription failed", method="POST",
+                           retry_after_seconds=_retry_after_seconds(response))
+        return _decode_transcription(response.content, response.headers.get("content-type", ""))
 
     def clone(
         self,

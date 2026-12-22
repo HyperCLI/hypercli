@@ -249,6 +249,7 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "TalkTerminalFailed",
         "TalkTerminalStopped",
         "TalkUpdate",
+        "TranscriptionResult",
         "User",
         "UserAPI",
         "VllmTotals",
