@@ -119,7 +119,6 @@ impl CreateDeploymentRequest {
             }
             HermesAgent | HermesAcp => {
                 req.env.insert("HERMES_CRON_ENABLED".into(), "1".into());
-                req.sync_exclude = Some(vec!["shared/**".into()]);
                 Some("ghcr.io/hypercli/hypercli-hermes:prod")
             }
             _ => {
