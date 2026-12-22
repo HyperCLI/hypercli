@@ -212,11 +212,9 @@ describe('HyperClaw agents SDK', () => {
       image: DEFAULT_OPENCLAW_IMAGE,
       sync_root: '/home/node',
       sync_exclude: expect.arrayContaining([
-        'shared/**',
         '.openclaw/npm/**/node_modules/**',
       ]),
       env: expect.objectContaining({
-        HYPER_WORKSPACES_DIR: '/home/node/shared',
         OPENCLAW_CRON_ENABLED: '1',
         OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN: '*',
       }),
@@ -251,11 +249,9 @@ describe('HyperClaw agents SDK', () => {
       image: DEFAULT_OPENCLAW_IMAGE,
       sync_root: '/home/node',
       sync_exclude: expect.arrayContaining([
-        'shared/**',
         '.openclaw/npm/**/node_modules/**',
       ]),
       env: expect.objectContaining({
-        HYPER_WORKSPACES_DIR: '/home/node/shared',
         OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN: '*',
       }),
       routes: {},
@@ -296,12 +292,10 @@ describe('HyperClaw agents SDK', () => {
       image: DEFAULT_OPENCLAW_IMAGE,
       sync_root: '/home/node',
       sync_exclude: expect.arrayContaining([
-        'shared/**',
         '.openclaw/npm/**/node_modules/**',
       ]),
       runtime_scopes: DEFAULT_AGENT_RUNTIME_SCOPES,
       env: expect.objectContaining({
-        HYPER_WORKSPACES_DIR: '/home/node/shared',
         OPENCLAW_CRON_ENABLED: '1',
         HYPER_DESKTOP_ENABLED: '1',
       }),
@@ -408,7 +402,7 @@ describe('HyperClaw agents SDK', () => {
     }), { retries: 1 });
   });
 
-  it('openclaw_acp launch accepts workspace sync launch options', async () => {
+  it('openclaw_acp launch injects no workspaces mirror env', async () => {
     const post = vi.fn().mockResolvedValue({
       runtime: 'openclaw_acp',
       id: 'agent-openclaw',
@@ -421,21 +415,10 @@ describe('HyperClaw agents SDK', () => {
       'https://api.dev.hypercli.com',
     );
 
-    await deployments.createAgent('openclaw_acp', {
-      name: 'test-agent',
-      dryRun: true,
-      workspacesSync: {
-        readyOnly: false,
-        workspace: 'team-knowledge',
-      },
-    });
+    await deployments.createAgent('openclaw_acp', { name: 'test-agent', dryRun: true });
 
-    expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
-      env: expect.objectContaining({
-        HYPER_WORKSPACES_DIR: '/home/node/shared',
-        HYPER_WORKSPACES_SYNC_WORKSPACE: 'team-knowledge',
-      }),
-    }), { retries: 1 });
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_DIR');
+    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_WORKSPACE');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_BOOT_SYNC');
     expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_READY_ONLY');
   });
@@ -492,25 +475,6 @@ describe('HyperClaw agents SDK', () => {
     }), { retries: 1 });
   });
 
-  it('openclaw_acp launch can disable workspace sync env defaults', async () => {
-    const post = vi.fn().mockResolvedValue({
-      runtime: 'openclaw_acp',
-      id: 'agent-openclaw',
-      user_id: 'user-1',
-      state: 'starting',
-    });
-    const deployments = new Deployments(
-      { post, get: vi.fn(), delete: vi.fn(), apiKey: 'hyper_api_test' } as any,
-      'sk-hyper-test',
-      'https://api.dev.hypercli.com',
-    );
-
-    await deployments.createAgent('openclaw_acp', { name: 'test-agent', workspacesSync: false, dryRun: true });
-
-    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_DIR');
-    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_BOOT_SYNC');
-    expect(post.mock.calls[0]?.[1].env).not.toHaveProperty('HYPER_WORKSPACES_SYNC_READY_ONLY');
-  });
 
   it('openclaw_acp launch replaces a caller-provided origin list with the wildcard', async () => {
     // The wildcard is the only value that lands reliably across desktop and

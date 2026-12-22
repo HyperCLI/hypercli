@@ -372,7 +372,6 @@ export {
   buildBrowserDesktopUrl,
   buildOpenClawMemoryIndexEnv,
   buildOpenClawCronEnv,
-  buildWorkspacesSyncEnv,
   buildOpenClawDesktopRoute,
   buildOpenClawTrustedProxiesEnv,
   startSlackOAuth,

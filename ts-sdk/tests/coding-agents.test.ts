@@ -129,10 +129,9 @@ describe('coding agents', () => {
       restart: false,
       runtime_scopes: DEFAULT_AGENT_RUNTIME_SCOPES,
     }), { retries: 1 });
-    const expectedEnv: Record<string, string> = {
-      HYPER_WORKSPACES_DIR: '/home/node/shared',
-    };
-    expect(post.mock.calls[0][1].env).toEqual(expectedEnv);
+    // The resident workspaces mirror is retired: the family env is empty and
+    // the create body may omit `env` entirely.
+    expect(post.mock.calls[0][1].env ?? {}).toEqual({});
     expect(post.mock.calls[0][1].routes).toEqual({});
     expect(post.mock.calls[0][1].secrets ?? {}).not.toHaveProperty('HYPER_ACP_WS_TOKEN');
     if (syncInclude === undefined) {
@@ -225,7 +224,7 @@ describe('coding agents', () => {
     expect(post.mock.calls[0][1].runtime_scopes).toEqual(['models:*']);
   });
 
-  it('honors a coding-agent Workspaces directory override', async () => {
+  it('honors a caller-supplied Workspaces directory override without injecting one', async () => {
     const post = vi.fn().mockResolvedValue(response('codex'));
     const deployments = new Deployments(
       { post } as unknown as HTTPClient,
@@ -322,7 +321,6 @@ describe('coding agents', () => {
     await deployments.createAgent('codex', {
       buzzEnabled: true,
       env: { CODEX_API_KEY: 'test-key' },
-      workspacesSync: { workspace: 'buzz' },
     });
 
     expect(post.mock.calls[0][1]).toMatchObject({
@@ -332,7 +330,6 @@ describe('coding agents', () => {
       restart: false,
       env: {
         CODEX_API_KEY: 'test-key',
-        HYPER_WORKSPACES_SYNC_WORKSPACE: 'buzz',
         RUST_LOG: DEFAULT_BUZZ_RUST_LOG,
         HYPER_ACP_WS_URL: 'wss://api.test.hypercli.com/ws',
       },
@@ -701,7 +698,7 @@ describe('coding agents', () => {
       sync_include: ['.pi', '.hypercli/skills', '.hypercli/personas'],
     });
     expect(DEFAULT_CODING_AGENT_SYNC_INCLUDES.pi).toEqual(['.pi', '.hypercli/skills', '.hypercli/personas']);
-    expect(post.mock.calls[0][1].env).not.toHaveProperty('HYPER_RUNTIME_HOME');
+    expect(post.mock.calls[0][1].env ?? {}).not.toHaveProperty('HYPER_RUNTIME_HOME');
     await deployments.createAgent('pi', {
       image: 'registry.example.test/pi:custom',
       command: ['/custom/hyper-acp'],
@@ -936,8 +933,8 @@ describe('runner process executor', () => {
     expect(body.runner).toEqual({ tags: ['linux', 'gpu'], runner_id: 'runner-1' });
     expect(body).not.toHaveProperty('image');
     // Env/default presets still flow: hyper-acp runs on the runner host.
-    expect(body.env.HYPER_ACP_PERMISSIONS).toBeUndefined();
-    expect(body.env.HYPER_WORKSPACES_DIR).toBe('/home/node/shared');
+    expect(body.env?.HYPER_ACP_PERMISSIONS).toBeUndefined();
+    expect(body.env?.HYPER_WORKSPACES_DIR).toBeUndefined();
   });
 
   it('carries the buzz plugin entrypoint for runner-process Buzz launches', async () => {
@@ -1029,11 +1026,10 @@ describe('runner process executor', () => {
       );
       const body = post.mock.calls[0][1];
       expect(body.command, runtime).toEqual(expected.process_argv);
-      if (expected.workspaces_sync_env) {
-        expect(body.env.HYPER_WORKSPACES_DIR, runtime).toBe('/home/node/shared');
-      } else {
-        expect(body.env.HYPER_WORKSPACES_DIR, runtime).toBeUndefined();
-      }
+      // The resident workspaces mirror is retired end to end: no runtime's
+      // family env carries HYPER_WORKSPACES_DIR anymore.
+      expect(expected.workspaces_sync_env, runtime).toBe(false);
+      expect(body.env?.HYPER_WORKSPACES_DIR, runtime).toBeUndefined();
     }
   });
 });

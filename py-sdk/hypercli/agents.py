@@ -224,9 +224,6 @@ OPENCLAW_MEMORY_SEARCH_ENV_DEFAULTS = {
     "OPENCLAW_MEMORY_SEARCH_SYNC_WATCH_DEBOUNCE_MS": "30000",
     "OPENCLAW_MEMORY_SEARCH_SYNC_INTERVAL_MINUTES": "0",
 }
-OPENCLAW_WORKSPACES_ENV_DEFAULTS = {
-    "HYPER_WORKSPACES_DIR": "/home/node/shared",
-}
 OPENCLAW_CRON_ENV_DEFAULTS = {
     "OPENCLAW_CRON_ENABLED": "1",
 }
@@ -241,7 +238,6 @@ HERMES_CRON_ENV_DEFAULTS = {
 # SDK does not inject them at create time; caller env remains the only
 # per-launch override.
 DEFAULT_OPENCLAW_SYNC_EXCLUDE = (
-    "shared/**",
     ".openclaw/npm/**/node_modules/**",
     ".openclaw/agents/**/agent/*.sqlite.memory-reindex-*",
     ".openclaw/agents/**/agent/*.sqlite.reindex-lock.sqlite*",
@@ -251,7 +247,7 @@ DEFAULT_OPENCLAW_SYNC_EXCLUDE = (
     ".openclaw/browser/**/GrShaderCache/**",
     ".openclaw/browser/**/optimization_guide_model_store/**",
 )
-DEFAULT_HERMES_AGENT_SYNC_EXCLUDE = ("shared/**",)
+DEFAULT_HERMES_AGENT_SYNC_EXCLUDE: tuple[str, ...] = ()
 LAUNCH_CONFIG_KEYS = frozenset(
     {
         "image",
@@ -693,32 +689,6 @@ def build_hermes_cron_env(enabled: bool | None = None) -> dict[str, str]:
     env = dict(HERMES_CRON_ENV_DEFAULTS)
     if enabled is not None:
         env["HERMES_CRON_ENABLED"] = _env_bool(enabled)
-    return env
-
-
-def build_openclaw_workspaces_sync_env(
-    workspaces_sync: dict | bool | None = None,
-) -> dict[str, str]:
-    """Build Workspaces directory environment variables.
-
-    These variables alone do not enable hosted Workspace sync. Pass ``False``
-    or ``{"enabled": False}`` to omit the defaults. The ``workspace`` option
-    sets ``HYPER_WORKSPACES_SYNC_WORKSPACE``. Override ``HYPER_WORKSPACES_DIR``
-    in the launch environment to change the agent runtime's directory setting.
-    """
-    if workspaces_sync is False:
-        return {}
-    options = (
-        {} if workspaces_sync is None or workspaces_sync is True else dict(workspaces_sync or {})
-    )
-    if options.get("enabled") is False:
-        return {}
-    if options.get("output_dir") is not None or options.get("dir") is not None:
-        raise ValueError("Set HYPER_WORKSPACES_DIR in env to override the Workspaces directory")
-    env = dict(OPENCLAW_WORKSPACES_ENV_DEFAULTS)
-    workspace = options.get("workspace") or options.get("workspace_ref")
-    if workspace:
-        env["HYPER_WORKSPACES_SYNC_WORKSPACE"] = str(workspace)
     return env
 
 
@@ -3093,7 +3063,6 @@ class Deployments:
         meta_ui: dict = None,
         runner: dict = None,
         dry_run: bool = False,
-        workspaces_sync: dict | bool | None = None,
         permission_mode: str | None = None,
         cron_enabled: bool | None = None,
         memory_index: dict | None = None,
@@ -3109,7 +3078,7 @@ class Deployments:
         (mirrors ts-sdk ``Deployments.createAgent``).
 
         - ``openclaw_acp``: OpenClaw ACP launch
-          with cron, memory, and Workspace directory defaults.
+          with cron and memory defaults.
         - ``hermes_acp``: Hermes ACP launch with the hermes
           image, sync-root, and cron defaults.
         - ``buzz-agent``/``opencode``/``codex``/``claude-code``/``goose``/
@@ -3155,7 +3124,6 @@ class Deployments:
         if runtime == "openclaw_acp":
             return self._create_openclaw_agent(
                 runtime,
-                workspaces_sync=workspaces_sync,
                 cron_enabled=cron_enabled,
                 memory_index=memory_index,
                 trusted_proxies=trusted_proxies,
@@ -3169,7 +3137,6 @@ class Deployments:
             )
         return self._create_coding_agent_deployment(
             runtime,
-            workspaces_sync=workspaces_sync,
             permission_mode=permission_mode,
             launch=launch,
         )
@@ -3179,7 +3146,6 @@ class Deployments:
         # top-level fields only.
         launch.pop("config")
         launch["env"] = {
-            **build_openclaw_workspaces_sync_env(knobs["workspaces_sync"]),
             **build_openclaw_cron_env(knobs["cron_enabled"]),
             **build_openclaw_memory_index_env(knobs["memory_index"]),
             # No model env defaults here: HYPER_MODELS / HYPER_EMBEDDING_MODELS
@@ -3214,7 +3180,7 @@ class Deployments:
         launch["image"] = launch["image"] or DEFAULT_HERMES_AGENT_IMAGE
         if launch["sync_root"] is None:
             launch["sync_root"] = DEFAULT_HERMES_AGENT_SYNC_ROOT
-        if launch["sync_include"] is _UNSET and launch["sync_exclude"] is _UNSET:
+        if launch["sync_include"] is _UNSET and launch["sync_exclude"] is _UNSET and DEFAULT_HERMES_AGENT_SYNC_EXCLUDE:
             launch["sync_exclude"] = list(DEFAULT_HERMES_AGENT_SYNC_EXCLUDE)
         if launch["sync_uid"] is None:
             launch["sync_uid"] = DEFAULT_HERMES_AGENT_SYNC_UID
@@ -3228,7 +3194,7 @@ class Deployments:
         return agent
 
     def _create_coding_agent_deployment(self, runtime: str, *, launch: dict, **knobs: Any) -> Agent:
-        """Launch a coding agent with the default Workspace directory.
+        """Launch a coding agent.
 
         Native sessions own permission configuration, and
         ``BUZZ_PRIVATE_KEY`` / ``NOSTR_PRIVATE_KEY`` in ``env`` are promoted
@@ -3238,7 +3204,6 @@ class Deployments:
                 "runtime must be one of: " + ", ".join(DEFAULT_CODING_AGENT_IMAGES)
             )
         effective_env = {
-            **build_openclaw_workspaces_sync_env(knobs["workspaces_sync"]),
             **dict(launch["env"] or {}),
         }
         if knobs["permission_mode"] is not None:

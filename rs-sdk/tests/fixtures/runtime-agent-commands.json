@@ -8,7 +8,8 @@
     "launch_contract.py RUNTIME_AGENT_COMMANDS). Both sides must construct",
     "process_argv identically: ['hyper-acp', '--agent-command', agent_command[0],",
     "then '--agent-arg', arg for each remaining element]. workspaces_sync_env",
-    "marks the runtimes whose family env carries HYPER_WORKSPACES_DIR.",
+    "is false for every runtime: the resident workspaces-sync mirror is retired",
+    "end to end, so no runtime's family env carries HYPER_WORKSPACES_DIR.",
     "Consumed by backend tests/unit/test_agent_launch_contract.py and",
     "ts-sdk/tests/coding-agents.test.ts (the buzz-launch-contract pattern)."
   ],
@@ -16,7 +17,7 @@
     "openclaw_acp": {
       "agent_command": ["openclaw", "acp"],
       "process_argv": ["hyper-acp", "--agent-command", "openclaw", "--agent-arg", "acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "hermes_acp": {
       "agent_command": ["hermes-acp"],
@@ -26,37 +27,37 @@
     "buzz-agent": {
       "agent_command": ["buzz-agent"],
       "process_argv": ["hyper-acp", "--agent-command", "buzz-agent"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "opencode": {
       "agent_command": ["opencode", "acp"],
       "process_argv": ["hyper-acp", "--agent-command", "opencode", "--agent-arg", "acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "codex": {
       "agent_command": ["codex-acp"],
       "process_argv": ["hyper-acp", "--agent-command", "codex-acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "claude-code": {
       "agent_command": ["claude-agent-acp"],
       "process_argv": ["hyper-acp", "--agent-command", "claude-agent-acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "goose": {
       "agent_command": ["goose", "acp"],
       "process_argv": ["hyper-acp", "--agent-command", "goose", "--agent-arg", "acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "kimi-code": {
       "agent_command": ["kimi", "acp"],
       "process_argv": ["hyper-acp", "--agent-command", "kimi", "--agent-arg", "acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     },
     "pi": {
       "agent_command": ["pi-acp"],
       "process_argv": ["hyper-acp", "--agent-command", "pi-acp"],
-      "workspaces_sync_env": true
+      "workspaces_sync_env": false
     }
   }
 }

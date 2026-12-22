@@ -244,7 +244,6 @@ const BUZZ_RESERVED_ENV_KEYS = new Set([
   'CLAUDE_CODE_EXECUTABLE',
   'HYPER_WORKSPACES_BOOT_SYNC',
   'HYPER_WORKSPACES_SYNC_READY_ONLY',
-  'HYPER_WORKSPACES_SYNC_WORKSPACE',
 ]);
 export const OPENCLAW_MEMORY_SEARCH_ENV_DEFAULTS = {
   OPENCLAW_MEMORY_SEARCH_ENABLED: '1',
@@ -254,9 +253,6 @@ export const OPENCLAW_MEMORY_SEARCH_ENV_DEFAULTS = {
   OPENCLAW_MEMORY_SEARCH_SYNC_WATCH_DEBOUNCE_MS: '30000',
   OPENCLAW_MEMORY_SEARCH_SYNC_INTERVAL_MINUTES: '0',
 } as const;
-export const WORKSPACES_SYNC_ENV_DEFAULTS = {
-  HYPER_WORKSPACES_DIR: '/home/node/shared',
-} as const;
 export const OPENCLAW_CRON_ENV_DEFAULTS = {
   OPENCLAW_CRON_ENABLED: '1',
 } as const;
@@ -264,7 +260,6 @@ export const HERMES_CRON_ENV_DEFAULTS = {
   HERMES_CRON_ENABLED: '1',
 } as const;
 const DEFAULT_OPENCLAW_SYNC_EXCLUDE = [
-  'shared/**',
   '.openclaw/npm/**/node_modules/**',
   '.openclaw/agents/**/agent/*.sqlite.memory-reindex-*',
   '.openclaw/agents/**/agent/*.sqlite.reindex-lock.sqlite*',
@@ -296,7 +291,7 @@ const LAUNCH_CONFIG_KEYS = new Set([
 ]);
 const DEFAULT_OPENCLAW_SYNC_ROOT = '/home/node';
 export const DEFAULT_HERMES_AGENT_SYNC_ROOT = '/home/hermes';
-export const DEFAULT_HERMES_AGENT_SYNC_EXCLUDE = ['shared/**'] as const;
+export const DEFAULT_HERMES_AGENT_SYNC_EXCLUDE = [] as const;
 export const DEFAULT_HERMES_AGENT_SYNC_UID = 10000;
 export const DEFAULT_HERMES_AGENT_SYNC_GID = 10000;
 export const AGENT_FILE_MAX_BYTES = 250 * 1024 * 1024;
@@ -1027,12 +1022,6 @@ export interface OpenClawMemoryIndexOptions {
   intervalMinutes?: number | null;
 }
 
-export interface WorkspacesSyncOptions {
-  enabled?: boolean | null;
-  readyOnly?: boolean | null;
-  workspace?: string | null;
-}
-
 export interface OpenClawHeartbeatConfig {
   every?: string;
   model?: string;
@@ -1305,7 +1294,7 @@ function droppedLaunchConfigKeys(data: { warnings?: unknown }): string[] {
  * Folded create options for {@link Deployments.createAgent}: the generic
  * launch contract plus every per-runtime facade knob
  * (openClawRoutes/trustedProxies/cronEnabled/memoryIndex/
- * workspacesSync/permissionMode/buzz). A runtime's
+ * permissionMode/buzz). A runtime's
  * own launch branch reads the knobs it understands and ignores the rest,
  * exactly as the old per-runtime facades ignored fields outside their type.
  *
@@ -1319,7 +1308,6 @@ export interface ManagedAgentCreateOptions extends CreateAgentOptions {
   trustedProxies?: string[] | null;
   cronEnabled?: boolean | null;
   memoryIndex?: OpenClawMemoryIndexOptions | null;
-  workspacesSync?: WorkspacesSyncOptions | boolean | null;
   /**
    * @deprecated Launch permission presets are rejected. Select an advertised
    * native session configuration instead.
@@ -2856,19 +2844,6 @@ export function buildHermesCronEnv(enabled: boolean | null = null): Record<strin
   };
 }
 
-export function buildWorkspacesSyncEnv(
-  workspacesSync: WorkspacesSyncOptions | boolean | null = null,
-): Record<string, string> {
-  if (workspacesSync === false) return {};
-  const options = typeof workspacesSync === 'object' && workspacesSync !== null ? workspacesSync : {};
-  if (options.enabled === false) return {};
-  const env: Record<string, string> = { ...WORKSPACES_SYNC_ENV_DEFAULTS };
-  if (options.workspace) {
-    env.HYPER_WORKSPACES_SYNC_WORKSPACE = options.workspace;
-  }
-  return env;
-}
-
 async function getFsPromises() {
   return import('node:fs/promises');
 }
@@ -3669,8 +3644,6 @@ interface AcpRuntimeRow {
   cronEnv?: (enabled: boolean | null) => Record<string, string>;
   /** Default sync_exclude when the caller passes neither sync policy key. */
   syncExclude?: readonly string[];
-  /** HYPER_WORKSPACES_* env (paths are /home/node-shaped; never hermes). */
-  workspacesSyncEnv?: boolean;
   /** Coding-harness runtimes: BUZZ key promotion, buzz launch, default command. */
   codingHarness?: boolean;
   /** Strip the generic `config` bag from the create payload (openclaw family). */
@@ -3690,7 +3663,6 @@ const OPENCLAW_ACP_ROW: AcpRuntimeRow = {
   agentCommand: ['openclaw', 'acp'],
   cronEnv: buildOpenClawCronEnv,
   syncExclude: DEFAULT_OPENCLAW_SYNC_EXCLUDE,
-  workspacesSyncEnv: true,
   stripConfigBag: true,
   openclawControlUi: true,
   openclawMemoryIndex: true,
@@ -3724,7 +3696,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncGid: 1000,
     // Coding harnesses share their agent command with the runtime-auth table.
     agentCommand: RUNTIME_AUTH_CONFIG['buzz-agent'].agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
   opencode: {
@@ -3733,7 +3704,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncUid: 1000,
     syncGid: 1000,
     agentCommand: RUNTIME_AUTH_CONFIG.opencode.agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
   codex: {
@@ -3742,7 +3712,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncUid: 1000,
     syncGid: 1000,
     agentCommand: RUNTIME_AUTH_CONFIG.codex.agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
   'claude-code': {
@@ -3751,7 +3720,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncUid: 1000,
     syncGid: 1000,
     agentCommand: RUNTIME_AUTH_CONFIG['claude-code'].agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
   goose: {
@@ -3760,7 +3728,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncUid: 1000,
     syncGid: 1000,
     agentCommand: RUNTIME_AUTH_CONFIG.goose.agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
   'kimi-code': {
@@ -3769,7 +3736,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncUid: 1000,
     syncGid: 1000,
     agentCommand: RUNTIME_AUTH_CONFIG['kimi-code'].agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
   pi: {
@@ -3778,7 +3744,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncUid: 1000,
     syncGid: 1000,
     agentCommand: RUNTIME_AUTH_CONFIG.pi.agentCommand,
-    workspacesSyncEnv: true,
     codingHarness: true,
   },
 };
@@ -4108,7 +4073,6 @@ export class Deployments {
     }
     rejectOpenClawSecretOnlyEnv({ ...(options.env ?? {}) });
     const effectiveEnv: Record<string, string> = {
-      ...(family.workspacesSyncEnv ? buildWorkspacesSyncEnv(options.workspacesSync ?? null) : null),
       ...(family.cronEnv ? family.cronEnv(options.cronEnabled ?? null) : null),
       ...(family.openclawMemoryIndex ? buildOpenClawMemoryIndexEnv(options.memoryIndex) : null),
       // No family-level model env here: HYPER_MODELS / HYPER_EMBEDDING_MODELS

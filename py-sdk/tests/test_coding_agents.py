@@ -389,9 +389,9 @@ class TestCreateAgentCodingRuntimes:
         assert body["sync_gid"] == 1000
         assert body["runtime_scopes"] == list(DEFAULT_AGENT_RUNTIME_SCOPES)
         assert body["routes"] == {}
-        env = body["env"]
+        env = body.get("env") or {}
         assert "HYPER_WORKSPACES_BOOT_SYNC" not in env
-        assert env["HYPER_WORKSPACES_DIR"] == "/home/node/shared"
+        assert "HYPER_WORKSPACES_DIR" not in env
         assert "HYPER_WORKSPACES_SYNC_READY_ONLY" not in env
         assert "HYPER_ACP_PERMISSIONS" not in env
         assert "HYPER_ACP_PERMISSION_MODE" not in env
@@ -447,7 +447,7 @@ class TestCreateAgentCodingRuntimes:
 
         deployments.create_agent("opencode")
 
-        assert "HYPER_RUNTIME_HOME" not in posts[0][1]["env"]
+        assert "HYPER_RUNTIME_HOME" not in (posts[0][1].get("env") or {})
 
     def test_explicit_sync_include_wins_and_drops_exclude(self, monkeypatch):
         deployments, posts = _capture_create(monkeypatch, "opencode")
@@ -504,7 +504,7 @@ class TestCreateAgentCodingRuntimes:
         deployments.create_agent("opencode", env={key: "nsec-value"})
 
         body = posts[0][1]
-        assert key not in body["env"]
+        assert key not in (body.get("env") or {})
         assert body["secrets"][key] == "nsec-value"
 
     def test_private_key_conflict_between_env_and_secrets_rejected(self, monkeypatch):
@@ -587,7 +587,7 @@ class TestCreateAgentOpenClawRuntimes:
         env = body["env"]
         assert "HYPER_WORKSPACES_BOOT_SYNC" not in env
         assert "HYPER_WORKSPACES_SYNC_READY_ONLY" not in env
-        assert env["HYPER_WORKSPACES_DIR"] == "/home/node/shared"
+        assert "HYPER_WORKSPACES_DIR" not in env
         assert env["OPENCLAW_CRON_ENABLED"] == "1"
         # Model env defaults are image-owned; the SDK never injects
         # HYPER_MODELS / HYPER_EMBEDDING_MODELS at create time.
@@ -639,7 +639,6 @@ class TestCreateAgentOpenClawRuntimes:
 
     def test_openclaw_sync_exclude_preset_is_byte_pinned_to_ts(self):
         assert DEFAULT_OPENCLAW_SYNC_EXCLUDE == (
-            "shared/**",
             ".openclaw/npm/**/node_modules/**",
             ".openclaw/agents/**/agent/*.sqlite.memory-reindex-*",
             ".openclaw/agents/**/agent/*.sqlite.reindex-lock.sqlite*",
@@ -691,7 +690,7 @@ class TestCreateAgentOpenClawRuntimes:
 
 class TestCreateAgentHermesRuntimes:
     """ts createAgent hermes branch: /home/hermes root, uid/gid 10000, and the
-    shared/** exclude from the existing py data tables."""
+    retired shared mirror leaving no default exclude."""
 
     def test_default_launch_shape(self, monkeypatch):
         deployments, posts = _capture_create(monkeypatch, "hermes_acp")
@@ -706,7 +705,7 @@ class TestCreateAgentHermesRuntimes:
         assert body["sync_uid"] == 10000
         assert body["sync_gid"] == 10000
         assert "sync_include" not in body
-        assert body["sync_exclude"] == ["shared/**"]
+        assert "sync_exclude" not in body
         assert body["runtime_scopes"] == list(DEFAULT_AGENT_RUNTIME_SCOPES)
         env = body["env"]
         assert env["HERMES_CRON_ENABLED"] == "1"

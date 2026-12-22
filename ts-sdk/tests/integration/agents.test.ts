@@ -43,7 +43,6 @@ describe("TS SDK integration: agents", () => {
       const preview = await client.deployments.createAgent(runtime as CodingAgentRuntime, {
         name: `ts-${runtime}-dry-${Math.random().toString(16).slice(2, 10)}`,
         dryRun: true,
-        workspacesSync: true,
       });
 
       expect(preview.runtime).not.toBeNull();
@@ -55,9 +54,7 @@ describe("TS SDK integration: agents", () => {
         sync_root: "/home/node",
         sync_uid: 1000,
         sync_gid: 1000,
-        env: {
-          HYPER_WORKSPACES_DIR: "/home/node/shared",
-        },
+        env: {},
       });
       expect(preview.launchConfig).not.toHaveProperty("sync_enabled");
     },
