@@ -1,0 +1,673 @@
+"""Session files — durable, published conversation file metadata and transfers.
+
+Mirror of the ts-sdk ``session-files.ts`` contract (PLAN.files.md): every
+published file of a platform session is visible to every current member
+through the agents gateway under ``/sessions/{id}/files``. ``stat`` and
+``list`` read the same committed metadata; ``upload`` returns only after the
+Backend commits the publication; ``tomd``/``summarize`` are the only
+operations that queue processing; ``share`` mints an expiring public link as
+a deliberate user action.
+
+Parsing is strict — a malformed payload is a contract change and raises
+``TypeError``. Wire names stay snake_case. The share link never appears in
+``repr`` output.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+import uuid as uuid_module
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .http import HTTPClient, _handle_bytes_response, _handle_response, request_with_retry
+
+PROCESSING_STATES = ("notrun", "queued", "running", "errored", "done")
+_RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
+_DURATION = re.compile(r"^(\d{1,10})([dhms])$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_DURATION_MS = {"d": 86_400_000, "h": 3_600_000, "m": 60_000, "s": 1_000}
+MANIFEST_VERSION = 1
+
+
+def _require_text(value: Any, what: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise TypeError(f"Invalid session file {what}")
+    return value
+
+
+def _nullable_timestamp(value: Any, what: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _RFC3339.match(value):
+        raise TypeError(f"Invalid session file {what}")
+    return value
+
+
+def _processing_state(value: Any, what: str) -> str:
+    if not isinstance(value, str) or value not in PROCESSING_STATES:
+        raise TypeError(f"Invalid session file {what}")
+    return value
+
+
+def _sha256_hex(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+@dataclass(frozen=True)
+class SessionFileUploader:
+    """Exactly one verified uploader identity — never both, never neither."""
+
+    user_id: str | None = None
+    agent_id: str | None = None
+
+    @classmethod
+    def from_wire(cls, value: Any) -> "SessionFileUploader":
+        if not isinstance(value, dict) or len(value) != 1:
+            raise TypeError("Invalid session file uploaded_by")
+        (key, identity), = value.items()
+        if key not in ("user_id", "agent_id") or not isinstance(identity, str) or not identity:
+            raise TypeError("Invalid session file uploaded_by")
+        return cls(**{key: identity})
+
+
+@dataclass
+class SessionFileStat:
+    """Metadata for one immutable revision of a session file."""
+
+    session_id: str
+    file_id: str
+    revision_id: str
+    path: str
+    filename: str
+    content_type: str | None
+    size_bytes: int
+    sha256: str
+    uploaded_by: SessionFileUploader
+    created_at: str | None
+    uploaded_at: str | None
+    published_at: str | None
+    deleted_at: str | None
+    modified_at: str | None
+    summary: str | None
+    keywords: list[str] = field(default_factory=list)
+    summary_md: str | None = None
+    keywords_md: str | None = None
+    summary_status: str = "notrun"
+    summarized_at: str | None = None
+    tomd_status: str = "notrun"
+    part_count: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SessionFileStat":
+        if not isinstance(data, dict):
+            raise TypeError("Invalid session file stat")
+        keywords = data.get("keywords")
+        if keywords is None:
+            keywords = []
+        if not isinstance(keywords, list) or not all(isinstance(k, str) and k for k in keywords):
+            raise TypeError("Invalid session file keywords")
+        part_count = data.get("part_count")
+        if part_count is not None and (not isinstance(part_count, int) or isinstance(part_count, bool) or part_count < 0):
+            raise TypeError("Invalid session file part_count")
+        size_bytes = data.get("size_bytes")
+        if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes < 0:
+            raise TypeError("Invalid session file size_bytes")
+        sha = data.get("sha256")
+        if not isinstance(sha, str) or not _HEX64.match(sha):
+            raise TypeError("Invalid session file sha256")
+        return cls(
+            session_id=_require_text(data.get("session_id"), "session_id"),
+            file_id=_require_text(data.get("file_id"), "file_id"),
+            revision_id=_require_text(data.get("revision_id"), "revision_id"),
+            path=_require_text(data.get("path"), "path"),
+            filename=_require_text(data.get("filename"), "filename"),
+            content_type=data.get("content_type") if data.get("content_type") is not None else None,
+            size_bytes=size_bytes,
+            sha256=sha,
+            uploaded_by=SessionFileUploader.from_wire(data.get("uploaded_by")),
+            created_at=_nullable_timestamp(data.get("created_at"), "created_at"),
+            uploaded_at=_nullable_timestamp(data.get("uploaded_at"), "uploaded_at"),
+            published_at=_nullable_timestamp(data.get("published_at"), "published_at"),
+            deleted_at=_nullable_timestamp(data.get("deleted_at"), "deleted_at"),
+            modified_at=_nullable_timestamp(data.get("modified_at"), "modified_at"),
+            summary=data.get("summary") if data.get("summary") is not None else None,
+            keywords=list(keywords),
+            summary_md=data.get("summary_md") if data.get("summary_md") is not None else None,
+            keywords_md=data.get("keywords_md") if data.get("keywords_md") is not None else None,
+            summary_status=_processing_state(data.get("summary_status"), "summary_status"),
+            summarized_at=_nullable_timestamp(data.get("summarized_at"), "summarized_at"),
+            tomd_status=_processing_state(data.get("tomd_status"), "tomd_status"),
+            part_count=part_count,
+        )
+
+    @property
+    def is_summarized(self) -> bool:
+        """Derived from ``summary_status`` — there is no second stored flag."""
+        return self.summary_status == "done"
+
+
+@dataclass
+class SessionFilePage:
+    items: list[SessionFileStat]
+    next_cursor: str | None
+    has_more: bool
+    generation: str
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SessionFilePage":
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise TypeError("Invalid session file page")
+        cursor = data.get("next_cursor")
+        more = data.get("has_more")
+        if more not in (True, False) or not (cursor is None or isinstance(cursor, str) and cursor):
+            raise TypeError("Invalid session file page")
+        if more and not cursor:
+            raise TypeError("Invalid session file page")
+        return cls(
+            items=[SessionFileStat.from_dict(item) for item in data["items"]],
+            next_cursor=cursor,
+            has_more=bool(more),
+            generation=_require_text(data.get("generation"), "generation"),
+        )
+
+
+@dataclass
+class SessionFileShare:
+    """A minted public link. The URL is hidden from repr by default."""
+
+    url: str = field(repr=False)
+    expires_at: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SessionFileShare":
+        if not isinstance(data, dict):
+            raise TypeError("Invalid session file share receipt")
+        url = data.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise TypeError("Invalid session file share receipt")
+        expires_at = _nullable_timestamp(data.get("expires_at"), "share expires_at")
+        return cls(url=url, expires_at=expires_at or "")
+
+
+@dataclass
+class SessionFileSyncReport:
+    """The five-bucket local sync report (paths relative to the root)."""
+
+    written: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    conflicting: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    failed: list[dict] = field(default_factory=list)
+    prune_blocked_reason: str | None = None
+
+
+def resolve_modified_since(value: str | None) -> str | None:
+    """Resolve the cutoff once per listing: RFC 3339 passes through, durations become a cutoff."""
+    if value is None:
+        return None
+    if isinstance(value, str) and _RFC3339.match(value):
+        return value
+    match = _DURATION.match(value) if isinstance(value, str) else None
+    if not match:
+        raise TypeError("Invalid modified_since: pass a UTC RFC 3339 timestamp or a duration like '24h'")
+    amount = int(match.group(1))
+    cutoff_ms = time.time() * 1000 - amount * _DURATION_MS[match.group(2)]
+    seconds, remainder = divmod(int(cutoff_ms), 1000)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds)) + f".{remainder:03d}Z"
+
+
+def _checked_relative_path(value: str) -> list[str]:
+    if not value or "\\" in value or "\0" in value or value.startswith("/"):
+        raise TypeError(f"unsafe session file path: {value}")
+    segments = [segment for segment in value.split("/") if segment]
+    if not segments or any(segment in (".", "..") for segment in segments):
+        raise TypeError(f"unsafe session file path: {value}")
+    return segments
+
+
+def _within_prefix(rel_path: str, prefix: str | None) -> bool:
+    if not prefix:
+        return True
+    boundary = prefix if prefix.endswith("/") else prefix + "/"
+    return rel_path == prefix.rstrip("/") or rel_path.startswith(boundary)
+
+
+def _hyper_home() -> Path:
+    override = os.environ.get("HYPER_HOME", "").strip()
+    return Path(override) if override else Path.home() / ".hypercli"
+
+
+def _selector_params(path: str | None, file_id: str | None, revision_id: str | None) -> dict:
+    if (path is None) == (file_id is None):
+        raise TypeError("pass exactly one of path or file_id")
+    params: dict[str, str] = {}
+    if path is not None:
+        if not path:
+            raise TypeError("Invalid session file path")
+        params["path"] = path
+    else:
+        if not file_id:
+            raise TypeError("Invalid session file id")
+        params["file_id"] = file_id
+    if revision_id is not None:
+        if not revision_id:
+            raise TypeError("Invalid session file revision")
+        params["revision_id"] = revision_id
+    return params
+
+
+class SessionFiles:
+    """Session file metadata and transfers on the agents gateway base."""
+
+    def __init__(self, http: HTTPClient):
+        self._http = http
+
+    # ---------- metadata ----------
+
+    def stat(
+        self,
+        session_id: str,
+        *,
+        path: str | None = None,
+        file_id: str | None = None,
+        revision_id: str | None = None,
+    ) -> SessionFileStat:
+        """Resolve one file's committed metadata by current path or file id."""
+        data = self._http.get(
+            f"/sessions/{session_id}/files/stat",
+            params=_selector_params(path, file_id, revision_id),
+        )
+        return SessionFileStat.from_dict(data)
+
+    def list(
+        self,
+        session_id: str,
+        *,
+        prefix: str | None = None,
+        summarized: bool | None = None,
+        modified_since: str | None = None,
+        sort: str | None = None,
+        desc: bool | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> SessionFilePage:
+        """One authorized listing page. Filters apply across the whole listing before pagination."""
+        if sort is not None and sort != "modified":
+            raise TypeError("sort must be 'modified'")
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
+            raise TypeError("Invalid session file limit")
+        params: dict[str, Any] = {}
+        if prefix is not None:
+            if not prefix:
+                raise TypeError("Invalid session file prefix")
+            params["prefix"] = prefix
+        if summarized is True:
+            params["summarized"] = "true"
+        resolved_since = resolve_modified_since(modified_since)
+        if resolved_since is not None:
+            params["modified_since"] = resolved_since
+        if sort is not None:
+            params["sort"] = sort
+        if desc is True:
+            params["desc"] = "true"
+        if limit is not None:
+            params["limit"] = limit
+        if cursor:
+            params["cursor"] = cursor
+        return SessionFilePage.from_dict(self._http.get(f"/sessions/{session_id}/files", params=params))
+
+    # ---------- transfers ----------
+
+    def upload(
+        self,
+        session_id: str,
+        local_path: str,
+        dest_path: str,
+        *,
+        request_id: str | None = None,
+        content_type: str | None = None,
+    ) -> SessionFileStat:
+        """Publish a local file at a session-relative destination."""
+        with open(local_path, "rb") as handle:
+            content = handle.read()
+        return self.upload_bytes(
+            session_id, content, dest_path,
+            request_id=request_id,
+            filename=os.path.basename(local_path),
+            content_type=content_type or "application/octet-stream",
+        )
+
+    def upload_bytes(
+        self,
+        session_id: str,
+        content: bytes,
+        dest_path: str,
+        *,
+        request_id: str | None = None,
+        filename: str | None = None,
+        content_type: str | None = None,
+    ) -> SessionFileStat:
+        """Publish in-memory bytes; returns only the publication-committed stat."""
+        if not dest_path:
+            raise TypeError("Invalid session file destination path")
+        request_id = request_id or str(uuid_module.uuid4())
+        filename = filename or (dest_path.split("/")[-1] or "file")
+        with httpx.Client(timeout=self._http.timeout) as client:
+            response = client.post(
+                f"{self._http.base_url}/sessions/{session_id}/files",
+                headers={"Authorization": f"Bearer {self._http.api_key}"},
+                data={"path": dest_path, "request_id": request_id},
+                files={"file": (filename, content, content_type or "application/octet-stream")},
+            )
+            data = _handle_response(response)
+        return SessionFileStat.from_dict(data)
+
+    def get_original(
+        self,
+        session_id: str,
+        *,
+        path: str | None = None,
+        file_id: str | None = None,
+        revision_id: str | None = None,
+    ) -> bytes:
+        """Fetch one immutable original's bytes over the authenticated member transport."""
+        return self._get_bytes(
+            f"/sessions/{session_id}/files/original",
+            _selector_params(path, file_id, revision_id),
+        )
+
+    def get_markdown_part(
+        self,
+        session_id: str,
+        part: int,
+        *,
+        path: str | None = None,
+        file_id: str | None = None,
+        revision_id: str | None = None,
+    ) -> bytes:
+        """Fetch one committed, ordered Markdown part (one-based)."""
+        if not isinstance(part, int) or isinstance(part, bool) or part < 1:
+            raise TypeError("Invalid Markdown part")
+        params = _selector_params(path, file_id, revision_id)
+        params["part"] = str(part)
+        return self._get_bytes(f"/sessions/{session_id}/files/markdown", params)
+
+    # ---------- explicit processing ----------
+
+    def request_tomd(
+        self,
+        session_id: str,
+        *,
+        path: str | None = None,
+        file_id: str | None = None,
+        revision_id: str | None = None,
+    ) -> SessionFileStat:
+        """The only operation that queues Markdown conversion."""
+        return self._post_stat(
+            f"/sessions/{session_id}/files/tomd",
+            _selector_params(path, file_id, revision_id),
+        )
+
+    def request_summarize(
+        self,
+        session_id: str,
+        *,
+        path: str | None = None,
+        file_id: str | None = None,
+        revision_id: str | None = None,
+    ) -> SessionFileStat:
+        """The only operation that queues summarization (one fire-and-forget full operation)."""
+        return self._post_stat(
+            f"/sessions/{session_id}/files/summarize",
+            _selector_params(path, file_id, revision_id),
+        )
+
+    def share(
+        self,
+        session_id: str,
+        *,
+        path: str | None = None,
+        file_id: str | None = None,
+        revision_id: str | None = None,
+        ttl_seconds: int | None = None,
+    ) -> SessionFileShare:
+        """Mint one expiring public link for an immutable original or part."""
+        if ttl_seconds is not None and (not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or ttl_seconds < 1):
+            raise TypeError("Invalid share ttl_seconds")
+        body: dict[str, Any] = _selector_params(path, file_id, revision_id)
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
+        return SessionFileShare.from_dict(
+            self._http.post(f"/sessions/{session_id}/files/share", json=body)
+        )
+
+    # ---------- sync ----------
+
+    def sync_to_dir(
+        self,
+        session_id: str,
+        dest_dir: str,
+        *,
+        prefix: str | None = None,
+        overwrite: bool = False,
+        remove: bool = False,
+        lock_wait_seconds: float = 10.0,
+    ) -> SessionFileSyncReport:
+        """One explicit run pulling the session's published originals into ``dest_dir``.
+
+        The listing resolves once, generation-locked, before any write;
+        every page must echo the first page's generation. Writes are
+        temp-plus-atomic-rename, never through symlinks, and every fetched
+        body is verified against the stat digest. Pruning touches only
+        unchanged, previously synced paths absent from the complete listing
+        and is blocked by an invalid or missing manifest, partial
+        pagination, a changed listing, or any transfer failure.
+        """
+        root = Path(os.path.normpath(os.path.abspath(dest_dir)))
+        root.mkdir(parents=True, exist_ok=True)
+        if root.is_symlink() or not root.is_dir():
+            raise RuntimeError(f"session file sync destination is not a directory: {dest_dir}")
+        state = self._state_paths(session_id, root)
+        self._acquire_lock(state["lock"], lock_wait_seconds)
+        try:
+            return self._sync_locked(session_id, root, prefix, overwrite, remove, state)
+        finally:
+            state["lock"].unlink(missing_ok=True)
+
+    # ---------- internals ----------
+
+    def _get_bytes(self, path: str, params: dict) -> bytes:
+        resp = request_with_retry(
+            "get", f"{self._http.base_url}{path}",
+            headers=self._http.headers, timeout=self._http.timeout, params=params,
+        )
+        return _handle_bytes_response(resp)
+
+    def _post_stat(self, path: str, body: dict) -> SessionFileStat:
+        data = self._http.post(path, json=body)
+        return SessionFileStat.from_dict(data)
+
+    def _state_paths(self, session_id: str, root: Path) -> dict:
+        state_dir = _hyper_home() / "session-file-sync"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(
+            f"{self._http.base_url}\n{self._http.api_key}\n{session_id}\n{root}".encode()
+        ).hexdigest()
+        return {
+            "manifest": state_dir / f"{key}.json",
+            "lock": state_dir / f"{key}.lock",
+        }
+
+    @staticmethod
+    def _acquire_lock(lock_path: Path, wait_seconds: float) -> None:
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                lock_path.touch(exist_ok=False)
+                return
+            except FileExistsError:
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError("another session file sync holds the lock for this destination")
+            time.sleep(0.25)
+
+    @staticmethod
+    def _read_manifest(manifest_path: Path, session_id: str) -> dict | None:
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if (
+            not isinstance(data, dict)
+            or data.get("version") != MANIFEST_VERSION
+            or data.get("session_id") != session_id
+            or not isinstance(data.get("generation"), str)
+            or not data.get("generation")
+            or not isinstance(data.get("entries"), dict)
+        ):
+            return None
+        for entry in data["entries"].values():
+            if not isinstance(entry, dict) or not isinstance(entry.get("revision_id"), str) or not isinstance(entry.get("sha256"), str):
+                return None
+        return data
+
+    @staticmethod
+    def _symlink_on_path(root: Path, target: Path) -> bool:
+        current = root
+        for segment in target.relative_to(root).parts:
+            current = current / segment
+            if current.is_symlink():
+                return True
+        return False
+
+    @staticmethod
+    def _read_local_file(target: Path) -> bytes | None:
+        try:
+            if target.is_symlink() or not target.is_file():
+                return None
+            return target.read_bytes()
+        except OSError:
+            return None
+
+    def _sync_locked(
+        self,
+        session_id: str,
+        root: Path,
+        prefix: str | None,
+        overwrite: bool,
+        remove: bool,
+        state: dict,
+    ) -> SessionFileSyncReport:
+        report = SessionFileSyncReport()
+        manifest = self._read_manifest(state["manifest"], session_id)
+        if manifest is None:
+            report.prune_blocked_reason = "missing or invalid local sync manifest"
+
+        listing: list[SessionFileStat] = []
+        generation = ""
+        cursor: str | None = None
+        while True:
+            page = self.list(session_id, prefix=prefix, **({"cursor": cursor} if cursor else {}))
+            if not generation:
+                generation = page.generation
+            if page.generation != generation:
+                raise RuntimeError(
+                    f"session file listing changed during sync (generation {generation} -> {page.generation}); "
+                    "nothing was written or pruned"
+                )
+            for item in page.items:
+                if item.session_id != session_id:
+                    raise TypeError("Invalid session file listing: foreign session")
+                listing.append(item)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        listed_paths = {item.path for item in listing}
+
+        transfer_failure = False
+        for stat in listing:
+            try:
+                segments = _checked_relative_path(stat.path)
+                target = root.joinpath(*segments)
+                if root not in target.parents and target != root:
+                    raise TypeError(f"unsafe session file path: {stat.path}")
+                if self._symlink_on_path(root, target):
+                    raise RuntimeError("refusing to write through a symlink")
+                existing = self._read_local_file(target)
+                if existing is not None and _sha256_hex(existing) == stat.sha256:
+                    report.unchanged.append(stat.path)
+                    continue
+                if existing is not None and not overwrite:
+                    report.conflicting.append(stat.path)
+                    continue
+                body = self.get_original(session_id, file_id=stat.file_id, revision_id=stat.revision_id)
+                if _sha256_hex(body) != stat.sha256:
+                    report.failed.append({"path": stat.path, "reason": "downloaded body failed digest verification"})
+                    transfer_failure = True
+                    continue
+                self._atomic_write(root, target, body)
+                report.written.append(stat.path)
+            except Exception as error:  # noqa: BLE001 - one file never aborts the run
+                report.failed.append({"path": stat.path, "reason": str(error)})
+                transfer_failure = True
+        if transfer_failure and report.prune_blocked_reason is None:
+            report.prune_blocked_reason = "a transfer failed during this run"
+
+        entries: dict[str, dict[str, str]] = {}
+        for stat in listing:
+            if stat.path in report.written or stat.path in report.unchanged:
+                entries[stat.path] = {"revision_id": stat.revision_id, "sha256": stat.sha256}
+        if manifest is not None:
+            for entry_path, entry in manifest["entries"].items():
+                entries.setdefault(entry_path, entry)
+
+        if remove and manifest is not None and report.prune_blocked_reason is None:
+            for entry_path in list(manifest["entries"]):
+                if not _within_prefix(entry_path, prefix) or entry_path in listed_paths:
+                    continue
+                try:
+                    segments = _checked_relative_path(entry_path)
+                    target = root.joinpath(*segments)
+                    if self._symlink_on_path(root, target):
+                        report.failed.append({"path": entry_path, "reason": "refusing to prune a symlink"})
+                        continue
+                    existing = self._read_local_file(target)
+                    if existing is None:
+                        entries.pop(entry_path, None)
+                        continue
+                    if _sha256_hex(existing) != manifest["entries"][entry_path]["sha256"]:
+                        report.conflicting.append(entry_path)
+                        continue
+                    target.unlink()
+                    report.removed.append(entry_path)
+                    entries.pop(entry_path, None)
+                except Exception as error:  # noqa: BLE001
+                    report.failed.append({"path": entry_path, "reason": str(error)})
+
+        state["manifest"].write_text(
+            json.dumps(
+                {"version": MANIFEST_VERSION, "session_id": session_id, "generation": generation, "entries": entries},
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return report
+
+    @staticmethod
+    def _atomic_write(root: Path, target: Path, body: bytes) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if SessionFiles._symlink_on_path(root, target):
+            raise RuntimeError(f"refusing to write through a symlink: {target}")
+        temp = target.parent / f".{target.name}.{uuid_module.uuid4()}.hyper-sync-tmp"
+        try:
+            temp.write_bytes(body)
+            os.replace(temp, target)
+        finally:
+            temp.unlink(missing_ok=True)

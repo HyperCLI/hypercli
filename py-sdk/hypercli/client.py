@@ -21,6 +21,7 @@ from .skills import SkillCatalog
 from .instances import Instances
 from .renders import Renders
 from .files import Files
+from .session_files import SessionFiles
 from .voice import VoiceAPI
 from .agents import Deployments
 from .agent import HyperAgent
@@ -133,6 +134,7 @@ class HyperCLI:
         self.instances = Instances(self._http)
         self.renders = Renders(self._http)
         self.files = Files(self._http)
+        self.session_files = SessionFiles(self._agents_http)
         self.voice = VoiceAPI(self._agents_http)
         self.keys = KeysAPI(self._http)
         self.models = ModelsAPI(self._http)

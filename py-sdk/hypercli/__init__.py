@@ -97,6 +97,15 @@ from .webhooks import (
 )
 from .x402 import X402Client, X402JobLaunch, X402FlowCreate, FlowCatalogItem
 from .files import File
+from .session_files import (
+    SessionFilePage,
+    SessionFileShare,
+    SessionFileStat,
+    SessionFileSyncReport,
+    SessionFileUploader,
+    SessionFiles,
+    resolve_modified_since,
+)
 from .user import AuthMe, RuntimeIdentity, User, UserAPI, UserProfile
 from .personas import PersonasAPI, canonical_soul
 from .memory import MemoryAPI
@@ -369,6 +378,14 @@ __all__ = [
     "FlowCatalogItem",
     # Files API
     "File",
+    # Session files API
+    "SessionFilePage",
+    "SessionFileShare",
+    "SessionFileStat",
+    "SessionFileSyncReport",
+    "SessionFileUploader",
+    "SessionFiles",
+    "resolve_modified_since",
     "User",
     "UserAPI",
     "PersonasAPI",
