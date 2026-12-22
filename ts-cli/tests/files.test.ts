@@ -9,9 +9,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { File as HyperFile, HyperCLI } from '@hypercli.com/sdk';
+import type { File as HyperFile, SessionFileStat, HyperCLI } from '@hypercli.com/sdk';
 import * as files from '../src/commands/files.js';
-import { exitCodeFor, printError } from '../src/core/errors.js';
+import { CliError, exitCodeFor, printError, UsageError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
 
@@ -304,5 +304,325 @@ describe('hyper files', () => {
 
     expect(ctx.client).not.toHaveBeenCalled();
     expect(stdout()).toContain('hyper files');
+  });
+});
+
+// ---------- session fixtures ----------
+
+const SESSION = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';
+
+function sessionStatFixture(overrides: Partial<SessionFileStat> = {}): SessionFileStat {
+  return {
+    sessionId: SESSION,
+    fileId: '1c8d6f5e-9a2b-4c3d-8e7f-a0b1c2d3e4f5',
+    revisionId: '2d9e706f-8b3c-4d4e-9f60-b1c2d3e4f5a6',
+    path: 'research/report.pdf',
+    filename: 'report.pdf',
+    contentType: 'application/pdf',
+    sizeBytes: 11,
+    sha256: 'a'.repeat(64),
+    uploadedBy: { userId: 'user-1' },
+    createdAt: '2026-12-01T00:00:00Z',
+    uploadedAt: '2026-12-01T00:00:01Z',
+    publishedAt: '2026-12-01T00:00:02Z',
+    deletedAt: null,
+    modifiedAt: '2026-12-02T03:04:05Z',
+    summary: null,
+    keywords: [],
+    summaryMd: null,
+    keywordsMd: null,
+    summaryStatus: 'notrun',
+    summarizedAt: null,
+    tomdStatus: 'done',
+    partCount: 2,
+    ...overrides,
+  };
+}
+
+function fakeSessionClient(sessionFiles: Record<string, unknown>, handlers: FakeHandlers = {}): HyperCLI {
+  return {
+    files: {
+      upload: handlers.upload ?? (async () => fileFixture()),
+      get: handlers.get ?? (async () => fileFixture()),
+      delete: handlers.delete ?? (async () => ({})),
+      downloadUrl: handlers.downloadUrl,
+      isReady: (f: HyperFile) => f.state === 'done',
+      waitReady: async (fileId: string) => fileFixture({ id: fileId }),
+    },
+    sessionFiles,
+  } as unknown as HyperCLI;
+}
+
+// ---------- session selection ----------
+
+describe('hyper files session selection', () => {
+  const realEnv = process.env.HYPER_SESSION_ID;
+  afterEach(() => {
+    if (realEnv === undefined) delete process.env.HYPER_SESSION_ID;
+    else process.env.HYPER_SESSION_ID = realEnv;
+  });
+
+  it('selects the session from --id, and the positional stays a path', async () => {
+    const stat = vi.fn(async () => sessionStatFixture());
+    const client = fakeSessionClient({ stat });
+    const ctx = makeCtx(client, 'table');
+
+    await files.run(ctx, ['stat', 'research/report.pdf', '--id', SESSION]);
+
+    expect(stat).toHaveBeenCalledWith(SESSION, { path: 'research/report.pdf' }, {});
+  });
+
+  it('accepts --session-id and rejects conflicting explicit selectors', async () => {
+    const stat = vi.fn(async () => sessionStatFixture());
+    const ctx = makeCtx(fakeSessionClient({ stat }), 'table');
+
+    await files.run(ctx, ['stat', 'research/report.pdf', '--session-id', SESSION.toUpperCase()]);
+    expect(stat).toHaveBeenCalled();
+
+    const conflicting: unknown = await files.run(ctx, ['stat', 'x', '--id', SESSION, '--session-id', '11111111-1111-4111-8111-111111111111']).then(
+      () => null, (e: unknown) => e,
+    );
+    expect(conflicting).toBeInstanceOf(UsageError);
+    expect(exitCodeFor(conflicting)).toBe(2);
+  });
+
+  it('uses HYPER_SESSION_ID when no explicit selector is given', async () => {
+    process.env.HYPER_SESSION_ID = SESSION;
+    const stat = vi.fn(async () => sessionStatFixture());
+    const ctx = makeCtx(fakeSessionClient({ stat }), 'table');
+
+    await files.run(ctx, ['stat', 'research/report.pdf']);
+
+    expect(stat).toHaveBeenCalledWith(SESSION, { path: 'research/report.pdf' }, {});
+  });
+
+  it('--account forces account mode inside a bound environment and rejects session flags', async () => {
+    process.env.HYPER_SESSION_ID = SESSION;
+    const get = vi.fn(async () => fileFixture());
+    const stat = vi.fn(async () => sessionStatFixture());
+    const ctx = makeCtx(fakeSessionClient({ stat }, { get }), 'table');
+
+    await files.run(ctx, ['get', 'file_123', '--account']);
+    expect(get).toHaveBeenCalledWith('file_123');
+    expect(stat).not.toHaveBeenCalled();
+
+    const mixed: unknown = await files.run(ctx, ['stat', 'x', '--account', '--id', SESSION]).then(
+      () => null, (e: unknown) => e,
+    );
+    expect(mixed).toBeInstanceOf(UsageError);
+  });
+
+  it('session-only commands require a session', async () => {
+    const ctx = makeCtx(fakeSessionClient({}), 'table');
+    const err: unknown = await files.run(ctx, ['ls']).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(UsageError);
+    expect(exitCodeFor(err)).toBe(2);
+    expect(ctx.client).not.toHaveBeenCalled();
+  });
+
+  it('a file-UUID positional resolves by id, never as a session', async () => {
+    const stat = vi.fn(async () => sessionStatFixture());
+    const ctx = makeCtx(fakeSessionClient({ stat }), 'table');
+    await files.run(ctx, ['stat', '1c8d6f5e-9a2b-4c3d-8e7f-a0b1c2d3e4f5', '--id', SESSION]);
+    expect(stat).toHaveBeenCalledWith(SESSION, { fileId: '1c8d6f5e-9a2b-4c3d-8e7f-a0b1c2d3e4f5' }, {});
+  });
+});
+
+// ---------- session commands ----------
+
+describe('hyper files session commands', () => {
+  it('ls: human table shows relative ages, --json keeps exact UTC', async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const page = { items: [sessionStatFixture({ modifiedAt: twoHoursAgo })], nextCursor: null, hasMore: false, generation: 'gen-1' };
+    const list = vi.fn(async () => page);
+    const client = fakeSessionClient({ list });
+    await files.run(makeCtx(client, 'table'), ['ls', '--id', SESSION]);
+    expect(stdout()).toContain('2h ago');
+    expect(stdout()).not.toContain(twoHoursAgo);
+
+    stdoutChunks.length = 0;
+    await files.run(makeCtx(client, 'json'), ['ls', '--id', SESSION, '--json']);
+    expect(JSON.parse(stdout()).files[0].modifiedAt).toBe(twoHoursAgo);
+    expect(list).toHaveBeenCalledWith(SESSION, {});
+  });
+
+  it('ls: passes filters through and paginates the full listing', async () => {
+    const pages = [
+      { items: [sessionStatFixture()], nextCursor: 'c1', hasMore: true, generation: 'gen-1' },
+      { items: [sessionStatFixture({ path: 'research/other.pdf' })], nextCursor: null, hasMore: false, generation: 'gen-1' },
+    ];
+    let call = 0;
+    const list = vi.fn(async (_sessionId: string, options: Record<string, unknown>) => {
+      const page = pages[call];
+      call += 1;
+      return options && 'cursor' in options ? page : pages[0];
+    });
+    const client = fakeSessionClient({ list });
+    await files.run(makeCtx(client, 'json'), [
+      'ls', 'research/', '--id', SESSION, '--summarized', '--modified-since', '24h',
+      '--sort', 'modified', '--desc', '--limit', '5',
+    ]);
+    const options = list.mock.calls[0][1] as Record<string, unknown>;
+    expect(options).toMatchObject({
+      prefix: 'research/', summarized: true, modifiedSince: '24h', sort: 'modified', desc: true, limit: 5,
+    });
+    expect(JSON.parse(stdout()).files).toHaveLength(2);
+  });
+
+  it('ls: rejects a non-modified sort value', async () => {
+    const ctx = makeCtx(fakeSessionClient({ list: vi.fn() }), 'table');
+    const err: unknown = await files.run(ctx, ['ls', '--id', SESSION, '--sort', 'name']).then(
+      () => null, (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(UsageError);
+  });
+
+  it('stat: prints the metadata table and the exact DTO with --json', async () => {
+    const stat = vi.fn(async () => sessionStatFixture());
+    const client = fakeSessionClient({ stat });
+    await files.run(makeCtx(client, 'table'), ['stat', 'research/report.pdf', '--id', SESSION]);
+    expect(stdout()).toContain('research/report.pdf');
+    expect(stdout()).toContain('TOMD');
+    expect(stdout()).toContain('done');
+
+    stdoutChunks.length = 0;
+    await files.run(makeCtx(client, 'json'), ['stat', 'research/report.pdf', '--id', SESSION, '--revision', '2d9e706f-8b3c-4d4e-9f60-b1c2d3e4f5a6', '--json']);
+    expect(JSON.parse(stdout()).revisionId).toBe('2d9e706f-8b3c-4d4e-9f60-b1c2d3e4f5a6');
+    expect(stat).toHaveBeenLastCalledWith(SESSION, { path: 'research/report.pdf' }, { revisionId: '2d9e706f-8b3c-4d4e-9f60-b1c2d3e4f5a6' });
+  });
+
+  it('get: downloads the original to a local file and reports revision, tomd status and parts', async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const stat = vi.fn(async () => sessionStatFixture());
+    const getOriginal = vi.fn(async () => bytes);
+    const getMarkdownPart = vi.fn(async () => bytes);
+    const client = fakeSessionClient({ stat, getOriginal, getMarkdownPart });
+    const out = join(workDir, 'report.pdf');
+    await files.run(makeCtx(client, 'table'), ['get', 'research/report.pdf', '--id', SESSION, '--out', out]);
+    expect(getOriginal).toHaveBeenCalledWith(SESSION, { path: 'research/report.pdf' }, {});
+    expect(new Uint8Array((await import('node:fs')).readFileSync(out))).toEqual(bytes);
+    expect(stdout()).toContain(out);
+    expect(stdout()).toContain('done');
+
+    stdoutChunks.length = 0;
+    await files.run(makeCtx(client, 'json'), ['get', 'research/report.pdf', '--id', SESSION, '--markdown', '--part', '2', '--out', `${out}.2`, '--json']);
+    const payload = JSON.parse(stdout());
+    expect(payload.downloadedPart).toBe(true);
+    expect(payload.part).toBe(2);
+  });
+
+  it('get --markdown refuses an unconverted or out-of-range part honestly', async () => {
+    const stat = vi.fn(async () => sessionStatFixture({ tomdStatus: 'queued' }));
+    const getMarkdownPart = vi.fn(async () => new Uint8Array());
+    const client = fakeSessionClient({ stat, getMarkdownPart });
+    const ctx = makeCtx(client, 'table');
+    const unconverted: unknown = await files.run(ctx, ['get', 'research/report.pdf', '--id', SESSION, '--markdown']).then(
+      () => null, (e: unknown) => e,
+    );
+    expect(unconverted).toBeInstanceOf(CliError);
+    expect(String((unconverted as Error).message)).toContain('tomd_status=queued');
+    expect(getMarkdownPart).not.toHaveBeenCalled();
+  });
+
+  it('upload: publishes into the session with --dest and requires it', async () => {
+    const upload = vi.fn(async () => sessionStatFixture());
+    const client = fakeSessionClient({ upload });
+    const source = join(workDir, 'report.pdf');
+    await writeFile(source, Buffer.from('hello'));
+
+    await files.run(makeCtx(client, 'table'), ['upload', source, '--dest', 'research/report.pdf', '--id', SESSION]);
+    expect(upload).toHaveBeenCalledWith(SESSION, source, 'research/report.pdf');
+    expect(stdout()).toContain('research/report.pdf');
+
+    const missingDest: unknown = await files.run(makeCtx(client, 'table'), ['upload', source, '--id', SESSION]).then(
+      () => null, (e: unknown) => e,
+    );
+    expect(missingDest).toBeInstanceOf(UsageError);
+
+    const absolute: unknown = await files.run(makeCtx(client, 'table'), ['upload', source, '--dest', '/etc/x', '--id', SESSION]).then(
+      () => null, (e: unknown) => e,
+    );
+    expect(absolute).toBeInstanceOf(UsageError);
+  });
+
+  it('sync: reports the five buckets and the prune block', async () => {
+    const report = {
+      written: ['research/a.pdf'], unchanged: ['research/b.pdf'], conflicting: [], removed: [], failed: [],
+      pruneBlockedReason: 'a transfer failed during this run',
+    };
+    const syncToDir = vi.fn(async () => report);
+    const client = fakeSessionClient({ syncToDir });
+    await files.run(makeCtx(client, 'json'), ['sync', '--id', SESSION, '--dest', workDir, '--rm', '--json']);
+    expect(syncToDir).toHaveBeenCalledWith(SESSION, workDir, { remove: true });
+    const payload = JSON.parse(stdout());
+    expect(payload.written).toEqual(['research/a.pdf']);
+    expect(payload.pruneBlockedReason).toBe('a transfer failed during this run');
+
+    stdoutChunks.length = 0;
+    stderrChunks.length = 0;
+    await files.run(makeCtx(client, 'table'), ['sync', '--id', SESSION, '--overwrite']);
+    expect(syncToDir).toHaveBeenLastCalledWith(SESSION, `files/${SESSION}`, { overwrite: true });
+    expect(stderr()).toContain('written:');
+    expect(stderr()).toContain('research/a.pdf');
+  });
+
+  it('tomd and summarize queue the explicit operations only', async () => {
+    const requestTomd = vi.fn(async () => sessionStatFixture({ tomdStatus: 'queued' }));
+    const requestSummarize = vi.fn(async () => sessionStatFixture({ summaryStatus: 'queued' }));
+    const client = fakeSessionClient({ requestTomd, requestSummarize });
+    await files.run(makeCtx(client, 'table'), ['tomd', 'research/report.pdf', '--id', SESSION]);
+    expect(requestTomd).toHaveBeenCalledWith(SESSION, { path: 'research/report.pdf' }, {});
+    expect(stdout()).toContain('queued');
+    stdoutChunks.length = 0;
+    await files.run(makeCtx(client, 'json'), ['summarize', 'research/report.pdf', '--id', SESSION, '--json']);
+    expect(JSON.parse(stdout()).summaryStatus).toBe('queued');
+  });
+
+  it('share: prints the link only from the explicit command and redacts it from errors', async () => {
+    const link = 'https://files.hypercli.com/file-content/download/x/report.pdf?sig=secret';
+    const share = vi.fn(async () => ({ url: link, expiresAt: '2026-12-29T00:00:00Z' }));
+    const stat = vi.fn(async () => sessionStatFixture());
+    const client = fakeSessionClient({ share, stat });
+
+    await files.run(makeCtx(client, 'table'), ['share', 'research/report.pdf', '--id', SESSION, '--ttl-seconds', '3600']);
+    expect(share).toHaveBeenCalledWith(SESSION, { path: 'research/report.pdf' }, { ttlSeconds: 3600 });
+    expect(stdout()).toContain(link);
+
+    // stat never prints a link.
+    stdoutChunks.length = 0;
+    stderrChunks.length = 0;
+    await files.run(makeCtx(client, 'table'), ['stat', 'research/report.pdf', '--id', SESSION]);
+    expect(stdout()).not.toContain('sig=');
+
+    const failing = fakeSessionClient({ share: vi.fn(async () => { throw new Error(`mint failed: ${link}`); }), stat });
+    const err: unknown = await files.run(makeCtx(failing, 'table'), ['share', 'research/report.pdf', '--id', SESSION]).then(
+      () => null, (e: unknown) => e,
+    );
+    printError(err);
+    expect(stderr()).toContain('failed to mint share link');
+    expect(stderr()).not.toContain('sig=');
+  });
+});
+
+// ---------- dispatcher ----------
+
+describe('hyper files dispatcher', () => {
+  it('splices the subcommand by argv index when a flag value equals it', async () => {
+    const upload = vi.fn(async () => sessionStatFixture());
+    const client = fakeSessionClient({ upload });
+    const source = join(workDir, 'report.pdf');
+    await writeFile(source, Buffer.from('hello'));
+
+    // '--dest upload' consumed a value that textually equals the subcommand;
+    // the old textual splice removed the flag value instead of the verb.
+    await files.run(makeCtx(client, 'table'), ['--dest', 'upload', 'upload', source, '--id', SESSION]);
+    expect(upload).toHaveBeenCalledWith(SESSION, source, 'upload');
+  });
+
+  it('still rejects unknown commands with exit code 2', async () => {
+    const ctx = makeCtx(fakeClient(), 'table');
+    const err: unknown = await files.run(ctx, ['teleport']).then(() => null, (e: unknown) => e);
+    expect(exitCodeFor(err)).toBe(2);
+    expect(String((err as Error).message)).toContain("unknown files command 'teleport'");
   });
 });

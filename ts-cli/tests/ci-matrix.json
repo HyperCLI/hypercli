@@ -408,6 +408,42 @@
             "delete",
             "--help"
           ]
+        },
+        {
+          "argv": [
+            "ls",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "stat",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "sync",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "tomd",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "summarize",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
+            "share",
+            "--help"
+          ]
         }
       ]
     },
