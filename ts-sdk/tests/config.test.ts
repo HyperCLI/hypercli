@@ -15,7 +15,6 @@ import {
   getApiUrl,
   getAgentsApiBaseUrl,
   getAgentsApiBaseUrlFromProductBase,
-  getAgentsAdminApiBaseUrlFromProductBase,
   getAgentsWsUrl,
   getAgentsWsUrlFromProductBase,
   getWsUrl,
@@ -496,16 +495,6 @@ describe('Config', () => {
   it('should derive agents endpoints from an explicit product base', () => {
     expect(getAgentsApiBaseUrlFromProductBase('https://api.dev.hypercli.com')).toBe('https://api.dev.hypercli.com/agents');
     expect(getAgentsWsUrlFromProductBase('https://api.dev.hypercli.com')).toBe('wss://api.agents.dev.hypercli.com/ws');
-  });
-
-  it('should derive the agents admin base from an explicit product base', () => {
-    expect(getAgentsAdminApiBaseUrlFromProductBase('')).toBe('https://api.agents.hypercli.com');
-    expect(getAgentsAdminApiBaseUrlFromProductBase('https://api.hypercli.com')).toBe('https://api.agents.hypercli.com');
-    expect(getAgentsAdminApiBaseUrlFromProductBase('https://api.hypercli.com/api')).toBe('https://api.agents.hypercli.com');
-    expect(getAgentsAdminApiBaseUrlFromProductBase('https://api.dev.hypercli.com')).toBe('https://api.agents.dev.hypercli.com');
-    expect(getAgentsAdminApiBaseUrlFromProductBase('https://api.dev.hypercli.com/agents')).toBe('https://api.agents.dev.hypercli.com');
-    expect(getAgentsAdminApiBaseUrlFromProductBase('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
-    expect(getAgentsAdminApiBaseUrlFromProductBase('http://127.0.0.1:8787/api')).toBe('http://127.0.0.1:8787');
   });
 });
 

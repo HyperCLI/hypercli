@@ -144,10 +144,6 @@ class BaseJob:
             time.sleep(poll_interval)
         return False
 
-    def wait_for_hostname(self, timeout: float = 300, poll_interval: float = 5) -> bool:
-        """Alias for wait_for_running - waits for job to be running with hostname"""
-        return self.wait_for_running(timeout=timeout, poll_interval=poll_interval)
-
     def check_health(self) -> bool:
         """Check if the service is responding.
 

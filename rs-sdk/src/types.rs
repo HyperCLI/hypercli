@@ -384,8 +384,6 @@ impl HyperAgentEntitlementsSummary {
     }
 }
 
-pub type EntitlementsSummary = HyperAgentEntitlementsSummary;
-
 /// Trial timing for a recurring HyperClaw subscription. Fields are tolerant
 /// of numeric strings and ISO/RFC 3339 datetimes on the wire.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

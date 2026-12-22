@@ -36,7 +36,6 @@ ACP_TERMINAL_CLOSE_CODES = frozenset({4401, 4403, 4404, 4408})
 _NOTICE_QUEUE_ERRORS = (asyncio.QueueFull,)
 if hasattr(asyncio, "QueueShutDown"):  # Python 3.13+
     _NOTICE_QUEUE_ERRORS += (asyncio.QueueShutDown,)
-UpdateListener = Callable[[dict[str, Any]], Any]
 RequestListener = Callable[..., Any]
 # ts acp.ts:503 — typed elicitation responder refusal carries this code/message.
 ELICITATION_NO_RESPONDER_ERROR_CODE = -32603

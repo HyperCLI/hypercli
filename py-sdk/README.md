@@ -115,7 +115,7 @@ response = client.chat.completions.create(
 )
 ```
 
-`create_stripe_trial_checkout()` creates the account's one-time Team trial checkout session. `claim_trial_entitlement()` (the former bodyless `POST /agents/plans/trial` claim) is deprecated: the route no longer exists in the backends. `deployments.redeem_grant_code()` applies a promo/activation code to the current agents account and returns the created entitlement. Codes create new entitlements by default; pass `extend_existing=True` only for renewal/extension behavior.
+`create_stripe_trial_checkout()` creates the account's one-time Team trial checkout session. `deployments.redeem_grant_code()` applies a promo/activation code to the current agents account and returns the created entitlement. Codes create new entitlements by default; pass `extend_existing=True` only for renewal/extension behavior.
 
 Plan IDs are open strings on the wire so future and historical plans continue
 to parse. `plan.canonical_id` recognizes the current `solo`, `team`, and `pro`

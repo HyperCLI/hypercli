@@ -95,10 +95,6 @@ class Billing:
         data = self._http.get("/api/balance")
         return Balance.from_dict(data)
 
-    def balance_details(self) -> Balance:
-        """Alias for balance() when callers want the richer shape explicitly."""
-        return self.balance()
-
     def transactions(self, limit: int = 50, page: int = 1) -> list[Transaction]:
         """List transactions"""
         data = self._http.get("/api/tx", params={"page": page, "page_size": limit})

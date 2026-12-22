@@ -3,7 +3,6 @@ HyperAgent API client
 
 Provides access to the HyperClaw agents control-plane API.
 """
-import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -1198,14 +1197,6 @@ class HyperAgent:
         response.raise_for_status()
         return response.json()
 
-    def _control_post_bodyless(self, path: str) -> dict[str, Any]:
-        response = self._http._session.post(
-            f"{self._control_base_url}{path}",
-            headers={"Authorization": f"Bearer {self._api_key}"},
-        )
-        response.raise_for_status()
-        return response.json()
-
     def _control_put(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         response = self._http._session.put(
             f"{self._control_base_url}{path}",
@@ -1372,25 +1363,6 @@ class HyperAgent:
             payload["cancel_url"] = cancel_url
         return HyperAgentStripeCheckoutResponse.from_dict(
             self._control_post("/stripe/trial", payload)
-        )
-
-    def claim_trial_entitlement(self) -> HyperAgentEntitlement:
-        """Claim the authenticated fresh user's introductory trial entitlement.
-
-        .. deprecated::
-            ``POST /agents/plans/trial`` is not served by the current backends.
-            Use :meth:`create_stripe_trial_checkout` instead, which creates the
-            account's one-time Team trial checkout session. This method is kept
-            callable for backward compatibility.
-        """
-        warnings.warn(
-            "claim_trial_entitlement() is deprecated: POST /agents/plans/trial no "
-            "longer exists in the backends. Use create_stripe_trial_checkout() instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return HyperAgentEntitlement.from_dict(
-            self._control_post_bodyless("/plans/trial")
         )
 
     def create_stripe_checkout(

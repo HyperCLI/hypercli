@@ -416,11 +416,6 @@ DEFAULT_BUZZ_CODING_AGENT_IMAGES: dict[CodingAgentRuntime, str] = {
 
 # Public file access uses backend discovery for Reef or native runner transport. S3 is reserved
 # for archive/restore internals.
-# Retained for callers that want to address the conventional OpenClaw workspace;
-# the generic files API no longer applies this prefix implicitly.
-OPENCLAW_WORKSPACE_PREFIX = ".openclaw/workspace"
-
-
 def resolve_sync_root_file_path(path: str) -> str:
     """Normalize one path relative to the Agent's configured Reef sync root."""
     normalized = path.replace("\\", "/")

@@ -412,20 +412,6 @@ def test_billing_payments_and_payment():
     assert http._session.get.call_args.args[0] == "https://api.hypercli.com/agents/billing/payments/pay-1"
 
 
-def test_claim_trial_entitlement_warns_deprecation():
-    agent, http = make_agent()
-    http._session.post.return_value.raise_for_status = Mock()
-    http._session.post.return_value.json.return_value = {
-        "id": "ent-trial",
-        "plan_id": "team",
-        "provider": "TRIAL",
-        "status": "ACTIVE",
-    }
-
-    with pytest.warns(DeprecationWarning):
-        agent.claim_trial_entitlement()
-
-
 def test_deployments_profile_image_delete_and_account_endpoints():
     http = Mock()
     http.api_key = "key"

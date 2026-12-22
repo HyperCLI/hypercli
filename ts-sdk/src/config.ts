@@ -4,7 +4,6 @@
  */
 import { getNodeRequire } from '#config-require';
 import {
-  agentsAdminApiBaseFromProductBase,
   defaultAgentsWsUrl,
   DEFAULT_AGENTS_API_BASE_URL,
   DEFAULT_AGENTS_WS_URL,
@@ -39,7 +38,6 @@ export {
   DEV_AGENTS_API_BASE_URL,
   DEV_AGENTS_WS_URL,
 };
-export const WS_LOGS_PATH = '/orchestra/ws/logs'; // WebSocket path for job logs
 
 // GHCR images
 export const GHCR_IMAGES = 'ghcr.io/compute3ai/images';
@@ -161,13 +159,6 @@ export function getAgentsApiBaseUrl(dev: boolean = false, productBase?: string):
 
 export function getAgentsApiBaseUrlFromProductBase(productBase: string): string {
   return resolveAgentsApiBase(productBase);
-}
-
-/**
- * Derive the agents admin API base (service-key surface) from a product API base
- */
-export function getAgentsAdminApiBaseUrlFromProductBase(productBase: string): string {
-  return agentsAdminApiBaseFromProductBase(productBase);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HyperCLI } from '../src/client.js';
 import {
+  agentsAdminApiBaseFromProductBase,
   defaultAcpProxyWsUrl,
   defaultAgentsWsUrl,
   defaultHyperAcpWsUrl,
@@ -8,6 +9,20 @@ import {
   normalizeAgentsWsUrl,
   resolveAgentsApiBase,
 } from '../src/agent-urls.js';
+
+describe('agentsAdminApiBaseFromProductBase', () => {
+  it.each([
+    ['', 'https://api.agents.hypercli.com'],
+    ['https://api.hypercli.com', 'https://api.agents.hypercli.com'],
+    ['https://api.hypercli.com/api', 'https://api.agents.hypercli.com'],
+    ['https://api.dev.hypercli.com', 'https://api.agents.dev.hypercli.com'],
+    ['https://api.dev.hypercli.com/agents', 'https://api.agents.dev.hypercli.com'],
+    ['http://127.0.0.1:8787', 'http://127.0.0.1:8787'],
+    ['http://127.0.0.1:8787/api', 'http://127.0.0.1:8787'],
+  ])('derives the admin base from %s', (productBase, expected) => {
+    expect(agentsAdminApiBaseFromProductBase(productBase)).toBe(expected);
+  });
+});
 
 describe('explicit transport URLs', () => {
   it.each([

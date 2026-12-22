@@ -17,18 +17,6 @@ VLLM_METRICS_SCRIPT = (
 # The platform pin: vLLM serves Prometheus text on port 8000 inside the job.
 DEFAULT_VLLM_PORT = 8000
 
-# Exactly the six counter families totals() reports.
-TOTALS_NAMES = (
-    "vllm:prompt_tokens_total",
-    "vllm:generation_tokens_total",
-    "vllm:request_success_total",
-    "vllm:num_preemptions_total",
-    "vllm:prefix_cache_queries_total",
-    "vllm:prefix_cache_hits_total",
-)
-
-# Name characters are letters, underscore, or colon (ts gpu.ts:474, 509).
-_NAME = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:-]*")
 _LABEL_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 # (name) (labels)? (value) (timestamp)? — the ts gpu.ts:509 shape.
 _SAMPLE = re.compile(

@@ -167,13 +167,6 @@ export class BaseJob {
   }
 
   /**
-   * Alias for waitForRunning
-   */
-  async waitForHostname(timeout: number = 300000, pollInterval: number = 5000): Promise<boolean> {
-    return this.waitForRunning(timeout, pollInterval);
-  }
-
-  /**
    * Check if the service is responding
    */
   async checkHealth(): Promise<boolean> {

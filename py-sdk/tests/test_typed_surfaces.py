@@ -90,14 +90,14 @@ def test_billing_list_transactions_maps_filters_and_envelope():
     assert len(rows) == 1 and isinstance(rows[0].updated_at, str)
 
 
-def test_billing_balance_details_and_typed_checkout():
+def test_billing_balance_and_typed_checkout():
     http = StubHTTP()
     http.rows["/api/balance"] = {"total_balance": "1", "balance": "0.5",
                                  "available_balance": "0.5",
                                  "pending_reservations": "0.25", "user_id": "user-9",
                                  "currency": "USD", "decimals": 6}
     billing = Billing(http)
-    details = billing.balance_details()
+    details = billing.balance()
     assert (details.total, details.paid, details.available) == ("1", "0.5", "0.5")
     assert details.pending_reservations == "0.25"
     assert details.user_id == "user-9"
