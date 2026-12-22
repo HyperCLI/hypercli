@@ -237,9 +237,16 @@ impl SessionMessage {
             return None;
         }
         match &event.receipt {
-            None if event.decision == ArtifactDecision::Expired => {}
+            None if event.decision == ArtifactDecision::Expired
+                && self.role == "assistant"
+                && self.participant_kind.is_none()
+                && self.participant_id.is_none() => {}
             Some(receipt)
-                if receipt.committed(&event.decision, self.acp["receipt"].as_object()?.len()) => {}
+                if self.role == "user"
+                    && self.participant_kind.as_deref() == Some("user")
+                    && self.participant_id.as_ref() == Some(&receipt.actor_id)
+                    && receipt
+                        .committed(&event.decision, self.acp["receipt"].as_object()?.len()) => {}
             _ => return None,
         }
         Some(event)

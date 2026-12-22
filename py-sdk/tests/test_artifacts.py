@@ -38,6 +38,7 @@ def api(monkeypatch):
 def test_history_and_observer_narrow_only_matching_publications():
     row = SessionMessage.from_dict({
         "session_id": SID, "seq": 1, "role": "assistant",
+        "participant_kind": "agent", "participant_id": "publisher",
         "acp": {"type": "artifact", "revision": WIRE},
     })
     event = SessionMessageEvent("sessionMessage", SID, row)
@@ -53,18 +54,34 @@ def test_history_and_observer_narrow_only_matching_publications():
     assert SessionMessageEvent("sessionMessage", "other", row).artifact_revision is None
     row.acp["revision"]["sessionId"] = "other"
     assert row.artifact_revision is None
-    row.acp = dict(FIXTURE["expired"])
-    assert row.artifact_revision is None
-    assert event.artifact_resolution["receipt"] is None
-    row.acp["decision"] = "answered"
-    assert event.artifact_resolution is None
-    row.acp["receipt"] = WIRE["receipt"]
-    assert event.artifact_resolution["receipt"] == WIRE["receipt"]
-    row.acp["sessionId"] = "foreign"
-    assert event.artifact_resolution is None
     # A publisher's private-session refusal is never committed evidence.
     row.acp = FIXTURE["privateRefusal"]
     assert event.artifact_revision is None and event.artifact_resolution is None
+
+
+@pytest.mark.parametrize("decision", ["answered", "dismissed", "expired"])
+def test_resolution_attribution_in_history_and_observer(decision):
+    authors = FIXTURE["attribution"]
+    receipt = {"answered": WIRE["receipt"], "dismissed": FIXTURE["receipts"]["identity"],
+               "expired": None}[decision]
+    frame = {**FIXTURE["expired"], "decision": decision, "receipt": receipt}
+    expired = decision == "expired"
+    for author, valid in [(authors["human"], not expired), (authors["expiry"], expired),
+                          ({"role": "assistant"}, expired),
+                          *((bad, False) for bad in authors["invalid"])]:
+        row = SessionMessage.from_dict({"session_id": SID, "seq": 2, "acp": frame, **author})
+        event = SessionMessageEvent("sessionMessage", SID, row)
+        expected = frame if valid else None
+        assert row.artifact_resolution == expected, author
+        assert event.artifact_resolution == expected, author
+        assert row.acp == frame and row.artifact_revision is None
+        if valid:
+            assert SessionMessageEvent("sessionMessage", "other", row).artifact_resolution is None
+            row.acp["sessionId"] = "foreign"
+            assert event.artifact_resolution is None
+            row.acp["sessionId"] = SID
+            del row.acp["receipt"]
+            assert event.artifact_resolution is None
 
 
 def test_authenticated_reads_and_safe_references(api):
@@ -136,7 +153,8 @@ def test_only_well_formed_committed_outcomes_are_narrowed():
         for decision, patch in rows:
             receipt = None if patch is None else {**cases["identity"], **patch}
             frame = {**FIXTURE["expired"], "decision": decision, "receipt": receipt}
-            row = SessionMessage(SID, 1, "assistant", frame)
+            author = FIXTURE["attribution"]["expiry" if decision == "expired" else "human"]
+            row = SessionMessage.from_dict({"session_id": SID, "seq": 2, "acp": frame, **author})
             assert (row.artifact_resolution is not None) == valid, frame
             assert row.acp == frame
 

@@ -20,6 +20,23 @@
   },
   "canonical": ["z", "a"],
   "versions": [1.0, 2, true],
+  "attribution": {
+    "human": {"role": "user", "participant_kind": "user", "participant_id": "owner"},
+    "expiry": {"role": "assistant", "participant_kind": null, "participant_id": null},
+    "invalid": [
+      {"role": "assistant", "participant_kind": "agent", "participant_id": "publisher"},
+      {"role": "user", "participant_kind": "agent", "participant_id": "owner"},
+      {"role": "assistant", "participant_kind": "user", "participant_id": "owner"},
+      {"role": "user", "participant_kind": "user", "participant_id": "other"},
+      {"role": "user", "participant_kind": "user", "participant_id": "owner "},
+      {"role": "user", "participant_kind": "user"},
+      {"role": "user", "participant_id": "owner"},
+      {"role": "user"},
+      {"role": "assistant", "participant_kind": "system"},
+      {"role": "assistant", "participant_id": "owner"},
+      {"role": "tool"}
+    ]
+  },
   "receipts": {
     "identity": {"requestId": "reply", "actorId": "owner", "resolvedAt": "2026-12-01T10:02:00Z"},
     "good": [

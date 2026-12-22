@@ -56,7 +56,17 @@ class SessionMessage:
     @property
     def artifact_resolution(self) -> ArtifactResolutionEvent | None:
         """A committed resolution row, distinct from a publication."""
-        return _resolution_event(self.acp, self.session_id)
+        event = _resolution_event(self.acp, self.session_id)
+        if event is None:
+            return None
+        receipt = event["receipt"]
+        if receipt is None:  # Only system expiry has a null receipt.
+            if self.role != "assistant" or self.participant_kind is not None or self.participant_id is not None:
+                return None
+        elif (self.role != "user" or self.participant_kind != "user"
+              or self.participant_id != receipt["actorId"]):
+            return None
+        return event
 
     @property
     def talk_receipt(self) -> TalkReceipt | None:
