@@ -97,6 +97,24 @@ fn assert_no_tmp_residue(directory: &Path) {
 }
 
 #[test]
+fn verified_download_retains_provenance_without_replacing_the_target() {
+    let mut server = mockito::Server::new();
+    let base = server.url();
+    let bytes = fake_binary("verified payload");
+    let digest = hex_digest(&bytes);
+    serve_release(&mut server, &bytes, &digest, Some(&manifest_for("2.0.0")));
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("hyper-runner");
+    let result =
+        self_update::download_verified(&spec_against(&base, "1.0.0", &target, false)).unwrap();
+    assert_eq!(result.bytes, bytes);
+    assert_eq!(result.digest, digest);
+    assert_eq!(result.version.as_deref(), Some("2.0.0"));
+    assert_eq!(result.manifest.unwrap()["target"], "linux-x86_64");
+    assert!(!target.exists());
+}
+
+#[test]
 fn happy_path_replaces_target_with_checksum_and_manifest() {
     let mut server = mockito::Server::new();
     let base = server.url();
@@ -352,6 +370,25 @@ fn checksum_file_formats_parse_the_digest() {
         self_update::update(&spec_against(&base, "0.1.0", &target, false))
             .unwrap_or_else(|error| panic!("checksum body {checksum_body:?}: {error}"));
         assert_eq!(std::fs::read(&target).unwrap(), payload);
+    }
+}
+
+#[test]
+fn mismatched_checksum_name_and_ambiguous_checksums_are_refused() {
+    let payload = fake_binary("runner");
+    let digest = hex_digest(&payload);
+    for body in [
+        format!("{digest}  hyper-acp"),
+        format!("{digest}\n{digest}"),
+    ] {
+        let mut server = mockito::Server::new();
+        serve_release(&mut server, &payload, &body, None);
+        let base = server.url();
+        let request = spec_against(&base, "1.0.0", Path::new("unused"), false);
+        assert!(matches!(
+            self_update::download_verified(&request),
+            Err(SelfUpdateError::Http(_))
+        ));
     }
 }
 

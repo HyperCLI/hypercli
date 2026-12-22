@@ -151,6 +151,21 @@ pub struct RoutineCreateWithoutAgent {
     pub session_id: Option<String>,
 }
 
+impl RoutineCreateWithoutAgent {
+    /// Bind an explicitly selected agent without changing any schedule fields.
+    pub fn with_agent(self, agent_id: impl Into<String>) -> RoutineCreate {
+        RoutineCreate {
+            agent_id: agent_id.into(),
+            cron: self.cron,
+            prompt: self.prompt,
+            enabled: self.enabled,
+            name: self.name,
+            run_at: self.run_at,
+            session_id: self.session_id,
+        }
+    }
+}
+
 impl RoutineCreate {
     /// Set `cron` or `run_at` before calling [`RoutinesApiClient::create_without_agent`].
     pub fn without_agent(prompt: impl Into<String>) -> RoutineCreateWithoutAgent {
@@ -296,7 +311,7 @@ fn response_error_detail(status: StatusCode, text: &str) -> String {
 
 async fn handle_response(response: reqwest::Response) -> Result<Value, RoutinesApiError> {
     let status = response.status();
-    if status.as_u16() >= 400 {
+    if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
         return Err(RoutinesApiError::Api {
             status,
@@ -514,6 +529,34 @@ mod tests {
     use super::*;
     use mockito::{Matcher, Server};
     use serde_json::json;
+
+    #[test]
+    fn binding_an_agent_changes_only_the_agent_field() {
+        let mut body = RoutineCreate::without_agent(" /test \r\n");
+        body.run_at = Some("2030-01-01T00:00:00Z".into());
+        body.name = Some("daily".into());
+        body.session_id = Some("exact".into());
+        body.enabled = false;
+        let mut expected = serde_json::to_value(&body).unwrap();
+        expected["agent_id"] = json!("agent");
+        assert_eq!(
+            serde_json::to_value(body.with_agent("agent")).unwrap(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_does_not_report_a_redirect_as_success() {
+        let mut server = Server::new_async().await;
+        let redirect = server
+            .mock("DELETE", "/r")
+            .with_status(307)
+            .create_async()
+            .await;
+        let error = client(&server).delete("r").await.unwrap_err();
+        assert_eq!(error.status(), Some(StatusCode::TEMPORARY_REDIRECT));
+        redirect.assert_async().await;
+    }
 
     #[test]
     fn routine_mismatch_omits_response_data() {
@@ -756,19 +799,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_without_agent_omits_id_and_preserves_prompt() {
+    async fn create_without_agent_preserves_prompt_and_propagates_required_id_error() {
         let mut server = Server::new_async().await;
         let prompt = " \t/test 🦀\r\n ";
-        let mock = json_response(&mut server, "POST", "/", 201, routine_json("r"))
-            .match_body(Matcher::Json(json!({
-                "run_at": "2030-01-01T00:00:00Z", "enabled": false, "prompt": prompt
-            })))
-            .create_async()
-            .await;
+        let mock = json_response(
+            &mut server,
+            "POST",
+            "/",
+            422,
+            json!({"detail":[{"loc":["body","agent_id"],"msg":"Field required","type":"missing"}]}),
+        )
+        .match_body(Matcher::Json(json!({
+            "run_at": "2030-01-01T00:00:00Z", "enabled": false, "prompt": prompt
+        })))
+        .create_async()
+        .await;
         let mut body = RoutineCreate::without_agent(prompt);
         body.run_at = Some("2030-01-01T00:00:00Z".into());
         body.enabled = false;
-        client(&server).create_without_agent(&body).await.unwrap();
+        let err = client(&server)
+            .create_without_agent(&body)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), Some(StatusCode::UNPROCESSABLE_ENTITY));
         mock.assert_async().await;
     }
 

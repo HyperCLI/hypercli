@@ -124,7 +124,7 @@ pub enum SelfUpdateError {
 /// checksum sibling is missing or malformed, or a present version manifest
 /// cannot be parsed.
 pub fn check(spec: &SelfUpdateSpec<'_>) -> Result<Option<String>, SelfUpdateError> {
-    let client = release_client()?;
+    let client = release_client(spec)?;
     let base = base_url(spec);
     let checksum_name = format!("{}.sha256", spec.asset);
     let checksum = require(
@@ -165,7 +165,36 @@ pub fn update(spec: &SelfUpdateSpec<'_>) -> Result<SelfUpdateReport, SelfUpdateE
     ensure_not_app_managed(&directory)?;
     ensure_directory_writable(&directory)?;
 
-    let client = release_client()?;
+    let download = download_verified(spec)?;
+    stage_and_replace(&target, spec.asset, &download.bytes)?;
+    Ok(SelfUpdateReport {
+        installed_version: download.version,
+        replaced: target,
+    })
+}
+
+/// A bounded download checked against the existing release checksum. The
+/// caller must validate platform, provenance and installation policy before
+/// using these bytes. A checksum alone does not establish publisher identity.
+#[derive(Debug)]
+pub struct VerifiedDownload {
+    /// Exact release payload after digest verification.
+    pub bytes: Vec<u8>,
+    /// Lowercase hexadecimal SHA-256 from the release sibling.
+    pub digest: String,
+    /// Channel version, or the explicit tag pin when there is no manifest.
+    pub version: Option<String>,
+    /// Original version manifest for the caller's target and provenance checks.
+    pub manifest: Option<serde_json::Value>,
+}
+
+/// Fetch an asset without opening or replacing a local file. This is the
+/// transport used by [`update`] and callers with their own installation policy.
+///
+/// # Errors
+/// Returns channel, version, checksum or payload errors as in [`update`].
+pub fn download_verified(spec: &SelfUpdateSpec<'_>) -> Result<VerifiedDownload, SelfUpdateError> {
+    let client = release_client(spec)?;
     let base = base_url(spec);
     let checksum_name = format!("{}.sha256", spec.asset);
     let checksum = require(
@@ -178,7 +207,12 @@ pub fn update(spec: &SelfUpdateSpec<'_>) -> Result<SelfUpdateReport, SelfUpdateE
         &checksum_name,
     )?;
     let digest = parse_digest(&checksum, &checksum_name)?;
-    let target_version = channel_version(&client, &base, spec)?;
+    let manifest = fetch_manifest(&client, &base, spec.asset)?;
+    let target_version = manifest
+        .as_ref()
+        .and_then(|value| value["version"].as_str())
+        .map(str::to_owned)
+        .or_else(|| spec.tag.clone().version_pin());
     version_gate(
         spec.current_version,
         target_version.as_deref(),
@@ -198,10 +232,11 @@ pub fn update(spec: &SelfUpdateSpec<'_>) -> Result<SelfUpdateReport, SelfUpdateE
             spec.asset
         )));
     }
-    stage_and_replace(&target, spec.asset, &asset_bytes)?;
-    Ok(SelfUpdateReport {
-        installed_version: target_version,
-        replaced: target,
+    Ok(VerifiedDownload {
+        bytes: asset_bytes,
+        digest,
+        version: target_version,
+        manifest,
     })
 }
 
@@ -286,9 +321,11 @@ fn directory_is_writable(_directory: &Path) -> bool {
 /// followed — the one deliberate divergence from the SDK API client's
 /// `Policy::none()` default. As in `HyperCliClient`, the builder is run on
 /// a plain thread when called from inside an async context.
-fn release_client() -> Result<reqwest::blocking::Client, SelfUpdateError> {
-    let build = || {
+fn release_client(spec: &SelfUpdateSpec<'_>) -> Result<reqwest::blocking::Client, SelfUpdateError> {
+    let https_only = spec.base_url.is_none_or(|url| url.starts_with("https://"));
+    let build = move || {
         reqwest::blocking::Client::builder()
+            .https_only(https_only)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::limited(5))
@@ -318,21 +355,6 @@ fn asset_url(base: &str, name: &str) -> String {
     format!("{base}/{name}")
 }
 
-/// The version available on the channel: the asset's `<asset>-version.json`
-/// manifest when present, else the pin (the tag names the exact version),
-/// else `None` (rolling channel, no manifest — install.sh parity: install
-/// whatever the channel carries, unordered).
-fn channel_version(
-    client: &reqwest::blocking::Client,
-    base: &str,
-    spec: &SelfUpdateSpec<'_>,
-) -> Result<Option<String>, SelfUpdateError> {
-    if let Some(version) = manifest_version(client, base, spec.asset)? {
-        return Ok(Some(version));
-    }
-    Ok(spec.tag.clone().version_pin())
-}
-
 /// The version published in the asset's `<asset>-version.json` manifest,
 /// or `None` when the channel carries no manifest for this asset
 /// (non-runner binaries are pin-driven).
@@ -341,6 +363,15 @@ fn manifest_version(
     base: &str,
     asset: &str,
 ) -> Result<Option<String>, SelfUpdateError> {
+    Ok(fetch_manifest(client, base, asset)?
+        .and_then(|value| value["version"].as_str().map(str::to_owned)))
+}
+
+fn fetch_manifest(
+    client: &reqwest::blocking::Client,
+    base: &str,
+    asset: &str,
+) -> Result<Option<serde_json::Value>, SelfUpdateError> {
     let manifest_name = format!("{asset}-version.json");
     match fetch_text(
         client,
@@ -392,16 +423,22 @@ fn version_gate(
 /// optionally followed by the filename (`sha256sum` output format).
 /// Upper-case hex is accepted.
 fn parse_digest(body: &str, name: &str) -> Result<String, SelfUpdateError> {
-    let line = body
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .ok_or_else(|| SelfUpdateError::Http(format!("{name}: empty checksum file")))?;
-    let digest = line
-        .split_whitespace()
+    let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    let line = lines
         .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+        .ok_or_else(|| SelfUpdateError::Http(format!("{name}: empty checksum file")))?;
+    let mut fields = line.split_whitespace();
+    let digest = fields.next().unwrap_or_default().to_ascii_lowercase();
+    if fields.next().is_some_and(|filename| {
+        let filename = filename.strip_prefix('*').unwrap_or(filename);
+        filename.strip_prefix("./").unwrap_or(filename) != name.trim_end_matches(".sha256")
+    }) || fields.next().is_some()
+        || lines.next().is_some()
+    {
+        return Err(SelfUpdateError::Http(format!(
+            "{name}: unexpected checksum asset"
+        )));
+    }
     let well_formed = digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
     if !well_formed {
         return Err(SelfUpdateError::Http(format!(
@@ -412,14 +449,14 @@ fn parse_digest(body: &str, name: &str) -> Result<String, SelfUpdateError> {
 }
 
 /// Read the `version` field from a release version manifest.
-fn parse_version_manifest(body: &str, name: &str) -> Result<String, SelfUpdateError> {
+fn parse_version_manifest(body: &str, name: &str) -> Result<serde_json::Value, SelfUpdateError> {
     let value: serde_json::Value = serde_json::from_str(body)
         .map_err(|error| SelfUpdateError::Http(format!("{name}: {error}")))?;
     value
         .get("version")
         .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| SelfUpdateError::Http(format!("{name}: missing version field")))
+        .ok_or_else(|| SelfUpdateError::Http(format!("{name}: missing version field")))?;
+    Ok(value)
 }
 
 /// Fetch a small text asset from the channel. `None` means HTTP 404; other
