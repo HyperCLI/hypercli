@@ -253,7 +253,10 @@ pub(crate) fn same_id(received: &str, requested: &str) -> bool {
 }
 
 fn normalized(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|s| !s.is_empty())
+    // Python str.strip() also treats the four ASCII separators as whitespace.
+    value
+        .map(|s| s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\x1c'..='\x1f')))
+        .filter(|s| !s.is_empty())
 }
 
 fn valid_registration(w: &WebhookRegistration, request: &CreateWebhookRequest) -> bool {

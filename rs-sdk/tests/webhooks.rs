@@ -700,6 +700,64 @@ async fn fresh_and_replay_allow_idempotency_key_matching_requested_metadata() {
 }
 
 #[tokio::test]
+async fn registration_matches_python_strip_only_at_request_boundaries() {
+    let fixture = load_fixture();
+    let agent = fixture["agentId"].as_str().unwrap();
+    let mut server = Server::new_async().await;
+    let client = client_for(&server);
+    for (name, raw, expected) in [
+        (
+            "createTriggerFresh",
+            [
+                " \x1c github\x1d",
+                "\x1e\u{a0}night\x1fly ",
+                " \x1f session-a\x1c\t",
+            ],
+            [Some("github"), Some("night\x1fly"), Some("session-a")],
+        ),
+        (
+            "createTriggerFresh",
+            ["\x1d ", " \x1e\t", "\x1f\x1c"],
+            [None, None, None],
+        ),
+        (
+            "createChatTelegram",
+            ["\x1f telegram \x1e", "\x1dops-bot\x1c", " \x1d "],
+            [Some("telegram"), Some("ops-bot"), None],
+        ),
+    ] {
+        let case = &fixture["cases"][name];
+        let mut req = case["request"].clone();
+        let mut body = case["response"]["body"].clone();
+        for (i, field) in ["provider", "label", "sessionId"].iter().enumerate() {
+            req["body"][*field] = raw[i].into();
+            body[*field] = serde_json::json!(expected[i]);
+        }
+        let request = build_create_request(&req).with_idempotency_key("strip-check");
+        for replay in [false, true] {
+            if replay {
+                body.as_object_mut().unwrap().remove("secret");
+            }
+            let mock = server
+                .mock("POST", req["path"].as_str().unwrap())
+                .match_header("idempotency-key", "strip-check")
+                .match_body(Matcher::Json(req["body"].clone()))
+                .with_body(body.to_string())
+                .expect(1)
+                .create_async()
+                .await;
+            let receipt = client.create(agent, &request).await.unwrap();
+            assert_eq!(receipt.secret.as_deref(), body["secret"].as_str());
+            assert_eq!(receipt.provider.as_deref(), expected[0]);
+            assert_eq!(receipt.label.as_deref(), expected[1]);
+            assert_eq!(receipt.session_id.as_deref(), expected[2]);
+            mock.assert_async().await;
+            mock.remove_async().await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn registration_rejects_malformed_or_uncorrelated_success() {
     let fixture = load_fixture();
     let agent = fixture["agentId"].as_str().unwrap();
@@ -756,12 +814,19 @@ async fn replay_requires_a_key_or_label_and_preserves_normalized_metadata() {
     let client = client_for(&server);
     let mut body = case["response"]["body"].clone();
     body.as_object_mut().unwrap().remove("secret");
-    for label in [None, Some(" nightly ")] {
+    for (label, returned, accepted) in [
+        (None, None, false),
+        (Some(" nightly "), Some("nightly"), true),
+        (Some("\x1c nightly\x1f"), Some("nightly"), true),
+        (Some("\x1d \x1e"), None, false),
+        (Some("night\x1fly"), Some("nightly"), false),
+        (Some("nightly"), Some("\x1cnightly"), false),
+    ] {
         let mut request = CreateWebhookRequest::trigger();
         if let Some(label) = label {
             request = request.with_label(label);
-            body["label"] = label.trim().into();
         }
+        body["label"] = serde_json::json!(returned);
         let mock = server
             .mock("POST", case["request"]["path"].as_str().unwrap())
             .with_body(body.to_string())
@@ -769,7 +834,7 @@ async fn replay_requires_a_key_or_label_and_preserves_normalized_metadata() {
             .create_async()
             .await;
         let result = client.create(agent, &request).await;
-        if label.is_some() {
+        if accepted {
             assert!(result.unwrap().secret.is_none());
         } else {
             assert!(matches!(result, Err(WebhooksApiError::InvalidResponse(_))));
