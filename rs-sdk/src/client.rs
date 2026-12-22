@@ -4034,14 +4034,13 @@ fn decode_json<T: serde::de::DeserializeOwned>(
             };
             HyperCliError::InvalidResponse(format!("{error}; response was {shape}"))
         }),
-        // Not JSON at all (HTML error page, redirect target, plain text):
-        // a short snippet is safe and is the only way to see what happened.
-        Err(error) => {
-            let snippet: String = body.chars().take(160).collect();
-            Err(HyperCliError::InvalidResponse(format!(
-                "{error}; body starts with {snippet:?}"
-            )))
-        }
+        // Truncated responses can contain secrets. Only report parser metadata.
+        Err(error) => Err(HyperCliError::InvalidResponse(format!(
+            "invalid JSON ({:?} at line {} column {})",
+            error.classify(),
+            error.line(),
+            error.column()
+        ))),
     }
 }
 

@@ -14,6 +14,7 @@ mod chat_integrations;
 mod client;
 mod comfyui;
 mod config;
+mod deployment_shell;
 mod feedback;
 mod files;
 mod gpu;
@@ -105,6 +106,7 @@ pub use config::{
     DEFAULT_AGENTS_ADMIN_API_BASE, DEFAULT_AGENTS_API_BASE, DEFAULT_AGENTS_WS_URL,
     DEFAULT_RUNNER_CONTROL_URL,
 };
+pub use deployment_shell::DeploymentShellSession;
 pub use feedback::{BugReportAttachment, BugReportReceipt, BugReportSubmission};
 pub use files::{File, FilesClient};
 pub use gpu::{

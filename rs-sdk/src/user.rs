@@ -132,14 +132,36 @@ impl UserClient<'_> {
 
     /// Update either or both canonical profile fields in one Agents request.
     pub fn patch_profile(&self, patch: &UserProfilePatch) -> Result<UserProfile, HyperCliError> {
+        // Unlike legacy reads, writes must explicitly return the stored text.
+        // Decode directly so duplicate receipt fields are rejected.
+        #[derive(Deserialize)]
+        struct ProfileReceipt {
+            id: String,
+            profile: String,
+            // Require a JSON object; a plain Serde struct also accepts arrays.
+            #[serde(flatten)]
+            optional: ProfileDetails,
+        }
+
+        #[derive(Deserialize)]
+        struct ProfileDetails {
+            avatar_url: Option<String>,
+            display_name: Option<String>,
+        }
+
         let url = self.client.endpoint("users/profile");
-        let result: UserProfile = self
+        let receipt: ProfileReceipt = self
             .client
             .account_write(self.client.http.patch(url).json(patch))?;
-        if result.id.is_empty() {
+        if receipt.id.is_empty() {
             return Err(HyperCliError::InvalidResponse("missing profile ID".into()));
         }
-        Ok(result)
+        Ok(UserProfile {
+            id: receipt.id,
+            profile: receipt.profile,
+            avatar_url: receipt.optional.avatar_url,
+            display_name: receipt.optional.display_name,
+        })
     }
 
     /// Read the account-level profile image

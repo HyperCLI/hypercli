@@ -199,16 +199,20 @@ impl RuntimeShellToken {
         if !matches!(self.ws_url.scheme(), "ws" | "wss") {
             return Err(RuntimeAuthError::InvalidShellToken);
         }
-        let mut url = self.ws_url.clone();
-        {
-            let mut query = url.query_pairs_mut();
-            query.append_pair("token", self.token.expose_secret());
-            if let Some(shell) = self.shell.as_deref() {
-                query.append_pair("shell", shell);
-            }
-        }
-        Ok(url)
+        Ok(shell_url(
+            self.ws_url.clone(),
+            self.token.expose_secret(),
+            self.shell.as_deref(),
+        ))
     }
+}
+
+pub(crate) fn shell_url(mut url: Url, ticket: &str, shell: Option<&str>) -> Url {
+    url.query_pairs_mut().append_pair("token", ticket);
+    if let Some(shell) = shell {
+        url.query_pairs_mut().append_pair("shell", shell);
+    }
+    url
 }
 
 /// Sanitized, UI-safe state extracted from a native runtime's terminal login.
@@ -257,7 +261,7 @@ pub enum RuntimeAuthError {
     LogoutFailed(&'static str, i32),
 }
 
-type RuntimeSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type RuntimeSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Live native-authentication process running in an agent PTY.
 ///
