@@ -142,19 +142,28 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+fn parse_runtime_seconds(value: &Value) -> Option<u64> {
+    let seconds = match value {
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) => text.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    seconds.is_finite().then_some(seconds.max(0.0) as u64)
+}
+
 /// Compute `elapsed` and `time_left` from the runtime budget and lifecycle
 /// timestamps, mirroring the Python SDK's `_derive_runtime_fields`.
 fn derive_runtime_fields(
-    runtime_seconds: u64,
+    runtime_seconds: Option<u64>,
     state: &str,
     created_at: Option<f64>,
     started_at: Option<f64>,
     completed_at: Option<f64>,
     now: f64,
 ) -> (u64, u64) {
-    if runtime_seconds == 0 {
+    let Some(runtime_seconds) = runtime_seconds else {
         return (0, 0);
-    }
+    };
     let state = state.trim().to_ascii_lowercase();
     if state == "dry_run" {
         return (0, runtime_seconds);
@@ -255,10 +264,7 @@ impl Job {
         let completed_at = object
             .get("completed_at")
             .and_then(parse_flexible_timestamp);
-        let runtime = object
-            .get("runtime")
-            .and_then(parse_flexible_timestamp)
-            .map_or(0, |value| value.max(0.0) as u64);
+        let runtime = object.get("runtime").and_then(parse_runtime_seconds);
         let state = str_field("state");
         let (elapsed, time_left) =
             derive_runtime_fields(runtime, &state, created_at, started_at, completed_at, now);
@@ -290,7 +296,7 @@ impl Job {
                 .get("env_vars")
                 .and_then(|value| serde_json::from_value(value.clone()).ok()),
             tags,
-            runtime,
+            runtime: runtime.unwrap_or_default(),
             elapsed,
             time_left,
             hostname: object
@@ -869,6 +875,61 @@ mod tests {
             "team".into(),
             "core".into()
         )]))));
+    }
+
+    #[test]
+    fn zero_runtime_still_derives_elapsed_from_timestamps() {
+        let mut value = job_payload();
+        for runtime in [json!(0), json!("0")] {
+            value["runtime"] = runtime;
+            let job = Job::from_value_at(&value, 1_000_400.0).unwrap();
+            assert_eq!((job.runtime, job.elapsed, job.time_left), (0, 300, 0));
+        }
+        value["started_at"] = Value::Null;
+        let job = Job::from_value_at(&value, 1_000_400.0).unwrap();
+        assert_eq!((job.elapsed, job.time_left), (400, 0));
+        value["state"] = json!("dry_run");
+        let job = Job::from_value_at(&value, 1_000_400.0).unwrap();
+        assert_eq!((job.elapsed, job.time_left), (0, 0));
+    }
+
+    #[test]
+    fn absent_or_invalid_runtime_defaults_to_zero_without_elapsed() {
+        let mut value = job_payload();
+        value.as_object_mut().unwrap().remove("runtime");
+        let job = Job::from_value_at(&value, 1_000_400.0).unwrap();
+        assert_eq!((job.runtime, job.elapsed, job.time_left), (0, 0, 0));
+        for runtime in [
+            Value::Null,
+            json!(" "),
+            json!("invalid"),
+            json!("NaN"),
+            json!("inf"),
+            json!("2026-01-01T00:00:00Z"),
+        ] {
+            value["runtime"] = runtime;
+            let job = Job::from_value_at(&value, 1_000_400.0).unwrap();
+            assert_eq!((job.runtime, job.elapsed, job.time_left), (0, 0, 0));
+        }
+    }
+
+    #[test]
+    fn get_derives_completed_elapsed_with_zero_runtime() {
+        let mut server = Server::new();
+        let mut value = job_payload();
+        value["runtime"] = json!(0);
+        value["state"] = json!("succeeded");
+        value["completed_at"] = json!(1_000_142.0);
+        value["elapsed"] = json!(0);
+        let get = server
+            .mock("GET", "/api/jobs/job-1")
+            .with_header("content-type", "application/json")
+            .with_body(value.to_string())
+            .expect(1)
+            .create();
+        let job = product_client(&server).jobs().get("job-1").unwrap();
+        get.assert();
+        assert_eq!((job.runtime, job.elapsed, job.time_left), (0, 42, 0));
     }
 
     #[test]
