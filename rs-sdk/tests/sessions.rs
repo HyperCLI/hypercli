@@ -32,7 +32,7 @@ fn client(server: &mockito::ServerGuard) -> HyperCliClient {
 #[test]
 fn shared_session_context_dtos() {
     let data: serde_json::Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/session-context.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/session-context.json")).unwrap();
     let sid = data["sessionId"].as_str().unwrap();
     let mut server = mockito::Server::new();
     let api = client(&server);

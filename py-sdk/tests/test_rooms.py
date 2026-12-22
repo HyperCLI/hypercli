@@ -88,7 +88,7 @@ def make_api():
 
 def test_shared_room_drafts():
     from hypercli import format_room_prompt, unroll_room_prompt
-    for case in json.loads((Path(__file__).parents[2] / "tests/fixtures/room-prompt.json").read_text()):
+    for case in json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/room-prompt.json").read_text()):
         if "draft" in case:
             assert format_room_prompt(**case["draft"]) == case["prompt"]
         reopened = unroll_room_prompt(case["prompt"])

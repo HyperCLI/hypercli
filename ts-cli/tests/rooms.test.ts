@@ -6,7 +6,7 @@ import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
 import { GROUPS, findGroup } from '../src/registry.js';
 import { renderRootHelp } from '../src/core/help.js';
-import { roster } from '../../tests/fixtures/session-context.json';
+import { roster } from '../../rs-sdk/tests/fixtures/session-context.json';
 
 let stdout: string;
 let stderr: string;

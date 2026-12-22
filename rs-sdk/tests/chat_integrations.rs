@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 #[test]
 fn shared_launch_contract() {
     let fixtures: Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/chat-integrations.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/chat-integrations.json")).unwrap();
     for case in fixtures["valid"].as_array().unwrap() {
         let values = serde_json::from_value(case["values"].clone()).unwrap();
         let result = build_chat_integration_config(case["integration"].as_str().unwrap(), &values)

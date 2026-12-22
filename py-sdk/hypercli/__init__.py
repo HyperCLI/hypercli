@@ -101,6 +101,7 @@ from .workspaces import (
     strip_workspace_tomd_generated_sections,
 )
 from .routines import Routine, RoutinesAPI
+from .webhook_results import WebhookResult, WebhookResultError, WebhookResultLookup, get_webhook_result
 from .webhooks import (
     Webhook,
     WebhookKind,
@@ -381,6 +382,10 @@ __all__ = [
     "WebhookState",
     "WebhooksAPI",
     "derive_webhooks_api_base",
+    "WebhookResult",
+    "WebhookResultError",
+    "WebhookResultLookup",
+    "get_webhook_result",
     # x402 API
     "X402Client",
     "X402JobLaunch",

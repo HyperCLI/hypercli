@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
 import artifacts from '../../rs-sdk/tests/fixtures/session-artifacts.json';
-import context from '../../tests/fixtures/session-context.json';
+import context from '../../rs-sdk/tests/fixtures/session-context.json';
 import { talkReceiptFromMessage } from '../src/sessions.js';
 
 describe('authenticated session context', () => {

@@ -58,6 +58,7 @@ mod user;
 mod vllm_totals;
 pub use vllm_totals::VllmTotals;
 mod voice;
+mod webhook_results;
 mod webhooks;
 mod workspaces;
 
@@ -233,6 +234,10 @@ pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserUpdate};
 pub use voice::{
     TranscriptionResult, VoiceCloneChunk, VoiceCloneOptions, VoiceStreamError,
     VoiceTranscribeOptions,
+};
+pub use webhook_results::{
+    get_webhook_result, WebhookResult, WebhookResultError, WebhookResultFailure,
+    WebhookResultLookup, WebhookSettlement,
 };
 pub use webhooks::{
     derive_webhooks_api_base, CreateWebhookRequest, Webhook, WebhookKind, WebhookRegistration,

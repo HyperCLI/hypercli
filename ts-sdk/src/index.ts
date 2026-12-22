@@ -294,6 +294,12 @@ export {
   type WebhookState,
   type WebhooksAPIOptions,
 } from './webhooks.js';
+export {
+  getWebhookResult,
+  WebhookResultError,
+  type WebhookResult,
+  type WebhookResultLookup,
+} from './webhook-results.js';
 
 // Logs
 export {

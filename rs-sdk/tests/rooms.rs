@@ -30,7 +30,7 @@ const PARENT: &str = r#"{
 fn shared_room_draft_vectors() {
     use hypercli_sdk::{format_room_prompt, unroll_room_prompt, RoomPromptDraft};
     let vectors: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("../../tests/fixtures/room-prompt.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/room-prompt.json")).unwrap();
     for vector in vectors {
         let text = vector["prompt"].as_str().unwrap();
         if let Some(fields) = vector.get("draft") {

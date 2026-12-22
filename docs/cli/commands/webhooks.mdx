@@ -100,8 +100,9 @@ printf '%s' "$WEBHOOK_SECRET" | hyper webhooks results <webhook-id> <request-id>
 hyper webhooks results <webhook-id> <request-id> --secret "$WEBHOOK_SECRET"
 ```
 
-Every accepted trigger POST returns a `requestId`. `results` is a CLI-only
-wrapper (not part of the SDK) that calls
+Every accepted trigger POST returns a `requestId`. `results` uses the standalone
+SDK lookup (`getWebhookResult` in TypeScript, `get_webhook_result` in Python
+and Rust) to make one request without redirects or polling:
 `GET /agents/webhooks/{webhook_id}/results/{request_id}` authenticated with
 the webhook secret as a Bearer credential (`Authorization: Bearer <secret>`).
 It does not read your HyperCLI account key and works from any machine that

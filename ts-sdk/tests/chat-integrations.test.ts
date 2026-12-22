@@ -14,7 +14,7 @@ it('normalizes Slack relay aliases and rejects non-HTTP URLs', () => {
   expect(() => normalizeSlackRelayBaseUrl('ftp://example.com')).toThrow('http or https');
 });
 
-const fixtures = JSON.parse(readFileSync(new URL('../../tests/fixtures/chat-integrations.json', import.meta.url), 'utf8'));
+const fixtures = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/chat-integrations.json', import.meta.url), 'utf8'));
 for (const axis of ['urlAuthorities', 'urlPaths']) {
   for (const integration of ['buzz', 'teams', 'telegram'] as const) {
     for (const valid of [true, false]) {

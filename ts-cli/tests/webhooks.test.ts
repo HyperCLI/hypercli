@@ -3,8 +3,8 @@
  *
  * Every wire request and response shape is loaded from the shared fixtures
  * pinned against the real backend routes:
- *   - tests/fixtures/webhooks-registration.json (17 cases, driven through real HyperCLI.webhooks)
- *   - tests/fixtures/webhooks-results.json      (11 cases, driven through CLI-only secret-auth fetch)
+ *   - rs-sdk/tests/fixtures/webhooks-registration.json (17 cases, driven through real HyperCLI.webhooks)
+ *   - rs-sdk/tests/fixtures/webhooks-results.json      (11 cases through the standalone SDK lookup)
  *
  * No hand-invented wire mocks: `list`, `register`, and `revoke` run against a
  * real `HyperCLI` instance whose `globalThis.fetch` is stubbed from the shared
@@ -74,10 +74,10 @@ interface ResultsFixture {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const regFixture: RegistrationFixture = JSON.parse(
-  readFileSync(resolve(here, '../../tests/fixtures/webhooks-registration.json'), 'utf8'),
+  readFileSync(resolve(here, '../../rs-sdk/tests/fixtures/webhooks-registration.json'), 'utf8'),
 );
 const resFixture: ResultsFixture = JSON.parse(
-  readFileSync(resolve(here, '../../tests/fixtures/webhooks-results.json'), 'utf8'),
+  readFileSync(resolve(here, '../../rs-sdk/tests/fixtures/webhooks-results.json'), 'utf8'),
 );
 
 const API_KEY = 'hyper_api_test_cli_webhooks_key';
@@ -751,7 +751,7 @@ describe('hyper webhooks registration error contract (shared fixture)', () => {
   });
 });
 
-// ---------- results (CLI-only secret-auth wrapper + shared results fixture) ----------
+// ---------- results (standalone SDK lookup + shared results fixture) ----------
 
 describe('hyper webhooks results (shared fixture)', () => {
   beforeEach(() => {
@@ -1067,6 +1067,29 @@ describe('hyper webhooks results (shared fixture)', () => {
     expect(scrubErr).toBeInstanceOf(CliError);
     expect(String((scrubErr as Error).message)).not.toContain('whsec-1');
     expect(String((scrubErr as Error).message)).toContain('[redacted]');
+  });
+
+  it('renders cancelled as a terminal JSON receipt without a retry hint', async () => {
+    const body = { requestId: 'r', state: 'cancelled', settledAt: '2026-12-01T00:00:00Z', usage: null };
+    const mock = stubJsonFetch(200, body, { 'Retry-After': '8' });
+    await webhooks.run(throwingClientCtx('json'), ['results', 'w', 'r', '--secret', resFixture.webhookSecret]);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(stdout())).toEqual(body);
+    expect(stderr()).not.toContain('retry');
+  });
+
+  it.each([
+    { requestId: 'other', state: 'queued' },
+    { requestId: 'r', state: 'accepted' },
+    { requestId: 'r', state: 'failed' },
+    { requestId: 'r', state: 'cancelled', settledAt: '2026-12-01T00:00:00Z', usage: null,
+      error: { code: 'cancel', message: resFixture.webhookSecret } },
+  ])('rejects mismatched, malformed or credential-bearing receipts %#', async (body) => {
+    stubJsonFetch(200, body);
+    const err = await runErr(throwingClientCtx('json'), ['results', 'w', 'r', '--secret', resFixture.webhookSecret]);
+    expect(err).toBeInstanceOf(CliError);
+    expect(stdout()).toBe('');
+    expect((String(err) + stderr()).includes(resFixture.webhookSecret)).toBe(false);
   });
 
   it('rejects malformed 200 results payloads missing required wire fields', async () => {

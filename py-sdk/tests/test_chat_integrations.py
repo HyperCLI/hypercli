@@ -5,7 +5,7 @@ import pytest
 
 from hypercli import build_chat_integration_config
 
-FIXTURES = json.loads((Path(__file__).parents[2] / "tests/fixtures/chat-integrations.json").read_text())
+FIXTURES = json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/chat-integrations.json").read_text())
 
 
 @pytest.mark.parametrize("integration", ["buzz", "teams", "telegram"])

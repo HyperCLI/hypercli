@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use hypercli_sdk::{
     derive_webhooks_api_base, ClientConfig, CreateWebhookRequest, HyperCliClient, Webhook,
     WebhookKind, WebhookRegistration, WebhookRevokeReceipt, WebhookState, WebhooksApiClient,
@@ -14,11 +12,8 @@ use url::Url;
 const API_KEY: &str = "hyper_api_test_webhooks_key";
 
 fn load_fixture() -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/webhooks-registration.json");
-    let raw = std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("failed to read fixture {}: {err}", path.display()));
-    serde_json::from_str(&raw).expect("fixture must be valid JSON")
+    serde_json::from_str(include_str!("fixtures/webhooks-registration.json"))
+        .expect("fixture must be valid JSON")
 }
 
 fn client_for(server: &Server) -> WebhooksApiClient {

@@ -10,15 +10,15 @@
  *   - Secrets are ALWAYS minted server-side and displayed ONCE on fresh create
  *     (omitted on idempotent replay). Never logged, never re-printed.
  *
- * `results` is CLI-only and NEVER constructs an SDK client: it dials
- * `GET /agents/webhooks/{webhook_id}/results/{request_id}` directly with the
- * webhook secret as a Bearer credential (`Authorization: Bearer <secret>`).
+ * `results` uses the standalone SDK lookup with only the webhook secret.
  */
 
 import { createInterface } from 'node:readline/promises';
 import {
   APIError,
-  deriveWebhooksApiBase,
+  getWebhookResult,
+  WebhookResultError,
+  type WebhookResultLookup,
   type Webhook,
   type WebhookCreateOptions,
   type WebhookKind,
@@ -83,16 +83,6 @@ function str(parsed: ParsedCommand, key: string): string | undefined {
 function recordLabelValue(rows: ReadonlyArray<readonly [string, string]>): string {
   const width = Math.max(0, ...rows.map(([key]) => key.length));
   return rows.map(([key, value]) => `${key.padEnd(width)}  ${value}`.trimEnd()).join('\n');
-}
-
-function scrubSecret(text: string, secret: string): string {
-  if (!secret) return text;
-  let scrubbed = text.replaceAll(secret, '[redacted]');
-  const trimmed = secret.trim();
-  if (trimmed && trimmed !== secret) {
-    scrubbed = scrubbed.replaceAll(trimmed, '[redacted]');
-  }
-  return scrubbed;
 }
 
 // ---------------------------------------------------------------------------
@@ -309,75 +299,8 @@ async function cmdRevoke(ctx: CommandContext, args: string[]): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// results — CLI-only secret-auth wrapper (not SDK surface)
+// results — secret input and rendering
 // ---------------------------------------------------------------------------
-
-interface WebhookResultErrorDetail {
-  code: string;
-  message: string;
-}
-
-interface WebhookResultPayload {
-  requestId: string;
-  state: string;
-  settledAt?: string;
-  stopReason?: string;
-  usage?: number | null;
-  message?: string;
-  error?: WebhookResultErrorDetail;
-  [key: string]: unknown;
-}
-
-function parseResultsPayload(raw: unknown): WebhookResultPayload {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new CliError('results lookup failed: malformed response body');
-  }
-  const record = raw as Record<string, unknown>;
-  if (typeof record.requestId !== 'string' || record.requestId.length === 0) {
-    throw new CliError('results lookup failed: response missing required field "requestId"');
-  }
-  if (typeof record.state !== 'string' || record.state.length === 0) {
-    throw new CliError('results lookup failed: response missing required field "state"');
-  }
-  if ('settledAt' in record && typeof record.settledAt !== 'string') {
-    throw new CliError('results lookup failed: response field "settledAt" must be a string');
-  }
-  if ('stopReason' in record && typeof record.stopReason !== 'string') {
-    throw new CliError('results lookup failed: response field "stopReason" must be a string');
-  }
-  if ('usage' in record && record.usage !== null && typeof record.usage !== 'number') {
-    throw new CliError('results lookup failed: response field "usage" must be a number or null');
-  }
-  if ('message' in record && typeof record.message !== 'string') {
-    throw new CliError('results lookup failed: response field "message" must be a string');
-  }
-  if ('error' in record) {
-    const errObj = record.error;
-    if (
-      !errObj ||
-      typeof errObj !== 'object' ||
-      Array.isArray(errObj) ||
-      typeof (errObj as Record<string, unknown>).code !== 'string' ||
-      typeof (errObj as Record<string, unknown>).message !== 'string'
-    ) {
-      throw new CliError('results lookup failed: response field "error" must have string code and message');
-    }
-  }
-  return record as WebhookResultPayload;
-}
-
-async function readErrorDetail(response: Response, secret: string): Promise<string | undefined> {
-  try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (body && typeof body === 'object' && body.detail !== undefined) {
-      const text = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
-      return scrubSecret(text, secret);
-    }
-  } catch {
-    // Non-JSON error bodies fall back to status text / defaults.
-  }
-  return undefined;
-}
 
 async function cmdResults(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, {
@@ -402,70 +325,32 @@ async function cmdResults(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const secret = secretStdinFlag ? await secretFromStdin() : (secretValue as string);
 
-  const base = deriveWebhooksApiBase();
-  const url = `${base}/webhooks/${encodeURIComponent(webhookId)}/results/${encodeURIComponent(requestId)}`;
-
-  let response: Response;
+  let lookup: WebhookResultLookup;
   try {
-    response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        Accept: 'application/json',
-      },
-    });
+    lookup = await getWebhookResult(webhookId, requestId, secret);
   } catch (err) {
-    throw new CliError(`results lookup failed: ${scrubSecret(describeError(err), secret)}`);
+    if (!(err instanceof WebhookResultError)) throw new CliError('results lookup failed');
+    const status = err.status === undefined ? '' : ` (HTTP ${err.status})`;
+    const hint = err.retryAfterSeconds === undefined ? '' : ` — retry after ${err.retryAfterSeconds}s`;
+    throw new CliError(`results lookup failed${status}: ${err.message}${hint}`);
   }
-
-  if (response.status === 401) {
-    const detail = await readErrorDetail(response, secret);
-    throw new CliError(
-      `results lookup failed (HTTP 401): ${detail || 'Webhook secret verification failed'}`,
-    );
-  }
-  if (response.status === 404) {
-    const detail = await readErrorDetail(response, secret);
-    throw new CliError(`results lookup failed (HTTP 404): ${detail || 'not found'}`);
-  }
-  if (response.status === 429 || response.status === 503) {
-    const detail = await readErrorDetail(response, secret);
-    const retryAfter = response.headers.get('retry-after')?.trim();
-    throw new CliError(
-      `results lookup failed (HTTP ${response.status}): ${detail || 'backend busy'}${retryAfter ? ` — retry after ${retryAfter}s` : ''}`,
-    );
-  }
-  if (!response.ok) {
-    const detail = await readErrorDetail(response, secret);
-    throw new CliError(
-      `results lookup failed (HTTP ${response.status}): ${detail || response.statusText || `HTTP ${response.status}`}`,
-    );
-  }
-
-  let rawBody: unknown;
-  try {
-    rawBody = await response.json();
-  } catch {
-    throw new CliError('results lookup failed: malformed response body');
-  }
-  const payload = parseResultsPayload(rawBody);
-  const retryAfter = response.headers.get('retry-after')?.trim();
-  if (payload.state === 'queued' && retryAfter) {
+  const { result: payload, retryAfterSeconds: retryAfter } = lookup;
+  if (retryAfter !== undefined) {
     ctx.output.info(`queued — retry after ${retryAfter}s`);
   }
 
   const rows: Array<readonly [string, string]> = [
     ['request', payload.requestId],
     ['state', payload.state],
-    ...(payload.state === 'queued' && retryAfter ? ([['retry_after', `${retryAfter}s`]] as const) : []),
-    ...(payload.settledAt !== undefined ? ([['settled_at', payload.settledAt]] as const) : []),
-    ...(payload.stopReason !== undefined ? ([['stop_reason', payload.stopReason]] as const) : []),
-    ...(typeof payload.usage === 'number' ? ([['usage', String(payload.usage)]] as const) : []),
-    ...(payload.message !== undefined ? ([['message', payload.message]] as const) : []),
-    ...(payload.error !== undefined
-      ? ([['error', `${payload.error.code}: ${payload.error.message}`]] as const)
-      : []),
   ];
+  if (retryAfter !== undefined) rows.push(['retry_after', `${retryAfter}s`]);
+  if (payload.state !== 'queued') {
+    rows.push(['settled_at', payload.settledAt]);
+    if (payload.stopReason !== undefined) rows.push(['stop_reason', payload.stopReason]);
+    if (payload.usage !== null) rows.push(['usage', String(payload.usage)]);
+    if (payload.message !== undefined) rows.push(['message', payload.message]);
+    if (payload.error) rows.push(['error', `${payload.error.code}: ${payload.error.message}`]);
+  }
   ctx.output.result(payload, recordLabelValue(rows));
 }
 

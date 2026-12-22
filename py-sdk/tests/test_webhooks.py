@@ -19,7 +19,7 @@ from hypercli import (
     derive_webhooks_api_base,
 )
 
-FIXTURE_PATH = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "webhooks-registration.json"
+FIXTURE_PATH = Path(__file__).resolve().parents[2] / "rs-sdk/tests/fixtures/webhooks-registration.json"
 API_KEY = "hyper_api_test_webhooks_key"
 
 

@@ -7,6 +7,8 @@ import {
   HyperCLI,
   WebhooksAPI,
   deriveWebhooksApiBase,
+  getWebhookResult,
+  WebhookResultError,
   type Webhook,
   type WebhookKind,
   type WebhookRegistration,
@@ -37,7 +39,7 @@ interface WebhooksFixture {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixturePath = resolve(here, '../../tests/fixtures/webhooks-registration.json');
+const fixturePath = resolve(here, '../../rs-sdk/tests/fixtures/webhooks-registration.json');
 const fixture: WebhooksFixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
 
 const API_KEY = 'hyper_api_test_webhooks_key';
@@ -67,6 +69,83 @@ function requestBody(c: FixtureCase): Record<string, unknown> {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('standalone webhook results', () => {
+  const fixture = JSON.parse(readFileSync(resolve(here, '../../rs-sdk/tests/fixtures/webhooks-results.json'), 'utf8'));
+  const secret = fixture.webhookSecret;
+  const lookup = () => getWebhookResult('w', 'r', secret, fixture.baseUrl);
+  const cancelled = { requestId: 'r', state: 'cancelled', settledAt: '2026-12-01T00:00:00Z', usage: null };
+
+  it('replays the eleven receiver cases with only a webhook credential', async () => {
+    expect(Object.keys(fixture.cases)).toHaveLength(11);
+    for (const { request, response } of Object.values(fixture.cases) as FixtureCase[]) {
+      const mock = vi.fn(async (_url: string, _init: RequestInit) => Response.json(response.body, response));
+      vi.stubGlobal('fetch', mock);
+      const [, , , webhook, , id] = request.path.split('/');
+      const auth = request.headers.Authorization;
+      const call = getWebhookResult(webhook, id, auth?.slice(7) ?? '', fixture.baseUrl);
+      if (!auth) {
+        await expect(call).rejects.toBeInstanceOf(WebhookResultError);
+        expect(mock).not.toHaveBeenCalled();
+        continue;
+      }
+      if (response.status === 200) {
+        const { result, retryAfterSeconds } = await call;
+        expect(result).toEqual(response.body);
+        expect(retryAfterSeconds).toBe(result.state === 'queued' ? 1 : undefined);
+      } else {
+        await expect(call).rejects.toMatchObject({ status: response.status, message: response.body.detail });
+      }
+      expect(mock).toHaveBeenCalledTimes(1);
+      const [url, init] = mock.mock.calls[0];
+      expect(url).toBe(fixture.baseUrl + request.path);
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'manual' });
+      expect(new Headers(init.headers).get('authorization') === auth).toBe(true);
+      expect([...new Headers(init.headers).keys()].sort()).toEqual(['accept', 'authorization']);
+    }
+  });
+
+  const uuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  it.each([`{${uuid}}`, `urn:uuid:${uuid}`])('matches canonical receipts for %s', async id => {
+    for (const body of [{ requestId: uuid, state: 'queued' }, { ...cancelled, requestId: uuid }]) {
+      vi.stubGlobal('fetch', async () => Response.json(body));
+      expect((await getWebhookResult('w', id, secret, fixture.baseUrl)).result).toEqual(body);
+    }
+    vi.stubGlobal('fetch', async () => Response.json({ requestId: uuid.replace(/^a/, 'b'), state: 'queued' }));
+    await expect(getWebhookResult('w', id, secret, fixture.baseUrl)).rejects.toThrow('invalid response requestId');
+  });
+
+  it('validates cancellation, correlation, shape and private fields', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(cancelled));
+    expect((await lookup()).result).toEqual(cancelled);
+    for (const body of [
+      { ...cancelled, requestId: 'other' }, { ...cancelled, state: 'accepted' },
+      { ...cancelled, state: 'queued' }, { ...cancelled, usage: -1 },
+      { ...cancelled, usage: undefined }, { ...cancelled, message: secret },
+      { ...cancelled, error: { code: 'err', message: secret } },
+    ]) {
+      vi.stubGlobal('fetch', async () => Response.json(body));
+      await expect(lookup()).rejects.toBeInstanceOf(WebhookResultError);
+    }
+  });
+
+  it('never retries or exposes status text, headers, diagnostics or transport failures', async () => {
+    for (const status of [302, 429, 503, 500, 201]) {
+      const mock = vi.fn(async () => Response.json({ detail: secret }, {
+        status, statusText: secret, headers: { Location: '/elsewhere', 'Retry-After': status === 429 ? '7' : secret },
+      }));
+      vi.stubGlobal('fetch', mock);
+      const error = await lookup().catch(e => e);
+      expect(error).toBeInstanceOf(WebhookResultError);
+      expect(error.status).toBe(status);
+      expect(error.retryAfterSeconds).toBe(status === 429 ? 7 : undefined);
+      expect(String(error).includes(secret)).toBe(false);
+      expect(mock).toHaveBeenCalledTimes(1);
+    }
+    vi.stubGlobal('fetch', async () => { throw new Error(secret); });
+    await expect(lookup()).rejects.toThrow(/^receiver request failed$/);
+  });
 });
 
 describe('WebhooksAPI wire contract', () => {

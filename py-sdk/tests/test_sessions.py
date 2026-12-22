@@ -20,7 +20,7 @@ MESSAGE = {"session_id": "s", "seq": 1, "role": "assistant", "message_id": "m",
            "acp": {"content": {"type": "text", "text": "hello"}}, "participant_id": "a"}
 
 
-CONTEXT = json.loads((Path(__file__).parents[2] / "tests/fixtures/session-context.json").read_text())
+CONTEXT = json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/session-context.json").read_text())
 
 
 def test_shared_session_context_dtos(monkeypatch):

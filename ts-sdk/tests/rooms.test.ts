@@ -126,7 +126,7 @@ function messageRow(overrides: Record<string, unknown> = {}): Record<string, unk
 
 describe('user-authored room drafts', () => {
   it('matches shared 084 formatting and lossless reopen vectors', () => {
-    const fixtures = JSON.parse(readFileSync(new URL('../../tests/fixtures/room-prompt.json', import.meta.url), 'utf8'));
+    const fixtures = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/room-prompt.json', import.meta.url), 'utf8'));
     for (const { draft, prompt, raw } of fixtures) {
       if (draft) expect(formatRoomPrompt(draft)).toBe(prompt);
       const reopened = unrollRoomPrompt(prompt);
