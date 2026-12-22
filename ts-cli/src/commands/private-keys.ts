@@ -35,7 +35,7 @@ export const usage = [
   'hyper private-keys show [FILE]',
   'hyper private-keys pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
   'hyper private-keys authorize --file SIGNED_PAIRING_JSON --yes',
-  'hyper private-keys admit --session UUID --key-set UUID [--key-file FILE]',
+  'hyper private-keys admit --session UUID --key-set UUID [--key-file FILE] [--yes]',
   'hyper private-keys heal --session UUID [--key-file FILE]',
   'hyper private-keys revoke --key-set UUID --yes',
   'hyper private-keys rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
@@ -73,7 +73,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     verb === 'authorize' ? { file: strings, yes } :
     verb === 'revoke' ? { 'key-set': strings, yes } :
     verb === 'rotate' ? { ...sessionOptions, recipient: strings, yes } :
-    verb === 'admit' ? { ...sessionOptions, 'key-set': strings } : sessionOptions);
+    verb === 'admit' ? { ...sessionOptions, 'key-set': strings, yes } : sessionOptions);
   if (positionals.length !== 1) throw new UsageError(`unexpected argument for ${verb}`);
   const one = (flag: string) => {
     const entries = values[flag] as string[] | undefined;

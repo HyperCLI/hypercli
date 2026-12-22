@@ -165,10 +165,6 @@ the image, `sync_root`, and exclusion choices explicitly in the launch config.
 `create_agent` instead injects the runtime-specific include defaults documented in
 [`coding-runtimes.mdx`](../docs/agents/coding-runtimes.mdx); pass an explicit
 nullable policy at create time to select the whole root.
-Workspaces boot sync defaults on through `build_openclaw_workspaces_sync_env()`
-— applied automatically by `create_agent` — with
-`HYPER_WORKSPACES_DIR` defaulting to `/home/node/shared` unless the launch
-`env` supplies one.
 `build_openclaw_trusted_proxies_env([...])` builds the comma-separated
 `OPENCLAW_TRUSTED_PROXIES` env, a full replacement for OpenClaw
 `gateway.trustedProxies`.

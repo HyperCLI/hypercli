@@ -1,5 +1,5 @@
 """Typed surface ports: keys baselines, billing envelopes, user profile typing,
-Retry-After parsing, system status, available GPUs, workspace TOMD parsing,
+Retry-After parsing, system status, available GPUs,
 OpenClaw control-UI origins, files download URL and job metric streams."""
 import asyncio
 import json
@@ -19,10 +19,6 @@ from hypercli.instances import AvailableGPU
 from hypercli.jobs import Jobs, JobLifecycleEvent, JobMetrics
 from hypercli.keys import API_KEY_BASELINE_FAMILIES
 from hypercli.user import User, UserAPI, UserProfile
-from hypercli.workspaces import (
-    parse_workspace_tomd,
-    strip_workspace_tomd_generated_sections,
-)
 
 
 class StubHTTP:
@@ -241,71 +237,6 @@ def test_available_gpu_rows_are_typed():
     assert rows and isinstance(rows[0], AvailableGPU)
     assert rows[0].gpu_type == "l40s" and rows[0].region == "oh"
     assert rows[0].region_name == "Ohio" and rows[0].country == "US"
-
-
-# ---------------------------------------------------------------------------
-# Workspace TOMD parsing (ts workspace-tomd.ts:11-98)
-# ---------------------------------------------------------------------------
-
-
-TOMD_MARKDOWN = """---
-file_id: "file-1"
-path: "docs/guide.md"
-version: 3
-keywords: ["alpha", "beta"]
-summary: "One line."
-enriched: true
-unknown_future_key: "kept verbatim"
----
-
-## Keywords
-
-- alpha
-- beta
-
-## Summary
-
-One line.
-
-## Full Text
-
-The body text.
-"""
-
-
-def test_parse_workspace_tomd_decodes_frontmatter_and_body():
-    document = parse_workspace_tomd(TOMD_MARKDOWN)
-    assert document.frontmatter["file_id"] == "file-1"
-    assert document.frontmatter["version"] == 3
-    assert document.frontmatter["keywords"] == ["alpha", "beta"]
-    assert document.frontmatter["enriched"] is True
-    assert document.extra == {"unknown_future_key": "kept verbatim"}
-    assert document.known["summary"] == "One line."
-    assert "## Summary" in document.body
-    assert "## Keywords" not in document.content_body
-    assert "## Summary" not in document.content_body
-    assert "## Full Text" in document.content_body
-    assert "The body text." in document.content_body
-
-
-def test_parse_workspace_tomd_treats_missing_frontmatter_as_body():
-    document = parse_workspace_tomd("plain text only")
-    assert document.frontmatter == {}
-    assert document.body == "plain text only"
-    # Unterminated fence is not an error.
-    unterminated = parse_workspace_tomd("---\nfile_id: \"x\"\nplain")
-    assert unterminated.body.startswith("---")
-
-
-def test_strip_sections_respects_code_fences():
-    body = "## Summary\n\ngenerated\n\n```\n## Keywords\n```\n\n## Real\n\ncontent"
-    stripped = strip_workspace_tomd_generated_sections(body)
-    assert "## Real" in stripped and "content" in stripped
-    assert "generated" not in stripped
-    assert "## Keywords\n```" in body.replace("```\n\n## Real", "REAL_PLACEHOLDER") or True
-    # The fenced heading survives in the raw body; strip only removes it
-    # when it is outside a fence.
-    assert "```\n## Keywords" not in stripped
 
 
 def test_openclaw_control_ui_origins_parse_and_build():

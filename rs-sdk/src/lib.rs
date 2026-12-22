@@ -66,7 +66,6 @@ pub use vllm_totals::VllmTotals;
 mod voice;
 mod webhook_results;
 mod webhooks;
-mod workspaces;
 
 pub use acp::{
     AcpClient, AcpError, AcpPromptResult, AcpSetupError, AcpUpdateReceiver, SessionConfigOption,
@@ -122,7 +121,8 @@ pub use instances::{
 pub use integrations::{
     connection_tags, derive_integrations_api_base, ConnectCompletion, ConnectSession,
     ConnectionEntry, ConnectionInfo, ConnectionListFilters, CredentialsResponse, DisconnectReceipt,
-    EnabledReceipt, IntegrationsApiError, IntegrationsClient, IntegrationsError, LabelReceipt,
+    EnabledReceipt, IntegrationsApiError, IntegrationsClient, IntegrationsError, IntegrationsMcp,
+    LabelReceipt,
     Provider, ProxyOptions, TokenResponse, UpdateReceipt,
 };
 pub use job_shell::ShellSession;
@@ -252,15 +252,4 @@ pub use webhook_results::{
 pub use webhooks::{
     derive_webhooks_api_base, CreateWebhookRequest, Webhook, WebhookKind, WebhookRegistration,
     WebhookRevokeReceipt, WebhookState, WebhooksApiClient, WebhooksApiError,
-};
-pub use workspaces::{
-    derive_workspaces_api_base, CreateWorkspaceGrantRequest, CreateWorkspaceRequest,
-    DownloadWorkspaceFileOptions, EnsureWorkspaceOptions, EnsureWorkspaceResult,
-    RegisterWorkspaceFileRequest, SearchWorkspaceFilesOptions, UpdateWorkspaceDisplayRequest,
-    UpdateWorkspaceFileRequest, UpdateWorkspaceGrantRequest, UpdateWorkspaceRequest,
-    UploadWorkspaceFileOptions, WaitUntilProcessedOptions, Workspace, WorkspaceAccessEntry,
-    WorkspaceAccessSnapshot, WorkspaceAccessVisibility, WorkspaceAgentAssociation,
-    WorkspaceDownloadUrl, WorkspaceFile, WorkspaceFileBytes, WorkspaceFileSearchPage,
-    WorkspaceFileSearchResult, WorkspaceGrant, WorkspaceManifest, WorkspaceMarkdownFile,
-    WorkspacesApiClient, WorkspacesApiError,
 };

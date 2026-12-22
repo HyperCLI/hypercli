@@ -136,8 +136,8 @@ the pinned Buzz Sprig multicall binary, the `compute_auth_tag` helper, and
 their selected runtime CLI and provider-specific configuration. Config seeds,
 the runtime marker, and Buzz provenance live in `/opt/hypercli/share/runtime`.
 
-The persistent sync root remains `/home/node`, and HyperCLI Workspace
-projections remain under `/home/node/shared`. The main process initializes the
+The persistent sync root remains `/home/node`. When enabled, Workspace sync
+uses `/home/node/shared` by default. The main process initializes the
 workspace directly under `/home/node`. It seeds only missing files, so restored
 user content is preserved.
 
@@ -176,9 +176,10 @@ the CLI is the surface.
 Coding images keep their retained runtime root mounted as the runtime user's
 home directory and reserve `$HOME/shared` for HyperCLI Workspace projections.
 `shared/` lives on the retained PVC, so restarted containers can still see it,
-but SDK launch defaults exclude `shared/**` from Reef/S3 backup. Workspaces
-are boot-materialized and can drift during sessions; backing them up as normal
-home state makes restores stale and unnecessarily large.
+but OpenClaw and Hermes SDK launch defaults exclude `shared/**` from Reef/S3
+backup. When Workspace sync is enabled, projections can change during a
+session. Backing them up as normal home state can restore stale copies and
+increase backup size.
 
 OpenClaw and Hermes seed the bare HyperCLI chat aliases into their runtime
 config and boot with `default` over OpenAI Chat Completions. That default is

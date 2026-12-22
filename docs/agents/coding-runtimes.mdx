@@ -91,8 +91,8 @@ The OpenClaw helpers do not use the generic full-root default. They exclude
 `optimization_guide_model_store/**` trees. Pass an explicit `null` policy at
 creation when full-root persistence is intentional.
 The Hermes helper follows the OpenClaw Workspace convention: `/home/hermes`
-is retained, while `shared/**` is excluded from Reef/S3 backup because
-Workspace projections are boot-materialized and can drift during sessions.
+is retained, while `shared/**` is excluded from Reef/S3 backup.
+When Workspace sync is enabled, projections can change during a session.
 Hermes runtime state is owned by UID/GID 10000.
 Coding runtimes default to the smallest roots needed to preserve their native
 configuration, credentials, and state. HyperCLI Workspace projections under

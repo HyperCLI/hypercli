@@ -808,8 +808,6 @@ Coding helpers instead inject the runtime-specific include defaults
 documented in
 [`coding-runtimes.mdx`](../docs/agents/coding-runtimes.mdx); pass an explicit
 nullable policy at create time to select the whole root.
-Both helper families default `HYPER_WORKSPACES_DIR` to `/home/node/shared` and
-preserve an explicit value supplied in the launch `env`.
 
 Once the Backend serves `POST /agents/deployments/atlas`, call
 `await client.deployments.createAtlas()` without arguments. It returns
@@ -986,8 +984,8 @@ fences the driver: pending and later submissions reject without resending input.
 Native Buzz Agent, OpenCode, Codex, Claude Code, Goose, and Kimi Code use
 explicit managed runtime
 discriminators while retaining the standard HyperCLI launch behavior: API-base
-env injection, workspace boot sync, and persistent `/home/node` storage. They
-do not receive an OpenClaw gateway token. OpenCode and Goose default to the
+env injection and persistent `/home/node` storage. These runtimes receive no
+OpenClaw gateway token. Workspace sync is opt-in. OpenCode and Goose default to the
 bare `coding` alias over OpenAI Chat Completions; Kimi Code uses Moonshot's
 upstream login and service.
 Claude Code, Codex, and Kimi Code are native-login-first. For Buzz-managed
@@ -1006,7 +1004,6 @@ const agent = await client.deployments.createAgent('opencode', {
     relayUrl,
     authTag: ownerSignedAuthTag,
   },
-  workspacesSync: { workspace: 'buzz' },
 });
 
 const methods = await agent.auth.methods();
@@ -1263,7 +1260,6 @@ Windows named-pipe owner-control endpoint remains a Rust surface.
 - `client.personas` - dynamic persona discovery and Backend context resolution
 - `client.deployments` - hosted agent lifecycle, exec, metrics, and shell
 - `client.sessions` - session catalog and history reads
-- `client.workspaces` - shared knowledge workspaces
 - `client.routines` - scheduled agent routines
 - `client.runners` - runner registration and presence
 - `client.memory` - session memory summaries and search

@@ -19,8 +19,8 @@ session flows as the other managed runtimes.
 Hermes stores runtime state under `/home/hermes`. The SDK defaults to
 full-root-minus-Workspace persistence for that path with `sync_exclude:
 ["shared/**"]`, and sets `sync_uid=10000`, `sync_gid=10000`. The retained PVC
-still carries `/home/hermes/shared`; the exclude only keeps boot-materialized
-Workspace projections out of Reef/S3 backup.
+still carries `/home/hermes/shared`. With this default, Reef/S3 backups exclude
+everything under that directory, even when Workspace sync is disabled.
 
 ## Launch and authentication
 

@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
-import { GROUPS } from '../src/registry.js';
+import { findGroup, GROUPS } from '../src/registry.js';
 
 const CLI_DIR = fileURLToPath(new URL('..', import.meta.url));
 
@@ -106,6 +106,12 @@ const isBareGroupHelp = (smoke: Smoke) =>
   smoke.argv.length === 1 && smoke.argv[0] === '--help';
 
 describe('ci-matrix.json structure', () => {
+  it('omits shared workspaces from dispatch, help groups and smoke coverage', () => {
+    expect(findGroup('workspaces')).toBeUndefined();
+    expect(GROUPS.map((group) => group.name)).not.toContain('workspaces');
+    expect(manifest.groups).not.toHaveProperty('workspaces');
+  });
+
   it('covers exactly the registry groups plus core', () => {
     const expected = [...GROUPS.map((g) => g.name), 'core'].sort();
     expect(Object.keys(manifest.groups).sort()).toEqual(expected);

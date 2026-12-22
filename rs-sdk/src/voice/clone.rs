@@ -1,5 +1,6 @@
-use super::{encode_reference_audio, VoiceCloneOptions, VoiceStreamError};
+use super::{encode_reference_audio, socket, VoiceCloneOptions, VoiceStreamError};
 use serde_json::{json, Map, Value};
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 type Frame = Map<String, Value>;
 pub(super) const REQUEST_ID: &str = "rs-clone-request";
@@ -48,12 +49,34 @@ fn wire_size(value: &Value) -> Option<u64> {
     value.as_u64().filter(|&size| size < (1u64 << 53))
 }
 
+pub(super) fn length(frame: &Frame) -> Result<u64, VoiceStreamError> {
+    frame
+        .get("bytes")
+        .and_then(wire_size)
+        .ok_or_else(|| protocol("Audio header has invalid byte length"))
+}
+
+pub(super) async fn payload(
+    socket: &mut socket::Socket,
+    deadline: tokio::time::Instant,
+    expected: u64,
+) -> Result<Bytes, VoiceStreamError> {
+    match socket::next(socket, deadline).await? {
+        Message::Binary(bytes) if bytes.len() as u64 == expected => Ok(bytes),
+        Message::Binary(_) => Err(protocol(format!(
+            "Audio payload length mismatch: expected {expected}"
+        ))),
+        _ => Err(protocol("Expected binary audio payload after audio header")),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CloneResponse {
     received: u64,
     saw_final: bool,
     incremental: bool,
     unknown_total: bool,
+    announced: Option<u64>,
 }
 
 pub(super) struct AudioHeader {
@@ -81,10 +104,7 @@ impl CloneResponse {
                 self.received
             )));
         }
-        let bytes = frame
-            .get("bytes")
-            .and_then(wire_size)
-            .ok_or_else(|| protocol("Audio header has invalid byte length"))?;
+        let bytes = length(frame)?;
         let final_chunk = frame.get("final").and_then(Value::as_bool).unwrap_or(false);
         let total = match frame.get("total") {
             None | Some(Value::Null) if self.incremental => None,
@@ -98,6 +118,14 @@ impl CloneResponse {
                     .ok_or_else(|| protocol(format!("Invalid audio total for sequence {seq}")))?,
             ),
         };
+        if let Some(count) = total {
+            if self.announced.is_some_and(|previous| previous != count)
+                || (final_chunk && seq + 1 != count)
+            {
+                return Err(protocol("Inconsistent audio chunk count"));
+            }
+            self.announced = Some(count);
+        }
         self.unknown_total |= total.is_none();
         self.received += 1;
         self.saw_final = final_chunk;
@@ -110,6 +138,9 @@ impl CloneResponse {
     }
 
     pub fn done(&self, frame: &Frame) -> Result<(), VoiceStreamError> {
+        if self.announced.is_some_and(|total| total != self.received) {
+            return Err(protocol("Incomplete audio stream"));
+        }
         if self.incremental && !frame.contains_key("total_chunks") {
             return Err(protocol("Incremental PCM requires exact DONE total_chunks"));
         }
@@ -228,6 +259,21 @@ mod tests {
         response
             .audio(&frame(json!({"seq":0,"bytes":2,"total":1})))
             .unwrap();
+        assert!(response.done(&frame(json!({"total_chunks":1}))).is_err());
+    }
+
+    #[test]
+    fn encoded_headers_cannot_change_total_or_finish_early() {
+        let mut response = CloneResponse::default();
+        assert!(response
+            .audio(&frame(json!({"seq":0,"bytes":2,"total":2,"final":true})))
+            .is_err());
+        response
+            .audio(&frame(json!({"seq":0,"bytes":2,"total":2})))
+            .unwrap();
+        assert!(response
+            .audio(&frame(json!({"seq":1,"bytes":2,"total":3})))
+            .is_err());
         assert!(response.done(&frame(json!({"total_chunks":1}))).is_err());
     }
 

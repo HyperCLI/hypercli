@@ -315,8 +315,8 @@ impl MemoryApiClient {
         })
     }
 
-    /// Build a client from an agents API base URL. Unlike the `/routines` and
-    /// `/workspaces` mounts, memory routes hang directly off the agents
+    /// Build a client from an agents API base URL. Unlike the `/routines`
+    /// mount, memory routes hang directly off the agents
     /// base, so no path derivation is needed.
     pub fn from_agents_api_base(
         agents_api_base: Option<&str>,

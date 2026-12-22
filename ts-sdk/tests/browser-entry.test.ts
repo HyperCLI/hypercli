@@ -126,13 +126,13 @@ describe('browser entry', () => {
       await client.user.get();
       await client.agent.plans();
       await client.sessions.listSessions();
-      await client.workspaces.list();
+      expect(client).not.toHaveProperty('workspaces');
+      expect(Object.keys(pkg.exports)).not.toContain('./workspaces');
       await client.voice.clone({ text: 'offline', refAudio: new Uint8Array([1]) });
       expect(fetchMock.mock.calls.map((call: any) => String(call[0]))).toEqual([
         'https://inference.example/prefix/api/user',
         'https://control.example/tenant/agents/plans',
         'https://control.example/tenant/agents/sessions',
-        'https://control.example/tenant/workspaces',
         'https://control.example/tenant/agents/voice/clone',
       ]);
     } finally {

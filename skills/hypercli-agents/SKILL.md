@@ -170,7 +170,7 @@ or `type` in its result.
 
 Use `attach_file` on the local server or the equivalent `hyper acp attach`
 wrapper. This is the agent-to-owner attachment path; do not copy a file into
-`~/shared` as a delivery workaround. `~/shared` contains files/workspaces
+`~/shared` as a delivery workaround. `~/shared` contains files
 shared **with** the agent, not a generic agent output channel.
 
 Resolve the conversation in this order:

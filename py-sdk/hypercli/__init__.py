@@ -84,22 +84,6 @@ from .runners import (
 )
 from .models import Model, ModelsAPI
 from .keys import ApiKey, API_KEY_BASELINE_FAMILIES, KeysAPI, issue_api_key_from_jwt
-from .workspaces import (
-    DownloadUrl,
-    EnsureWorkspaceResult,
-    Workspace,
-    WorkspaceAccessEntry,
-    WorkspaceAccessSnapshot,
-    WorkspaceAccessVisibility,
-    WorkspaceAgentAssociation,
-    WorkspaceFile,
-    WorkspaceGrant,
-    WorkspaceManifest,
-    WorkspaceTomdDocument,
-    WorkspacesAPI,
-    parse_workspace_tomd,
-    strip_workspace_tomd_generated_sections,
-)
 from .routines import Routine, RoutinesAPI
 from .webhook_results import WebhookResult, WebhookResultError, WebhookResultLookup, get_webhook_result
 from .webhooks import (
@@ -353,20 +337,6 @@ __all__ = [
     "TalkUpdate",
     "Model",
     "ModelsAPI",
-    "DownloadUrl",
-    "EnsureWorkspaceResult",
-    "Workspace",
-    "WorkspaceAccessEntry",
-    "WorkspaceAccessSnapshot",
-    "WorkspaceAccessVisibility",
-    "WorkspaceAgentAssociation",
-    "WorkspaceFile",
-    "WorkspaceGrant",
-    "WorkspaceManifest",
-    "WorkspaceTomdDocument",
-    "parse_workspace_tomd",
-    "strip_workspace_tomd_generated_sections",
-    "WorkspacesAPI",
     # Routines API
     "Routine",
     "RoutinesAPI",

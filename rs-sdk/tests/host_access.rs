@@ -38,6 +38,170 @@ fn exec() -> ExecRequest {
 }
 
 #[tokio::test]
+async fn discovery_uses_the_callers_role_without_registration() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let peer = tokio::spawn(async move {
+        for (expected, reply) in [
+            (
+                json!({"role":"host","type":"list","bearer":"owner"}),
+                json!({"type":"hosts","hosts":[{"handle":"desktop","accepts_requests":true},
+                    {"handle":"cli","accepts_requests":false},{"handle":"old","accepts_requests":null}]}),
+            ),
+            (
+                json!({"role":"runtime","type":"list","bearer":"runtime","proof":"proof"}),
+                json!({"type":"hosts","names":["legacy"]}),
+            ),
+            (
+                json!({"role":"host","type":"list","bearer":"owner"}),
+                json!({"type":"hosts","hosts":[{"handle":"bad","accepts_requests":"no"}]}),
+            ),
+        ] {
+            let mut ws = accept_async(listener.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            let hello = ws.next().await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&hello.into_data()).unwrap(),
+                expected
+            );
+            ws.send(Message::text(reply.to_string())).await.unwrap();
+        }
+    });
+    let owner = || HostPublisher::list_hosts(url.parse().unwrap(), "owner".into());
+    let rows = owner().await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.accepts_requests)
+            .collect::<Vec<_>>(),
+        [Some(true), Some(false), None]
+    );
+    let runtime = HostRuntime::new(url.parse().unwrap(), "runtime".into(), "proof".into());
+    let legacy = runtime.list_hosts().await.unwrap();
+    assert_eq!(legacy[0].handle, "legacy");
+    assert_eq!(legacy[0].accepts_requests, None);
+    assert!(owner().await.is_err());
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn ordinary_publisher_completion_reports_control_loss() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("ws://{}/ws", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let peer = tokio::spawn(async move {
+        let mut ws = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let hello = ws.next().await.unwrap().unwrap();
+        let hello: Value = serde_json::from_slice(&hello.into_data()).unwrap();
+        assert_eq!(hello["accepts_requests"], false);
+        ws.send(Message::text(
+            json!({"type":"advertised","host_proof":"test"}).to_string(),
+        ))
+        .await
+        .unwrap();
+    });
+    let mut publisher = HostPublisher::register(base, "owner".into(), "cli")
+        .await
+        .unwrap();
+    assert!(matches!(
+        publisher.closed().await,
+        Err(HostError::Transport(_))
+    ));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_forward_wait_can_close_listener_pending_clients_and_paired_streams() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio::{
+        io::AsyncReadExt,
+        net::{TcpListener, TcpStream},
+        time::timeout,
+    };
+    use tokio_tungstenite::{accept_async, tungstenite::Message, WebSocketStream};
+
+    async fn control(ws: &mut WebSocketStream<TcpStream>) -> Value {
+        loop {
+            let frame = ws.next().await.unwrap().unwrap();
+            let value: Value = serde_json::from_slice(&frame.into_data()).unwrap();
+            if value["type"] != "ping" {
+                return value;
+            }
+            ws.send(Message::text(r#"{"type":"pong"}"#)).await.unwrap();
+        }
+    }
+
+    timeout(Duration::from_secs(5), async {
+        let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("ws://{}/ws", relay.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let runtime = HostRuntime::new(base, "runtime".into(), "proof".into());
+        let peer = async {
+            let mut ws = accept_async(relay.accept().await.unwrap().0).await.unwrap();
+            let claim = control(&mut ws).await;
+            let reply = json!({"type":"approved","operation":claim["operation"]});
+            ws.send(Message::text(reply.to_string())).await.unwrap();
+            assert_eq!(control(&mut ws).await["type"], "ready");
+            ws
+        };
+        let (forward, mut ws) = tokio::join!(runtime.connect(connect(None)), peer);
+        let mut forward = forward.unwrap();
+        let address = forward.address;
+        let mut active = TcpStream::connect(address).await.unwrap();
+        let open = control(&mut ws).await;
+        let ticket = json!({"type":"open","client_id":open["client_id"],"ticket":"test"});
+        ws.send(Message::text(ticket.to_string())).await.unwrap();
+        let mut leg = accept_async(relay.accept().await.unwrap().0).await.unwrap();
+        assert_eq!(control(&mut leg).await["ticket"], "test");
+        leg.send(Message::text("ready")).await.unwrap();
+        leg.send(Message::binary(vec![42])).await.unwrap();
+        assert_eq!(active.read_u8().await.unwrap(), 42);
+        let mut pending = TcpStream::connect(address).await.unwrap();
+        assert_eq!(control(&mut ws).await["type"], "open");
+
+        tokio::select! {
+            biased;
+            result = forward.wait_closed() => panic!("premature closure: {result:?}"),
+            _ = std::future::ready(()) => forward.close().await.unwrap(),
+        }
+        assert!(TcpStream::connect(address).await.is_err());
+        for mut client in [active, pending] {
+            match client.read(&mut [0]).await {
+                Ok(0) => (),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                    ) =>
+                {
+                    ()
+                }
+                other => panic!("client remained open: {other:?}"),
+            }
+        }
+        assert!(matches!(
+            leg.next().await,
+            None | Some(Err(_)) | Some(Ok(Message::Close(_)))
+        ));
+    })
+    .await
+    .expect("forward shutdown timed out");
+}
+
+#[tokio::test]
 async fn exec_rejects_another_clients_open_before_using_its_ticket() {
     use futures_util::{SinkExt, StreamExt};
     use tokio::net::TcpListener;

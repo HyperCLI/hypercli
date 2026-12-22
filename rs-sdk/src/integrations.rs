@@ -5,12 +5,15 @@
 //! facade's closed shape, and searches re-filter defensively when an older
 //! facade ignores query parameters.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use secrecy::ExposeSecret;
 use serde_json::{json, Map, Value};
 
 use crate::{HyperCliClient, HyperCliError};
+
+mod mcp;
+pub use mcp::IntegrationsMcp;
 
 /// The facade's API base rule (ts `deriveIntegrationsApiBase`): a base
 /// already ending in `/integrations` stays; an agents base (or any other
@@ -126,7 +129,6 @@ pub struct ConnectCompletion {
 
 /// Toggle receipt.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
-#[serde(default)]
 pub struct EnabledReceipt {
     pub provider: String,
     pub enabled: bool,
@@ -150,7 +152,6 @@ pub struct UpdateReceipt {
 
 /// Disconnect receipt.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
-#[serde(default)]
 pub struct DisconnectReceipt {
     pub provider: String,
     pub deleted: bool,
@@ -503,6 +504,7 @@ pub struct ProxyOptions {
 pub struct IntegrationsClient<'client> {
     client: &'client HyperCliClient,
     base: url::Url,
+    deadline: Option<Instant>,
 }
 
 impl HyperCliClient {
@@ -510,6 +512,7 @@ impl HyperCliClient {
     pub fn integrations(&self) -> IntegrationsClient<'_> {
         IntegrationsClient {
             client: self,
+            deadline: None,
             base: derive_integrations_api_base(self.api_base.as_str())
                 .expect("the parent's normalized agents base has already validated"),
         }
@@ -517,11 +520,35 @@ impl HyperCliClient {
 
     /// The integrations facade on an explicit base URL.
     pub fn integrations_on(&self, base: url::Url) -> IntegrationsClient<'_> {
-        IntegrationsClient { client: self, base }
+        IntegrationsClient {
+            client: self,
+            base,
+            deadline: None,
+        }
     }
 }
 
 impl IntegrationsClient<'_> {
+    /// Share a single monotonic deadline across REST requests and GET attempts.
+    pub fn with_deadline(mut self, deadline: Instant) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
+
+    fn remaining(&self) -> Result<Option<std::time::Duration>, IntegrationsApiError> {
+        self.deadline
+            .map(|deadline| {
+                deadline
+                    .checked_duration_since(Instant::now())
+                    .filter(|remaining| !remaining.is_zero())
+                    .map(|remaining| remaining.min(self.client.request_timeout))
+                    .ok_or_else(|| {
+                        IntegrationsError::new(408, "Integration deadline exceeded").into()
+                    })
+            })
+            .transpose()
+    }
+
     fn url(&self, path: &str) -> url::Url {
         let mut url = self.base.clone();
         url.set_query(None);
@@ -529,12 +556,8 @@ impl IntegrationsClient<'_> {
         // set_path keeps caller-provided percent-encoding verbatim (the proxy
         // surface encodes its own segments; re-encoding would corrupt them).
         let mut path_text = url.path().trim_end_matches('/').to_owned();
-        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
-            path_text = format!("{path_text}/{segment}");
-        }
-        if path_text.is_empty() {
-            path_text = "/".to_owned();
-        }
+        path_text.push('/');
+        path_text.push_str(path.trim_start_matches('/'));
         url.set_path(&path_text);
         url
     }
@@ -551,6 +574,9 @@ impl IntegrationsClient<'_> {
         query: &[(&str, String)],
         headers: &[(String, String)],
     ) -> Result<Value, IntegrationsApiError> {
+        if path.split('/').any(|segment| matches!(segment, "." | "..")) {
+            return Err(IntegrationsError::new(400, "Invalid integrations path").into());
+        }
         let url = self.url(path);
         let attempts = if method == "GET" { 3 } else { 1 };
         let mut last_error: Option<String> = None;
@@ -577,6 +603,9 @@ impl IntegrationsClient<'_> {
             if let Some(body) = body {
                 builder = builder.json(body);
             }
+            if let Some(remaining) = self.remaining()? {
+                builder = builder.timeout(remaining);
+            }
             match builder.send() {
                 Ok(sent) => {
                     response = Some(sent);
@@ -587,6 +616,7 @@ impl IntegrationsClient<'_> {
                 }
             }
         }
+        let _ = self.remaining()?;
         let Some(response) = response else {
             return Err(HyperCliError::Transport(
                 last_error.unwrap_or_else(|| "integrations request failed".into()),
@@ -594,7 +624,7 @@ impl IntegrationsClient<'_> {
             .into());
         };
         let status = response.status();
-        if status.as_u16() >= 400 {
+        if !status.is_success() {
             let detail = response.text().unwrap_or_default();
             let detail = serde_json::from_str::<Value>(&detail)
                 .ok()
@@ -613,6 +643,7 @@ impl IntegrationsClient<'_> {
         let text = response
             .text()
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+        let _ = self.remaining()?;
         if text.is_empty() {
             return Ok(Value::Null);
         }
@@ -741,25 +772,25 @@ impl IntegrationsClient<'_> {
         match query {
             None => Ok(rows),
             Some(query) => {
-                let needle = query.trim().to_ascii_lowercase();
+                let needle = query.trim().to_lowercase();
                 if needle.is_empty() {
                     return Ok(rows);
                 }
                 rows.retain(|row| {
-                    row.id.to_ascii_lowercase().contains(&needle)
+                    row.id.to_lowercase().contains(&needle)
                         || row
                             .label
                             .as_deref()
                             .unwrap_or_default()
-                            .to_ascii_lowercase()
+                            .to_lowercase()
                             .contains(&needle)
                         || row
                             .tags
                             .as_ref()
                             .map(|row_tags| {
                                 row_tags.iter().any(|(key, value)| {
-                                    key.to_ascii_lowercase().contains(&needle)
-                                        || value.to_ascii_lowercase().contains(&needle)
+                                    key.to_lowercase().contains(&needle)
+                                        || value.to_lowercase().contains(&needle)
                                 })
                             })
                             .unwrap_or(false)
@@ -843,7 +874,7 @@ impl IntegrationsClient<'_> {
         Ok(connect_session_from_value(&data))
     }
 
-    /// POST /connections/{provider}/complete - verify and enable the
+    /// POST /connections/{provider}/complete - verify the
     /// connection. Incomplete OAuth flows surface as 409 (pollable).
     pub fn complete_connection(
         &self,
@@ -963,20 +994,25 @@ impl IntegrationsClient<'_> {
             return Err(IntegrationsError::new(400, "Nothing to update").into());
         }
         let encoded = encode_component(provider);
+        let expected = Value::Object(body);
         let data = self.request(
             "PATCH",
             &format!("connections/{encoded}"),
-            Some(&Value::Object(body)),
+            Some(&expected),
             &[("connection_id", connection_id.to_owned())],
             &[],
         )?;
-        let record = data.as_object().cloned().unwrap_or_default();
+        let record = data
+            .as_object()
+            .ok_or_else(|| IntegrationsError::new(502, "Invalid connection metadata"))?;
+        if record.get("provider").and_then(Value::as_str) != Some(provider)
+            || (label.is_some() && record.get("label") != expected.get("label"))
+            || (tags.is_some() && record.get("tags") != expected.get("tags"))
+        {
+            return Err(IntegrationsError::new(502, "Invalid connection metadata").into());
+        }
         let mut receipt = UpdateReceipt {
-            provider: record
-                .get("provider")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| provider.to_owned()),
+            provider: provider.to_owned(),
             label: None,
             tags: None,
         };
@@ -1035,12 +1071,8 @@ impl IntegrationsClient<'_> {
         provider: &str,
         connection_id: Option<&str>,
     ) -> Result<CredentialsResponse, IntegrationsApiError> {
-        let query = connection_id
-            .map(|id| vec![("connection_id", id.to_owned())])
-            .unwrap_or_default();
         let data = self.req("credentials", provider, connection_id, None)?;
         let record = data.as_object().cloned().unwrap_or_default();
-        _ = query;
         Ok(CredentialsResponse {
             provider: record
                 .get("provider")
@@ -1056,7 +1088,7 @@ impl IntegrationsClient<'_> {
                 .get("credentials")
                 .and_then(Value::as_object)
                 .cloned()
-                .unwrap_or_default(),
+                .ok_or_else(|| IntegrationsError::new(502, "Invalid credentials response"))?,
             stack: record
                 .get("stack")
                 .and_then(Value::as_str)
@@ -1121,6 +1153,11 @@ impl IntegrationsClient<'_> {
                 .unwrap_or_default(),
             &[],
         )?;
+        if data.get("provider").and_then(Value::as_str) != Some(provider)
+            || data.get("connected").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(IntegrationsError::new(502, "Invalid connection import receipt").into());
+        }
         let connection = data
             .get("connection")
             .ok_or_else(|| IntegrationsError::new(502, "Invalid connection metadata"))?;
@@ -1141,6 +1178,12 @@ impl IntegrationsClient<'_> {
             .as_deref()
             .unwrap_or("GET")
             .to_ascii_uppercase();
+        if !matches!(
+            method.as_str(),
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        ) {
+            return Err(IntegrationsError::new(400, "Invalid proxy method").into());
+        }
         let mut headers: Vec<(String, String)> = Vec::new();
         if let Some(connection_id) = &options.connection_id {
             headers.push(("X-HyperCLI-Connection-Id".to_owned(), connection_id.clone()));
@@ -1154,7 +1197,7 @@ impl IntegrationsClient<'_> {
             Some((pathname, query)) => (pathname, Some(query)),
             None => (path, None),
         };
-        let mut query: Vec<(String, String)> = query_string
+        let query: Vec<(String, String)> = query_string
             .into_iter()
             .flat_map(|text| {
                 url::form_urlencoded::parse(text.as_bytes())
@@ -1163,11 +1206,10 @@ impl IntegrationsClient<'_> {
             })
             .chain(options.query.clone().unwrap_or_default())
             .collect();
-        query.sort();
         let encoded_provider = encode_component(provider);
         let encoded_path: Vec<String> = pathname
+            .trim_matches('/')
             .split('/')
-            .filter(|segment| !segment.is_empty())
             .map(encode_component)
             .collect();
         let proxy_path = format!("proxy/{encoded_provider}/{}", encoded_path.join("/"));
@@ -1216,6 +1258,98 @@ mod tests {
             timeout: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn authenticated_mcp_pages_and_calls_on_the_derived_base() {
+        use mockito::Matcher;
+        let mut server = Server::new();
+        let path = "/prefix/integrations/mcp";
+        let init=server.mock("POST",path)
+            .match_header("authorization","Bearer secret")
+            .match_body(Matcher::PartialJson(json!({"method":"initialize"})))
+            .with_header("Mcp-Session-Id","session")
+            .with_body(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}}}}"#).create();
+        let ready = server
+            .mock("POST", path)
+            .match_header("mcp-session-id", "session")
+            .match_body(Matcher::PartialJson(
+                json!({"method":"notifications/initialized"}),
+            ))
+            .with_status(202)
+            .create();
+        let first = server
+            .mock("POST", path)
+            .match_header("mcp-protocol-version", "2025-03-26")
+            .match_body(Matcher::Json(
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+            ))
+            .with_body(r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[],"nextCursor":"page2"}}"#)
+            .create();
+        let second=server.mock("POST",path)
+            .match_body(Matcher::PartialJson(json!({"method":"tools/list","params":{"cursor":"page2"}})))
+            .with_header("content-type","text/event-stream")
+            .with_body("data: {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"example\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n").create();
+        let call=server.mock("POST",path).match_header("mcp-session-id","session")
+            .match_body(Matcher::PartialJson(json!({"method":"tools/call","params":{"name":"example","arguments":{"n":1}}})))
+            .with_body(r#"{"jsonrpc":"2.0","id":4,"result":{"isError":true,"content":[{"type":"text","text":"Bearer secret"}],"structuredContent":{"secret":"secret"}}}"#).create();
+        let root = client_at(&format!("{}/prefix", server.url()));
+        let mut mcp = root.integrations().mcp().unwrap();
+        assert_eq!(mcp.list_tools().unwrap()[0]["name"], "example");
+        let result = mcp
+            .call_tool("example", Map::from_iter([("n".into(), json!(1))]))
+            .unwrap();
+        assert_eq!(result["isError"], true);
+        assert!(!result.to_string().contains("secret"));
+        for mock in [init, ready, first, second, call] {
+            mock.assert();
+        }
+    }
+
+    #[test]
+    fn mcp_refuses_cursor_loops_and_uncorrelated_responses() {
+        use mockito::Matcher;
+        let mut server = Server::new();
+        let path = "/integrations/mcp";
+        let init=server.mock("POST",path)
+            .match_body(Matcher::PartialJson(json!({"method":"initialize"})))
+            .with_body(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}}"#).create();
+        let ready = server
+            .mock("POST", path)
+            .match_body(Matcher::PartialJson(
+                json!({"method":"notifications/initialized"}),
+            ))
+            .with_status(202)
+            .create();
+        let mut pages = Vec::new();
+        for id in [2, 3] {
+            pages.push(
+                server
+                    .mock("POST", path)
+                    .match_body(Matcher::PartialJson(json!({"id":id,"method":"tools/list"})))
+                    .with_body(
+                        json!({"jsonrpc":"2.0","id":id,"result":{"tools":[],"nextCursor":"same"}})
+                            .to_string(),
+                    )
+                    .create(),
+            );
+        }
+        let wrong = server
+            .mock("POST", path)
+            .match_body(Matcher::PartialJson(json!({"method":"tools/call"})))
+            .with_body(r#"{"jsonrpc":"2.0","id":99,"result":{"content":[]}}"#)
+            .create();
+        let root = client(&server);
+        let mut mcp = root.integrations().mcp().unwrap();
+        assert!(mcp
+            .list_tools()
+            .unwrap_err()
+            .to_string()
+            .contains("repeated pagination cursor"));
+        assert!(mcp.call_tool("example", Map::new()).is_err());
+        for mock in pages.into_iter().chain([init, ready, wrong]) {
+            mock.assert();
+        }
     }
 
     #[test]
@@ -1551,7 +1685,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
-                json!({"connection": info_row("github/9", Some("imported"), None)}).to_string(),
+                json!({"provider":"github","connected":true,"connection": info_row("github/9", Some("imported"), None)}).to_string(),
             )
             .expect(1)
             .create();
@@ -1675,6 +1809,77 @@ mod tests {
         enable.assert();
         label.assert();
         update.assert();
+    }
+
+    #[test]
+    fn expired_budget_prevents_every_rest_attempt() {
+        let mut server = Server::new();
+        let get = server.mock("GET", mockito::Matcher::Any).expect(0).create();
+        let post = server
+            .mock("POST", mockito::Matcher::Any)
+            .expect(0)
+            .create();
+        let root = client(&server);
+        let api = root.integrations().with_deadline(Instant::now());
+        assert!(api.list_connections(&Default::default()).is_err());
+        assert!(api.start_connection("mail", None, false).is_err());
+        assert!(api.complete_connection("mail", None).is_err());
+        get.assert();
+        post.assert();
+    }
+
+    #[test]
+    fn legacy_search_lowercases_unicode_in_labels_ids_and_tags() {
+        let mut server = Server::new();
+        let listing=server.mock("GET","/integrations/connections")
+            .match_query(mockito::Matcher::Any)
+            .with_body(json!({"connections":{"mail":{"backend_available":true,"connections":[
+                {"id":"ÉCOLE"},{"id":"a","label":"École"},{"id":"b","tags":{"site":"ÉCOLE"}},{"id":"c"}
+            ]}}}).to_string()).create();
+        let root = client(&server);
+        let rows = root
+            .integrations()
+            .search_connections("mail", Some("école"), None)
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+        listing.assert();
+    }
+
+    #[test]
+    fn mismatched_update_and_import_receipts_are_rejected() {
+        let mut server = Server::new();
+        let root = client(&server);
+        let api = root.integrations();
+        let tags = BTreeMap::from([("env".to_owned(), "prod".to_owned())]);
+        for reply in [
+            json!({"provider":"mail","label":"retained","tags":tags}),
+            json!({"provider":"mail","label":null,"tags":{"env":"dev"}}),
+        ] {
+            let patch = server
+                .mock("PATCH", "/integrations/connections/mail?connection_id=c")
+                .with_body(reply.to_string())
+                .expect(1)
+                .create();
+            assert!(api
+                .update_connection("mail", "c", Some(None), Some(&tags))
+                .is_err());
+            patch.assert();
+        }
+        for reply in [
+            json!({"provider":"other","connected":true,"connection":{"id":"c"}}),
+            json!({"provider":"mail","connected":false,"connection":{"id":"c"}}),
+            json!({"connection":{"id":"c"}}),
+        ] {
+            let post = server
+                .mock("POST", "/integrations/connections/mail/import")
+                .with_body(reply.to_string())
+                .expect(1)
+                .create();
+            assert!(api
+                .import_connection("mail", &Map::new(), None, None, None, None)
+                .is_err());
+            post.assert();
+        }
     }
 
     #[test]

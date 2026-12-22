@@ -29,7 +29,7 @@ fn mock_exec(server: &mut ServerGuard, port: u16, timeout: u32) -> mockito::Mock
             "command": ["python3", "-c", SCRIPT, format!("http://127.0.0.1:{port}/metrics")],
             "timeout": timeout
         })))
-        .with_body(json!({"stdout": RAW, "exit_code": 0}).to_string())
+        .with_body(json!({"job_id":"job-1","stdout": RAW, "stderr":"", "exit_code": 0}).to_string())
         .create()
 }
 
@@ -121,7 +121,7 @@ fn missing_exec_exit_code_cannot_produce_a_receipt() {
     let mut server = Server::new();
     let exec = server
         .mock("POST", "/api/jobs/job-1/exec")
-        .with_body(json!({"stdout": RAW}).to_string())
+        .with_body(json!({"job_id":"job-1","stdout": RAW,"stderr":""}).to_string())
         .create();
     let client = client(&server);
     assert!(client
@@ -148,7 +148,10 @@ fn invalid_targets_and_exec_failures_are_errors() {
         .contains("port"));
     let exec = server
         .mock("POST", "/api/jobs/job-1/exec")
-        .with_body(json!({"exit_code": 2, "stderr": "unavailable", "stdout": RAW}).to_string())
+        .with_body(
+            json!({"job_id":"job-1","exit_code": 2, "stderr": "unavailable", "stdout": RAW})
+                .to_string(),
+        )
         .create();
     let error = jobs.vllm_totals("job-1", "alpha", None, None).unwrap_err();
     assert!(error

@@ -110,7 +110,6 @@ def test_shared_config_parsing_and_key_precedence(monkeypatch, tmp_path, quote):
 @pytest.mark.parametrize("source", ["env", "file"])
 def test_namespace_bases_ignore_stale_overrides(monkeypatch, tmp_path, source):
     import hypercli.config as config
-    from hypercli.workspaces import _derive_workspaces_base, WorkspacesAPI
     from hypercli.routines import _derive_routines_base, RoutinesAPI
     from hypercli.runners import _derive_runners_base, RunnersAPI
 
@@ -118,7 +117,6 @@ def test_namespace_bases_ignore_stale_overrides(monkeypatch, tmp_path, source):
     monkeypatch.setattr(config, "CONFIG_FILE", config_path)
     monkeypatch.delenv("HYPER_API_BASE", raising=False)
     stale_keys = [
-        "HYPER_WORKSPACES_API_BASE",
         "HYPER_ROUTINES_API_BASE", "HYPER_RUNNERS_API_BASE", "HYPER_INTEGRATIONS_API_BASE",
     ]
     stale_config = "\n".join(f"{key}=https://stale.example/wrong" for key in stale_keys)
@@ -129,7 +127,6 @@ def test_namespace_bases_ignore_stale_overrides(monkeypatch, tmp_path, source):
     assert config.get_agents_api_base_url() == config.DEFAULT_AGENTS_API_BASE_URL
     assert config.get_agents_ws_url() == config.DEFAULT_AGENTS_WS_URL
     namespaces = [
-        (_derive_workspaces_base, WorkspacesAPI, "/workspaces"),
         (_derive_routines_base, RoutinesAPI, "/routines"),
         (_derive_runners_base, RunnersAPI, "/agents/runners"),
     ]

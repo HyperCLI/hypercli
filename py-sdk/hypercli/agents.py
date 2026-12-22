@@ -701,11 +701,10 @@ def build_openclaw_workspaces_sync_env(
 ) -> dict[str, str]:
     """Build Workspaces directory environment variables.
 
-    Boot-sync environment flags were removed in favor of the typed
-    ``workspaces_sync`` launch setting. Callers can pass False or
-    ``{"enabled": False}`` to omit defaults, pass ``workspace`` for a single
-    Workspace target, and override the directory with ``HYPER_WORKSPACES_DIR``
-    in the launch environment.
+    These variables alone do not enable hosted Workspace sync. Pass ``False``
+    or ``{"enabled": False}`` to omit the defaults. The ``workspace`` option
+    sets ``HYPER_WORKSPACES_SYNC_WORKSPACE``. Override ``HYPER_WORKSPACES_DIR``
+    in the launch environment to change the agent runtime's directory setting.
     """
     if workspaces_sync is False:
         return {}
@@ -3110,7 +3109,7 @@ class Deployments:
         (mirrors ts-sdk ``Deployments.createAgent``).
 
         - ``openclaw_acp``: OpenClaw ACP launch
-          with cron/memory/workspaces defaults.
+          with cron, memory, and Workspace directory defaults.
         - ``hermes_acp``: Hermes ACP launch with the hermes
           image, sync-root, and cron defaults.
         - ``buzz-agent``/``opencode``/``codex``/``claude-code``/``goose``/
@@ -3229,8 +3228,9 @@ class Deployments:
         return agent
 
     def _create_coding_agent_deployment(self, runtime: str, *, launch: dict, **knobs: Any) -> Agent:
-        """Launch the shared ACP coding-agent contract: Workspaces boot sync
-        env defaults on, native sessions own permission configuration, and
+        """Launch a coding agent with the default Workspace directory.
+
+        Native sessions own permission configuration, and
         ``BUZZ_PRIVATE_KEY`` / ``NOSTR_PRIVATE_KEY`` in ``env`` are promoted
         to launch secrets."""
         if runtime not in DEFAULT_CODING_AGENT_IMAGES:

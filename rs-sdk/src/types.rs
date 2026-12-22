@@ -1070,7 +1070,7 @@ pub struct DeploymentLogsReadOptions {
 }
 
 /// One captured runner-file log source projection.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct AgentLogCapture {
     #[serde(default)]
     pub assignment_id: String,
@@ -1105,7 +1105,7 @@ pub struct AgentLogCapture {
 }
 
 /// Capture state of one runner log file at read time.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct AgentLogCaptureState {
     /// `unknown`, `capturing`, `complete` or `unavailable`.
     #[serde(default)]
@@ -1117,7 +1117,7 @@ pub struct AgentLogCaptureState {
 /// Runner-transport snapshot returned by the bounded log read: a lossy
 /// UTF-8 display projection (stdout then stderr, not chronological), plus
 /// per-source capture provenance.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct AgentCapturedLogsSnapshot {
     #[serde(default)]
     pub agent_id: String,
@@ -1668,6 +1668,14 @@ pub fn is_agent_delete_offerable(
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CreateDeploymentRequest {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub config: BTreeMap<String, String>,
     /// Public creation metadata (UI and explicit integration enablement).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
@@ -1703,6 +1711,10 @@ impl std::ops::DerefMut for CreateDeploymentRequest {
 impl CreateDeploymentRequest {
     pub fn new(runtime: ManagedRuntime) -> Self {
         Self {
+            private: false,
+            executor: None,
+            cwd: None,
+            config: BTreeMap::new(),
             meta: None,
             name: None,
             handle: None,
@@ -2044,6 +2056,9 @@ impl fmt::Debug for DeploymentRouteMap {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Deployment {
     pub id: String,
+    /// Creation-bound privacy selection returned by deployment hydration.
+    #[serde(default)]
+    pub private: bool,
     #[serde(default)]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3027,7 +3042,7 @@ pub struct ApiKey {
     pub name: String,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "key", alias = "apiKey", alias = "token")]
     pub api_key: Option<String>,
     #[serde(default)]
     pub api_key_preview: Option<String>,
@@ -3612,6 +3627,7 @@ mod tests {
     #[test]
     fn deployment_recognizes_stable_and_legacy_buzz_tags() {
         let deployment = |tags: &[&str]| Deployment {
+            private: false,
             id: "agent-1".to_owned(),
             name: "Fizz".to_owned(),
             handle: None,
@@ -3672,6 +3688,7 @@ mod tests {
         assert!(!is_agent_transitional_state("future_server_state"));
 
         let deployment = |state: &str| Deployment {
+            private: false,
             id: "agent-1".to_owned(),
             name: "Archive test".to_owned(),
             handle: None,

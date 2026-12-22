@@ -11,7 +11,7 @@ description: >
   uploading media with hyper files upload to pass as flow inputs, exact-input
   submit-once rendering, and tracking renders with status, wait, list, and
   gated cancel to completed, failed, or cancelled terminal states. Not for
-  general account file storage, file management, or shared knowledge workspaces;
+  general account file storage or file management;
   that is the hypercli-knowledge surface.
 commands:
   - hyper flow --help
@@ -35,7 +35,7 @@ the flow reference on the docs site
 `hyper files` is general-purpose 30-day account file storage for any file type
 (owned by the `hypercli-knowledge` skill); flow submissions use file IDs from
 `hyper files upload` for media inputs. For inspecting, downloading, deleting,
-or managing uploaded files and shared knowledge workspaces, load
+or managing uploaded files, load
 `hypercli-knowledge`.
 
 ## Complete command map

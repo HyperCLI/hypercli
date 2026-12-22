@@ -144,7 +144,6 @@
               "agents/routines",
               "agents/slack",
               "agents/tags",
-              "agents/workspaces",
               "agents/openclaw-config",
               "agents/hermes",
               "agents/provider",
@@ -174,7 +173,6 @@
               "ts-sdk/hermes",
               "ts-sdk/personas",
               "ts-sdk/workflows",
-              "ts-sdk/workspaces",
               "ts-sdk/artifacts",
               "ts-sdk/reference"
             ]
@@ -200,7 +198,6 @@
               "sdk/comfyui",
               "sdk/agents",
               "sdk/hermes",
-              "sdk/workspaces",
               "sdk/x402",
               "sdk/reference"
             ]
@@ -273,8 +270,7 @@
               "cli/commands/voice",
               "cli/commands/websearch",
               "cli/commands/user",
-              "cli/commands/wallet",
-              "cli/commands/workspaces"
+              "cli/commands/wallet"
             ]
           },
           {

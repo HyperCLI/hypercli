@@ -121,9 +121,10 @@ describe('private-keys account and session operations', () => {
     expect(stdout()).not.toMatch(/register/i);
   });
 
-  it('adds only the selected wrap, preserving the existing epoch and key', async () => {
+  it.each([false, true])('adds only the selected wrap, preserving the epoch and key (explicit --yes: %s)', async explicit => {
     const { run, keychain, other, dek, custody, applicant } = fixture();
-    await run('admit', '--session', session, '--key-set', otherId);
+    await run('admit', '--session', session, '--key-set', otherId, ...(explicit ? ['--yes'] : []));
+    expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
     const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
     expect([sid, epoch, body.stanzas.length]).toEqual([session, 1, 1]);
     expect(body.stanzas[0]).not.toHaveProperty('wrapped_at');

@@ -11,7 +11,8 @@
     "skills"
   ],
   "scripts": {
-    "prepack": "npm run build",
+    "prepack": "npm run clean && npm run build",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "tsc -p tsconfig.json",
     "test": "exec python3 ../tools/run_unit_tests.py -- vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -48,6 +48,9 @@ use crate::{
 
 type DeploymentEventSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+#[path = "deployment_actions.rs"]
+mod deployment_actions;
+
 /// Consumer-side settling window before the first request to a newly issued
 /// hostname.  The API commits the Cloudflare record and returns immediately;
 /// callers avoid a transient NXDOMAIN by waiting locally instead of holding a
@@ -339,7 +342,15 @@ fn deployment_request_body<T: Serialize>(request: &T) -> Result<Value, HyperCliE
 
 fn redacted_launch_trace(mut body: Value) -> Value {
     fn r(o: &mut serde_json::Map<String, Value>) {
-        for k in ["secrets", "registry_auth"] {
+        for k in [
+            "secrets",
+            "registry_auth",
+            "env",
+            "command",
+            "config",
+            "registry_url",
+            "image",
+        ] {
             if o.contains_key(k) {
                 o.insert(k.into(), json!("<omitted>"));
             }
@@ -1455,7 +1466,7 @@ impl HyperCliClient {
             "redeem_grant_code",
             "POST",
             &url,
-            Some(request.clone()),
+            Some(json!({"extend_existing": extend_existing})),
             self.http
                 .post(&url)
                 .bearer_auth(self.api_key.expose_secret())
@@ -1606,7 +1617,7 @@ impl HyperCliClient {
             "create_scoped_deployment_key",
             "POST",
             &url,
-            Some(request.clone()),
+            None,
             self.http
                 .post(&url)
                 .bearer_auth(self.api_key.expose_secret())
@@ -1852,6 +1863,25 @@ impl HyperCliClient {
     where
         F: FnMut(DeploymentEvent),
     {
+        self.subscribe_deployments_ready(|event| {
+            if let Some(event) = event {
+                handler(event);
+            }
+            std::future::ready(Ok(()))
+        })
+        .await
+    }
+
+    /// A `None` callback after every successful handshake allows the consumer
+    /// to hydrate the current snapshot before processing queued events.
+    pub async fn subscribe_deployments_ready<F, Fut>(
+        &self,
+        mut handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(Option<DeploymentEvent>) -> Fut,
+        Fut: std::future::Future<Output = Result<(), HyperCliError>>,
+    {
         let mut retry_delay = Duration::from_millis(250);
         loop {
             let mut socket = match self.connect_deployment_events().await {
@@ -1864,6 +1894,7 @@ impl HyperCliClient {
                 }
             };
             retry_delay = Duration::from_millis(250);
+            handler(None).await?;
             while let Some(message) = socket.next().await {
                 match message {
                     Ok(Message::Text(value)) => {
@@ -1876,7 +1907,7 @@ impl HyperCliClient {
                             }
                         };
                         match crate::deployment_event_from_wire(&frame) {
-                            Ok(Some(event)) => handler(event),
+                            Ok(Some(event)) => handler(Some(event)).await?,
                             // Unknown or non-qualifying frames are never fatal;
                             // they do not terminate the subscription.
                             Ok(None) => {}
@@ -1945,8 +1976,58 @@ impl HyperCliClient {
     where
         F: FnMut(&str),
     {
+        self.subscribe_deployment_log_frames(deployment_id, options, &Default::default(), |frame| {
+            match frame {
+                DeploymentLogsRead::HostedLogs { logs, .. } => handler(&logs),
+                DeploymentLogsRead::Captured(_) => {
+                    return Err(HyperCliError::InvalidResponse(
+                        "runner logs require a snapshot handler".into(),
+                    ))
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Hosted frames contain one line; runner frames replace the entire snapshot.
+    pub async fn subscribe_deployment_log_frames<F>(
+        &self,
+        deployment_id: &str,
+        options: &DeploymentLogsSubscribeOptions,
+        capture: &DeploymentLogsReadOptions,
+        mut handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(DeploymentLogsRead) -> Result<(), HyperCliError>,
+    {
+        if capture.max_bytes.is_some_and(|v| !(1..=65536).contains(&v))
+            || capture.max_lines.is_some_and(|v| !(1..=1000).contains(&v))
+            || capture
+                .source
+                .as_deref()
+                .is_some_and(|v| !matches!(v, "stdout" | "stderr" | "both"))
+            || capture
+                .generation
+                .as_deref()
+                .is_some_and(|v| !matches!(v, "current" | "previous"))
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid log capture options".into(),
+            ));
+        }
         let token = self.create_deployment_logs_token(deployment_id).await?;
-        let ws_url = deployment_logs_ws_url(&token.ws_url, &token.token, deployment_id, options)?;
+        let mut ws_url =
+            deployment_logs_ws_url(&token.ws_url, &token.token, deployment_id, options)?;
+        for (key, value) in json!(capture).as_object().into_iter().flatten() {
+            ws_url.query_pairs_mut().append_pair(
+                key,
+                &value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string()),
+            );
+        }
         // The URL now contains the short-lived token. Never let a connector
         // error render that URL into an SDK error or trace.
         let (mut socket, _) = connect_async(ws_url.as_str()).await.map_err(|_| {
@@ -1954,19 +2035,35 @@ impl HyperCliClient {
         })?;
         while let Some(message) = socket.next().await {
             match message {
-                Ok(Message::Text(value)) => match parse_agent_log_frame(value.as_ref()) {
-                    AgentLogFrame::Log(line) => handler(&line),
-                    AgentLogFrame::HistoryEnd if !options.follow => return Ok(()),
-                    AgentLogFrame::Error(detail) => {
-                        return Err(HyperCliError::InvalidResponse(detail));
+                Ok(Message::Text(value)) => {
+                    if let Ok(frame) = serde_json::from_str::<Value>(&value) {
+                        if frame["event"] == "captured_logs" {
+                            let snapshot =
+                                deployment_actions::log_snapshot(frame, deployment_id, capture)?;
+                            handler(DeploymentLogsRead::Captured(snapshot))?;
+                            if !options.follow {
+                                return Ok(());
+                            }
+                            continue;
+                        }
                     }
-                    AgentLogFrame::HistoryEnd | AgentLogFrame::Ignore => {}
-                },
+                    match parse_agent_log_frame(value.as_ref()) {
+                        AgentLogFrame::Log(line) => handler(DeploymentLogsRead::HostedLogs {
+                            agent_id: deployment_id.to_string(),
+                            logs: line,
+                        })?,
+                        AgentLogFrame::HistoryEnd if !options.follow => return Ok(()),
+                        AgentLogFrame::Error(detail) => {
+                            return Err(HyperCliError::InvalidResponse(detail));
+                        }
+                        AgentLogFrame::HistoryEnd | AgentLogFrame::Ignore => {}
+                    }
+                }
                 Ok(Message::Ping(value)) => match socket.send(Message::Pong(value)).await {
                     Ok(()) => {}
                     Err(_) => break,
                 },
-                Ok(Message::Close(_)) => return Ok(()),
+                Ok(Message::Close(_)) => break,
                 Err(_) => {
                     return Err(HyperCliError::Transport(
                         "deployment logs websocket connection failed".to_owned(),
@@ -1974,6 +2071,11 @@ impl HyperCliClient {
                 }
                 _ => {}
             }
+        }
+        if !options.follow {
+            return Err(HyperCliError::Transport(
+                "deployment logs closed before history completed".into(),
+            ));
         }
         Ok(())
     }
@@ -2911,9 +3013,43 @@ impl HyperCliClient {
         max_bytes: usize,
     ) -> Result<Vec<u8>, HyperCliError> {
         let path = reef_relative_path(path, false)?;
+        self.read_agent_file(deployment_id, path, max_bytes, false)
+    }
+
+    /// Absolute addressing is supported exclusively by the process runner.
+    /// Keep the ordinary workspace-relative API strict.
+    pub fn read_process_deployment_file(
+        &self,
+        deployment_id: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, HyperCliError> {
+        if !path.starts_with('/') || path.contains('\0') {
+            return Err(HyperCliError::InvalidResponse(
+                "expected an absolute runtime path".into(),
+            ));
+        }
+        self.read_agent_file(deployment_id, path.to_owned(), RUNNER_FILE_MAX_BYTES, true)
+    }
+
+    fn read_agent_file(
+        &self,
+        deployment_id: &str,
+        path: String,
+        max_bytes: usize,
+        absolute: bool,
+    ) -> Result<Vec<u8>, HyperCliError> {
         let access = self.deployment_file_token(deployment_id)?;
+        if absolute
+            && !matches!(&access, FileAccess::Runner(token) if token.executor.as_deref()==Some("process"))
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "absolute read requires a process runner".into(),
+            ));
+        }
         if let FileAccess::Runner(token) = &access {
-            native_file_path(&path)?;
+            if !absolute {
+                native_file_path(&path)?;
+            }
             let limit = max_bytes.min(token.max_bytes);
             let response = self
                 .http
@@ -4306,14 +4442,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn resolved_workspaces_rejects_empty_api_key() {
-        assert!(matches!(
-            client_with_empty_key().workspaces(),
-            Err(crate::workspaces::WorkspacesApiError::MissingApiKey)
-        ));
-    }
-
     #[tokio::test]
     async fn resolved_clients_share_agents_routing_auth_and_transport() {
         let mut server = mockito::Server::new_async().await;
@@ -4324,18 +4452,13 @@ mod tests {
             .with_body(r#"{"session_id":"test"}"#)
             .create_async()
             .await;
-        let mut mocks = Vec::new();
-        for path in ["/tenant/agents/v1/routines", "/tenant/agents/v1/workspaces"] {
-            mocks.push(
-                server
-                    .mock("GET", path)
-                    .match_header("authorization", "Bearer synthetic")
-                    .match_header("x-test-transport", "parent")
-                    .with_body("[]")
-                    .create_async()
-                    .await,
-            );
-        }
+        let mock = server
+            .mock("GET", "/tenant/agents/v1/routines")
+            .match_header("authorization", "Bearer synthetic")
+            .match_header("x-test-transport", "parent")
+            .with_body("[]")
+            .create_async()
+            .await;
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert("x-test-transport", "parent".parse().unwrap());
         let client = HyperCliClient::with_http_builders(
@@ -4357,15 +4480,11 @@ mod tests {
         )
         .unwrap();
         let routines = client.routines().unwrap();
-        let workspaces = client.workspaces().unwrap();
         let memory = client.memory().unwrap();
         assert_eq!(memory.get_summary("test").await.unwrap().session_id, "test");
         summary.assert_async().await;
         assert!(routines.list(None).await.unwrap().is_empty());
-        assert!(workspaces.list().await.unwrap().is_empty());
-        for mock in mocks {
-            mock.assert_async().await;
-        }
+        mock.assert_async().await;
     }
 
     #[test]

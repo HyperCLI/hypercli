@@ -358,16 +358,16 @@ impl JobListPage {
                 })
             }
             Value::Object(object) => {
-                let items = object.get("jobs").and_then(Value::as_array);
+                let items = object
+                    .get("jobs")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| {
+                        HyperCliError::InvalidResponse("job list requires a jobs array".into())
+                    })?;
                 let jobs = items
-                    .map(|items| {
-                        items
-                            .iter()
-                            .map(Job::from_value)
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .transpose()?
-                    .unwrap_or_default();
+                    .iter()
+                    .map(Job::from_value)
+                    .collect::<Result<Vec<_>, _>>()?;
                 let item_count = jobs.len() as u64;
                 let number = |key: &str, fallback: u64| {
                     object.get(key).and_then(Value::as_u64).unwrap_or(fallback)
@@ -462,6 +462,12 @@ impl CreateJobOptions {
         }
     }
 
+    /// Encode the Dockerfile bytes for submission without a build context.
+    pub fn set_dockerfile(&mut self, bytes: &[u8]) {
+        use base64::Engine;
+        self.dockerfile = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+
     fn to_payload(&self) -> Value {
         use base64::Engine;
         let mut payload = Map::new();
@@ -514,11 +520,8 @@ impl CreateJobOptions {
 /// Result of a non-interactive exec on a running job container.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub struct JobExecResult {
-    #[serde(default)]
     pub job_id: String,
-    #[serde(default)]
     pub stdout: String,
-    #[serde(default)]
     pub stderr: String,
     pub exit_code: i64,
 }
@@ -556,8 +559,27 @@ fn valid_lb_expiry(value: &str) -> bool {
 
 #[derive(Deserialize)]
 struct LogsResponse {
-    #[serde(default)]
+    job_id: String,
     logs: String,
+}
+
+fn check_identity(expected: &str, returned: &str) -> Result<(), HyperCliError> {
+    if !expected.is_empty()
+        && (expected == returned
+            || (uuid::Uuid::try_parse(expected).is_ok() && expected.eq_ignore_ascii_case(returned)))
+    {
+        return Ok(());
+    }
+    Err(HyperCliError::InvalidResponse(
+        "unexpected job identity".into(),
+    ))
+}
+
+impl LogsResponse {
+    fn for_job(self, job_id: &str) -> Result<String, HyperCliError> {
+        check_identity(job_id, &self.job_id)?;
+        Ok(self.logs)
+    }
 }
 
 /// Blocking client for the jobs product API.
@@ -619,7 +641,21 @@ impl JobsClient<'_> {
             .client
             .async_json_with_retry("jobs.get", reqwest::Method::GET, &url, None)
             .await?;
-        Job::from_value(&data)
+        let job = Job::from_value(&data)?;
+        check_identity(job_id, &job.job_id)?;
+        if job.state.trim().is_empty() {
+            return Err(HyperCliError::InvalidResponse("missing job state".into()));
+        }
+        Ok(job)
+    }
+
+    /// Read the default visible page without blocking an async log subscriber.
+    pub async fn list_visible(&self) -> Result<Vec<Job>, HyperCliError> {
+        let data = self
+            .client
+            .async_json_with_retry("jobs.list", reqwest::Method::GET, &self.url(""), None)
+            .await?;
+        Ok(JobListPage::from_value(&data)?.jobs)
     }
 
     /// List jobs with backend pagination metadata.
@@ -665,13 +701,21 @@ impl JobsClient<'_> {
                 .bearer_auth(self.client.api_key.expose_secret())
                 .json(&request),
         )?;
-        Job::from_value(&data)
+        if data.get("runtime").and_then(Value::as_u64) != Some(runtime) {
+            return Err(HyperCliError::InvalidResponse(
+                "job extension did not confirm the requested runtime".into(),
+            ));
+        }
+        let job = Job::from_value(&data)?;
+        check_identity(job_id, &job.job_id)?;
+        Ok(job)
     }
 
     /// Get a job's logs.
     pub fn logs(&self, job_id: &str) -> Result<String, HyperCliError> {
         let url = self.url(&format!("/{job_id}/logs"));
-        Ok(self.get_value::<LogsResponse>("jobs.logs", &url, &[])?.logs)
+        self.get_value::<LogsResponse>("jobs.logs", &url, &[])?
+            .for_job(job_id)
     }
 
     pub(crate) async fn stream_log_dump(&self, job_id: &str) -> Result<String, HyperCliError> {
@@ -680,7 +724,7 @@ impl JobsClient<'_> {
             .client
             .async_json_with_retry("jobs.logs", reqwest::Method::GET, &url, None)
             .await?;
-        Ok(response.logs)
+        response.for_job(job_id)
     }
 
     /// Mint a bearer for the job's published HTTPS endpoint, not Director.
@@ -751,7 +795,7 @@ impl JobsClient<'_> {
             .client
             .request_timeout
             .max(Duration::from_secs(u64::from(timeout) + 10));
-        self.client.send_json(
+        let result: JobExecResult = self.client.send_json(
             "jobs.exec",
             "POST",
             &url,
@@ -762,7 +806,9 @@ impl JobsClient<'_> {
                 .timeout(deadline)
                 .bearer_auth(self.client.api_key.expose_secret())
                 .json(&request),
-        )
+        )?;
+        check_identity(job_id, &result.job_id)?;
+        Ok(result)
     }
 
     /// Find a job by UUID, hostname (exact or prefix), or IP address.
@@ -944,6 +990,9 @@ mod tests {
 
     #[test]
     fn list_page_parses_the_envelope() {
+        for invalid in [json!({}), json!({"jobs":null}), json!({"jobs":{}})] {
+            assert!(JobListPage::from_value(&invalid).is_err());
+        }
         let jobs = JobListPage::from_value(&json!({
             "jobs": [job_payload()],
             "total_count": 40,
@@ -955,6 +1004,43 @@ mod tests {
         assert_eq!(jobs.total_count, 40);
         assert_eq!(jobs.page, 2);
         assert_eq!(jobs.page_size, 10);
+    }
+
+    #[test]
+    fn logs_require_the_requested_identity_and_a_string() {
+        for body in [
+            json!({"job_id":"other","logs":"SENTINEL"}),
+            json!({"logs":"SENTINEL"}),
+            json!({"job_id":"job-1"}),
+            json!({"job_id":"job-1","logs":null}),
+        ] {
+            let mut server = Server::new();
+            let get = server
+                .mock("GET", "/api/jobs/job-1/logs")
+                .with_body(body.to_string())
+                .expect(1)
+                .create();
+            assert!(product_client(&server).jobs().logs("job-1").is_err());
+            get.assert();
+        }
+    }
+
+    #[test]
+    fn exec_rejects_an_unrelated_receipt_without_replay() {
+        let mut server = Server::new();
+        let exec = server
+            .mock("POST", "/api/jobs/job-1/exec")
+            .with_body(
+                json!({"job_id":"other","stdout":"SENTINEL","stderr":"","exit_code":0}).to_string(),
+            )
+            .expect(1)
+            .create();
+        let error = product_client(&server)
+            .jobs()
+            .exec("job-1", &["tool".into()], 30)
+            .unwrap_err();
+        assert!(!error.to_string().contains("SENTINEL"));
+        exec.assert();
     }
 
     #[test]
@@ -1059,20 +1145,41 @@ mod tests {
     }
 
     #[test]
+    fn extension_requires_an_exact_total_and_matching_job() {
+        for body in [
+            json!({"job_id":"job-1","runtime":900.5}),
+            json!({"job_id":"job-1","runtime":600}),
+            json!({"job_id":"job-2","runtime":900}),
+        ] {
+            let mut server = Server::new();
+            let patch = server
+                .mock("PATCH", "/api/jobs/job-1")
+                .with_body(body.to_string())
+                .expect(1)
+                .create();
+            assert!(product_client(&server).jobs().extend("job-1", 900).is_err());
+            patch.assert();
+        }
+    }
+
+    #[test]
     fn extend_patches_the_runtime_and_returns_the_job() {
         let mut server = Server::new();
+        let mut response = job_payload();
+        response["runtime"] = json!(900);
         let patch = server
             .mock("PATCH", "/api/jobs/job-1")
             .match_body(Matcher::Json(json!({"runtime": 900})))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(job_payload().to_string())
+            .with_body(response.to_string())
             .expect(1)
             .create();
         let client = product_client(&server);
 
         let job = client.jobs().extend("job-1", 900).unwrap();
         assert_eq!(job.job_id, "job-1");
+        assert_eq!(job.runtime, 900);
         patch.assert();
     }
 
@@ -1083,7 +1190,7 @@ mod tests {
             .mock("GET", "/api/jobs/job-1/logs")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"logs": "line1\nline2"}).to_string())
+            .with_body(json!({"job_id":"job-1","logs": "line1\nline2"}).to_string())
             .expect(1)
             .create();
         let token = server

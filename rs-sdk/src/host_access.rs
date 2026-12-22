@@ -14,6 +14,11 @@ pub use relay::{
     HostPresence, HostPublisher, HostRuntime, OwnerControl, PendingApproval, Publication,
 };
 
+/// Owner operations cannot fall back to a hosted runtime or legacy agent key.
+pub fn discover_owner_key() -> Option<secrecy::SecretString> {
+    crate::config::discover_config_value("HYPER_API_KEY").map(Into::into)
+}
+
 /// Resource authorized by the owner. No consumer port or stdin bytes belong here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

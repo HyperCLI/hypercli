@@ -20,7 +20,6 @@ import { HyperAgent, hyperAgentEntitlementFromDict, type HyperAgentEntitlement }
 import { KeysAPI } from './keys.js';
 import { Deployments } from './agents.js';
 import { ModelsAPI } from './models.js';
-import { WorkspacesAPI } from './workspaces.js';
 import { RoutinesAPI } from './routines.js';
 import { RunnersAPI } from './runners.js';
 import { WebhooksAPI } from './webhooks.js';
@@ -106,7 +105,6 @@ export class HyperCLI {
   public readonly voice: VoiceAPI;
   public readonly keys: KeysAPI;
   public readonly models: ModelsAPI;
-  public readonly workspaces: WorkspacesAPI;
   public readonly routines: RoutinesAPI;
   public readonly runners: RunnersAPI;
   public readonly webhooks: WebhooksAPI;
@@ -158,10 +156,6 @@ export class HyperCLI {
     this.voice = new VoiceAPI(this._agentsHttp);
     this.keys = new KeysAPI(this._http);
     this.models = new ModelsAPI(this._http);
-    this.workspaces = new WorkspacesAPI(this._apiKey, {
-      agentsApiBase: resolvedAgentsApiBase,
-      timeout: options.timeout,
-    });
     this.routines = new RoutinesAPI(this._apiKey, {
       agentsApiBase: resolvedAgentsApiBase,
       timeout: options.timeout,

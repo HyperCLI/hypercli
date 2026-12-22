@@ -225,31 +225,6 @@ export {
 } from './models.js';
 
 export {
-  WorkspacesAPI,
-  deriveWorkspacesApiBase,
-  parseWorkspaceTomd,
-  stripWorkspaceTomdGeneratedSections,
-  type WorkspaceTomdDocument,
-  type WorkspaceTomdFrontmatter,
-  type Workspace,
-  type WorkspaceAccessEntry,
-  type WorkspaceAccessSnapshot,
-  type WorkspaceAccessVisibility,
-  type WorkspaceAgentAssociation,
-  type EnsureWorkspaceOptions,
-  type EnsureWorkspaceResult,
-  type WorkspaceFileBytes,
-  type WorkspaceDownloadUrl,
-  type WorkspaceFile,
-  type WorkspaceFileSearchOptions,
-  type WorkspaceFileSearchPage,
-  type WorkspaceFileSearchResult,
-  type WorkspaceGrant,
-  type WorkspaceManifest,
-  type WorkspaceSubjectOptions,
-} from './workspaces.js';
-
-export {
   RoutinesAPI,
   deriveRoutinesApiBase,
   type Routine,

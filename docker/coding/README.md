@@ -514,7 +514,7 @@ The provider must inject and protect these categories:
 | Prompt and model | Retired `BUZZ_ACP_SYSTEM_PROMPT` / `BUZZ_ACP_SYSTEM_PROMPT_FILE` are stripped; instructions belong to native runtime configuration. Provider mints only `BUZZ_ACP_MODEL`. |
 | Observer | none; retired `BUZZ_ACP_RELAY_OBSERVER` is stripped |
 | Event handling | Distinct admitted relay events queue behind the local Buzz turn. Event-ID deduplication remains; failed turns are not automatically resubmitted. |
-| Workspaces | `HYPER_WORKSPACES_DIR=/home/node/shared`; image boot-sync envs (`HYPER_WORKSPACES_BOOT_SYNC`, `HYPER_WORKSPACES_SYNC_READY_ONLY`) removed — superseded by the typed `workspaces_sync` agent launch config (Lagoon-managed resident `workspaces-sync` sidecar) |
+| Workspace directory | `HYPER_WORKSPACES_DIR=/home/node/shared`. The image no longer uses `HYPER_WORKSPACES_BOOT_SYNC` or `HYPER_WORKSPACES_SYNC_READY_ONLY`. Lagoon runs a separate sync Pod only when the agent launch config sets `workspaces_sync.enabled` to `true`. |
 | ACP WebSocket | outbound `HYPER_ACP_WS_URL`, authenticated only with platform `HYPER_AGENTS_API_KEY` |
 
 The provider also projects validated non-reserved `launch.env` values. It must
@@ -632,9 +632,8 @@ sync to canonical runtime state such as `.claude`, `.codex`, `.goose`, or other
 explicit authentication/configuration directories is a separate storage
 change. Do not describe that proposal as shipped behavior.
 
-Workspace initialization and HyperCLI workspace sync are distinct. Runtime state
-lives under `/home/node`; synced HyperCLI workspaces live under
-`/home/node/shared`.
+Initializing runtime state under `/home/node` does not enable Workspace sync.
+When enabled, sync uses `/home/node/shared` by default.
 
 ## Regression Gates
 

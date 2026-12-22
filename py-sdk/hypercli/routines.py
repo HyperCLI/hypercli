@@ -5,8 +5,17 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
+import httpx
+
 from .config import get_agents_api_base_url
-from .workspaces import _request
+from .http import _handle_response
+
+
+def _request(method: str, url: str, *, api_key: str, **kwargs):
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    with httpx.Client(timeout=30) as client:
+        response = client.request(method, url, headers=headers, **kwargs)
+    return _handle_response(response)
 
 
 def _derive_routines_base(agents_api_base: str | None = None) -> str:

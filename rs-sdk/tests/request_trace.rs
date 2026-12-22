@@ -115,7 +115,7 @@ fn job_exec_omits_request() {
         "POST",
         "/api/jobs/j1/exec",
         json!({"command":["echo","trace-canary-arg"],"timeout":15}),
-        json!({"exit_code":0}),
+        json!({"job_id":"j1","stdout":"","stderr":"","exit_code":0}),
         |client| {
             client
                 .jobs()

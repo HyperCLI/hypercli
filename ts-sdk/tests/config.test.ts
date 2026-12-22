@@ -5,7 +5,6 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deriveWorkspacesApiBase, WorkspacesAPI } from '../src/workspaces.js';
 import { deriveRoutinesApiBase, RoutinesAPI } from '../src/routines.js';
 import { deriveRunnersApiBase, RunnersAPI } from '../src/runners.js';
 import { deriveIntegrationsApiBase, IntegrationsAPI } from '../src/integrations.js';
@@ -348,7 +347,6 @@ describe('Config', () => {
     const hyperHome = tempDir();
     process.env.HYPER_HOME = hyperHome;
     const staleKeys = [
-      'HYPER_WORKSPACES_API_BASE',
       'HYPER_ROUTINES_API_BASE', 'HYPER_RUNNERS_API_BASE', 'HYPER_INTEGRATIONS_API_BASE',
     ];
     const staleConfig = staleKeys.map((key) => `${key}=https://stale.example/wrong`).join('\n');
@@ -358,7 +356,6 @@ describe('Config', () => {
     expect(getAgentsApiBaseUrl()).toBe(DEFAULT_AGENTS_API_BASE_URL);
     expect(getAgentsWsUrl()).toBe(DEFAULT_AGENTS_WS_URL);
     for (const [derive, suffix] of [
-      [deriveWorkspacesApiBase, '/workspaces'],
       [deriveRoutinesApiBase, '/routines'],
       [deriveRunnersApiBase, '/agents/runners'],
       [deriveIntegrationsApiBase, '/integrations'],
@@ -368,14 +365,12 @@ describe('Config', () => {
     }
     writeFileSync(join(hyperHome, 'config'), `${source === 'file' ? staleConfig : ''}\nHYPER_API_BASE=https://file.example/prefix\n`);
     expect(getAgentsApiBaseUrl()).toBe('https://file.example/prefix/agents');
-    expect(deriveWorkspacesApiBase()).toBe('https://file.example/prefix/workspaces');
     expect(deriveRoutinesApiBase()).toBe('https://file.example/prefix/routines');
     expect(deriveRunnersApiBase()).toBe('https://file.example/prefix/agents/runners');
     expect(deriveIntegrationsApiBase()).toBe('https://file.example/prefix/integrations');
     process.env.HYPER_API_BASE = 'https://env.example';
     expect(getApiUrl()).toBe('https://env.example');
     expect(getAgentsApiBaseUrl()).toBe('https://env.example/agents');
-    expect(deriveWorkspacesApiBase()).toBe('https://env.example/workspaces');
     expect(deriveRoutinesApiBase()).toBe('https://env.example/routines');
     expect(deriveRunnersApiBase()).toBe('https://env.example/agents/runners');
     expect(deriveIntegrationsApiBase()).toBe('https://env.example/integrations');
@@ -443,18 +438,17 @@ describe('Config', () => {
   });
 
   it('preserves explicit namespace constructor bases despite stale env overrides', async () => {
-    for (const key of ['HYPER_AGENTS_API_BASE', 'HYPER_WORKSPACES_API_BASE', 'HYPER_ROUTINES_API_BASE', 'HYPER_RUNNERS_API_BASE', 'HYPER_INTEGRATIONS_API_BASE']) {
+    for (const key of ['HYPER_AGENTS_API_BASE', 'HYPER_ROUTINES_API_BASE', 'HYPER_RUNNERS_API_BASE', 'HYPER_INTEGRATIONS_API_BASE']) {
       vi.stubEnv(key, 'https://stale.example/wrong');
     }
     const fetchMock = vi.fn(async (_url: string | URL | Request) => new Response('[]', { headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
     const options = { apiBase: 'https://explicit.example/custom' };
-    await new WorkspacesAPI('synthetic-key', options).list();
     await new RoutinesAPI('synthetic-key', options).list();
     await new RunnersAPI('synthetic-key', options).list();
     await new IntegrationsAPI('synthetic-key', options).listProviders();
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
-      options.apiBase, options.apiBase, options.apiBase, `${options.apiBase}/providers`,
+      options.apiBase, options.apiBase, `${options.apiBase}/providers`,
     ]);
   });
 

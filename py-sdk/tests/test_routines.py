@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 
 from hypercli import Routine, RoutinesAPI
@@ -19,6 +20,20 @@ ROUTINE_PAYLOAD = {
     "created_at": "2026-09-01T10:00:00Z",
     "updated_at": "2026-09-02T11:00:00Z",
 }
+
+
+def test_list_sends_authenticated_request(monkeypatch):
+    def respond(request):
+        assert request.method == "GET"
+        assert str(request.url) == "https://example.test/routines?agent_id=agent-1"
+        assert request.headers["authorization"] == "Bearer synthetic"
+        return httpx.Response(200, json=[ROUTINE_PAYLOAD])
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client)
+    api = RoutinesAPI("synthetic", api_base="https://example.test/routines")
+    assert api.list(agent_id="agent-1")[0].id == "routine-1"
+    assert client.is_closed
 
 
 def test_routines_base_derives_from_agents_base(monkeypatch):

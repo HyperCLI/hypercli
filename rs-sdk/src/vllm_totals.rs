@@ -1,4 +1,4 @@
-use crate::{workspaces::format_timestamp_millis, HyperCliError, JobsClient};
+use crate::{HyperCliError, JobsClient};
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
@@ -36,6 +36,42 @@ static SAMPLE: LazyLock<Regex> = LazyLock::new(|| {
 static LABEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^\s*([a-zA-Z_][a-zA-Z_0-9]*)\s*=\s*"((?:[^"\\]|\\["\\n])*)"\s*(?:,|$)"#).unwrap()
 });
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+fn format_timestamp_millis(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let millis = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let day_secs = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        day_secs / 3600,
+        (day_secs / 60) % 60,
+        day_secs % 60,
+    )
+}
+
+#[test]
+fn receipt_time_preserves_milliseconds_across_day_boundaries() {
+    assert_eq!(format_timestamp_millis(-1), "1969-12-31T23:59:59.999Z");
+    assert_eq!(
+        format_timestamp_millis(86_400_001),
+        "1970-01-02T00:00:00.001Z"
+    );
+}
 
 fn labels(mut text: &str) -> Option<BTreeMap<&str, String>> {
     let mut labels = BTreeMap::new();

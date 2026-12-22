@@ -16,8 +16,8 @@
         "hypercli-auth"
       ],
       "firstrun_path": ".hypercli/skills/hypercli/.firstrun",
-      "sha256": "49937568d04bbde48355aaf7b74c3cc60a8f7964d66efb0abafcd27d0cabecae",
-      "bytes": 5920
+      "sha256": "f08bcb991e1d3fa81cf7e41160abedc6c2da690b4a1edce653fbaa8eeeee10bf",
+      "bytes": 5907
     },
     {
       "name": "generate-artifact",
@@ -157,8 +157,8 @@
         "hyper-proxy-host-exec"
       ],
       "firstrun_path": ".hypercli/skills/hypercli-agents/.firstrun",
-      "sha256": "b6feb700eeb51bb9c01b1db0764b5d9d0c399a23badecfabcc614a35708b97d2",
-      "bytes": 23340
+      "sha256": "b5cb1e7e1eca21d3ceb5c44ef283b41c75ef2553cf3b503fa2abe775bbe99d24",
+      "bytes": 23329
     },
     {
       "name": "hypercli-auth",
@@ -207,7 +207,7 @@
     },
     {
       "name": "hypercli-flows",
-      "description": "Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3 families today). Use for hyper flow catalog and describe discovery, uploading media with hyper files upload to pass as flow inputs, exact-input submit-once rendering, and tracking renders with status, wait, list, and gated cancel to completed, failed, or cancelled terminal states. Not for general account file storage, file management, or shared knowledge workspaces; that is the hypercli-knowledge surface.",
+      "description": "Generate images and videos with managed media flows (Qwen 2.1 and LTX 2.3 families today). Use for hyper flow catalog and describe discovery, uploading media with hyper files upload to pass as flow inputs, exact-input submit-once rendering, and tracking renders with status, wait, list, and gated cancel to completed, failed, or cancelled terminal states. Not for general account file storage or file management; that is the hypercli-knowledge surface.",
       "commands": [
         "hyper flow --help",
         "hyper flow catalog --json",
@@ -227,8 +227,8 @@
         "hypercli-knowledge"
       ],
       "firstrun_path": ".hypercli/skills/hypercli-flows/.firstrun",
-      "sha256": "274a20a5ccbe5b23e257fa460357039921922943efa477f952b9dc7562278dc6",
-      "bytes": 4717
+      "sha256": "d11d311c30d56f19582ddd22a1052d49ac4bf116b13bb6037ff123340ec91c41",
+      "bytes": 4685
     },
     {
       "name": "hypercli-host",
@@ -289,16 +289,11 @@
     },
     {
       "name": "hypercli-knowledge",
-      "description": "Upload, inspect, download, and delete arbitrary account files in private 30-day storage (hyper files), manage durable HyperCLI shared knowledge workspaces through hyper workspaces commands (upload, list, search, Markdown projections, grants, sync), and search session memory, inspect history, and request summary rebuilds. Use for hyper files, hyper workspaces, and hyper memory commands. For media flow discovery, submission, and render tracking, use hypercli-flows.",
+      "description": "Upload, inspect, download, and delete arbitrary account files in private 30-day storage (hyper files), search session memory, inspect history, and request summary rebuilds. Use for hyper files and hyper memory commands. For media flow discovery, submission, and render tracking, use hypercli-flows.",
       "commands": [
         "hyper files upload ./reference.png",
         "hyper files get <file-id>",
         "hyper files download-url <file-id>",
-        "hyper workspaces list --json",
-        "hyper workspaces files upload <workspace-ref> ./report.pdf --ws-path <path> --json",
-        "hyper workspaces files search <workspace-ref> \"visual language\" --json",
-        "hyper workspaces files markdown <workspace-ref> <path> --json",
-        "hyper workspaces grants <workspace-ref> --json",
         "hyper memory search \"launch notes\" --session-id <session-id> --json",
         "hyper memory summary <session-id> --json",
         "hyper memory chunks <session-id> --limit 50 --json",
@@ -312,8 +307,8 @@
         "hypercli-flows"
       ],
       "firstrun_path": ".hypercli/skills/hypercli-knowledge/.firstrun",
-      "sha256": "de001368aa26d8385455abf3c110ef2c34ea2ac81ba4a97faa8925fa6d33e4fc",
-      "bytes": 10965
+      "sha256": "68b9726eb7b7f56a2c554d66717d770198c03cb855a044b6cd782080c111fde3",
+      "bytes": 4926
     },
     {
       "name": "hypercli-voice",

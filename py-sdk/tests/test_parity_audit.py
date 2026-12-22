@@ -10,7 +10,6 @@ from hypercli.keys import ApiKey
 from hypercli.http import APIError
 from hypercli.renders import Renders
 from hypercli.user import AuthMe, RuntimeIdentity, UserAPI
-from hypercli.workspaces import WorkspacesAPI
 from hypercli.x402 import X402Client
 
 
@@ -432,29 +431,6 @@ def test_deployments_profile_image_delete_and_account_endpoints():
 
     deployments.delete_account_profile_image()
     assert deleted_calls[-1] == "/users/profile-image"
-
-
-def test_workspace_accept_invite_posts_grant_route(monkeypatch):
-    calls = []
-
-    def fake_request(method, url, *, api_key, user_id=None, agent_id=None, **kwargs):
-        calls.append((method, url, kwargs.get("json")))
-        return {
-            "id": "grant-1",
-            "workspace_id": "workspace-1",
-            "subject_type": "user",
-            "subject_id": "user-1",
-            "role": "contributor",
-        }
-
-    monkeypatch.setattr("hypercli.workspaces._request", fake_request)
-    api = WorkspacesAPI("key", api_base="http://workspaces.test/workspaces")
-
-    grant = api.accept_invite("grant/#1")
-
-    assert grant.role == "contributor"
-    assert grant.id == "grant-1"
-    assert calls == [("POST", "http://workspaces.test/workspaces/invites/accept/grant%2F%231", None)]
 
 
 @pytest.mark.asyncio

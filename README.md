@@ -1,8 +1,7 @@
 # HyperCLI
 
 Official SDKs, CLI, and documentation for the HyperCLI platform: GPU
-instances and jobs, managed agents, hosted inference, flow/media pipelines,
-and shared workspaces.
+instances and jobs, managed agents, hosted inference, and flow/media pipelines.
 
 ## Session context
 
@@ -16,8 +15,8 @@ the full method surface.
 
 | Directory | Package | Language | Highlights |
 |---|---|---|---|
-| [`ts-sdk/`](ts-sdk) | `@hypercli.com/sdk` | TypeScript (Node.js >= 18) | Jobs, files, deployments, keys, workspaces, host access |
-| [`py-sdk/`](py-sdk) | `hypercli-sdk` | Python | Jobs, instances, renders/ComfyUI, deployments, workspaces |
+| [`ts-sdk/`](ts-sdk) | `@hypercli.com/sdk` | TypeScript (Node.js >= 18) | Jobs, files, deployments, keys, host access |
+| [`py-sdk/`](py-sdk) | `hypercli-sdk` | Python | Jobs, instances, renders/ComfyUI, deployments |
 | [`rs-sdk/`](rs-sdk) | `hypercli-sdk` | Rust | Core product API |
 
 ### GPU workload credentials

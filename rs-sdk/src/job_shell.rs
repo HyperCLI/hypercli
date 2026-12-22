@@ -4,10 +4,13 @@
 //! WebSocket plane. This session stays one-shot and caller-owned: a closed
 //! session never reconnects; a new call dials a new socket.
 
+use std::future::Future;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use tokio_tungstenite::tungstenite::Message;
+use serde::Deserialize;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 
 use crate::job_admission::JobStream;
 use crate::HyperCliError;
@@ -126,6 +129,78 @@ const DEFAULT_MAX_INITIAL_LINES: usize = 1000;
 /// Terminal job states the log stream stops on; mirrors py logs.py.
 const LOG_STREAM_TERMINAL_STATES: [&str; 4] = ["succeeded", "failed", "canceled", "terminated"];
 
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum LogFrame {
+    LogSnapshot {
+        logs: String,
+    },
+    Log {
+        log: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+fn decode_log_frame(
+    bytes: &[u8],
+    received_snapshot: bool,
+) -> Result<Option<String>, HyperCliError> {
+    match serde_json::from_slice(bytes) {
+        Ok(LogFrame::LogSnapshot { logs }) if !received_snapshot => Ok(Some(logs)),
+        Ok(LogFrame::Log { log }) if received_snapshot => Ok(Some(log)),
+        Ok(LogFrame::Unknown) => Ok(None),
+        _ => Err(HyperCliError::InvalidResponse(
+            "invalid job log frame".into(),
+        )),
+    }
+}
+
+async fn consume_logs(
+    socket: &mut (impl futures_util::Stream<Item = Result<Message, SocketError>> + Unpin),
+    terminal: impl Future<Output = Result<(), HyperCliError>>,
+    mut emit: impl FnMut(&str, bool) -> Result<(), HyperCliError>,
+) -> Result<(), HyperCliError> {
+    let mut received_snapshot = false;
+    // Keep the entire poll loop alive across frames, including in-flight reads.
+    tokio::pin!(terminal);
+    loop {
+        let message = tokio::select! {
+            biased;
+            result = &mut terminal => {
+                result?;
+                if received_snapshot {
+                    return Ok(());
+                }
+                break;
+            }
+            frame = socket.next() => match frame {
+                Some(Ok(message)) => message,
+                _ => break,
+            },
+        };
+        match message {
+            Message::Close(frame) => {
+                if received_snapshot && frame.is_none_or(|frame| frame.code == CloseCode::Normal) {
+                    return Ok(());
+                }
+                break;
+            }
+            Message::Text(_) | Message::Binary(_) => {
+                if let Some(text) = decode_log_frame(&message.into_data(), received_snapshot)? {
+                    emit(&text, !received_snapshot)?;
+                    received_snapshot = true;
+                }
+            }
+            // Tungstenite queues the pong and flushes it on the next read.
+            _ => {}
+        }
+    }
+    Err(HyperCliError::Transport(
+        "job log stream ended unexpectedly".into(),
+    ))
+}
+
 /// Split a REST log dump into lines, newest last, bounded to `tail`.
 fn split_log_lines(dump: &str, tail: usize) -> Vec<String> {
     let trimmed = dump.trim();
@@ -141,6 +216,43 @@ fn split_log_lines(dump: &str, tail: usize) -> Vec<String> {
 }
 
 impl crate::JobsClient<'_> {
+    async fn starting_log_state(&self, job_id: &str) -> Result<String, HyperCliError> {
+        loop {
+            let state = self.stream_job_state(job_id).await?.state;
+            if !matches!(state.as_str(), "pending" | "queued") {
+                return Ok(state);
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    /// Follow Director's authoritative snapshot and then each live log in order.
+    /// The callback's second argument is true only for the snapshot. Jobs already
+    /// terminal use one persisted snapshot instead of opening a live socket.
+    pub async fn follow_logs(
+        &self,
+        job_id: &str,
+        mut emit: impl FnMut(&str, bool) -> Result<(), HyperCliError>,
+    ) -> Result<(), HyperCliError> {
+        let state = self.starting_log_state(job_id).await?;
+        if crate::jobs::TERMINAL_JOB_STATES.contains(&state.as_str()) {
+            return emit(&self.stream_log_dump(job_id).await?, true);
+        }
+        let mut socket = self.open_job_logs_socket(job_id).await?;
+        let terminal = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let job = self.stream_job_state(job_id).await?;
+                if crate::jobs::TERMINAL_JOB_STATES.contains(&job.state.as_str()) {
+                    return Ok(());
+                }
+            }
+        };
+        let result = consume_logs(&mut socket, terminal, emit).await;
+        let _ = socket.close(None).await;
+        result
+    }
+
     /// Connect to a running job's interactive shell
     pub async fn shell_session(
         &self,
@@ -200,13 +312,8 @@ impl crate::JobsClient<'_> {
                 .collect()
         };
         let max_initial_lines = max_initial_lines.max(1);
-        let mut job = self.stream_job_state(job_id).await?;
-        // Wait while the job is pending or queued, polling state only.
-        while matches!(job.state.as_str(), "pending" | "queued") {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            job = self.stream_job_state(job_id).await?;
-        }
-        if stop_states.iter().any(|state| state == &job.state) {
+        let state = self.starting_log_state(job_id).await?;
+        if stop_states.contains(&state) {
             // Terminal already: optional final fetch, no stream leg.
             if fetch_final {
                 for line in split_log_lines(&self.stream_log_dump(job_id).await?, max_initial_lines)
@@ -217,7 +324,7 @@ impl crate::JobsClient<'_> {
             return Ok(());
         }
         // One bounded initial fetch while running.
-        if fetch_initial && job.state == "running" {
+        if fetch_initial && state == "running" {
             for line in split_log_lines(&self.stream_log_dump(job_id).await?, max_initial_lines) {
                 on_line(&line);
             }
@@ -289,6 +396,105 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     use url::Url;
+
+    #[tokio::test]
+    async fn director_log_stream_drains_snapshot_and_live_frames_before_clean_close() {
+        let mut frames = futures_util::stream::iter([
+            Ok(Message::Text(
+                r#"{"event":"log_snapshot","logs":"a\nb"}"#.into(),
+            )),
+            Ok(Message::Ping(Vec::new().into())),
+            Ok(Message::Text(r#"{"event":"other"}"#.into())),
+            Ok(Message::Text(r#"{"event":"log","log":"東京"}"#.into())),
+            Ok(Message::Binary(
+                br#"{"event":"log","log":"last"}"#.to_vec().into(),
+            )),
+            Ok(Message::Text(r#"{"event":"log","log":"last"}"#.into())),
+            Ok(Message::Close(None)),
+        ]);
+        let mut received = Vec::new();
+        consume_logs(&mut frames, std::future::pending(), |text, initial| {
+            received.push((text.to_owned(), initial));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            received,
+            [
+                ("a\nb".into(), true),
+                ("東京".into(), false),
+                ("last".into(), false),
+                ("last".into(), false)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn constant_log_traffic_cannot_starve_the_terminal_check() {
+        let first = Ok(Message::Text(
+            r#"{"event":"log_snapshot","logs":"first"}"#.into(),
+        ));
+        let live = || Ok(Message::Text(r#"{"event":"log","log":"more"}"#.into()));
+        let mut frames = futures_util::stream::iter(
+            std::iter::once(first).chain(std::iter::repeat_with(live).take(100)),
+        );
+        let mut polls = 0;
+        let terminal = std::future::poll_fn(|_| {
+            polls += 1;
+            if polls == 4 {
+                std::task::Poll::Ready(Ok(()))
+            } else {
+                std::task::Poll::Pending
+            }
+        });
+        let mut count = 0;
+        consume_logs(&mut frames, terminal, |_, _| {
+            count += 1;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(count, 3);
+    }
+
+    #[tokio::test]
+    async fn bad_log_frames_and_abnormal_closures_fail_without_echoing_content() {
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        for invalid in [
+            r#"{"event":"log","log":"SENTINEL"}"#,
+            r#"{"event":"log_snapshot","logs":1}"#,
+            "SENTINEL",
+        ] {
+            assert!(decode_log_frame(invalid.as_bytes(), false).is_err());
+        }
+        for end in [
+            Some(Ok(Message::Close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: "SENTINEL".into(),
+            })))),
+            Some(Ok(Message::Text(
+                r#"{"event":"log_snapshot","logs":"SENTINEL"}"#.into(),
+            ))),
+            Some(Ok(Message::Text(r#"{"event":"log","log":false}"#.into()))),
+            Some(Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)),
+            None,
+        ] {
+            let first = Ok(Message::Text(
+                r#"{"event":"log_snapshot","logs":""}"#.into(),
+            ));
+            let mut socket = futures_util::stream::iter(std::iter::once(first).chain(end));
+            let mut count = 0;
+            let err = consume_logs(&mut socket, std::future::pending(), |_, _| {
+                count += 1;
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(count, 1);
+            assert!(!err.to_string().contains("SENTINEL"));
+        }
+    }
 
     fn client_with(product_base: url::Url) -> HyperCliClient {
         HyperCliClient::new_with_product_api_base(
@@ -394,13 +600,13 @@ mod tests {
         let state = server
             .mock("GET", "/api/jobs/job")
             .match_header("authorization", "Bearer secret")
-            .with_body(r#"{"state":"succeeded"}"#)
+            .with_body(r#"{"job_id":"job","state":"succeeded"}"#)
             .create_async()
             .await;
         let logs = server
             .mock("GET", "/api/jobs/job/logs")
             .match_header("authorization", "Bearer secret")
-            .with_body(json!({"logs":"one\ntwo\nthree"}).to_string())
+            .with_body(json!({"job_id":"job","logs":"one\ntwo\nthree"}).to_string())
             .create_async()
             .await;
         let base = Url::parse(&server.url()).unwrap();
@@ -427,7 +633,7 @@ mod tests {
             .mock("GET", "/api/jobs/11111111-1111-4111-8111-111111111111/logs")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(json!({"logs": "one\ntwo\nthree\nfour"}).to_string())
+            .with_body(json!({"job_id":"11111111-1111-4111-8111-111111111111","logs": "one\ntwo\nthree\nfour"}).to_string())
             .expect(2)
             .create();
         let client = HyperCliClient::new_with_product_api_base(

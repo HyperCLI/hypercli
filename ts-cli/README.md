@@ -18,7 +18,7 @@ hyper <resource-group> <verb> [arguments] [flags]
 hyper <global-command> [arguments] [flags]
 ```
 
-- Resource families use groups such as `agents`, `jobs`, `files`, `workspaces`,
+- Resource families use groups such as `agents`, `jobs`, `files`,
   `rooms`, `skills`, and `integrations`. Verbs inside them stay consistent: `list`,
   `get`, `create`, `logs`, `exec`, `extend`, and `cancel` where applicable.
 - Reserve direct top-level commands for global actions or singular resources,

@@ -9,7 +9,6 @@ import { KeysAPI } from './keys.js';
 import { HyperAgent } from './agent.js';
 import { UserAPI } from './user.js';
 import { VoiceAPI } from './voice.js';
-import { WorkspacesAPI } from './workspaces.js';
 import { SessionsAPI } from './sessions.js';
 export * from './artifacts.js';
 export * from './sessions.js';
@@ -62,7 +61,6 @@ export class BrowserHyperCLI {
   public readonly instances: Instances;
   public readonly keys: KeysAPI;
   public readonly voice: VoiceAPI;
-  public readonly workspaces: WorkspacesAPI;
   public readonly sessions: SessionsAPI;
 
   constructor(options: BrowserHyperCLIOptions) {
@@ -86,10 +84,6 @@ export class BrowserHyperCLI {
     this.instances = new Instances(this.http);
     this.keys = new KeysAPI(this.http);
     this.voice = new VoiceAPI(agentsHttp);
-    this.workspaces = new WorkspacesAPI(options.agentApiKey ?? options.token, {
-      agentsApiBase: agentsApiBaseUrl,
-      timeout: options.timeout,
-    });
   }
 }
 

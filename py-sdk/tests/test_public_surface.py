@@ -91,8 +91,6 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "session_message_meta_from_wire",
         "session_reaction_display",
         "Deployments",
-        "DownloadUrl",
-        "EnsureWorkspaceResult",
         "ExecResult",
         "File",
         "FlowCatalogItem",
@@ -258,18 +256,6 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "VoiceSession",
         "VoiceStreamError",
         "VoiceTranscriptionSession",
-        "Workspace",
-        "WorkspaceAccessEntry",
-        "WorkspaceAccessSnapshot",
-        "WorkspaceAccessVisibility",
-        "WorkspaceAgentAssociation",
-        "WorkspaceFile",
-        "WorkspaceGrant",
-        "WorkspaceManifest",
-        "WorkspaceTomdDocument",
-        "parse_workspace_tomd",
-        "strip_workspace_tomd_generated_sections",
-        "WorkspacesAPI",
         "X402Client",
         "X402FlowCreate",
         "X402JobLaunch",
@@ -319,6 +305,12 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "RoomReaction",
     }
 )
+
+
+def test_shared_workspaces_are_not_exposed():
+    client = hypercli.HyperCLI(api_key="synthetic")
+    assert not hasattr(client, "workspaces")
+    assert not hasattr(hypercli, "WorkspacesAPI")
 
 
 def test_public_surface_matches_explicit_list():

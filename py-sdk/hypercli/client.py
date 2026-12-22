@@ -26,7 +26,6 @@ from .agents import Deployments
 from .agent import HyperAgent
 from .keys import KeysAPI
 from .models import ModelsAPI
-from .workspaces import WorkspacesAPI
 from .routines import RoutinesAPI
 from .runners import RunnersAPI
 from .webhooks import WebhooksAPI
@@ -137,10 +136,6 @@ class HyperCLI:
         self.voice = VoiceAPI(self._agents_http)
         self.keys = KeysAPI(self._http)
         self.models = ModelsAPI(self._http)
-        self.workspaces = WorkspacesAPI(
-            self._api_key,
-            agents_api_base=resolved_agents_api_base,
-        )
         self.routines = RoutinesAPI(
             self._api_key,
             agents_api_base=resolved_agents_api_base,

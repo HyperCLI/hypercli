@@ -112,11 +112,11 @@ impl Identity {
         .map_err(|_| failed("host relay handshake failed"))?;
         hello["role"] = self.role.into();
         hello["bearer"] = self.bearer.expose_secret().into();
-        hello[if self.role == "host" {
-            "host_proof"
-        } else {
-            "proof"
-        }] = self.proof.expose_secret().into();
+        if self.role == "runtime" {
+            hello["proof"] = self.proof.expose_secret().into();
+        } else if hello["type"] != "list" {
+            hello["host_proof"] = self.proof.expose_secret().into();
+        }
         send(&mut ws, hello).await?;
         Ok(ws)
     }
@@ -294,6 +294,25 @@ impl Offer {
 }
 
 impl HostPublisher {
+    /// Discover the owner's online devices without advertising a publisher.
+    pub async fn list_hosts(base: Url, bearer: SecretString) -> Result<Vec<HostPresence>> {
+        Identity {
+            base,
+            bearer,
+            role: "host",
+            proof: "".into(),
+        }
+        .list_hosts()
+        .await
+    }
+
+    /// Observe the terminal control result once. Spending an individual
+    /// publication does not end this connection. Cancelling the wait leaves
+    /// the publisher available for explicit withdrawal.
+    pub async fn closed(&mut self) -> Result<()> {
+        (&mut self.task).await.map_err(failed)?
+    }
+
     pub async fn register(base: Url, bearer: SecretString, name: &str) -> Result<Self> {
         Self::register_with_requests(base, bearer, name, None).await
     }
@@ -1231,12 +1250,9 @@ pub struct HostPresence {
     pub handle: String,
     pub accepts_requests: Option<bool>,
 }
-impl HostRuntime {
-    pub async fn list_hosts(&self) -> Result<Vec<HostPresence>> {
-        let mut ws = self
-            .identity
-            .socket("control", json!({"type":"list"}))
-            .await?;
+impl Identity {
+    async fn list_hosts(&self) -> Result<Vec<HostPresence>> {
+        let mut ws = self.socket("control", json!({"type":"list"})).await?;
         let frame = timeout(HANDSHAKE, event(&mut ws)).await.map_err(failed)??;
         if frame["type"] != "hosts" {
             return Err(failed("unexpected host list reply"));
@@ -1253,6 +1269,13 @@ impl HostRuntime {
             })
             .collect())
     }
+}
+
+impl HostRuntime {
+    pub async fn list_hosts(&self) -> Result<Vec<HostPresence>> {
+        self.identity.list_hosts().await
+    }
+
     pub fn new(base: Url, bearer: SecretString, proof: SecretString) -> Self {
         Self {
             identity: Identity {
@@ -1431,6 +1454,7 @@ impl HostRuntime {
         let address = listener.local_addr().map_err(failed)?;
         send(&mut ws, json!({"type":"ready","port":address.port()})).await?;
         let identity = self.identity.clone();
+        let (stop, mut stopping) = oneshot::channel();
         let task = tokio::spawn(async move {
             let mut clients = std::collections::HashMap::new();
             let mut streams = JoinSet::new();
@@ -1438,6 +1462,13 @@ impl HostRuntime {
             let mut last_reply = tokio::time::Instant::now();
             loop {
                 tokio::select! {
+                    _ = &mut stopping => {
+                        drop(listener);
+                        drop(ws);
+                        drop(clients);
+                        streams.shutdown().await;
+                        return Ok(());
+                    }
                     conn = listener.accept(), if clients.len()+streams.len()<16 => {
                         let id = Uuid::new_v4().to_string();
                         clients.insert(id.clone(), conn.map_err(failed)?.0);
@@ -1460,12 +1491,26 @@ impl HostRuntime {
                 }
             }
         });
-        Ok(Forward { id, address, task })
+        Ok(Forward {
+            id,
+            address,
+            task,
+            stop: Some(stop),
+        })
     }
 
     pub async fn exec(&self, request: ExecRequest) -> Result<ExecResult> {
-        self.exec_lookup(request.lookup(Uuid::new_v4()), request.stdin)
+        self.exec_lookup(request.lookup(Uuid::new_v4()), request.stdin, Err)
             .await
+    }
+
+    /// Like `exec`, but distinguish pre-stream errors from loss of the
+    /// terminal receipt once pairing could have started the command.
+    pub async fn exec_with_outcome(&self, request: ExecRequest) -> Result<ExecResult> {
+        self.exec_lookup(request.lookup(Uuid::new_v4()), request.stdin, |_| {
+            Ok(ExecResult::Failed(ExecFailure::Unknown {}))
+        })
+        .await
     }
 
     /// Attempt exactly one named literal invocation. Ambiguous identical
@@ -1497,6 +1542,7 @@ impl HostRuntime {
                 operation,
             },
             stdin,
+            Err,
         )
         .await
     }
@@ -1547,7 +1593,12 @@ impl HostRuntime {
             .map(|grant| grant.deadline)
     }
 
-    async fn exec_lookup(&self, lookup: Lookup, stdin: Option<Binary>) -> Result<ExecResult> {
+    async fn exec_lookup(
+        &self,
+        lookup: Lookup,
+        stdin: Option<Binary>,
+        lost_receipt: fn(HostError) -> Result<ExecResult>,
+    ) -> Result<ExecResult> {
         let expected = match &lookup {
             Lookup::Named { operation, .. } => Some(operation.clone()),
             _ => None,
@@ -1580,7 +1631,20 @@ impl HostRuntime {
         if open["type"] != "open" || open["client_id"] != client_id {
             return Err(failed("unexpected exec stream reply"));
         }
-        let ws = self.identity.pair(field(&open, "ticket")?).await?;
+        let ticket = field(&open, "ticket")?;
+        self.exec_stream(control, ticket, timeout_seconds, stdin)
+            .await
+            .or_else(lost_receipt)
+    }
+
+    async fn exec_stream(
+        &self,
+        mut control: Ws,
+        ticket: &str,
+        timeout_seconds: NonZeroU16,
+        stdin: Option<Binary>,
+    ) -> Result<ExecResult> {
+        let ws = self.identity.pair(ticket).await?;
         let (mut sink, mut source) = ws.split();
         let input = async {
             if let Some(Binary(bytes)) = stdin {
@@ -1661,12 +1725,28 @@ pub struct Forward {
     pub id: Uuid,
     pub address: SocketAddr,
     task: JoinHandle<Result<()>>,
+    stop: Option<oneshot::Sender<()>>,
 }
 impl Forward {
     /// Observe the listener's terminal control result once. Loss of control
     /// reports a transport error, not confirmation of any host-side teardown.
     pub async fn closed(mut self) -> Result<()> {
+        self.wait_closed().await
+    }
+
+    /// Cancel-safe wait for control loss. A cancelled wait leaves the
+    /// listener owned by this handle so the caller can still await close.
+    pub async fn wait_closed(&mut self) -> Result<()> {
         (&mut self.task).await.map_err(failed)?
+    }
+
+    /// Release the local listener, pending clients and paired streams before
+    /// returning. This is not a receipt for remote host teardown.
+    pub async fn close(mut self) -> Result<()> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        self.wait_closed().await
     }
 }
 impl Drop for Forward {

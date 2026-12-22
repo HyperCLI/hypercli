@@ -24,7 +24,7 @@ on the docs site (https://docs.hypercli.com).
 
 For credential resolution or coding-harness login, load the `hypercli-auth`
 skill. For identity and entitlements load `hypercli-account`. For media
-generation load `hypercli-flows`. For files, workspaces, or session memory
+generation load `hypercli-flows`. For files or session memory
 load `hypercli-knowledge`. For GPU jobs load `hypercli-compute`. For managed
 runtimes load `hypercli-agents`. For every evidence, visualization, rich-media,
 or interactive DM artifact, load `generate-artifact` and use its complete SDK

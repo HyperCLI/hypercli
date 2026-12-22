@@ -32,11 +32,11 @@ def test_handle_response_logs_and_raises_api_error(caplog) -> None:
 
 
 def test_handle_bytes_response_can_raise_without_error_log(caplog) -> None:
-    request = httpx.Request("POST", "https://api.hypercli.com/workspaces/tomd")
+    request = httpx.Request("POST", "https://api.hypercli.com/routines")
     response = httpx.Response(
         404,
         request=request,
-        text='{"detail":"Workspace Markdown not found for stale.md"}',
+        text='{"detail":"Routine not found"}',
     )
 
     caplog.set_level(logging.ERROR)
@@ -46,8 +46,8 @@ def test_handle_bytes_response_can_raise_without_error_log(caplog) -> None:
     except APIError as exc:
         assert exc.status_code == 404
         assert exc.method == "POST"
-        assert exc.url == "https://api.hypercli.com/workspaces/tomd"
-        assert "Workspace Markdown not found" in exc.detail
+        assert exc.url == "https://api.hypercli.com/routines"
+        assert "Routine not found" in exc.detail
     else:
         raise AssertionError("Expected APIError")
 

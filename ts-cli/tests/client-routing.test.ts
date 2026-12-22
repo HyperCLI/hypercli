@@ -11,7 +11,6 @@ import { applyCliConfigFile } from '../src/core/config-file.js';
 import { createOutput } from '../src/core/output.js';
 
 const staleKeys = [
-  'HYPER_WORKSPACES_API_BASE',
   'HYPER_ROUTINES_API_BASE', 'HYPER_RUNNERS_API_BASE', 'HYPER_INTEGRATIONS_API_BASE',
 ];
 let home: string;
@@ -53,7 +52,6 @@ describe('CLI single-base request routing', { timeout: CHILD_DEADLINE_MS }, () =
     const client = await lazyClient()();
     await client.jobs.list();
     await client.agent.plans();
-    await client.workspaces.list();
     await client.integrations.listProviders();
     await client.voice.clone({ text: 'offline', refAudio: new Uint8Array([1]) });
     expect(client.agent.baseUrl).toBe('https://inference.example/prefix/v1');
@@ -61,7 +59,6 @@ describe('CLI single-base request routing', { timeout: CHILD_DEADLINE_MS }, () =
     expect(requests).toEqual([
       'https://inference.example/prefix/api/jobs',
       'https://api.agents.dev.hypercli.com/agents/plans',
-      'https://api.agents.dev.hypercli.com/workspaces',
       'https://api.agents.dev.hypercli.com/integrations/providers',
       'https://api.agents.dev.hypercli.com/agents/voice/clone',
     ]);
@@ -92,7 +89,6 @@ describe('CLI single-base request routing', { timeout: CHILD_DEADLINE_MS }, () =
       '/agents/flow/access': { render: false },
       '/api/renders': [],
       '/api/files/synthetic-file': { file_id: 'synthetic-file' },
-      '/workspaces': [],
       '/routines': [],
       '/agents/runners': [],
       '/integrations/providers': { providers: [] },
@@ -119,7 +115,6 @@ describe('CLI single-base request routing', { timeout: CHILD_DEADLINE_MS }, () =
     await client.jobs.list();
     await client.renders.list();
     await client.files.get('synthetic-file');
-    await client.workspaces.list();
     await client.routines.list();
     await client.runners.list();
     await client.integrations.listProviders();

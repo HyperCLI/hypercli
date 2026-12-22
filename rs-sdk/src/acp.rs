@@ -47,12 +47,12 @@ use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{handshake::client::generate_key, protocol::WebSocketConfig, Message},
-    MaybeTlsStream, WebSocketStream,
+    WebSocketStream,
 };
 use url::Url;
 
@@ -155,9 +155,7 @@ const PROMPT_METHOD: &str = "session/prompt";
 /// Stream of `session/update` notification params; see [`AcpClient::take_updates`].
 pub type AcpUpdateReceiver = mpsc::UnboundedReceiver<Value>;
 
-type AcpSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-type AcpSink = SplitSink<AcpSocket, Message>;
-type AcpStream = SplitStream<AcpSocket>;
+type Outbound = (Message, Option<Box<dyn Send>>);
 
 /// ACP client failure with retry-safety classification.
 ///
@@ -353,7 +351,11 @@ fn parse_config_options(container: &Value) -> Vec<SessionConfigOption> {
 
 struct Pending {
     method: String,
-    tx: oneshot::Sender<Result<Value, AcpError>>,
+    tx: oneshot::Sender<Result<(Value, Vec<Value>), AcpError>>,
+    // Only opt-in prompt calls collect content. Removal of this request from
+    // the pending table also ends observation, before the next frame dispatch.
+    observe_session: Option<String>,
+    chunks: Vec<Value>,
 }
 
 /// Scope guard that pops the pending-table entry if the awaiting request
@@ -373,6 +375,7 @@ impl Drop for PendingGuard {
 }
 
 struct ConnState {
+    update_frames: AtomicBool,
     pending: Mutex<HashMap<u64, Pending>>,
     artifact_notices: Option<mpsc::Sender<String>>,
     /// Set once the connection can no longer deliver frames. Taking a new
@@ -431,7 +434,7 @@ fn fail_pending(state: &ConnState, failure: &Failure) {
 /// is the caller's business.
 pub struct AcpClient {
     state: Arc<ConnState>,
-    outbound: Mutex<Option<mpsc::UnboundedSender<Message>>>,
+    outbound: Mutex<Option<mpsc::UnboundedSender<Outbound>>>,
     next_id: AtomicU64,
     closed: AtomicBool,
     initialize_response: Mutex<Value>,
@@ -521,7 +524,15 @@ impl AcpClient {
             AcpError::Retryable(format!("ACP WebSocket connection failed: {error}"))
         })?;
 
+        Ok(Self::from_socket(socket, artifact_notices))
+    }
+
+    fn from_socket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+        socket: WebSocketStream<S>,
+        artifact_notices: Option<mpsc::Sender<String>>,
+    ) -> Self {
         let state = Arc::new(ConnState {
+            update_frames: AtomicBool::new(false),
             pending: Mutex::new(HashMap::new()),
             artifact_notices,
             dead: AtomicBool::new(false),
@@ -538,7 +549,7 @@ impl AcpClient {
             updates_tx,
             Arc::clone(&session_config_options),
         ));
-        Ok(Self {
+        Self {
             state,
             outbound: Mutex::new(Some(outbound_tx)),
             next_id: AtomicU64::new(1),
@@ -550,7 +561,7 @@ impl AcpClient {
             setup_context: None,
             updates: Mutex::new(Some(updates_rx)),
             reader: Mutex::new(Some(reader)),
-        })
+        }
     }
 
     /// Run the ACP `initialize` handshake. On failure the client is closed
@@ -560,6 +571,17 @@ impl AcpClient {
     /// Successful repeats reuse the response; concurrent or cancelled attempts
     /// return a local error rather than sending another handshake.
     pub async fn initialize(&self) -> Result<Value, AcpError> {
+        self.initialize_with_client_info("hypercli-rs-sdk", env!("CARGO_PKG_VERSION"))
+            .await
+    }
+
+    /// Initialize with the calling application's standard ACP client identity.
+    /// The first handshake owns the identity for the connection.
+    pub async fn initialize_with_client_info(
+        &self,
+        name: &str,
+        version: &str,
+    ) -> Result<Value, AcpError> {
         if self.initialize_started.swap(true, Ordering::SeqCst) {
             let response = self.initialize_response();
             return if response.is_null() {
@@ -576,7 +598,7 @@ impl AcpClient {
                 json!({
                     "protocolVersion": ACP_PROTOCOL_VERSION,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "hypercli-rs-sdk", "version": env!("CARGO_PKG_VERSION")},
+                    "clientInfo": {"name": name, "version": version},
                 }),
             )
             .await;
@@ -619,6 +641,15 @@ impl AcpClient {
     /// `None`. The channel closes when the connection dies.
     pub fn take_updates(&self) -> Option<AcpUpdateReceiver> {
         self.updates.lock().unwrap().take()
+    }
+
+    /// Select full session/update envelopes before initializing a deployment
+    /// connection. This also reports permission requests answered locally
+    /// as cancelled. The ordinary params-only receiver remains unchanged.
+    pub fn take_update_frames(&self) -> Option<AcpUpdateReceiver> {
+        let receiver = self.take_updates()?;
+        self.state.update_frames.store(true, Ordering::Release);
+        Some(receiver)
     }
 
     /// Create a session with `session/new` and return its session id.
@@ -809,9 +840,21 @@ impl AcpClient {
     /// default or substitutes a new session when catalog lookup/resume fails.
     /// Sessions created through raw requests are resolved through the catalog.
     pub async fn resume_session_stored(&self, session_id: &str) -> Result<Value, AcpError> {
-        let stored = self.session_setups.lock().unwrap().get(session_id).cloned();
-        let cwd = match stored {
-            Some((cwd, _)) => cwd,
+        let cwd = self.session_cwd(session_id).await?;
+        self.resume_session(&cwd, session_id).await
+    }
+
+    /// Resolve just the original cwd from this connection or the exact
+    /// catalog entry. Does not read platform setup or recover MCP servers.
+    pub async fn session_cwd(&self, session_id: &str) -> Result<String, AcpError> {
+        let stored = self
+            .session_setups
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|(cwd, _)| cwd.clone());
+        Ok(match stored {
+            Some(cwd) => cwd,
             None => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
@@ -852,8 +895,7 @@ impl AcpClient {
                     }
                 }
             }
-        };
-        self.resume_session(&cwd, session_id).await
+        })
     }
 
     /// List the peer's standard ACP catalog. Platform discovery status and
@@ -1052,6 +1094,24 @@ impl AcpClient {
             .await
     }
 
+    /// Submit once, returning agent message content observed for this session
+    /// while the request was pending. The ordinary update stream is unchanged.
+    /// ACP updates carry a session ID, so overlapping prompts in the same
+    /// session observe the same chunks during their overlapping intervals.
+    pub async fn prompt_with_message_chunks(
+        &self,
+        session_id: &str,
+        text: &str,
+    ) -> Result<(AcpPromptResult, Vec<Value>), AcpError> {
+        self.submit_prompt_inner(
+            session_id,
+            vec![json!({"type":"text", "text":text})],
+            None,
+            true,
+        )
+        .await
+    }
+
     /// Submit the session's single opening text with the correlation record
     /// attached (the same [`SessionOpeningMetadata`] used on
     /// [`Self::new_session_with_opening`]); no other prompt of the session may
@@ -1076,7 +1136,9 @@ impl AcpClient {
         session_id: &str,
         blocks: Vec<Value>,
     ) -> Result<AcpPromptResult, AcpError> {
-        self.submit_prompt_inner(session_id, blocks, None).await
+        self.submit_prompt_inner(session_id, blocks, None, false)
+            .await
+            .map(|(result, _)| result)
     }
 
     /// The opening-prompt form of [`Self::submit_prompt`]: original blocks with
@@ -1088,8 +1150,9 @@ impl AcpClient {
         blocks: Vec<Value>,
         opening: &SessionOpeningMetadata,
     ) -> Result<AcpPromptResult, AcpError> {
-        self.submit_prompt_inner(session_id, blocks, Some(opening))
+        self.submit_prompt_inner(session_id, blocks, Some(opening), false)
             .await
+            .map(|(result, _)| result)
     }
 
     async fn submit_prompt_inner(
@@ -1097,7 +1160,8 @@ impl AcpClient {
         session_id: &str,
         blocks: Vec<Value>,
         opening: Option<&SessionOpeningMetadata>,
-    ) -> Result<AcpPromptResult, AcpError> {
+        collect: bool,
+    ) -> Result<(AcpPromptResult, Vec<Value>), AcpError> {
         self.require_connection()?;
         let mut params = json!({
             "sessionId": session_id,
@@ -1109,7 +1173,15 @@ impl AcpClient {
             };
             crate::session_opening::merge_session_opening_meta(map, opening);
         }
-        let result = self.request(PROMPT_METHOD, params).await?;
+        let (result, chunks) = self
+            .request_inner(
+                PROMPT_METHOD,
+                params,
+                None,
+                collect.then_some(session_id),
+                None,
+            )
+            .await?;
         let stop_reason = result["stopReason"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -1119,11 +1191,14 @@ impl AcpClient {
                         .to_owned(),
             })?
             .to_owned();
-        Ok(AcpPromptResult {
-            session_id: session_id.to_owned(),
-            stop_reason: Some(stop_reason),
-            raw: result,
-        })
+        Ok((
+            AcpPromptResult {
+                session_id: session_id.to_owned(),
+                stop_reason: Some(stop_reason),
+                raw: result,
+            },
+            chunks,
+        ))
     }
 
     /// Queue standard cancellation after previously queued prompt writes. Success
@@ -1137,7 +1212,7 @@ impl AcpClient {
             .as_ref()
             .cloned()
             .ok_or(AcpError::Closed)?;
-        outbound.send(Message::Text(json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":session_id}}).to_string().into()))
+        outbound.send((Message::Text(json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":session_id}}).to_string().into()), None))
             .map_err(|_| AcpError::Closed)
     }
 
@@ -1161,6 +1236,21 @@ impl AcpClient {
         self.request(method, params).await
     }
 
+    /// Like [`Self::request_raw`], but the outbound frame owns `guard` until
+    /// its local WebSocket write finishes or the frame is discarded. Dropping
+    /// the response waiter cannot release a queued frame's guard. This gives
+    /// no guarantee of remote receipt or ordering across connections.
+    pub async fn request_raw_with_write_guard(
+        &self,
+        method: &str,
+        params: Value,
+        guard: impl Send + 'static,
+    ) -> Result<Value, AcpError> {
+        self.request_inner(method, params, None, None, Some(Box::new(guard)))
+            .await
+            .map(|(result, _)| result)
+    }
+
     async fn request(&self, method: &str, params: Value) -> Result<Value, AcpError> {
         self.request_with_preamble(method, params, None).await
     }
@@ -1171,6 +1261,19 @@ impl AcpClient {
         params: Value,
         preamble: Option<Value>,
     ) -> Result<Value, AcpError> {
+        self.request_inner(method, params, preamble, None, None)
+            .await
+            .map(|(result, _)| result)
+    }
+
+    async fn request_inner(
+        &self,
+        method: &str,
+        params: Value,
+        preamble: Option<Value>,
+        observe_session: Option<&str>,
+        write_guard: Option<Box<dyn Send>>,
+    ) -> Result<(Value, Vec<Value>), AcpError> {
         if self.closed() {
             return Err(AcpError::Closed);
         }
@@ -1188,6 +1291,8 @@ impl AcpClient {
                 Pending {
                     method: method.to_owned(),
                     tx,
+                    observe_session: observe_session.map(str::to_owned),
+                    chunks: Vec::new(),
                 },
             );
         }
@@ -1204,11 +1309,13 @@ impl AcpClient {
                 return Err(AcpError::Closed);
             };
             let preamble_err = preamble.is_some_and(|pre| {
-                outbound.send(Message::Text(pre.to_string().into())).is_err()
+                outbound
+                    .send((Message::Text(pre.to_string().into()), None))
+                    .is_err()
             });
             preamble_err
                 || outbound
-                    .send(Message::Text(frame.to_string().into()))
+                    .send((Message::Text(frame.to_string().into()), write_guard))
                     .is_err()
         };
         if send_failed {
@@ -1245,13 +1352,15 @@ impl Drop for AcpClient {
     }
 }
 
-async fn write_loop(
-    mut outbound: mpsc::UnboundedReceiver<Message>,
-    mut sink: AcpSink,
+async fn write_loop<S: AsyncRead + AsyncWrite + Unpin>(
+    mut outbound: mpsc::UnboundedReceiver<Outbound>,
+    mut sink: SplitSink<WebSocketStream<S>, Message>,
     state: Arc<ConnState>,
 ) {
-    while let Some(message) = outbound.recv().await {
-        if let Err(error) = sink.send(message).await {
+    while let Some((message, guard)) = outbound.recv().await {
+        let result = sink.send(message).await;
+        drop(guard);
+        if let Err(error) = result {
             fail_pending(
                 &state,
                 &Failure::Transport(format!("websocket send failed: {error}")),
@@ -1263,10 +1372,10 @@ async fn write_loop(
     let _ = sink.close().await;
 }
 
-async fn read_loop(
-    mut stream: AcpStream,
+async fn read_loop<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: SplitStream<WebSocketStream<S>>,
     state: Arc<ConnState>,
-    outbound: mpsc::UnboundedSender<Message>,
+    outbound: mpsc::UnboundedSender<Outbound>,
     updates: mpsc::UnboundedSender<Value>,
     config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
@@ -1297,7 +1406,7 @@ async fn read_loop(
                 }
             }
             Some(Ok(Message::Ping(payload))) => {
-                let _ = outbound.send(Message::Pong(payload));
+                let _ = outbound.send((Message::Pong(payload), None));
             }
             Some(Ok(Message::Close(frame))) => {
                 let detail = frame
@@ -1316,7 +1425,7 @@ async fn read_loop(
 fn dispatch_message(
     message: &Value,
     state: &ConnState,
-    outbound: &mpsc::UnboundedSender<Message>,
+    outbound: &mpsc::UnboundedSender<Outbound>,
     updates: &mpsc::UnboundedSender<Value>,
     config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
@@ -1330,12 +1439,15 @@ fn dispatch_message(
             dispatch_frame(frame, state, &batch_outbound, updates, config_options);
         }
         let mut responses = Vec::new();
-        while let Ok(Message::Text(text)) = replies.try_recv() {
+        while let Ok((Message::Text(text), _)) = replies.try_recv() {
             responses
                 .push(serde_json::from_str::<Value>(&text).expect("serialized JSON-RPC reply"));
         }
         if !responses.is_empty() {
-            let _ = outbound.send(Message::Text(Value::Array(responses).to_string().into()));
+            let _ = outbound.send((
+                Message::Text(Value::Array(responses).to_string().into()),
+                None,
+            ));
         }
     } else {
         dispatch_frame(message, state, outbound, updates, config_options);
@@ -1345,7 +1457,7 @@ fn dispatch_message(
 fn dispatch_frame(
     frame: &Value,
     state: &ConnState,
-    outbound: &mpsc::UnboundedSender<Message>,
+    outbound: &mpsc::UnboundedSender<Outbound>,
     updates: &mpsc::UnboundedSender<Value>,
     config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
@@ -1390,7 +1502,10 @@ fn dispatch_frame(
                     .to_owned(),
             })
         } else {
-            Ok(frame.get("result").cloned().unwrap_or(Value::Null))
+            Ok((
+                frame.get("result").cloned().unwrap_or(Value::Null),
+                pending.chunks,
+            ))
         };
         let _ = pending.tx.send(outcome);
         return;
@@ -1407,6 +1522,18 @@ fn dispatch_frame(
             // an array is ignored, nothing fabricated).
             if let Some(params) = frame.get("params") {
                 let update = params.get("update");
+                if let (Some(session), Some(content)) = (
+                    params.get("sessionId").and_then(Value::as_str),
+                    update
+                        .filter(|u| u["sessionUpdate"] == "agent_message_chunk")
+                        .and_then(|u| u.get("content")),
+                ) {
+                    for request in state.pending.lock().unwrap().values_mut() {
+                        if request.observe_session.as_deref() == Some(session) {
+                            request.chunks.push(content.clone());
+                        }
+                    }
+                }
                 if update
                     .and_then(|update| update.get("sessionUpdate"))
                     .and_then(Value::as_str)
@@ -1425,7 +1552,11 @@ fn dispatch_frame(
                     }
                 }
             }
-            let _ = updates.send(frame.get("params").cloned().unwrap_or(Value::Null));
+            let _ = updates.send(if state.update_frames.load(Ordering::Acquire) {
+                frame.clone()
+            } else {
+                frame.get("params").cloned().unwrap_or(Value::Null)
+            });
         }
         return;
     };
@@ -1433,6 +1564,9 @@ fn dispatch_frame(
         return;
     }
     let reply = if method == "session/request_permission" {
+        if state.update_frames.load(Ordering::Acquire) {
+            let _ = updates.send(frame.clone());
+        }
         json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -1445,7 +1579,7 @@ fn dispatch_frame(
             "error": {"code": -32601, "message": format!("Method not found: {method}")},
         })
     };
-    let _ = outbound.send(Message::Text(reply.to_string().into()));
+    let _ = outbound.send((Message::Text(reply.to_string().into()), None));
 }
 
 fn frame_id(frame: &Value) -> Option<u64> {
@@ -1490,10 +1624,107 @@ fn settle_startup_refusal(frame: &Value, state: &ConnState) {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
     use tokio_tungstenite::accept_async;
 
     type TestSocket = WebSocketStream<TcpStream>;
+
+    use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    async fn stalled_pair() -> (AcpClient, BufReader<DuplexStream>) {
+        // Even a minimal prompt cannot fit until the peer drains the pipe.
+        let (client, peer) = tokio::io::duplex(32);
+        let socket = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        (AcpClient::from_socket(socket, None), BufReader::new(peer))
+    }
+
+    fn guarded_prompt<'a>(
+        client: &'a AcpClient,
+        guard: &Arc<()>,
+    ) -> impl std::future::Future<Output = Result<Value, AcpError>> + 'a {
+        client.request_raw_with_write_guard(
+            PROMPT_METHOD,
+            json!({"sessionId":"s","prompt":[]}),
+            guard.clone(),
+        )
+    }
+
+    #[tokio::test]
+    async fn write_guard_survives_stall_and_releases_before_reply() {
+        let (client, mut peer) = stalled_pair().await;
+        let guard = Arc::new(());
+        let mut request = Box::pin(guarded_prompt(&client, &guard));
+        assert!(futures_util::poll!(&mut request).is_pending());
+        assert!(!peer.fill_buf().await.unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&guard), 2);
+
+        let (other, other_peer) = stalled_pair().await;
+        let mut independent =
+            Box::pin(other.request_raw(PROMPT_METHOD, json!({"sessionId":"t","prompt":[]})));
+        assert!(futures_util::poll!(&mut independent).is_pending());
+        let mut other_socket =
+            WebSocketStream::from_raw_socket(other_peer, Role::Server, None).await;
+        let message = other_socket.next().await.unwrap().unwrap();
+        let sent: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        assert_eq!(sent["params"]["sessionId"], "t");
+        assert_eq!(Arc::strong_count(&guard), 2);
+
+        let mut socket = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+        let frame = socket.next().await.unwrap().unwrap();
+        let frame: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(frame["method"], PROMPT_METHOD);
+        assert_eq!(Arc::strong_count(&guard), 1);
+        assert!(futures_util::poll!(&mut request).is_pending());
+        let id = frame["id"].as_u64().unwrap();
+        let reply = respond(id, json!({"stopReason":"end_turn"}));
+        socket
+            .send(Message::Text(reply.to_string().into()))
+            .await
+            .unwrap();
+        assert_eq!(request.await.unwrap()["stopReason"], "end_turn");
+    }
+
+    #[tokio::test]
+    async fn write_guard_outlives_dropped_waiter() {
+        let (client, mut peer) = stalled_pair().await;
+        let guard = Arc::new(());
+        let mut request = Box::pin(guarded_prompt(&client, &guard));
+        assert!(futures_util::poll!(&mut request).is_pending());
+        drop(request);
+        assert!(client.state.pending.lock().unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&guard), 2);
+        assert!(!peer.fill_buf().await.unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&guard), 2);
+        let mut socket = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+        socket.next().await.unwrap().unwrap();
+        assert_eq!(Arc::strong_count(&guard), 1);
+    }
+
+    #[tokio::test]
+    async fn write_guard_released_on_failed_write_and_queued_discard() {
+        let (client, mut peer) = stalled_pair().await;
+        let guard = Arc::new(());
+        let mut first = Box::pin(guarded_prompt(&client, &guard));
+        let mut queued = Box::pin(guarded_prompt(&client, &guard));
+        assert!(futures_util::poll!(&mut first).is_pending());
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        assert!(!peer.fill_buf().await.unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&guard), 3);
+        drop(peer);
+        assert!(matches!(
+            first.await,
+            Err(AcpError::AmbiguousDelivery { .. })
+        ));
+        assert!(matches!(
+            queued.await,
+            Err(AcpError::AmbiguousDelivery { .. })
+        ));
+        let outbound = client.outbound.lock().unwrap().as_ref().unwrap().clone();
+        outbound.closed().await;
+        assert_eq!(Arc::strong_count(&guard), 1);
+        assert!(client.state.pending.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn platform_factory_recovers_mcp_before_resume_and_fails_closed() {
@@ -1872,6 +2103,7 @@ mod tests {
     #[tokio::test]
     async fn permission_replies_preserve_upstream_request_id_types() {
         let state = ConnState {
+            update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
@@ -1888,7 +2120,7 @@ mod tests {
                 &updates,
                 &config_options,
             );
-            let Message::Text(text) = received.try_recv().unwrap() else {
+            let (Message::Text(text), _) = received.try_recv().unwrap() else {
                 panic!("expected response")
             };
             let response: Value = serde_json::from_str(&text).unwrap();
@@ -1900,6 +2132,7 @@ mod tests {
     #[test]
     fn decoder_routes_batch_members_independently_and_never_answers_notifications() {
         let state = ConnState {
+            update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
@@ -1926,7 +2159,7 @@ mod tests {
             &updates,
             &config_options,
         );
-        let Message::Text(text) = received.try_recv().unwrap() else {
+        let (Message::Text(text), _) = received.try_recv().unwrap() else {
             panic!("expected batch")
         };
         let replies: Value = serde_json::from_str(&text).unwrap();
@@ -2309,6 +2542,55 @@ mod tests {
         })
     }
 
+    #[tokio::test]
+    async fn prompt_observation_ends_at_its_response_without_consuming_other_updates() {
+        let (url, server) = start_server(|mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            assert_eq!(init["params"]["clientInfo"], json!({"name":"example","version":"2"}));
+            send_frame(&mut socket, respond(init["id"].as_u64().unwrap(), initialize_result(false))).await;
+            let mut ids = HashMap::new();
+            for _ in 0..3 {
+                let request = read_frame(&mut socket).await;
+                assert_eq!(request["method"], "session/prompt");
+                let params = &request["params"];
+                assert_eq!(params.as_object().unwrap().len(), 2);
+                let key = params["prompt"][0]["text"].as_str().unwrap();
+                ids.insert(key.to_owned(), request["id"].as_u64().unwrap());
+            }
+            let chunk = |session: &str, text: &str| json!({
+                "jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,
+                "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}
+            });
+            let done = |key: &str| respond(ids[key], json!({"stopReason":"end_turn"}));
+            send_frame(&mut socket, json!([
+                chunk("a","first"), chunk("b","other"), done("early"),
+                chunk("a","second"), done("late"), done("other"), chunk("a","after")
+            ])).await;
+        }).await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        let mut updates = client.take_updates().unwrap();
+        client
+            .initialize_with_client_info("example", "2")
+            .await
+            .unwrap();
+        let (early, late, other) = tokio::join!(
+            client.prompt_with_message_chunks("a", "early"),
+            client.prompt_with_message_chunks("a", "late"),
+            client.prompt_with_message_chunks("b", "other"),
+        );
+        let text = |s: &str| json!({"type":"text","text":s});
+        assert_eq!(early.unwrap().1, vec![text("first")]);
+        assert_eq!(late.unwrap().1, vec![text("first"), text("second")]);
+        assert_eq!(other.unwrap().1, vec![text("other")]);
+        for expected in ["first", "other", "second", "after"] {
+            assert_eq!(
+                updates.recv().await.unwrap()["update"]["content"],
+                text(expected)
+            );
+        }
+        server.await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn happy_path_connect_initialize_sessions_prompt() {
         let prompt_count = Arc::new(AtomicUsize::new(0));
@@ -2320,7 +2602,7 @@ mod tests {
                 assert_eq!(init["method"], "initialize");
                 assert_eq!(init["params"]["protocolVersion"], 1);
                 assert!(init["params"]["clientCapabilities"].is_object());
-                assert!(init["params"]["clientInfo"].is_object());
+                assert_eq!(init["params"]["clientInfo"], json!({"name":"hypercli-rs-sdk","version":env!("CARGO_PKG_VERSION")}));
                 let init_id = init["id"].as_u64().unwrap();
                 send_frame(&mut socket, respond(init_id, initialize_result(true))).await;
 
@@ -3079,10 +3361,7 @@ mod tests {
                     assert_eq!(next["method"], "session/new");
                     let cwd = next["params"]["cwd"].as_str().unwrap().to_owned();
                     assert_eq!(next["params"], json!({"cwd": cwd, "mcpServers": []}));
-                    paired.insert(
-                        cwd,
-                        Some(frames[idx]["text"].as_str().unwrap().to_owned()),
-                    );
+                    paired.insert(cwd, Some(frames[idx]["text"].as_str().unwrap().to_owned()));
                     idx += 2;
                 } else {
                     assert_eq!(frames[idx]["method"], "session/new");
@@ -3140,10 +3419,7 @@ mod tests {
                 )
                 .await;
                 let opening = read_frame(&mut socket).await;
-                assert_eq!(
-                    opening,
-                    json!({"type": "sessionOpening", "text": verbatim})
-                );
+                assert_eq!(opening, json!({"type": "sessionOpening", "text": verbatim}));
                 let new = read_frame(&mut socket).await;
                 assert_eq!(new["method"], "session/new");
                 assert_eq!(
@@ -3448,6 +3724,7 @@ mod tests {
     #[test]
     fn dispatch_frame_folds_config_option_update_into_the_retained_catalog() {
         let state = ConnState {
+            update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),

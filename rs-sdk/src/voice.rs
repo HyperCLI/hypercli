@@ -1,11 +1,5 @@
-//! Voice REST surface: the two one-shot voice operations on the agents base
-//! — clone (`POST /voice/clone`) returns synthesized audio bytes, and
-//! transcribe (`POST /voice/transcribe`) posts one audio file and returns
-//! the transcription (JSON row or plain text, mirrored from ts voice.ts and
-//! the py helper surface). The TalkSession on `/ws/voice/transcribe` is
-//! untouched; the streaming TTS session over `/ws/voice` is a separate
-//! one-shot socket client (ts voice-session.ts, py voice_stream.py) kept
-//! caller-owned like everything else in this crate.
+//! Standalone REST and one-shot WebSocket clone and transcription operations.
+//! Bound microphone and Talk sessions live separately in `talk`.
 
 use std::io::Read;
 use std::time::Duration;
@@ -16,6 +10,10 @@ use secrecy::ExposeSecret;
 use crate::{HyperCliClient, HyperCliError};
 
 mod clone;
+mod socket;
+#[cfg(test)]
+mod stream_tests;
+mod transcribe;
 use clone::{speak_request, CloneResponse, REQUEST_ID};
 
 /// Options for the one-shot voice clone.
@@ -92,12 +90,14 @@ fn transcription_from_response(
     if content_type.is_some_and(|kind| kind.contains("application/json")) {
         let payload: serde_json::Value = serde_json::from_slice(&body)
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
-        let mut extra = payload.as_object().cloned().unwrap_or_default();
+        let invalid = || HyperCliError::InvalidResponse("invalid transcription response".into());
+        let mut extra = payload.as_object().cloned().ok_or_else(invalid)?;
         let text = extra
             .get("text")
+            .filter(|value| !value.is_null())
             .or_else(|| extra.get("transcript"))
             .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
+            .ok_or_else(invalid)?
             .to_owned();
         extra.remove("text");
         return Ok(TranscriptionResult { text, extra });
@@ -114,8 +114,7 @@ fn encode_reference_audio(ref_audio: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(ref_audio)
 }
 
-/// A voice streaming risk guard: this connection speaks one request at a
-/// time and owns its cancel best-effort when drops happen.
+/// TS voice sessions use a five-minute request budget.
 const VOICE_STREAM_DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 
 impl HyperCliClient {
@@ -216,76 +215,24 @@ impl HyperCliClient {
     where
         F: FnMut(VoiceCloneChunk),
     {
-        use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::tungstenite::{handshake::client::generate_key, Message};
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
 
         let timeout = timeout.unwrap_or(VOICE_STREAM_DEFAULT_TIMEOUT);
-        let credential = self.api_key.expose_secret();
-        let mut ws_url =
-            crate::agents_ws_url_from_product_base(self.api_base.as_str()).map_err(|error| {
-                VoiceStreamError {
-                    code: "invalid_url".to_owned(),
-                    detail: error.to_string(),
-                }
-            })?;
-        // The historic mixed-dial contract: literal query credential plus
-        // the header, so whatever the peer checks is present.
-        ws_url.set_path(&format!("{}/voice", ws_url.path().trim_end_matches('/')));
-        ws_url.query_pairs_mut().append_pair("token", credential);
-        let mut request =
-            tokio_tungstenite::tungstenite::http::Request::builder().uri(ws_url.as_str());
-        request = request.header("authorization", format!("Bearer {credential}"));
-        let request = request
-            .header("host", ws_url.authority())
-            .header("sec-websocket-key", generate_key())
-            .header("connection", "Upgrade")
-            .header("upgrade", "websocket")
-            .header("sec-websocket-version", "13")
-            .body(())
-            .map_err(|error| VoiceStreamError {
-                code: "invalid_request".to_owned(),
-                detail: error.to_string(),
-            })?;
-        let (mut socket, _) = tokio_tungstenite::connect_async(request)
-            .await
-            .map_err(|error| VoiceStreamError {
-                code: "transport".to_owned(),
-                detail: error.to_string(),
-            })?;
-        let speak = speak_request(options);
-        socket
-            .send(Message::Text(speak.to_string().into()))
-            .await
-            .map_err(|error| VoiceStreamError {
-                code: "transport".to_owned(),
-                detail: error.to_string(),
-            })?;
         let deadline = tokio::time::Instant::now() + timeout;
+        let mut socket = socket::connect(self, "voice", &[], deadline).await?;
+        let speak = speak_request(options);
+        tokio::time::timeout_at(
+            deadline,
+            socket.send(Message::Text(speak.to_string().into())),
+        )
+        .await
+        .map_err(|_| socket::timed_out())?
+        .map_err(|_| socket::disconnected())?;
         let mut response = CloneResponse::default();
         let mut metadata = serde_json::Map::new();
         loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return Err(VoiceStreamError {
-                    code: "timeout".to_owned(),
-                    detail: format!("voice stream timed out after {}s", timeout.as_secs()),
-                });
-            }
-            let raw = match tokio::time::timeout(remaining, socket.next()).await {
-                Err(_) => {
-                    return Err(VoiceStreamError {
-                        code: "timeout".to_owned(),
-                        detail: format!("voice stream timed out after {}s", timeout.as_secs()),
-                    });
-                }
-                Ok(Some(Ok(message))) => message,
-                _ => {
-                    return Err(VoiceStreamError {
-                        code: "transport".to_owned(),
-                        detail: "voice socket closed before the final chunk".to_owned(),
-                    });
-                }
-            };
+            let raw = socket::next(&mut socket, deadline).await?;
             match raw {
                 Message::Binary(_) => {
                     return Err(VoiceStreamError {
@@ -309,6 +256,13 @@ impl HyperCliClient {
                         }
                     };
                     match clone::frame_type(&frame) {
+                        "" if frame.get("type").and_then(serde_json::Value::as_str)
+                            == Some("audio") =>
+                        {
+                            // Foreign audio is a pair. Its payload has no ID of its
+                            // own, so discard it here without advancing our sequence.
+                            clone::payload(&mut socket, deadline, clone::length(&frame)?).await?;
+                        }
                         "start" => {
                             response.start(&speak, &frame);
                             for key in [
@@ -326,27 +280,8 @@ impl HyperCliClient {
                         }
                         "audio" => {
                             let header = response.audio(&frame)?;
-                            let expected_bytes = header.bytes;
-                            let payload = match tokio::time::timeout(
-                                deadline.saturating_duration_since(tokio::time::Instant::now()),
-                                socket.next(),
-                            )
-                            .await
-                            {
-                                Ok(Some(Ok(Message::Binary(payload))))
-                                    if payload.len() as u64 == expected_bytes =>
-                                {
-                                    payload
-                                }
-                                _ => {
-                                    return Err(VoiceStreamError {
-                                        code: "protocol".to_owned(),
-                                        detail: format!(
-                                            "Audio payload length mismatch: expected {expected_bytes}"
-                                        ),
-                                    });
-                                }
-                            };
+                            let payload =
+                                clone::payload(&mut socket, deadline, header.bytes).await?;
                             on_chunk(VoiceCloneChunk {
                                 request_id: REQUEST_ID.to_owned(),
                                 index: header.seq,
@@ -371,9 +306,7 @@ impl HyperCliClient {
                                     .to_owned(),
                             });
                         }
-                        unexpected => {
-                            let _ = unexpected;
-                        }
+                        _ => {}
                     }
                 }
                 _ => {}
