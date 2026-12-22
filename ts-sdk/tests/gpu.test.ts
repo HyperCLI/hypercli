@@ -95,14 +95,14 @@ describe('GpuJob', () => {
   it('uses exact nvidia-smi argv and preserves raw CSV alongside parsed rows', async () => {
     const raw = '0, "NVIDIA L40S, rev ""A""", 55, 42, 17, 46068, 1024, 45044, 120.5\r\n';
     const post = vi.fn().mockResolvedValue({ job_id: 'job-1', stdout: raw, stderr: '', exit_code: 0 });
-    const jobs = new Jobs({ post } as unknown as HTTPClient);
+    const jobs = new Jobs({ post, timeout: 30000 } as unknown as HTTPClient);
 
     const result = await jobs.gpu(fakeJob()).nvidiaSmi(9);
 
     expect(post).toHaveBeenCalledWith('/api/jobs/job-1/exec', {
       command: [...NVIDIA_SMI_ARGV],
       timeout: 9,
-    });
+    }, { timeout: 30000 });
     expect(NVIDIA_SMI_ARGV).toEqual([
       'nvidia-smi',
       '--query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,memory.free,power.draw',
@@ -258,7 +258,7 @@ describe('vLLM jobs and exact metrics', () => {
       gpu_type: 'h200', gpu_count: 2, region: 'br', runtime: 7200, interruptible: false, price_per_hour: 2,
     });
     const get = vi.fn();
-    const jobs = new Jobs({ post, get } as unknown as HTTPClient);
+    const jobs = new Jobs({ post, get, timeout: 30000 } as unknown as HTTPClient);
     const options = {
       image: 'registry.example/vllm:test', model: 'org/model;$(touch /tmp/nope)', servedName: 'served name',
       port: 9000, gpuType: 'h200' as const, gpuCount: 2, region: 'br', runtimeSeconds: 7200, interruptible: false,
@@ -279,7 +279,7 @@ describe('vLLM jobs and exact metrics', () => {
     });
     expect(Buffer.from(payload.command, 'base64').toString('utf8')).toBe(vllmCommand(options));
     expect(get).not.toHaveBeenCalled();
-    expect(post).not.toHaveBeenCalledWith('/api/jobs/dry-run/exec', expect.anything());
+    expect(post.mock.calls.map(([url]) => url)).not.toContain('/api/jobs/dry-run/exec');
     expect(wrapped).toBeInstanceOf(VllmJob);
     expect(wrapped.launchArtifact().toJSON().data).toMatchObject({ dryRun: true, command: vllmCommand(options) });
     for (const artifact of [wrapped.recipeArtifact(), wrapped.launchArtifact(), wrapped.statusArtifact({ capturedAt: at })]) {
@@ -305,7 +305,7 @@ describe('vLLM jobs and exact metrics', () => {
 
   it('uses python3 urllib via exact exec argv against the configured loopback port', async () => {
     const post = vi.fn().mockResolvedValue({ job_id: 'job-1', stdout: fixture, stderr: '', exit_code: 0 });
-    const jobs = new Jobs({ post } as unknown as HTTPClient);
+    const jobs = new Jobs({ post, timeout: 20000 } as unknown as HTTPClient);
     const wrapped = jobs.vllm(fakeJob(), { model: 'zai-org/GLM-5.3', servedName: 'glm-53', port: 8123 });
 
     await expect(wrapped.rawMetrics(17)).resolves.toBe(fixture);
@@ -317,7 +317,7 @@ describe('vLLM jobs and exact metrics', () => {
         'http://127.0.0.1:8123/metrics',
       ],
       timeout: 17,
-    });
+    }, { timeout: 27000 });
   });
 
   it('parses the actual capture, converts KV fraction to percent, and sums finished reasons', () => {
