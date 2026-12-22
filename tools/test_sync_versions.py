@@ -185,6 +185,94 @@ class ParentCheckoutContract(unittest.TestCase):
                            cwd=self.parent, check=True)
             self.assertEqual(self.invoke(check=True)[0], code)
 
+    def nested_owner(self):
+        wrapper = self.parent / "workspace"
+        app = wrapper / "app"
+        app.mkdir(parents=True)
+        self.sdk = self.sdk.rename(app / "hypercli")
+        subprocess.run(["git", "update-index", "--force-remove", "hypercli"],
+                       cwd=self.parent, check=True)
+        ownership = json.loads((self.sdk / "version-ownership.json").read_text())
+        for root in (self.parent, app):
+            (root / "version-ownership.json").write_text(json.dumps(ownership))
+            shutil.copyfile(self.sdk / "package.json", root / "package.json")
+        ownership.update(sdkPath="workspace/app/hypercli", projectionOwners=["workspace/app"])
+        (self.parent / "version-ownership.json").write_text(json.dumps(ownership))
+        sha = self.sha
+        for root, child in ((app, "hypercli"), (wrapper, "app")):
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{sha},{child}"],
+                           cwd=root, check=True)
+            if root == app:
+                subprocess.run(["git", "add", "package.json", "version-ownership.json"], cwd=root, check=True)
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                            "commit", "-qm", "pin"], cwd=root, check=True)
+            sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{sha},workspace"],
+                       cwd=self.parent, check=True)
+        return app
+
+    def test_nested_projection_owner_is_checked_and_updated_once(self):
+        app = self.nested_owner()
+        packages = [root / "package.json" for root in (self.sdk, app, self.parent)]
+        (self.sdk / "versions.json").write_text('{"appVersion":"0.8.4"}\n')
+        before = [p.read_bytes() for p in packages]
+        code, message = self.invoke(check=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(message.count("version drift: package.json"), 3)
+        self.assertEqual([p.read_bytes() for p in packages], before)
+        code, message = self.invoke()
+        self.assertEqual(code, 0, message)
+        self.assertEqual(message.count("updated package.json"), 3)
+        for path in packages:
+            self.assertEqual(json.loads(path.read_text())["version"], "0.8.4")
+        self.assertEqual(self.invoke(check=True)[0], 0)
+        self.assertEqual(self.invoke(), (0, "appVersion 0.8.4: synchronized\n"))
+        (app / "package.json").write_bytes(before[1])
+        self.assertIn("app: version drift: package.json", self.invoke(check=True)[1])
+
+    def test_invalid_nested_owner_prevents_all_writes(self):
+        app = self.nested_owner()
+        (self.sdk / "versions.json").write_text('{"appVersion":"0.8.4"}\n')
+        packages = [root / "package.json" for root in (self.sdk, app, self.parent)]
+        before = [p.read_bytes() for p in packages]
+        (app / "extra").mkdir()
+        (app / "extra/package.json").write_text("{}")
+        self.assertIn("unclassified manifest", self.invoke()[1])
+        self.assertEqual([p.read_bytes() for p in packages], before)
+        (app / "version-ownership.json").unlink()
+        for check in (False, True):
+            code, message = self.invoke(check)
+            self.assertEqual(code, 1)
+            self.assertIn("version-ownership.json", message)
+            self.assertEqual([p.read_bytes() for p in packages], before)
+
+    def test_nested_owner_requires_its_own_checkout_and_map(self):
+        app = self.nested_owner()
+        config = app / "version-ownership.json"
+        config.unlink()
+        config.symlink_to(self.sdk / "version-ownership.json")
+        code, message = self.invoke(check=True)
+        self.assertEqual(code, 1)
+        self.assertIn("version-ownership.json", message)
+        (app / ".git").rename(app / "detached-git")
+        code, message = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertIn("Expected an initialized submodule", message)
+
+    def test_projection_owners_require_unique_strict_sdk_prefixes(self):
+        app = self.nested_owner()
+        config = self.parent / "version-ownership.json"
+        ownership = json.loads(config.read_text())
+        for invalid in ("workspace/app", None, [1], [""], ["."], [str(app)], ["workspace/../workspace/app"],
+                        ["workspace/app/hypercli"], ["workspace/app2"], ["workspace/app"] * 2):
+            with self.subTest(invalid=invalid):
+                ownership["projectionOwners"] = invalid
+                config.write_text(json.dumps(ownership))
+                code, message = self.invoke()
+                self.assertEqual(code, 1)
+                self.assertIn("projectionOwners", message)
+
     def test_aligned_checkout_allows_dirty_version_authority(self):
         (self.sdk / "versions.json").write_text('{"appVersion":"0.8.4"}\n')
         self.assertEqual(self.invoke()[0], 0)

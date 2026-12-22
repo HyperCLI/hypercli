@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Project the single app release version; Python 3.11+, no dependencies.
 
-The public checkout is standalone. --parent explicitly enables the parent's
-ownership map; packages consume committed projections, never this tool at runtime.
+The public checkout is standalone. --parent enables the parent's ownership map
+and its explicit projectionOwners along the SDK submodule chain.
 """
 from __future__ import annotations
 
@@ -18,20 +18,32 @@ PUBLIC = Path(__file__).resolve().parents[1]
 MANIFESTS = {"package.json", "Cargo.toml", "pyproject.toml"}
 
 
-def check_parent_checkout(parent: Path, public: Path) -> None:
-    """Use the indexed gitlink, including an intentionally staged SDK update."""
+def check_parent_checkout(parent: Path, public: Path) -> list[Path]:
+    """Verify indexed gitlinks, including staged updates, and return declared owners."""
     ownership = json.loads((parent / "version-ownership.json").read_text())
     path = Path(ownership.get("sdkPath", "hypercli"))
     if path.is_absolute() or ".." in path.parts or path.name != "hypercli":
         raise ValueError("sdkPath must be a relative submodule chain ending in hypercli")
     if public.resolve() != (parent / path).resolve():
         raise ValueError(f"--parent must contain this SDK checkout at {path}/")
+    owners = ownership.get("projectionOwners", [])
+    prefixes = {p.as_posix() for p in path.parents if p != Path(".")}
+    if (not isinstance(owners, list)
+            or any(not isinstance(name, str) or name not in prefixes for name in owners)
+            or len(set(owners)) != len(owners)):
+        raise ValueError("projectionOwners must be an array of unique strict sdkPath prefixes")
+    roots = [parent / name for name in owners]
     for name in path.parts:
         child = parent / name
         if child.is_symlink() or not (child / ".git").exists():
             raise ValueError(f"Expected an initialized submodule at {child}")
         check_link(parent, name)
         parent = child
+    for root in roots:
+        manifest = root / "version-ownership.json"
+        if manifest.is_symlink() or not manifest.is_file():
+            raise ValueError(f"Expected a checked-out ownership map at {manifest}")
+    return roots
 
 
 def check_link(parent: Path, name: str) -> None:
@@ -246,16 +258,16 @@ def main() -> int:
     parser.add_argument("--parent", type=Path, help="also project a parent checkout using version-ownership.json")
     args = parser.parse_args()
     try:
+        roots = [PUBLIC]
         if args.parent:
-            check_parent_checkout(args.parent.resolve(), PUBLIC)
+            parent = args.parent.resolve()
+            roots.extend(check_parent_checkout(parent, PUBLIC))
+            roots.append(parent)
         version = app_version(PUBLIC)
-        scopes = [(PUBLIC, PUBLIC / "version-ownership.json")]
-        if args.parent:
-            scopes.append((args.parent.resolve(), args.parent / "version-ownership.json"))
         errors = []
         plans = []
-        for root, manifest in scopes:
-            ownership = json.loads(manifest.read_text())
+        for root in roots:
+            ownership = json.loads((root / "version-ownership.json").read_text())
             problems, changes = plan(root, ownership, version)
             errors.extend(f"{root.name}: {error}" for error in problems)
             if args.check:

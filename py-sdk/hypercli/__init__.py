@@ -250,7 +250,7 @@ from .session_opening import (
     session_opening_meta,
     session_opening_of,
 )
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 __all__ = [
     "ArtifactInteraction", "ArtifactOption", "ArtifactReceipt", "ArtifactResolutionRequest",
     "ArtifactResolutionEvent", "ArtifactRevision", "ChoiceInteraction", "SessionArtifact", "TextInteraction",
