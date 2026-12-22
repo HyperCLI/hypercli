@@ -93,7 +93,7 @@ def test_job_totals_errors(monkeypatch):
     ({"exit_code": 0}, None),
 ])
 def test_totals_receipt_requires_integer_zero_from_exec_response(wire_status, error):
-    http = Mock()
+    http = Mock(timeout=30.0)
     http.post.return_value = {"stdout": FIXTURE.read_text(), **wire_status}
     jobs = Jobs(http)
     if error is not None:
