@@ -86,6 +86,10 @@ async fn cancellation_and_invalid_receipts() {
         json!({"state":"accepted"}),
         json!({"usage":-1}),
         json!({"usage":true}),
+        json!({"usage":9007199254740992_u64}),
+        json!({"error":null}),
+        json!({"stopReason":null}),
+        json!({"settledAt":" "}),
         json!({"settledAt":null}),
         json!({"message":fixture["webhookSecret"]}),
         json!({"error":{"code":"cancel","message":fixture["webhookSecret"]}}),
@@ -111,6 +115,41 @@ async fn cancellation_and_invalid_receipts() {
         } else {
             assert!(matches!(call, Err(WebhookResultError::InvalidResponse)));
         }
+    }
+}
+
+#[tokio::test]
+async fn queued_hints_require_one_bounded_delta_and_matching_uuid() {
+    let fixture = fixture();
+    let secret = SecretString::from(fixture["webhookSecret"].as_str().unwrap());
+    let id = fixture["queuedRequestId"].as_str().unwrap().to_uppercase();
+    let path = format!("/agents/webhooks/w/results/{id}");
+    let mut server = Server::new_async().await;
+    for (headers, expected) in [
+        (vec![], None),
+        (vec!["0"], Some(0)),
+        (vec!["2147483647"], Some(2147483647)),
+        (vec!["2147483648"], None),
+        (vec!["00000000001"], None),
+        (vec!["-1"], None),
+        (vec!["1.5"], None),
+        (vec!["1", "2"], None),
+        (vec!["Wed, 21 Oct 2015 07:28:00 GMT"], None),
+    ] {
+        let mut mock = server
+            .mock("GET", path.as_str())
+            .with_body(fixture["cases"]["queuedUnsettled"]["response"]["body"].to_string())
+            .expect(1);
+        for header in headers {
+            mock = mock.with_header("Retry-After", header);
+        }
+        let mock = mock.create_async().await;
+        let lookup = get_webhook_result("w", &id, &secret, Some(&server.url()))
+            .await
+            .unwrap();
+        assert_eq!(lookup.retry_after_seconds, expected);
+        mock.assert_async().await;
+        mock.remove_async().await;
     }
 }
 

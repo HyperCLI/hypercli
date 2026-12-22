@@ -125,6 +125,7 @@ fn create_request_never_serializes_secret_or_idempotency_key_in_body() {
     assert!(!obj.contains_key("secret"));
     assert!(!obj.contains_key("idempotency_key"));
     assert!(!obj.contains_key("idempotencyKey"));
+    assert!(!format!("{req:?}").contains("idem-1"));
 }
 
 #[tokio::test]
@@ -186,6 +187,7 @@ async fn creates_fresh_trigger_returns_display_once_secret_and_redacts_debug() {
         "Debug formatting must redact the display-once secret: {debug}"
     );
     assert!(debug.contains("[REDACTED]"));
+    assert!(!debug.contains(&created.url));
     mock.assert_async().await;
 }
 
@@ -486,7 +488,8 @@ async fn revokes_webhook_and_returns_typed_200_receipt() {
 #[tokio::test]
 async fn percent_encodes_agent_and_webhook_path_segments() {
     let fixture = load_fixture();
-    let resp = &fixture["cases"]["revokeWebhook"]["response"];
+    let mut body = fixture["cases"]["revokeWebhook"]["response"]["body"].clone();
+    body["id"] = "wh#1/2".into();
 
     let mut server = Server::new_async().await;
     let mock = server
@@ -497,7 +500,7 @@ async fn percent_encodes_agent_and_webhook_path_segments() {
         .match_header("authorization", format!("Bearer {API_KEY}").as_str())
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(resp["body"].to_string())
+        .with_body(body.to_string())
         .expect(1)
         .create_async()
         .await;
@@ -512,6 +515,7 @@ async fn percent_encodes_agent_and_webhook_path_segments() {
 #[tokio::test]
 async fn surfaces_every_error_status_and_detail_from_shared_fixture() {
     let fixture = load_fixture();
+    assert_eq!(fixture["cases"].as_object().unwrap().len(), 20);
     let agent_id = fixture["agentId"].as_str().unwrap();
     let missing_agent_id = fixture["missingAgentId"].as_str().unwrap();
     let missing_webhook_id = fixture["missingWebhookId"].as_str().unwrap();
@@ -554,6 +558,14 @@ async fn surfaces_every_error_status_and_detail_from_shared_fixture() {
             .and_then(Value::as_str)
         {
             mock_builder = mock_builder.match_header("idempotency-key", key);
+        } else {
+            mock_builder = mock_builder.match_header("idempotency-key", Matcher::Missing);
+        }
+        if method == "POST" {
+            // A typed caller cannot send the producer's forbidden secret field.
+            let mut body = req_spec["body"].clone();
+            body.as_object_mut().unwrap().remove("secret");
+            mock_builder = mock_builder.match_body(Matcher::Json(body));
         }
         let mock = mock_builder
             .with_status(expected_status.as_u16() as usize)
@@ -597,6 +609,221 @@ async fn surfaces_every_error_status_and_detail_from_shared_fixture() {
         }
         assert_eq!(err.status(), Some(expected_status));
         assert_eq!(err.detail(), Some(expected_detail.as_str()));
+        for diagnostic in [err.to_string(), format!("{err:?}"), format!("{err:#?}")] {
+            assert!(diagnostic.contains(expected_status.as_str()));
+            assert!(!diagnostic.contains(&expected_detail));
+            assert!(!diagnostic.contains("caller-secret"));
+            assert!(!diagnostic.contains("extra_forbidden"));
+        }
         mock.assert_async().await;
+    }
+}
+
+#[tokio::test]
+async fn create_rejects_redirects_and_never_retries_or_logs_header_values() {
+    let fixture = load_fixture();
+    let case = &fixture["cases"]["createTriggerFresh"];
+    let agent = fixture["agentId"].as_str().unwrap();
+    let key = "private-idempotency-key";
+    let request = CreateWebhookRequest::trigger().with_idempotency_key(key);
+    let mut server = Server::new_async().await;
+    let client = client_for(&server);
+    let redirected = server.mock("POST", "/other").expect(0).create_async().await;
+    for status in [201, 307, 503] {
+        let body = if status == 503 {
+            format!("reflected {key} {API_KEY}")
+        } else {
+            case["response"]["body"].to_string()
+        };
+        let mock = server
+            .mock("POST", case["request"]["path"].as_str().unwrap())
+            .match_header("idempotency-key", key)
+            .with_status(status)
+            .with_header("Location", "/other")
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let error = client.create(agent, &request).await.unwrap_err();
+        assert_eq!(error.status().unwrap().as_u16() as usize, status);
+        let diagnostic = format!("{error} {error:?}");
+        assert!(!diagnostic.contains(key));
+        assert!(!diagnostic.contains(API_KEY));
+        assert!(!diagnostic.contains("whsec_"));
+        mock.assert_async().await;
+        mock.remove_async().await;
+    }
+    redirected.assert_async().await;
+}
+
+#[tokio::test]
+async fn fresh_and_replay_allow_idempotency_key_matching_requested_metadata() {
+    let fixture = load_fixture();
+    let agent = fixture["agentId"].as_str().unwrap();
+    let mut server = Server::new_async().await;
+    let client = client_for(&server);
+    for (field, key) in [
+        ("label", "nightly"),
+        ("provider", "github"),
+        ("sessionId", "session-a"),
+    ] {
+        for name in [
+            "createTriggerWithIdempotencyKey",
+            "createTriggerIdempotentReplay",
+        ] {
+            let case = &fixture["cases"][name];
+            let mut req = case["request"].clone();
+            req["headers"]["Idempotency-Key"] = key.into();
+            req["body"][field] = key.into();
+            let mut body = case["response"]["body"].clone();
+            body[field] = key.into();
+            let mock = server
+                .mock("POST", req["path"].as_str().unwrap())
+                .match_header("idempotency-key", key)
+                .match_body(Matcher::Json(req["body"].clone()))
+                .with_body(body.to_string())
+                .expect(1)
+                .create_async()
+                .await;
+            let receipt = client
+                .create(agent, &build_create_request(&req))
+                .await
+                .unwrap();
+            assert_eq!(receipt.secret.as_deref(), body["secret"].as_str());
+            assert_eq!(receipt.label.as_deref(), body["label"].as_str());
+            assert_eq!(receipt.provider.as_deref(), body["provider"].as_str());
+            assert_eq!(receipt.session_id.as_deref(), body["sessionId"].as_str());
+            mock.assert_async().await;
+            mock.remove_async().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn registration_rejects_malformed_or_uncorrelated_success() {
+    let fixture = load_fixture();
+    let agent = fixture["agentId"].as_str().unwrap();
+    let case = &fixture["cases"]["createTriggerFresh"];
+    let mut server = Server::new_async().await;
+    let client = client_for(&server);
+    for (field, value) in [
+        ("secret", Value::Null),
+        ("secret", "".into()),
+        ("secret", "bad\nsecret".into()),
+        ("secret", API_KEY.into()),
+        ("secret", "private-key-reflection".into()),
+        ("provider", "private-key-reflection".into()),
+        ("label", "private-key-reflection".into()),
+        ("sessionId", "private-key-reflection".into()),
+        ("state", "revoked".into()),
+        ("id", " ".into()),
+        ("url", "https://example.test/agents/webhooks/other".into()),
+        ("kind", "chat".into()),
+        ("sessionId", "other".into()),
+        ("label", case["response"]["body"]["secret"].clone()),
+    ] {
+        let mut body = case["response"]["body"].clone();
+        body[field] = value;
+        let mock = server
+            .mock("POST", case["request"]["path"].as_str().unwrap())
+            .with_body(body.to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        let error = client
+            .create(
+                agent,
+                &CreateWebhookRequest::trigger().with_idempotency_key("private-key-reflection"),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, WebhooksApiError::InvalidResponse(_)),
+            "{field}"
+        );
+        assert!(!format!("{error:?}").contains(API_KEY));
+        mock.assert_async().await;
+        mock.remove_async().await;
+    }
+}
+
+#[tokio::test]
+async fn replay_requires_a_key_or_label_and_preserves_normalized_metadata() {
+    let fixture = load_fixture();
+    let agent = fixture["agentId"].as_str().unwrap();
+    let case = &fixture["cases"]["createTriggerFresh"];
+    let mut server = Server::new_async().await;
+    let client = client_for(&server);
+    let mut body = case["response"]["body"].clone();
+    body.as_object_mut().unwrap().remove("secret");
+    for label in [None, Some(" nightly ")] {
+        let mut request = CreateWebhookRequest::trigger();
+        if let Some(label) = label {
+            request = request.with_label(label);
+            body["label"] = label.trim().into();
+        }
+        let mock = server
+            .mock("POST", case["request"]["path"].as_str().unwrap())
+            .with_body(body.to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        let result = client.create(agent, &request).await;
+        if label.is_some() {
+            assert!(result.unwrap().secret.is_none());
+        } else {
+            assert!(matches!(result, Err(WebhooksApiError::InvalidResponse(_))));
+        }
+        mock.assert_async().await;
+        mock.remove_async().await;
+    }
+}
+
+#[tokio::test]
+async fn list_and_revoke_verify_identity_and_state_before_returning() {
+    let fixture = load_fixture();
+    let agent = fixture["agentId"].as_str().unwrap();
+    let mut server = Server::new_async().await;
+    let client = client_for(&server);
+    let list = &fixture["cases"]["listWebhooks"];
+    for (field, value) in [("id", ""), ("id", " "), ("label", API_KEY)] {
+        let mut body = list["response"]["body"].clone();
+        body["items"][0][field] = value.into();
+        let mock = server
+            .mock("GET", list["request"]["path"].as_str().unwrap())
+            .with_body(body.to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        assert!(matches!(
+            client.list(agent).await,
+            Err(WebhooksApiError::InvalidResponse(_))
+        ));
+        mock.assert_async().await;
+        mock.remove_async().await;
+    }
+    let case = &fixture["cases"]["revokeWebhook"];
+    let id = case["response"]["body"]["id"]
+        .as_str()
+        .unwrap()
+        .to_uppercase();
+    let path = format!("/agents/deployments/{agent}/webhooks/{id}");
+    for (field, value, valid) in [
+        ("id", "other", false),
+        ("state", "active", false),
+        ("state", "revoked", true),
+    ] {
+        let mut body = case["response"]["body"].clone();
+        body[field] = value.into();
+        let mock = server
+            .mock("DELETE", path.as_str())
+            .with_body(body.to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        let result = client.revoke(agent, &id).await;
+        assert_eq!(result.is_ok(), valid);
+        mock.assert_async().await;
+        mock.remove_async().await;
     }
 }

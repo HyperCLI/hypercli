@@ -1,11 +1,11 @@
 //! Private, one-shot webhook receiver lookup, independent of the account client.
+use crate::webhooks::same_id;
 use reqwest::{redirect, retry, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fmt, time::Duration};
 use thiserror::Error;
-use uuid::Uuid;
 
 #[derive(Debug, Error)]
 pub enum WebhookResultError {
@@ -71,10 +71,7 @@ impl fmt::Debug for WebhookResultLookup {
 fn parse(body: Value, id: &str, secret: &str) -> Result<WebhookResult, WebhookResultError> {
     use WebhookResultError::InvalidResponse;
     let received = body["requestId"].as_str().ok_or(InvalidResponse)?;
-    if received.contains(secret)
-        || (received != id
-            && !matches!((Uuid::parse_str(received), Uuid::parse_str(id)), (Ok(a), Ok(b)) if a == b))
-    {
+    if received.contains(secret) || !same_id(received, id) {
         return Err(InvalidResponse);
     }
     let queued = body["state"] == "queued";

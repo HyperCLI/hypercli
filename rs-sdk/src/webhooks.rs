@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use url::Url;
+use uuid::Uuid;
 
 use crate::HyperCliClient;
 
@@ -37,7 +38,7 @@ pub fn derive_webhooks_api_base(agents_api_base: Option<&str>) -> Result<Url, We
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Error)]
 pub enum WebhooksApiError {
     #[error("API key required for webhooks")]
     MissingApiKey,
@@ -49,10 +50,18 @@ pub enum WebhooksApiError {
     InvalidHeader(String),
     #[error("webhooks request could not be sent: {0}")]
     Transport(String),
-    #[error("webhooks returned HTTP {status}: {detail}")]
+    #[error("webhooks returned HTTP {status}")]
     Api { status: StatusCode, detail: String },
     #[error("webhooks returned an invalid response: {0}")]
     InvalidResponse(String),
+}
+
+// Validation errors can include the original request input. Keep the detail
+// available to explicit callers without copying it into logs or panic output.
+impl fmt::Debug for WebhooksApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
 }
 
 impl WebhooksApiError {
@@ -63,6 +72,7 @@ impl WebhooksApiError {
         }
     }
 
+    /// Untrusted server detail. May contain private inputs; do not log it.
     pub fn detail(&self) -> Option<&str> {
         match self {
             Self::Api { detail, .. } => Some(detail.as_str()),
@@ -92,7 +102,7 @@ pub enum WebhookState {
 /// The backend enforces `extra="forbid"` and mints the display-once secret
 /// server-side; this type intentionally omits any `secret` field, and
 /// `idempotency_key` is forwarded only as the `Idempotency-Key` request header.
-#[derive(Clone, Debug, Serialize, Eq, PartialEq)]
+#[derive(Clone, Serialize, Eq, PartialEq)]
 pub struct CreateWebhookRequest {
     pub kind: WebhookKind,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,6 +114,14 @@ pub struct CreateWebhookRequest {
     /// Forwarded as the `Idempotency-Key` HTTP header, never serialized in the JSON body.
     #[serde(skip_serializing)]
     pub idempotency_key: Option<String>,
+}
+
+impl fmt::Debug for CreateWebhookRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateWebhookRequest")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CreateWebhookRequest {
@@ -173,7 +191,7 @@ impl fmt::Debug for WebhookRegistration {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WebhookRegistration")
             .field("id", &self.id)
-            .field("url", &self.url)
+            .field("url", &"[REDACTED]")
             .field("secret", &self.secret.as_ref().map(|_| "[REDACTED]"))
             .field("state", &self.state)
             .field("kind", &self.kind)
@@ -229,6 +247,71 @@ fn encode_ref(value: &str) -> String {
         .replace('+', "%20")
 }
 
+pub(crate) fn same_id(received: &str, requested: &str) -> bool {
+    received == requested
+        || matches!((Uuid::parse_str(received), Uuid::parse_str(requested)), (Ok(a), Ok(b)) if a == b)
+}
+
+fn normalized(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn valid_registration(w: &WebhookRegistration, request: &CreateWebhookRequest) -> bool {
+    let receiver = Url::parse(&w.url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.path().ends_with(&format!("/agents/webhooks/{}", w.id))
+    });
+    if !receiver
+        || w.id.trim().is_empty()
+        || w.state != WebhookState::Active
+        || w.kind != request.kind
+        || w.provider.as_deref() != normalized(request.provider.as_deref())
+        || w.label.as_deref() != normalized(request.label.as_deref())
+        || w.session_id.as_deref() != normalized(request.session_id.as_deref())
+    {
+        return false;
+    }
+    // Only an explicit key or label can produce a replay. A fresh registration
+    // must supply a usable bearer exactly once, never embedded in metadata.
+    match &w.secret {
+        None => normalized(request.idempotency_key.as_deref()).is_some() || w.label.is_some(),
+        Some(secret) => {
+            !secret.is_empty()
+                && secret.bytes().all(|b| b.is_ascii_graphic())
+                && ![
+                    Some(&w.url),
+                    Some(&w.id),
+                    w.provider.as_ref(),
+                    w.label.as_ref(),
+                    w.session_id.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|field| field.contains(secret))
+        }
+    }
+}
+
+fn valid_metadata(row: &Value, api_key: &str, idempotency_key: Option<&str>) -> bool {
+    // valid_registration checks these three fields against the normalized
+    // request. A label, provider or session may intentionally double as the
+    // idempotency key. The owner credential is never permitted in metadata.
+    row.as_object().is_some_and(|fields| {
+        fields.iter().all(|(field, value)| {
+            matches!(field.as_str(), "kind" | "state")
+                || value.as_str().is_none_or(|s| {
+                    !s.contains(api_key)
+                        && (Some(s) != idempotency_key
+                            || matches!(field.as_str(), "label" | "provider" | "sessionId"))
+                })
+        })
+    })
+}
+
 fn response_error_detail(status: StatusCode, text: &str) -> String {
     if text.is_empty() {
         return status
@@ -258,6 +341,12 @@ async fn handle_response(response: reqwest::Response) -> Result<Value, WebhooksA
         return Err(WebhooksApiError::Api {
             status,
             detail: response_error_detail(status, &text),
+        });
+    }
+    if status != StatusCode::OK {
+        return Err(WebhooksApiError::Api {
+            status,
+            detail: "unexpected webhook response status".into(),
         });
     }
     let text = response
@@ -322,6 +411,7 @@ impl WebhooksApiClient {
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|error| WebhooksApiError::Transport(error.to_string()))?;
         Ok(Self {
@@ -362,8 +452,9 @@ impl WebhooksApiClient {
             .request(method, self.endpoint(path))
             .bearer_auth(self.api_key.expose_secret());
         if let Some(key) = idempotency_key {
-            let value = HeaderValue::from_str(key)
+            let mut value = HeaderValue::from_str(key)
                 .map_err(|error| WebhooksApiError::InvalidHeader(error.to_string()))?;
+            value.set_sensitive(true);
             builder = builder.header(IDEMPOTENCY_KEY_HEADER, value);
         }
         if let Some(body) = body {
@@ -373,7 +464,20 @@ impl WebhooksApiClient {
             .send()
             .await
             .map_err(|error| WebhooksApiError::Transport(error.without_url().to_string()))?;
-        handle_response(response).await
+        let api_key = self.api_key.expose_secret();
+        let idempotency_key = normalized(idempotency_key);
+        let data = handle_response(response).await?;
+        let valid = |row: &Value| valid_metadata(row, api_key, idempotency_key);
+        if !valid(&data)
+            || data["items"]
+                .as_array()
+                .is_some_and(|rows| !rows.iter().all(valid))
+        {
+            return Err(WebhooksApiError::InvalidResponse(
+                "invalid webhook metadata".into(),
+            ));
+        }
+        Ok(data)
     }
 
     fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, WebhooksApiError> {
@@ -396,15 +500,15 @@ impl WebhooksApiClient {
                 request.idempotency_key.as_deref(),
             )
             .await?;
-        let registration: WebhookRegistration = Self::decode(data)?;
-        if registration.id.is_empty() || registration.url.is_empty() {
+        if data.get("secret").is_some_and(Value::is_null) {
             return Err(WebhooksApiError::InvalidResponse(
-                "webhook registration response missing required id or url".to_owned(),
+                "webhook registration response contained a null secret".to_owned(),
             ));
         }
-        if matches!(registration.secret.as_deref(), Some("")) {
+        let registration: WebhookRegistration = Self::decode(data)?;
+        if !valid_registration(&registration, request) {
             return Err(WebhooksApiError::InvalidResponse(
-                "webhook registration response contained an empty secret".to_owned(),
+                "invalid webhook registration receipt".to_owned(),
             ));
         }
         Ok(registration)
@@ -422,6 +526,11 @@ impl WebhooksApiClient {
             )
             .await?;
         let envelope: WebhookListEnvelope = Self::decode(data)?;
+        if envelope.items.iter().any(|item| item.id.trim().is_empty()) {
+            return Err(WebhooksApiError::InvalidResponse(
+                "missing webhook id".into(),
+            ));
+        }
         Ok(envelope.items)
     }
 
@@ -447,9 +556,12 @@ impl WebhooksApiClient {
             )
             .await?;
         let receipt: WebhookRevokeReceipt = Self::decode(data)?;
-        if receipt.id.is_empty() {
+        if receipt.id.trim().is_empty()
+            || !same_id(&receipt.id, webhook_id)
+            || receipt.state != WebhookState::Revoked
+        {
             return Err(WebhooksApiError::InvalidResponse(
-                "webhook revoke response missing required id".to_owned(),
+                "invalid webhook revocation receipt".to_owned(),
             ));
         }
         Ok(receipt)
