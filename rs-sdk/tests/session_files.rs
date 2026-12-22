@@ -122,6 +122,29 @@ fn parses_both_fixture_stat_examples() {
 }
 
 #[test]
+fn covers_exactly_the_pinned_wire_field_list() {
+    // Cross-language parity (the ts/py exact-list asserts): the fixture's
+    // stat example carries exactly the pinned snake_case field list — no
+    // extra wire fields, none missing.
+    let fixture = fixture();
+    let mut example: Vec<String> = fixture["stat_example_user"]
+        .as_object()
+        .expect("stat example must be an object")
+        .keys()
+        .cloned()
+        .collect();
+    example.sort_unstable();
+    let mut pinned: Vec<String> = fixture["stat_fields"]
+        .as_array()
+        .expect("stat_fields must be an array")
+        .iter()
+        .map(|field| field.as_str().expect("field name").to_owned())
+        .collect();
+    pinned.sort_unstable();
+    assert_eq!(example, pinned);
+}
+
+#[test]
 fn rejects_off_contract_stat_payloads_loudly() {
     let fixture = fixture();
     let base = fixture["stat_example_user"].clone();
