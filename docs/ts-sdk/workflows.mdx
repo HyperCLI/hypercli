@@ -35,6 +35,17 @@ Lookup helpers:
 - `BaseJob.getByInstance()`
 - `BaseJob.getOrCreate()`
 
+## Workload credentials
+
+`BaseJob` health requests carry no account key. ComfyUI and Gradio send a
+job bearer only when both `useLb` and `useAuth` are enabled. Direct HTTP
+and public HTTPS requests omit `Authorization`.
+
+Authenticated health checks read the cached token synchronously. With an
+empty cache, `checkHealth()` returns `false` without making a request.
+Once the job has a hostname, `await job.jobToken()` loads the token for
+`authHeaders` and health checks. ComfyUI API methods resolve it automatically.
+
 ## ComfyUIJob
 
 `ComfyUIJob` packages a GPU job plus ComfyUI-specific HTTP helpers.

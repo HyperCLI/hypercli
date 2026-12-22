@@ -47,7 +47,7 @@ export { APIError } from './errors.js';
 export { HTTPClient } from './http.js';
 
 // Billing API
-export { Billing, type Balance, type Transaction, type TopUpCodeRedemption } from './billing.js';
+export { Billing, type Balance, type Transaction, type TopUpCodeBalance, type TopUpCodeRedemption } from './billing.js';
 
 // Jobs API
 export {
@@ -377,14 +377,8 @@ export {
   DEFAULT_GOOSE_IMAGE,
   DEFAULT_KIMI_CODE_IMAGE,
   DEFAULT_PI_IMAGE,
-  DEFAULT_BUZZ_OPENCODE_IMAGE,
-  DEFAULT_BUZZ_CODEX_IMAGE,
-  DEFAULT_BUZZ_CLAUDE_CODE_IMAGE,
-  DEFAULT_BUZZ_GOOSE_IMAGE,
-  DEFAULT_BUZZ_KIMI_CODE_IMAGE,
   DEFAULT_CODING_AGENT_IMAGES,
   DEFAULT_CODING_AGENT_SYNC_INCLUDES,
-  DEFAULT_BUZZ_CODING_AGENT_IMAGES,
   DEFAULT_CODING_AGENT_SYNC_ROOT,
   AGENT_FILE_MAX_BYTES,
   AGENT_FILE_WRITE_MAX_BYTES,

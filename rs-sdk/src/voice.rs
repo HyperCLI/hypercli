@@ -227,14 +227,7 @@ impl HyperCliClient {
             })?;
         // The historic mixed-dial contract: literal query credential plus
         // the header, so whatever the peer checks is present.
-        ws_url.set_path(&format!(
-            "{}voice",
-            if ws_url.path().ends_with('/') {
-                ""
-            } else {
-                "/"
-            }
-        ));
+        ws_url.set_path(&format!("{}/voice", ws_url.path().trim_end_matches('/')));
         ws_url.query_pairs_mut().append_pair("token", credential);
         let mut request =
             tokio_tungstenite::tungstenite::http::Request::builder().uri(ws_url.as_str());
@@ -635,7 +628,7 @@ mod tests {
         });
 
         let config = ClientConfig {
-            api_base: Url::parse(&format!("http://{address}/agents")).unwrap(),
+            api_base: Url::parse(&format!("http://{address}/prefix/agents")).unwrap(),
             api_key: SecretString::from("voice-secret"),
             trace_file: None,
             timeout: None,
@@ -662,6 +655,7 @@ mod tests {
             .unwrap();
         server.abort();
         let (uri, authorization) = observed.lock().unwrap().clone().unwrap();
+        assert_eq!(uri.split('?').next(), Some("/prefix/ws/voice"));
         assert_eq!(authorization.as_deref(), Some("Bearer voice-secret"));
         let query = uri
             .rsplit_once('?')

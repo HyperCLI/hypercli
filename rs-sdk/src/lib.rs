@@ -71,8 +71,8 @@ pub use artifacts::{
     ArtifactResolutionEvent, ArtifactResolutionRequest, ArtifactRevision, SessionArtifact,
 };
 pub use billing::{
-    Balance, BillingClient, TopUpCheckoutSession, Transaction, TransactionFilters,
-    TransactionListResponse,
+    Balance, BillingClient, TopUpCheckoutSession, TopUpCodeBalance, TopUpCodeRedemption,
+    Transaction, TransactionFilters, TransactionListResponse,
 };
 pub use channels::normalize_slack_relay_base_url;
 pub use chat_integrations::{build_chat_integration_config, ChatIntegrationLaunchConfig};
@@ -246,10 +246,11 @@ pub use webhooks::{
 pub use workspaces::{
     derive_workspaces_api_base, CreateWorkspaceGrantRequest, CreateWorkspaceRequest,
     DownloadWorkspaceFileOptions, EnsureWorkspaceOptions, EnsureWorkspaceResult,
-    RegisterWorkspaceFileRequest, SearchWorkspaceFilesOptions, UpdateWorkspaceFileRequest,
-    UpdateWorkspaceGrantRequest, UpdateWorkspaceRequest, UploadWorkspaceFileOptions,
-    WaitUntilProcessedOptions, Workspace, WorkspaceAccessEntry, WorkspaceAccessSnapshot,
-    WorkspaceAccessVisibility, WorkspaceAgentAssociation, WorkspaceDownloadUrl, WorkspaceFile,
-    WorkspaceFileBytes, WorkspaceFileSearchPage, WorkspaceFileSearchResult, WorkspaceGrant,
-    WorkspaceManifest, WorkspaceMarkdownFile, WorkspacesApiClient, WorkspacesApiError,
+    RegisterWorkspaceFileRequest, SearchWorkspaceFilesOptions, UpdateWorkspaceDisplayRequest,
+    UpdateWorkspaceFileRequest, UpdateWorkspaceGrantRequest, UpdateWorkspaceRequest,
+    UploadWorkspaceFileOptions, WaitUntilProcessedOptions, Workspace, WorkspaceAccessEntry,
+    WorkspaceAccessSnapshot, WorkspaceAccessVisibility, WorkspaceAgentAssociation,
+    WorkspaceDownloadUrl, WorkspaceFile, WorkspaceFileBytes, WorkspaceFileSearchPage,
+    WorkspaceFileSearchResult, WorkspaceGrant, WorkspaceManifest, WorkspaceMarkdownFile,
+    WorkspacesApiClient, WorkspacesApiError,
 };

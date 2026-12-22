@@ -273,13 +273,8 @@ def test_agents_admin_base_derives_from_product_base():
     assert config.get_agents_admin_api_base_url_from_product_base("http://127.0.0.1:8787/api") == "http://127.0.0.1:8787"
 
 
-# LOCKSTEP cross-SDK byte-match vector table, mirrored with ts-sdk
-# (agent-urls.ts: resolveAgentsApiBase / defaultAgentsWsUrl /
-# agentsAdminApiBaseFromProductBase) and rs-sdk (config.rs:
-# normalize_agents_api_base / default_agents_ws_url). Every row must produce
-# byte-identical output in all three SDKs: host case is lowercased, default
-# ports are stripped, non-default ports are preserved, and trailing slashes
-# collapse before derivation.
+# LOCKSTEP: API and WebSocket URLs match TypeScript and Rust.
+# The admin base is shared by Python and Rust only (rs-sdk/src/config.rs).
 # Columns: (input, agents_api_base, agents_ws_url, agents_admin_base).
 _LOCKSTEP_URL_VECTORS = [
     (

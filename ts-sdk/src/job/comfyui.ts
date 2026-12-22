@@ -901,13 +901,13 @@ export class ComfyUIJob extends BaseJob {
   }
 
   override get authHeaders(): Record<string, string> {
-    if (this.useAuth) {
+    if (this.useLb && this.useAuth) {
       if (!this._jobToken) {
         throw new Error('Job token not loaded. Call await job.jobToken() first.');
       }
       return { 'Authorization': `Bearer ${this._jobToken}` };
     }
-    return { 'Authorization': `Bearer ${this.client.apiKey}` };
+    return super.authHeaders;
   }
 
   async jobToken(): Promise<string> {
@@ -1092,7 +1092,7 @@ export class ComfyUIJob extends BaseJob {
   }
 
   private async resolvedAuthHeaders(): Promise<Record<string, string>> {
-    if (this.useAuth) {
+    if (this.useLb && this.useAuth) {
       await this.jobToken();
     }
     return this.authHeaders;
@@ -1298,13 +1298,13 @@ export class ComfyUIJob extends BaseJob {
 
     // Wait for installation (max 3 minutes)
     if (wait && results.installed.length) {
-      const headers = await this.resolvedAuthHeaders();
+      await this.resolvedAuthHeaders();
       for (let attempt = 0; attempt < 180; attempt += 1) {
         await sleep(1000);
         const response = await requestWithRetry({
           method: 'GET',
           url: `${this.baseUrl}/manager/queue/status`,
-          headers,
+          headers: this.authHeaders,
           retries: 1,
           timeout: 60000,
         }).catch(() => null);
@@ -1336,11 +1336,11 @@ export class ComfyUIJob extends BaseJob {
    * Returns true if installation was queued successfully.
    */
   async installNode(nodeName: string): Promise<boolean> {
-    const headers = await this.resolvedAuthHeaders();
+    await this.resolvedAuthHeaders();
     const response = await requestWithRetry({
       method: 'POST',
       url: `${this.baseUrl}/manager/queue/install`,
-      headers: { ...headers, 'Content-Type': 'application/json' },
+      headers: { ...this.authHeaders, 'Content-Type': 'application/json' },
       body: { name: nodeName },
       retries: 1,
       timeout: 60000,
@@ -1351,7 +1351,7 @@ export class ComfyUIJob extends BaseJob {
     const start = await requestWithRetry({
       method: 'GET',
       url: `${this.baseUrl}/manager/queue/start`,
-      headers,
+      headers: this.authHeaders,
       retries: 1,
       timeout: 60000,
     });
@@ -1364,13 +1364,13 @@ export class ComfyUIJob extends BaseJob {
   async installNodes(nodeNames: string[], options: { wait?: boolean } = {}): Promise<{ queued: string[]; failed: string[] }> {
     const { wait = true } = options;
     const results = { queued: [] as string[], failed: [] as string[] };
-    const headers = await this.resolvedAuthHeaders();
+    await this.resolvedAuthHeaders();
 
     for (const name of nodeNames) {
       const response = await requestWithRetry({
         method: 'POST',
         url: `${this.baseUrl}/manager/queue/install`,
-        headers: { ...headers, 'Content-Type': 'application/json' },
+        headers: { ...this.authHeaders, 'Content-Type': 'application/json' },
         body: { name },
         retries: 1,
         timeout: 60000,
@@ -1389,7 +1389,7 @@ export class ComfyUIJob extends BaseJob {
     await requestWithRetry({
       method: 'GET',
       url: `${this.baseUrl}/manager/queue/start`,
-      headers,
+      headers: this.authHeaders,
       retries: 1,
       timeout: 60000,
     });
@@ -1401,7 +1401,7 @@ export class ComfyUIJob extends BaseJob {
         const response = await requestWithRetry({
           method: 'GET',
           url: `${this.baseUrl}/manager/queue/status`,
-          headers,
+          headers: this.authHeaders,
           retries: 1,
           timeout: 60000,
         }).catch(() => null);
@@ -1617,11 +1617,12 @@ export class ComfyUIJob extends BaseJob {
     const params = new URLSearchParams({ filename, type: 'output' });
     if (subfolder) params.set('subfolder', subfolder);
     const url = `${this.baseUrl}/view?${params.toString()}`;
+    const secure = /^https:\/\//i.test(url);
 
     for (let attempt = 0; attempt < retries; attempt += 1) {
       try {
         const response = await fetch(url, {
-          headers: await this.resolvedAuthHeaders(),
+          headers: secure ? await this.resolvedAuthHeaders() : {},
           signal: AbortSignal.timeout(120000),
         });
         if (response.status >= 400) {

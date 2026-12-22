@@ -842,6 +842,27 @@ class WorkspacesAPI:
         )
         return Workspace.from_dict(data)
 
+    def update_display(
+        self,
+        workspace_ref: str,
+        *,
+        display_name: str | None = None,
+        display_slug: str | None = None,
+    ) -> WorkspaceGrant:
+        """Update your own grant's aliases. None leaves an alias unchanged; an empty string clears it."""
+        payload = {}
+        if display_name is not None:
+            payload["display_name"] = display_name
+        if display_slug is not None:
+            payload["display_slug"] = display_slug
+        data = _request(
+            "PATCH",
+            f"{self.api_base}/{_encode_ref(workspace_ref)}/display",
+            api_key=self.api_key,
+            json=payload,
+        )
+        return WorkspaceGrant.from_dict(data)
+
     def delete_workspace(self, workspace_ref: str, *, user_id: str | None = None) -> dict:
         return _request(
             "DELETE",

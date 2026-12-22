@@ -1,4 +1,5 @@
 import { Billing } from './billing.js';
+export type { TopUpCodeBalance, TopUpCodeRedemption } from './billing.js';
 import { BrowserJobs } from './browser-jobs.js';
 import { getAgentsApiBaseUrl } from './config.js';
 import { resolveAgentsApiBase } from './agent-urls.js';

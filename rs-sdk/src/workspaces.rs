@@ -339,6 +339,15 @@ pub struct UpdateWorkspaceRequest {
     pub description: Option<String>,
 }
 
+/// Omit an alias to leave it unchanged, or send an empty string to clear it.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct UpdateWorkspaceDisplayRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_slug: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CreateWorkspaceGrantRequest {
     pub subject_type: String,
@@ -1021,6 +1030,23 @@ impl WorkspacesApiClient {
         Self::decode(data)
     }
 
+    /// Update the authenticated caller's aliases on their own workspace grant.
+    pub async fn update_display(
+        &self,
+        workspace_ref: &str,
+        request: &UpdateWorkspaceDisplayRequest,
+    ) -> Result<WorkspaceGrant, WorkspacesApiError> {
+        let data = self
+            .request(
+                Method::PATCH,
+                &format!("/{}/display", encode_ref(workspace_ref)),
+                &[],
+                Some(request),
+            )
+            .await?;
+        Self::decode(data)
+    }
+
     pub async fn delete(&self, workspace_ref: &str) -> Result<(), WorkspacesApiError> {
         self.request(
             Method::DELETE,
@@ -1493,6 +1519,21 @@ impl WorkspacesApiClient {
             )
             .await?;
         Self::decode(data)
+    }
+
+    /// Return the raw metadata for one workspace file, including service-specific fields.
+    pub async fn meta(
+        &self,
+        workspace_ref: &str,
+        file_ref: &str,
+    ) -> Result<Value, WorkspacesApiError> {
+        self.request(
+            Method::POST,
+            "/meta",
+            &[],
+            Some(&json!({ "workspace": workspace_ref, "path": file_ref })),
+        )
+        .await
     }
 
     pub async fn download_url(
@@ -2415,6 +2456,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn updates_callers_display_aliases() {
+        let mut server = Server::new_async().await;
+        let mock = json_response(
+            &mut server,
+            "PATCH",
+            "/team%20knowledge/display",
+            200,
+            json!({
+                "id": "grant-1", "workspace_id": "workspace-1",
+                "subject_type": "user", "subject_id": "user-1", "role": "viewer",
+                "display_name": null, "display_slug": "team-docs"
+            }),
+        )
+        .match_header("authorization", "Bearer key")
+        .match_body(Matcher::Json(json!({"display_name": ""})))
+        .create_async()
+        .await;
+        let grant = client(&server)
+            .update_display(
+                "team knowledge",
+                &UpdateWorkspaceDisplayRequest {
+                    display_name: Some(String::new()),
+                    display_slug: None,
+                },
+            )
+            .await
+            .unwrap();
+        mock.assert_async().await;
+        assert_eq!(grant.id, "grant-1");
+        assert_eq!(grant.role, "viewer");
+        assert_eq!(grant.display_name, None);
+        assert_eq!(grant.display_slug.as_deref(), Some("team-docs"));
+        assert_eq!(
+            serde_json::to_value(UpdateWorkspaceDisplayRequest {
+                display_name: None,
+                display_slug: Some("team-docs".into()),
+            })
+            .unwrap(),
+            json!({"display_slug": "team-docs"})
+        );
+    }
+
+    #[tokio::test]
     async fn creates_and_updates_grants_with_display_and_expiry_fields() {
         let mut server = Server::new_async().await;
         let grant_mock = server
@@ -2970,6 +3054,52 @@ mod tests {
         assert_eq!(result.name, "source.md");
         assert_eq!(result.content, vec![35u8, 32, 83, 111, 117, 114, 99, 101]);
         mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn meta_preserves_file_address_and_raw_response() {
+        let mut server = Server::new_async().await;
+        let metadata = json!({
+            "file_id": "file-1",
+            "path": "docs/Q1 notes/plan #2.md",
+            "version": 3,
+            "summary": null,
+            "size_bytes": null,
+            "extra": {"labels": ["draft"], "published": false}
+        });
+        let mock = json_response(&mut server, "POST", "/meta", 200, metadata.clone())
+            .match_header("authorization", "Bearer key")
+            .match_body(Matcher::Json(json!({
+                "workspace": "team knowledge",
+                "path": "docs/Q1 notes/plan #2.md"
+            })))
+            .create_async()
+            .await;
+        let actual = client(&server)
+            .meta("team knowledge", "docs/Q1 notes/plan #2.md")
+            .await
+            .unwrap();
+        mock.assert_async().await;
+        assert_eq!(actual, metadata);
+    }
+
+    #[tokio::test]
+    async fn meta_propagates_api_errors() {
+        let mut server = Server::new_async().await;
+        let mock = json_response(
+            &mut server,
+            "POST",
+            "/meta",
+            403,
+            json!({"detail": "Workspace access denied"}),
+        )
+        .match_header("authorization", "Bearer key")
+        .create_async()
+        .await;
+        let error = client(&server).meta("team", "plan.md").await.unwrap_err();
+        mock.assert_async().await;
+        assert_eq!(error.status(), Some(StatusCode::FORBIDDEN));
+        assert!(error.to_string().contains("Workspace access denied"));
     }
 
     #[tokio::test]

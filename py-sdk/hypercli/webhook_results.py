@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import json
 import re
-import ssl
-from contextlib import closing
 from dataclasses import dataclass, field
-from http.client import HTTPConnection, HTTPSConnection
 from typing import Literal, TypedDict
-from urllib.parse import SplitResult, quote, unquote, urlsplit
+from urllib.parse import SplitResult, quote, urlsplit
 from uuid import UUID
 
+from ._private_http import checked_base, request_once
 from .config import DEFAULT_AGENTS_API_BASE_URL, _normalize_agents_api_base, get_config_value
 
 
@@ -101,41 +99,16 @@ def _receiver_base(explicit: str | None) -> SplitResult:
     # Validate before normalization: it drops userinfo, bad ports and queries.
     agents = explicit if explicit is not None else get_config_value("HYPER_AGENTS_API_BASE")
     raw = agents if agents is not None else get_config_value("HYPER_API_BASE") or DEFAULT_AGENTS_API_BASE_URL
-    if not re.fullmatch(r"[!-~]+", raw) or any(c in raw for c in "\\?#"):
-        raise ValueError
-    base = urlsplit(raw)
-    if (
-        base.scheme not in ("http", "https")
-        or not base.hostname
-        or not re.fullmatch(r"(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?", base.netloc)
-        or base.port == 0
-        or base.path.startswith("//")
-        or re.search(r"%(?![0-9a-fA-F]{2})", base.path)
-    ):
-        raise ValueError
-    for segment in base.path.split("/"):
-        decoded = unquote(segment)
-        if decoded in (".", "..") or re.search(r"[/\\\x00-\x1f\x7f]", decoded):
-            raise ValueError
+    checked_base(raw)
     return urlsplit(_normalize_agents_api_base(raw, preserve_origin=agents is not None))
 
 
 def _receive(webhook_id: str, request_id: str, secret: str, base: SplitResult) -> tuple[int, str, bytes]:
-    # HTTPX and httpcore can log the peer's reason phrase, headers or parse
-    # failures before SDK sanitization. Keep wire diagnostics local and off.
     path = f"{base.path}/webhooks/{quote(webhook_id, safe='')}/results/{quote(request_id, safe='')}"
-    # Keep IPv6 brackets intact when the connection parses the authority.
-    connection: HTTPConnection
-    if base.scheme == "https":
-        connection = HTTPSConnection(base.netloc, timeout=30, context=ssl.create_default_context())
-    else:
-        connection = HTTPConnection(base.netloc, timeout=30)
-    with closing(connection):
-        connection.set_debuglevel(0)
-        connection.request("GET", path, headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"})
-        with connection.getresponse() as response:
-            data = response.read() if response.status in (200, 404) else b""
-            return response.status, response.getheader("Retry-After", "").strip(), data
+    return request_once(
+        base, "GET", path, timeout=30, read_statuses=(200, 404),
+        headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"},
+    )
 
 
 def get_webhook_result(

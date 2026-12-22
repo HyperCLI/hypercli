@@ -1653,52 +1653,7 @@ def test_create_omits_start_and_returns_creating_admission(mock_http):
     wait.assert_not_called()
 
 
-def test_agents_redeem_grant_code(agents_client):
-    with patch("httpx.Client") as mock_client_class:
-        mock_client = MagicMock()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "grant": {"id": "grant-1", "type": "ACTIVATION_CODE", "code": "promo-123"},
-            "entitlement": {"id": "ent-1", "plan_id": "basic"},
-        }
-        mock_client.post.return_value = mock_response
-        mock_client.__enter__.return_value = mock_client
-        mock_client.__exit__.return_value = False
-        mock_client_class.return_value = mock_client
-
-        result = agents_client.redeem_grant_code("promo-123")
-
-        assert result["grant"]["code"] == "promo-123"
-        assert result["entitlement"]["plan_id"] == "basic"
-        assert mock_client.post.call_args[0][0].endswith("/billing/grants/redeem")
-        assert mock_client.post.call_args[1]["json"] == {"code": "promo-123"}
-
-
-def test_agents_redeem_grant_code_can_request_extension(agents_client):
-    with patch("httpx.Client") as mock_client_class:
-        mock_client = MagicMock()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "grant": {"id": "grant-1", "type": "ACTIVATION_CODE", "code": "promo-123"},
-            "entitlement": {"id": "ent-1", "plan_id": "basic"},
-        }
-        mock_client.post.return_value = mock_response
-        mock_client.__enter__.return_value = mock_client
-        mock_client.__exit__.return_value = False
-        mock_client_class.return_value = mock_client
-
-        agents_client.redeem_grant_code("promo-123", extend_existing=True)
-
-        assert mock_client.post.call_args[0][0].endswith("/billing/grants/redeem")
-        assert mock_client.post.call_args[1]["json"] == {
-            "code": "promo-123",
-            "extend_existing": True,
-        }
-
-
-def test_agents_create_hydrates_acp_runtime_to_coding_agent(agents_client):
+def test_agents_create_sends_launch_options_without_retaining_registry_credentials(agents_client):
     with patch("httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_response = Mock()
@@ -1731,7 +1686,7 @@ def test_agents_create_hydrates_acp_runtime_to_coding_agent(agents_client):
             entrypoint=["/docker-entrypoint.sh"],
             image="ghcr.io/hypercli/hypercli-openclaw:test",
             registry_url="ghcr.io",
-            registry_auth={"username": "u", "password": "p"},
+            registry_auth={"username": "u", "password": "fixture-registry-password"},
         )
 
         posted_json = mock_client.post.call_args[1]["json"]
@@ -1749,20 +1704,13 @@ def test_agents_create_hydrates_acp_runtime_to_coding_agent(agents_client):
         assert posted_json["entrypoint"] == ["/docker-entrypoint.sh"]
         assert posted_json["image"] == "ghcr.io/hypercli/hypercli-openclaw:test"
         assert posted_json["registry_url"] == "ghcr.io"
-        assert posted_json["registry_auth"] == {"username": "u", "password": "p"}
+        assert posted_json["registry_auth"] == {"username": "u", "password": "fixture-registry-password"}
         assert "start" not in posted_json
         assert type(agent) is Agent
         assert agent.meta_ui is None
         assert agent._deployments is agents_client
-        assert agent._submitted_launch_config == build_agent_config(
-            env={"FOO": "bar"},
-            command=["nginx", "-g", "daemon off;"],
-            entrypoint=["/docker-entrypoint.sh"],
-            image="ghcr.io/hypercli/hypercli-openclaw:test",
-            registry_url="ghcr.io",
-            registry_auth={"username": "u", "password": "p"},
-        )
-        assert "_submitted_launch_config" not in repr(agent)
+        assert agent.launch_config is None
+        assert "fixture-registry-password" not in repr(vars(agent))
 
 
 _STORED_AGENT_ID = "11111111-1111-4111-8111-111111111111"
@@ -2660,7 +2608,6 @@ def test_agents_start_retains_backend_hydrated_launch_config(agents_client):
             "env": {"BUZZ_RELAY_URL": "wss://buzz.example.test"},
             "restart": False,
         }
-        assert not hasattr(agent, "_submitted_launch_config")
 
 
 def test_build_agent_config_carries_compose_shaped_docker_volumes():
@@ -2690,19 +2637,17 @@ def test_agents_create_sends_executor(agents_client):
         }
 
     agents_client._post = fake_post
-    agent = agents_client.create(
+    agents_client.create(
         runtime="codex",
         runner={"tags": ["linux"]},
         executor="process",
         command=["/usr/local/bin/hyper-acp"],
     )
     assert posted["executor"] == "process"
-    assert agent._submitted_launch_config["executor"] == "process"
 
     posted.clear()
     agents_client.create(runtime="codex")
     assert "executor" not in posted
-    assert "executor" not in agents_client.create(runtime="codex")._submitted_launch_config
 
 
 def test_executor_is_normalized_and_guarded_against_docker_options():
@@ -2755,15 +2700,13 @@ def test_agents_create_sends_docker_options(agents_client):
 
     agents_client._post = fake_post
     docker = {"volumes": ["/data:/data:ro"]}
-    agent = agents_client.create(runtime="codex", runner={"tags": ["linux"]}, docker=docker)
+    agents_client.create(runtime="codex", runner={"tags": ["linux"]}, docker=docker)
     assert posted["docker"] == docker
     assert posted["runner"] == {"tags": ["linux"]}
-    assert agent._submitted_launch_config["docker"] == docker
 
     posted.clear()
     agents_client.create(runtime="codex")
     assert "docker" not in posted
-    assert "docker" not in agents_client.create(runtime="codex")._submitted_launch_config
 
 
 def test_build_agent_launch_caps_docker_volumes_like_the_backend():
@@ -2785,13 +2728,6 @@ def test_docker_null_clears_through_the_replacement_contract():
 
 
 def test_agents_update_sends_docker_null_clear(agents_client):
-    def fake_post(_path, json=None):
-        return {
-            "id": "11111111-1111-4111-8111-111111111111",
-            "user_id": "user-456",
-            "state": "CREATING",
-        }
-
     patched: dict = {}
 
     def fake_patch(_path, json=None):
@@ -2802,12 +2738,8 @@ def test_agents_update_sends_docker_null_clear(agents_client):
             "state": "STOPPED",
         }
 
-    agents_client._post = fake_post
     agents_client._patch = fake_patch
-    launch_config = agents_client.create(
-        runtime="codex", runner={"tags": ["linux"]}, docker=None
-    )._submitted_launch_config
-    assert launch_config["docker"] is None
+    launch_config = build_agent_config(docker=None)
     agents_client.update(
         "11111111-1111-4111-8111-111111111111", launch_config=launch_config
     )

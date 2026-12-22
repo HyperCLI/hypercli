@@ -168,7 +168,14 @@ pub(crate) struct RuntimeShellTokenResponse {
 }
 
 impl RuntimeShellTokenResponse {
-    pub(crate) fn into_token(self) -> Result<RuntimeShellToken, RuntimeAuthError> {
+    pub(crate) fn into_token(
+        self,
+        deployment_id: &str,
+    ) -> Result<RuntimeShellToken, RuntimeAuthError> {
+        // The backend binds agent_id to a UUID path parameter, with no "self" alias.
+        if self.agent_id != deployment_id || self.dry_run {
+            return Err(RuntimeAuthError::InvalidShellToken);
+        }
         let ws_url = Url::parse(&self.ws_url).map_err(|_| RuntimeAuthError::InvalidShellToken)?;
         if ws_url.query().is_some() || ws_url.fragment().is_some() {
             return Err(RuntimeAuthError::InvalidShellToken);

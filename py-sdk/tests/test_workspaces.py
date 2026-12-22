@@ -641,6 +641,39 @@ def test_update_delete_and_grant_lifecycle_payloads(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize(
+    "aliases",
+    [
+        {"display_name": ""},
+        {"display_slug": ""},
+        {"display_name": "Team Docs", "display_slug": "team-docs"},
+    ],
+)
+def test_update_display_uses_callers_grant(monkeypatch, aliases):
+    def fake_request(method, url, *, api_key, json):
+        assert method == "PATCH"
+        assert url == "http://workspaces.test/workspaces/team%20knowledge/display"
+        assert api_key == "key"
+        assert json == aliases
+        return {
+            "id": "grant-1",
+            "workspace_id": "workspace-1",
+            "subject_type": "user",
+            "subject_id": "user-1",
+            "role": "viewer",
+            "display_name": json.get("display_name", "Original") or None,
+            "display_slug": json.get("display_slug", "original") or None,
+        }
+
+    monkeypatch.setattr("hypercli.workspaces._request", fake_request)
+    api = WorkspacesAPI("key", api_base="http://workspaces.test/workspaces")
+    grant = api.update_display("team knowledge", **aliases)
+    assert grant.id == "grant-1"
+    assert grant.role == "viewer"
+    assert grant.display_name == (aliases.get("display_name", "Original") or None)
+    assert grant.display_slug == (aliases.get("display_slug", "original") or None)
+
+
 def test_update_grant_sends_patch_and_explicit_null_expiry(monkeypatch):
     calls = []
 

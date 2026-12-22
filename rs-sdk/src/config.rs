@@ -660,14 +660,14 @@ pub fn agents_ws_url_from_product_base(product_base: &str) -> Result<Url, Config
 
 /// Derive the agents admin API base (service-key surface) from a product
 /// API base. Mirrors py `get_agents_admin_api_base_url_from_product_base`
-/// and ts `agentsAdminApiBaseFromProductBase`: the public prod/dev alias
+/// for admin endpoints. The public prod/dev alias
 /// hosts map to the private admin hosts (compared against the normalized
 /// netloc, so default ports and host case never matter); anything else
 /// keeps its origin with one trailing `/agents/admin`, `/agents`, `/admin`,
 /// or `/api` path suffix stripped.
 ///
 /// Returns a plain `String` (not a typed `Url`) because the byte-match
-/// contract with py/ts requires origin-only outputs without the trailing
+/// contract with Python requires origin-only outputs without the trailing
 /// slash `Url` serialization always emits.
 pub fn agents_admin_base_url_from_product_base(product_base: &str) -> Result<String, ConfigError> {
     let input = product_base.trim();
@@ -1289,13 +1289,8 @@ mod tests {
         );
     }
 
-    // LOCKSTEP cross-SDK byte-match vector table, mirrored with py-sdk
-    // (tests/test_config.py `_LOCKSTEP_URL_VECTORS`) and ts-sdk
-    // (agent-urls.ts: resolveAgentsApiBase / defaultAgentsWsUrl /
-    // agentsAdminApiBaseFromProductBase). Every row must produce
-    // byte-identical output in all three SDKs: host case is lowercased,
-    // default ports are stripped, non-default ports are preserved, and
-    // trailing slashes collapse before derivation.
+    // LOCKSTEP: API and WebSocket URLs match TypeScript and Python.
+    // The admin base is shared by Rust and Python only (py-sdk/tests/test_config.py).
     // Columns: (input, agents_api_base, agents_ws_url, agents_admin_base).
     const LOCKSTEP_URL_VECTORS: [(&str, &str, &str, &str); 20] = [
         (

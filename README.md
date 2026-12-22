@@ -20,6 +20,18 @@ the full method surface.
 | [`py-sdk/`](py-sdk) | `hypercli-sdk` | Python | Jobs, instances, renders/ComfyUI, deployments, workspaces |
 | [`rs-sdk/`](rs-sdk) | `hypercli-sdk` | Rust | Core product API |
 
+### GPU workload credentials
+
+The SDKs use the account credential for platform requests, including job
+token issuance. Generic health probes, direct HTTP connections and public
+load balancers receive no automatic `Authorization` header. Enable both
+HTTPS load balancing and authentication to use a job bearer with ComfyUI
+or Gradio. A cached job token stays off direct connections.
+
+Rust callers: `GradioJob::auth_header()` now returns
+`Result<Option<String>, HyperCliError>`. Set `Authorization` only for
+`Some(value)` and omit the header for `None`.
+
 ## CLI
 
 The TypeScript CLI ships the `hyper` binary and reads `~/.hypercli` credentials.

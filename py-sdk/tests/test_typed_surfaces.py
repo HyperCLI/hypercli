@@ -108,7 +108,7 @@ def test_billing_balance_and_typed_checkout():
     assert minimal.user_id == ""
 
     http.rows["/api/stripe/top_up"] = {"session_id": "cs_1", "checkout_url": "https://stripe/c"}
-    assert isinstance(billing.create_top_up_checkout(25.0), TopUpCheckoutSession)
+    assert billing.create_top_up_checkout(25.0) == TopUpCheckoutSession("cs_1", "https://stripe/c")
     with pytest.raises(ValueError):
         billing.create_top_up_checkout(0)
 

@@ -115,10 +115,9 @@ Major methods:
 
 ## Billing-backed helpers
 
-Billing-backed deployment helpers:
-
+- `client.billing.create_top_up_checkout(amount)` — returns a `TopUpCheckoutSession` with `checkout_url`, `session_id`, and `message`
 - `client.agent.purchase_entitlement_from_balance(plan_id, duration=..., tags=None, extend_existing=None)`
-- `client.deployments.redeem_grant_code(code, extend_existing=None)`
+- `client.agent.redeem_grant_code(code, extend_existing=None)`
 
 Important account types:
 

@@ -76,6 +76,10 @@ export function parseUniversal(argv: string[]): ParsedUniversal {
     }
   }
   const firstPositional = (tokens ?? []).find((token) => token.kind === 'positional');
+  if (positionals[0] === 'topup' && typeof values.output === 'string' &&
+      values.output !== 'table' && values.output !== 'json') {
+    throw new UsageError('Invalid topup output format (expected table or json)');
+  }
   return {
     values: values as Record<string, unknown>,
     positionals,

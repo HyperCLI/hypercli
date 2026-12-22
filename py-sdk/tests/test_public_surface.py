@@ -167,6 +167,8 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "CatalogSkillDocument",
         "PricingTier",
         "TopUpCheckoutSession",
+        "TopUpCodeBalance",
+        "TopUpCodeRedemption",
         "TransactionList",
         "Region",
         "Render",

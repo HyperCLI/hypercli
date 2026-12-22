@@ -200,16 +200,17 @@ impl crate::JobsClient<'_> {
                 .collect()
         };
         let max_initial_lines = max_initial_lines.max(1);
-        let mut job = self.get(job_id)?;
+        let mut job = self.stream_job_state(job_id).await?;
         // Wait while the job is pending or queued, polling state only.
         while matches!(job.state.as_str(), "pending" | "queued") {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            job = self.get(job_id)?;
+            job = self.stream_job_state(job_id).await?;
         }
         if stop_states.iter().any(|state| state == &job.state) {
             // Terminal already: optional final fetch, no stream leg.
             if fetch_final {
-                for line in split_log_lines(&self.logs(job_id)?, max_initial_lines) {
+                for line in split_log_lines(&self.stream_log_dump(job_id).await?, max_initial_lines)
+                {
                     on_line(&line);
                 }
             }
@@ -217,7 +218,7 @@ impl crate::JobsClient<'_> {
         }
         // One bounded initial fetch while running.
         if fetch_initial && job.state == "running" {
-            for line in split_log_lines(&self.logs(job_id)?, max_initial_lines) {
+            for line in split_log_lines(&self.stream_log_dump(job_id).await?, max_initial_lines) {
                 on_line(&line);
             }
         }
@@ -242,7 +243,7 @@ impl crate::JobsClient<'_> {
                     }
                 }
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                    let current = self.get(job_id)?;
+                    let current = self.stream_job_state(job_id).await?;
                     if stop_states.contains(&current.state) {
                         break;
                     }
@@ -251,7 +252,7 @@ impl crate::JobsClient<'_> {
         }
         let _ = socket.close(None).await;
         if fetch_final {
-            for line in split_log_lines(&self.logs(job_id)?, max_initial_lines) {
+            for line in split_log_lines(&self.stream_log_dump(job_id).await?, max_initial_lines) {
                 on_line(&line);
             }
         }
@@ -385,6 +386,38 @@ mod tests {
             client.jobs().shell_session("job-1", None).await,
             Err(HyperCliError::InvalidResponse(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn terminal_job_stream_reads_state_and_bounded_final_logs() {
+        let mut server = Server::new_async().await;
+        let state = server
+            .mock("GET", "/api/jobs/job")
+            .match_header("authorization", "Bearer secret")
+            .with_body(r#"{"state":"succeeded"}"#)
+            .create_async()
+            .await;
+        let logs = server
+            .mock("GET", "/api/jobs/job/logs")
+            .match_header("authorization", "Bearer secret")
+            .with_body(json!({"logs":"one\ntwo\nthree"}).to_string())
+            .create_async()
+            .await;
+        let base = Url::parse(&server.url()).unwrap();
+        let client = tokio::task::spawn_blocking(move || client_with(base))
+            .await
+            .unwrap();
+        let mut lines = Vec::new();
+        client
+            .jobs()
+            .stream_logs_until("job", &[], true, true, 2, |line| {
+                lines.push(line.to_owned())
+            })
+            .await
+            .unwrap();
+        assert_eq!(lines, ["two", "three"]);
+        state.assert_async().await;
+        logs.assert_async().await;
     }
 
     #[test]

@@ -539,7 +539,7 @@ impl IntegrationsClient<'_> {
         url
     }
 
-    /// Facade request ladder (ts `requestWithRetry`): GET gets three retry
+    /// Facade request ladder (ts `requestWithRetry`): GET gets three
     /// attempts, other methods one; only pre-response transport failures
     /// retry. 204/205 and empty bodies read as no content; text bodies stay
     /// text.
@@ -552,7 +552,7 @@ impl IntegrationsClient<'_> {
         headers: &[(String, String)],
     ) -> Result<Value, IntegrationsApiError> {
         let url = self.url(path);
-        let attempts = if method == "GET" { 3 } else { 2 };
+        let attempts = if method == "GET" { 3 } else { 1 };
         let mut last_error: Option<String> = None;
         let mut response = None;
         for _ in 0..attempts {
@@ -1205,13 +1205,55 @@ mod tests {
     use url::Url;
 
     fn client(server: &Server) -> HyperCliClient {
+        client_at(&server.url())
+    }
+
+    fn client_at(base: &str) -> HyperCliClient {
         HyperCliClient::new(ClientConfig {
-            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_base: Url::parse(&format!("{base}/agents")).unwrap(),
             api_key: SecretString::from("secret"),
             trace_file: None,
             timeout: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn dropped_responses_retry_reads_but_never_replay_writes() {
+        use std::io::{BufRead, BufReader};
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let client = client_at(&base);
+        let api = client.integrations_on(Url::parse(&base).unwrap());
+        let peer = std::thread::spawn(move || {
+            let mut methods = Vec::new();
+            loop {
+                let mut reader = BufReader::new(listener.accept().unwrap().0);
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    return methods;
+                }
+                methods.push(line.split_whitespace().next().unwrap().to_owned());
+                // Consume the headers, then drop the connection without a response.
+                for header in reader.lines() {
+                    if header.unwrap().is_empty() {
+                        break;
+                    }
+                }
+            }
+        });
+        let post = api.mint_token("fixture", None);
+        let delete = api.disconnect("fixture", None);
+        let get = api.list_providers();
+        drop(TcpStream::connect(addr).unwrap());
+        assert_eq!(
+            peer.join().unwrap(),
+            ["POST", "DELETE", "GET", "GET", "GET"]
+        );
+        assert!(post.is_err() && delete.is_err() && get.is_err());
     }
 
     fn info_row(id: &str, label: Option<&str>, tags: Option<Value>) -> Value {

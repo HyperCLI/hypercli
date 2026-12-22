@@ -53,7 +53,8 @@ export class BaseJob {
   }
 
   get authHeaders(): Record<string, string> {
-    return { 'Authorization': `Bearer ${this.client.apiKey}` };
+    // Workload requests never inherit the platform credential.
+    return {};
   }
 
   /**

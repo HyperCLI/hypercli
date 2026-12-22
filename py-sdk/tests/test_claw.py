@@ -800,7 +800,8 @@ class TestHyperAgentClient:
             json={"code": "promo-123"},
         )
 
-    def test_redeem_grant_code_can_request_extension(self, mock_http):
+    @pytest.mark.parametrize("extend_existing", [False, True])
+    def test_redeem_grant_code_explicit_extension(self, mock_http, extend_existing):
         mock_response = Mock()
         mock_response.raise_for_status.return_value = None
         mock_response.json.return_value = {
@@ -814,12 +815,13 @@ class TestHyperAgentClient:
             agents_api_base_url="https://api.hypercli.com/agents",
         )
 
-        agent.redeem_grant_code("promo-123", extend_existing=True)
+        result = agent.redeem_grant_code("promo-123", extend_existing=extend_existing)
+        assert result.entitlement.plan_id == "solo"
 
         mock_http._session.post.assert_called_once_with(
             "https://api.hypercli.com/agents/billing/grants/redeem",
             headers={"Authorization": "Bearer sk-hyper-test"},
-            json={"code": "promo-123", "extend_existing": True},
+            json={"code": "promo-123", "extend_existing": extend_existing},
         )
 
     def test_purchase_entitlement_from_balance_posts_and_parses_redemption(self, mock_http):

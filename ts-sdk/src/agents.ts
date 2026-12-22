@@ -104,11 +104,6 @@ export const DEFAULT_GOOSE_IMAGE = 'ghcr.io/hypercli/hypercli-goose:prod';
 export const DEFAULT_KIMI_CODE_IMAGE = 'ghcr.io/hypercli/hypercli-kimi-code:prod';
 export const DEFAULT_PI_IMAGE = 'ghcr.io/hypercli/hypercli-pi:prod';
 export const DEFAULT_BUZZ_AGENT_IMAGE = 'ghcr.io/hypercli/hypercli-buzz-agent:prod';
-export const DEFAULT_BUZZ_OPENCODE_IMAGE = DEFAULT_OPENCODE_IMAGE;
-export const DEFAULT_BUZZ_CODEX_IMAGE = DEFAULT_CODEX_IMAGE;
-export const DEFAULT_BUZZ_CLAUDE_CODE_IMAGE = DEFAULT_CLAUDE_CODE_IMAGE;
-export const DEFAULT_BUZZ_GOOSE_IMAGE = DEFAULT_GOOSE_IMAGE;
-export const DEFAULT_BUZZ_KIMI_CODE_IMAGE = DEFAULT_KIMI_CODE_IMAGE;
 export const DEFAULT_AGENT_RUNTIME_SCOPES = Object.freeze([
   'agents:none',
   'files:*',
@@ -163,15 +158,6 @@ export const DEFAULT_CODING_AGENT_SYNC_INCLUDES: Readonly<Record<CodingAgentRunt
   'kimi-code': ['.kimi-code', '.hypercli/skills', '.hypercli/personas'],
   // Native agent state and pi-acp metadata (~/.pi/pi-acp).
   pi: ['.pi', '.hypercli/skills', '.hypercli/personas'],
-};
-export const DEFAULT_BUZZ_CODING_AGENT_IMAGES: Readonly<Record<CodingAgentRuntime, string>> = {
-  'buzz-agent': DEFAULT_BUZZ_AGENT_IMAGE,
-  opencode: DEFAULT_BUZZ_OPENCODE_IMAGE,
-  codex: DEFAULT_BUZZ_CODEX_IMAGE,
-  'claude-code': DEFAULT_BUZZ_CLAUDE_CODE_IMAGE,
-  goose: DEFAULT_BUZZ_GOOSE_IMAGE,
-  'kimi-code': DEFAULT_BUZZ_KIMI_CODE_IMAGE,
-  pi: DEFAULT_PI_IMAGE,
 };
 const BUZZ_RUNTIME_COMMANDS: Record<CodingAgentRuntime, {
   command: string;
@@ -852,8 +838,6 @@ interface AgentAccessIdentityHydrationData {
   team_id?: string | null;
   plan_id?: string | null;
 }
-
-export type LaunchConfigFlatMap = Record<string, unknown>;
 
 export interface AgentDesktopConfigSource {
   launchConfig?: unknown;
@@ -2031,37 +2015,6 @@ function isFalseyEnv(value: unknown): boolean {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function flattenConfigValue(value: unknown, prefix: string, out: LaunchConfigFlatMap): void {
-  if (!prefix) {
-    if (isPlainRecord(value)) {
-      for (const [key, child] of Object.entries(value)) {
-        flattenConfigValue(child, key, out);
-      }
-      return;
-    }
-    out[''] = value;
-    return;
-  }
-
-  out[prefix] = value;
-  if (Array.isArray(value)) {
-    value.forEach((child, index) => flattenConfigValue(child, `${prefix}[${index}]`, out));
-    return;
-  }
-  if (isPlainRecord(value)) {
-    for (const [key, child] of Object.entries(value)) {
-      flattenConfigValue(child, `${prefix}.${key}`, out);
-    }
-  }
-}
-
-export function flattenLaunchConfig(launchConfig: unknown): LaunchConfigFlatMap {
-  const flat: LaunchConfigFlatMap = {};
-  if (!isPlainRecord(launchConfig)) return flat;
-  flattenConfigValue(launchConfig, '', flat);
-  return flat;
 }
 
 function pathParts(path: string | Array<string | number>): Array<string | number> {

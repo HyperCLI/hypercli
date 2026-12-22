@@ -34,7 +34,7 @@ from .jobs import (
     find_by_hostname,
     find_by_ip,
 )
-from .billing import TopUpCheckoutSession, TransactionList
+from .billing import TopUpCheckoutSession, TopUpCodeBalance, TopUpCodeRedemption, TransactionList
 from .renders import Render, RenderStatus
 from .voice import VoiceAPI
 from .voice_stream import VoiceChunk, VoiceSession, VoiceStreamError
@@ -316,6 +316,8 @@ __all__ = [
     "GPUPricing",
     "PricingTier",
     "TopUpCheckoutSession",
+    "TopUpCodeBalance",
+    "TopUpCodeRedemption",
     "TransactionList",
     # Jobs API
     "Job",

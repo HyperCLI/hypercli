@@ -12,6 +12,19 @@ npm install @hypercli.com/sdk
 - `ws` - WebSocket client for log streaming
 - Node.js 18+ (uses native `fetch`)
 
+## Migrating image and launch config imports
+
+Use `DEFAULT_CODING_AGENT_IMAGES` in place of `DEFAULT_BUZZ_CODING_AGENT_IMAGES`.
+For `OPENCODE`, `CODEX`, `CLAUDE_CODE`, `GOOSE`, and `KIMI_CODE`, drop `BUZZ_`
+from the image constant name (for example, `DEFAULT_CODEX_IMAGE`).
+`DEFAULT_BUZZ_AGENT_IMAGE` still selects the Buzz runtime.
+
+The `./agents` entry point no longer exports `flattenLaunchConfig` or
+`LaunchConfigFlatMap`. For individual paths, import `getLaunchConfigValue`
+from `@hypercli.com/sdk/agents` and call it with the original config and a path
+such as `routes.desktop.port`. Applications that need every flattened key
+must traverse the nested configuration themselves.
+
 ## Mutation delivery
 
 Render submissions and runner mutations use `singleTransmission: true`.
@@ -24,6 +37,23 @@ JSON uploads may use chunked transfer encoding.
 Browsers retain ordinary fetch bodies. Browser fetch provides no portable way
 to disable internal 421 retries. If delivery is uncertain, check server state
 before retrying; this option cannot guarantee exactly-once processing.
+
+## Top-up redemption migration
+
+`client.billing.redeemTopUpCode(code)` is **Node.js only**. The browser
+binding rejects redemption before sending a request because browser fetch
+can replay a POST after HTTP 421. Other browser billing methods are unchanged.
+
+`TopUpCodeRedemption` and `hyper topup redeem --json` no longer include
+`userId` or `newBalance.userId`. The SDK verifies that the two owner IDs
+match, then discards them. Use the authenticated account context for the
+owner and `transactionId` to identify the credit. `billing.balance()` still
+returns the ordinary `Balance` shape.
+
+Keep `amountUsd` as a six-decimal string and `amountUnits` as integer
+micro-dollars. A precision mismatch or unsafe integer invalidates the
+receipt. Check transaction history before retrying after an invalid or
+missing receipt, a transport error, or HTTP 5xx.
 
 ## Vanilla ACP v1 (breaking API change)
 

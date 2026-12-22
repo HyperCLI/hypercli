@@ -25,8 +25,7 @@ pub struct GradioJob<'client> {
 
 impl<'client> GradioJob<'client> {
     /// Wrap a live job. `use_lb` selects the HTTPS load-balancer URL over
-    /// the direct service port; `use_auth` selects the job-token Bearer
-    /// credential over the platform key.
+    /// the direct service port; `use_auth` enables job-token auth on HTTPS.
     pub fn new(client: &'client HyperCliClient, job: Job, use_lb: bool, use_auth: bool) -> Self {
         Self {
             base: BaseJob::new(client, job),
@@ -82,17 +81,12 @@ impl<'client> GradioJob<'client> {
         Ok(self.job_token.clone().unwrap_or_default())
     }
 
-    /// The Authorization header value for service requests: the job token
-    /// as Bearer when auth is enabled, the platform key Bearer otherwise.
-    pub fn auth_header(&mut self) -> Result<String, HyperCliError> {
-        use secrecy::ExposeSecret;
-        if self.use_auth {
-            Ok(format!("Bearer {}", self.job_token()?))
+    /// The HTTPS load balancer's job bearer. Omit Authorization for `None`.
+    pub fn auth_header(&mut self) -> Result<Option<String>, HyperCliError> {
+        if self.use_lb && self.use_auth {
+            Ok(Some(format!("Bearer {}", self.job_token()?)))
         } else {
-            Ok(format!(
-                "Bearer {}",
-                self.base.platform_key().expose_secret()
-            ))
+            Ok(None)
         }
     }
 
@@ -191,6 +185,7 @@ mod tests {
         let root_ref = &root;
         let mut job = GradioJob::new(root_ref, job_record(Some("gradio.test.local")), false, true);
         // Direct port URL.
+        assert_eq!(job.auth_header().unwrap(), None);
         assert_eq!(
             job.base_url().as_deref(),
             Some("http://gradio.test.local:7860")
@@ -199,13 +194,22 @@ mod tests {
         job.set_use_lb(true);
         assert_eq!(job.base_url().as_deref(), Some("https://gradio.test.local"));
         // Auth-enabled headers carry the job token once, memoized.
-        assert_eq!(job.auth_header().unwrap(), "Bearer job-token-1");
-        assert_eq!(job.auth_header().unwrap(), "Bearer job-token-1");
+        for _ in 0..2 {
+            assert_eq!(
+                job.auth_header().unwrap().as_deref(),
+                Some("Bearer job-token-1")
+            );
+        }
+        job.set_use_lb(false);
+        assert_eq!(job.auth_header().unwrap(), None);
+        let mut public =
+            GradioJob::new(root_ref, job_record(Some("gradio.test.local")), true, false);
+        assert_eq!(public.auth_header().unwrap(), None);
         token_mock.assert();
         // No hostname -> no base URL.
         let mut unhosted = GradioJob::new(root_ref, job_record(None), false, false);
         assert!(unhosted.base_url().is_none());
-        assert_eq!(unhosted.auth_header().unwrap(), "Bearer secret");
+        assert_eq!(unhosted.auth_header().unwrap(), None);
     }
 
     #[test]

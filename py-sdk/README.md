@@ -101,8 +101,8 @@ from openai import OpenAI
 sdk = HyperCLI(api_key="hyper_api_key", agent_api_key="hyper_api_agent_key")
 plans = sdk.agent.plans()
 trial = sdk.agent.create_stripe_trial_checkout()
-activation = sdk.deployments.redeem_grant_code("PROMO123")
-renewal = sdk.deployments.redeem_grant_code("PROMO123", extend_existing=True)
+activation = sdk.agent.redeem_grant_code("PROMO123")
+renewal = sdk.agent.redeem_grant_code("PROMO123", extend_existing=True)
 
 client = OpenAI(
     api_key="your_hyperagent_api_key",
@@ -115,7 +115,13 @@ response = client.chat.completions.create(
 )
 ```
 
-`create_stripe_trial_checkout()` creates the account's one-time Team trial checkout session. `deployments.redeem_grant_code()` applies a promo/activation code to the current agents account and returns the created entitlement. Codes create new entitlements by default; pass `extend_existing=True` only for renewal/extension behavior.
+`create_stripe_trial_checkout()` creates the account's one-time Team trial checkout session. `agent.redeem_grant_code()` applies a promo/activation code to the current agents account and returns a typed result with `grant`, `entitlement`, and optional `payment`. Codes create new entitlements by default; pass `extend_existing=True` only for renewal/extension behavior.
+
+**Migrating from raw billing responses:** Replace `sdk.deployments.redeem_grant_code(code)`
+with `sdk.agent.redeem_grant_code(str(code))` and read `result.entitlement.plan_id`
+instead of `result["entitlement"]["plan_id"]`. Replace `sdk.billing.create_stripe_top_up(amount)`
+with `sdk.billing.create_top_up_checkout(amount)` and read `checkout.checkout_url`,
+`checkout.session_id`, and `checkout.message` as attributes.
 
 Plan IDs are open strings on the wire so future and historical plans continue
 to parse. `plan.canonical_id` recognizes the current `solo`, `team`, and `pro`

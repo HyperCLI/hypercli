@@ -42,6 +42,90 @@ const fn default_decimals() -> u32 {
     2
 }
 
+/// Balance from a redemption, with amounts in USD and micro-USD.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct TopUpCodeBalance {
+    #[serde(rename = "balance")]
+    pub paid: String,
+    #[serde(rename = "balance_units")]
+    pub paid_units: i64,
+    #[serde(rename = "rewards_balance")]
+    pub rewards: String,
+    #[serde(rename = "rewards_balance_units")]
+    pub rewards_units: i64,
+    #[serde(rename = "total_balance")]
+    pub total: String,
+    #[serde(rename = "total_balance_units")]
+    pub total_units: i64,
+    pub pending_reservations: String,
+    pub pending_reservations_units: i64,
+    #[serde(rename = "available_balance")]
+    pub available: String,
+    #[serde(rename = "available_balance_units")]
+    pub available_units: i64,
+    pub currency: String,
+    pub decimals: u32,
+    pub premium_paused: bool,
+}
+
+/// Receipt for a single owner credit.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct TopUpCodeRedemption {
+    pub transaction_id: String,
+    pub amount_units: i64,
+    pub amount_usd: String,
+    pub rewards: bool,
+    pub adjustment_count: u64,
+    pub new_balance: TopUpCodeBalance,
+}
+
+impl TopUpCodeRedemption {
+    // Validate the two wire owners before discarding both free-text fields.
+    fn from_wire(data: serde_json::Value, code: &str, credential: &str) -> Option<Self> {
+        let owner = data.get("user_id")?.as_str()?;
+        if !(1..=36).contains(&owner.chars().count())
+            || owner.chars().any(|c| c.is_whitespace() || c.is_control())
+            || owner == code
+            || owner.contains(credential)
+            || data.get("new_balance")?.get("user_id")?.as_str()? != owner
+        {
+            return None;
+        }
+        serde_json::from_value::<Self>(data)
+            .ok()
+            .filter(|r| r.valid(code, credential))
+    }
+
+    fn valid(&self, code: &str, credential: &str) -> bool {
+        let b = &self.new_balance;
+        let money = |usd: &str, units: i64| {
+            let sign = if units < 0 { "-" } else { "" };
+            let value = units.unsigned_abs();
+            usd == format!("{sign}{}.{:06}", value / 1_000_000, value % 1_000_000)
+        };
+        // A voucher can be just "4", which occurs in every UUIDv4.
+        self.transaction_id != code
+            && !self.transaction_id.contains(credential)
+            && uuid::Uuid::parse_str(&self.transaction_id).is_ok_and(|id| {
+                id.get_version_num() == 4
+                    && id.get_variant() == uuid::Variant::RFC4122
+                    && id.to_string() == self.transaction_id
+            })
+            && self.amount_units > 0
+            && money(&self.amount_usd, self.amount_units)
+            && b.currency == "USD"
+            && b.decimals == 6
+            && money(&b.paid, b.paid_units)
+            && money(&b.rewards, b.rewards_units)
+            && money(&b.total, b.total_units)
+            && money(&b.available, b.available_units)
+            && b.pending_reservations_units >= 0
+            && money(&b.pending_reservations, b.pending_reservations_units)
+            && b.paid_units.checked_add(b.rewards_units) == Some(b.total_units)
+            && b.total_units.checked_sub(b.pending_reservations_units) == Some(b.available_units)
+    }
+}
+
 /// One balance transaction.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Transaction {
@@ -114,6 +198,53 @@ pub struct BillingClient<'a> {
 }
 
 impl BillingClient<'_> {
+    /// Redeem once for the authenticated owner. Check transactions after a lost receipt.
+    pub fn redeem_topup_code(&self, code: &str) -> Result<TopUpCodeRedemption, HyperCliError> {
+        let code = code.trim();
+        if code.is_empty() {
+            return Err(HyperCliError::InvalidResponse(
+                "top-up code required".into(),
+            ));
+        }
+        let key = self.client.api_key.expose_secret();
+        if key.is_empty() || !key.bytes().all(|c| c.is_ascii_graphic()) {
+            return Err(HyperCliError::Transport(
+                "valid API key required for top-up redemption".into(),
+            ));
+        }
+        // The SDK builder forbids redirects. A streaming body cannot be cloned
+        // for protocol retries. Bypass send_json's retry loop and trace sink.
+        let bytes = serde_json::json!({"code": code}).to_string().into_bytes();
+        let length = bytes.len() as u64;
+        let response = self
+            .client
+            .http
+            .post(self.client.product_endpoint("api/topup-codes/redeem"))
+            .bearer_auth(key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(reqwest::blocking::Body::sized(
+                std::io::Cursor::new(bytes),
+                length,
+            ))
+            .send()
+            .map_err(|_| {
+                HyperCliError::Transport("top-up outcome unknown; check transactions".into())
+            })?;
+        if response.status().is_server_error() {
+            return Err(HyperCliError::TopUpOutcomeUnknown(response.status()));
+        }
+        if !response.status().is_success() {
+            return Err(HyperCliError::Status(response.status()));
+        }
+        response
+            .json::<serde_json::Value>()
+            .ok()
+            .and_then(|data| TopUpCodeRedemption::from_wire(data, code, key))
+            .ok_or_else(|| {
+                HyperCliError::InvalidResponse("invalid top-up receipt; check transactions".into())
+            })
+    }
+
     /// Get the account balance.
     pub fn balance(&self) -> Result<Balance, HyperCliError> {
         let url = self.client.product_endpoint("api/balance");
@@ -223,6 +354,171 @@ mod tests {
     use secrecy::SecretString;
     use serde_json::json;
     use url::Url;
+
+    #[test]
+    fn owner_redemption_is_single_attempt() {
+        let mut server = Server::new();
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace.jsonl");
+        let client = HyperCliClient::new_with_product_api_base(
+            ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_key: SecretString::from("fixture"),
+                trace_file: Some(trace.clone()),
+                timeout: None,
+            },
+            Url::parse(&server.url()).unwrap(),
+        )
+        .unwrap();
+        let billing = client.billing();
+        assert!(billing.redeem_topup_code("  ").is_err());
+        let receipt = json!({
+            "user_id":"u", "transaction_id":"22222222-2222-4222-8222-222222222222", "amount_units":1, "amount_usd":"0.000001",
+            "rewards":false, "adjustment_count":0, "new_balance":{
+                "user_id":"u","balance":"0.000001","balance_units":1,
+                "rewards_balance":"0.000000","rewards_balance_units":0,
+                "total_balance":"0.000001","total_balance_units":1,
+                "pending_reservations":"0.000002","pending_reservations_units":2,
+                "available_balance":"-0.000001","available_balance_units":-1,
+                "currency":"USD","decimals":6,"premium_paused":false
+            }
+        });
+        let sink = server.mock("POST", "/sink").expect(0).create();
+        for status in [307, 308, 401, 403, 404, 409, 410, 503, 200, 201] {
+            let mock = server
+                .mock("POST", "/api/topup-codes/redeem")
+                .match_header("authorization", "Bearer fixture")
+                .match_body(Matcher::Json(json!({"code":"voucher"})))
+                .with_header("location", "/sink")
+                .with_status(status)
+                .with_body(if status == 200 {
+                    receipt.to_string()
+                } else {
+                    r#"{"detail":"voucher"}"#.into()
+                })
+                .expect(1)
+                .create();
+            let result = billing.redeem_topup_code(" voucher ");
+            if status == 200 {
+                let r: crate::TopUpCodeRedemption = result.unwrap();
+                assert_eq!(r.new_balance.available_units, -1);
+            } else {
+                let e = result.unwrap_err();
+                assert!(!format!("{e:?}").contains("voucher"));
+                assert_eq!(e.to_string().contains("outcome unknown"), status == 503);
+                if status != 201 {
+                    assert_eq!(e.status().unwrap().as_u16() as usize, status);
+                }
+            }
+            mock.assert();
+            mock.remove();
+        }
+        sink.assert();
+        assert!(!trace.exists());
+        let mut r = TopUpCodeRedemption::from_wire(receipt.clone(), "4", "fixture").unwrap();
+        assert!(r.valid("4", "fixture"));
+        assert!(!r.valid(&r.transaction_id, "fixture"));
+        assert!(!r.valid("4", &r.transaction_id));
+        assert!(!r.valid("4", "2222-4222"));
+        let with_owner = |owner: &str| {
+            let mut wire = receipt.clone();
+            wire["user_id"] = json!(owner);
+            wire["new_balance"]["user_id"] = json!(owner);
+            wire
+        };
+        for (owner, code) in [
+            ("legacy-4", "4"),
+            ("legacy-Q7Z", "Q7Z"),
+            ("11111111-1111-4111-8111-111111111111", "4"),
+        ] {
+            let result =
+                TopUpCodeRedemption::from_wire(with_owner(owner), code, "fixture").unwrap();
+            assert_eq!(result, r);
+            let text = format!("{result:?}");
+            assert!(
+                !text.contains("user_id") && !text.contains("Q7Z") && !text.contains("fixture")
+            );
+        }
+        for owner in ["4", "fixture", "legacy-fixture", &"a".repeat(37)] {
+            assert!(TopUpCodeRedemption::from_wire(with_owner(owner), "4", "fixture").is_none());
+        }
+        r.amount_units = 8_589_934_592_000_001;
+        r.amount_usd = "8589934592.000001".into();
+        assert!(r.valid("voucher", "fixture"));
+        r.amount_usd = "8589934592.000002".into();
+        assert!(!r.valid("voucher", "fixture"));
+        for (field, value) in [
+            ("amount_usd", json!("0.000002")),
+            ("transaction_id", json!("voucher")),
+            ("transaction_id", json!("tx-Q7Z")),
+            (
+                "transaction_id",
+                json!("22222222-2222-1222-8222-222222222222"),
+            ),
+            (
+                "transaction_id",
+                json!("22222222-2222-4222-7222-222222222222"),
+            ),
+            ("transaction_id", json!("22222222222242228222222222222222")),
+            ("user_id", json!("other")),
+        ] {
+            let mut bad = receipt.clone();
+            bad[field] = value;
+            assert!(TopUpCodeRedemption::from_wire(bad, "voucher", "fixture").is_none());
+        }
+    }
+
+    #[test]
+    fn missing_key_fails_before_topup() {
+        let mut server = Server::new();
+        let no_post = server
+            .mock("POST", "/api/topup-codes/redeem")
+            .expect(0)
+            .create();
+        let client = HyperCliClient::new_with_product_api_base(
+            ClientConfig {
+                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_key: SecretString::from(""),
+                trace_file: None,
+                timeout: None,
+            },
+            Url::parse(&server.url()).unwrap(),
+        )
+        .unwrap();
+        let error = client.billing().redeem_topup_code("voucher").unwrap_err();
+        assert!(error.to_string().contains("API key required"));
+        no_post.assert();
+    }
+
+    #[test]
+    fn lost_receipt_does_not_open_a_second_connection() {
+        // Let the kernel queue connections without ever answering the POST.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let client = HyperCliClient::with_http_builders(
+            ClientConfig {
+                api_base: url.join("agents").unwrap(),
+                api_key: SecretString::from("fixture"),
+                trace_file: None,
+                timeout: None,
+            },
+            url,
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_millis(200)),
+            reqwest::Client::builder().no_proxy(),
+        )
+        .unwrap();
+        let error = client.billing().redeem_topup_code("voucher").unwrap_err();
+        assert!(matches!(error, HyperCliError::Transport(_)));
+        assert!(!format!("{error:?}").contains("voucher"));
+        listener.set_nonblocking(true).unwrap();
+        let _first = listener.accept().unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 
     #[test]
     fn balance_and_transactions_round_trip() {

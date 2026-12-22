@@ -94,11 +94,6 @@ impl<'client> BaseJob<'client> {
         self.client.jobs()
     }
 
-    /// The parent platform credential, shared with wrappers.
-    pub(crate) fn platform_key(&self) -> &secrecy::SecretString {
-        &self.client.api_key
-    }
-
     /// Wait for the job to reach the `running` state through API polling.
     /// Callers must not touch the hostname before this returns true: an
     /// early lookup can cache a transient NXDOMAIN.
@@ -135,7 +130,6 @@ impl<'client> BaseJob<'client> {
     /// One health probe against the service endpoint. Only meaningful once
     /// `wait_for_running` confirmed the job state.
     pub fn check_health(&self) -> Result<bool, HyperCliError> {
-        use secrecy::ExposeSecret;
         let Some(base_url) = self.base_url() else {
             return Ok(false);
         };
@@ -151,11 +145,7 @@ impl<'client> BaseJob<'client> {
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
         // Connection failures read as an unhealthy probe (py catch-all
         // `except Exception: return False`), never a caller-facing error.
-        let response = match probe
-            .get(&endpoint)
-            .bearer_auth(self.client.api_key.expose_secret())
-            .send()
-        {
+        let response = match probe.get(&endpoint).send() {
             Ok(response) => response,
             Err(_) => return Ok(false),
         };
@@ -359,6 +349,20 @@ mod tests {
             .wait_ready(Duration::from_secs(5), Duration::from_millis(10), None)
             .unwrap());
         detail.assert();
+    }
+
+    #[test]
+    fn health_sends_no_platform_credentials() {
+        let mut server = Server::new();
+        let probe = server
+            .mock("GET", "/")
+            .match_header("authorization", mockito::Matcher::Missing)
+            .with_status(200)
+            .create();
+        let client = client(&server);
+        let job = job_record("running", Some(&server.host_with_port()));
+        assert!(BaseJob::new(&client, job).check_health().unwrap());
+        probe.assert();
     }
 
     #[test]

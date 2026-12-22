@@ -27,7 +27,7 @@ export interface RequestOptions {
 }
 
 export type RequestOverrides = Pick<RequestOptions, 'retries' | 'backoff' | 'timeout' | 'signal' | 'retryStatuses' | 'redirect' | 'headers'>;
-type MutationOverrides = RequestOverrides & Pick<RequestOptions, 'singleTransmission'>;
+type MutationOverrides = RequestOverrides & Pick<RequestOptions, 'singleTransmission'> & { trace?: false };
 
 function mutationBody(json: string | undefined): RequestInit & { duplex?: 'half' } {
   if (!getNodeRequire()) return { body: json };
@@ -416,7 +416,7 @@ export class HTTPClient {
       method,
       singleTransmission: options.singleTransmission,
       url: `${this.baseUrl}${path}`,
-      trace: this.traceOf(path),
+      trace: options.trace === false ? undefined : this.traceOf(path),
       headers: { ...this.headers, ...options.headers },
       body,
       timeout: options.timeout ?? this.timeout,

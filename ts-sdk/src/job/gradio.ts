@@ -60,7 +60,7 @@ export class GradioJob extends BaseJob {
   }
 
   override get authHeaders(): Record<string, string> {
-    if (this.useAuth) {
+    if (this.useLb && this.useAuth) {
       if (!this._jobToken) {
         // Note: This is async, but authHeaders is sync - need to call jobToken() first
         throw new Error('Job token not loaded. Call await job.jobToken() first.');

@@ -232,7 +232,7 @@ def test_user_update_patches_api_user(monkeypatch):
     assert calls[-1] == ("/api/user", {"name": "Only Name"})
 
 
-def test_billing_create_stripe_top_up():
+def test_billing_create_top_up_checkout():
     class StubHTTP:
         def __init__(self):
             self.calls = []
@@ -243,13 +243,15 @@ def test_billing_create_stripe_top_up():
 
     http = StubHTTP()
     billing = Billing(http)
-    result = billing.create_stripe_top_up(25.0)
+    result = billing.create_top_up_checkout(25.0)
 
     assert http.calls == [("/api/stripe/top_up", {"amount": 25.0})]
-    assert result["checkout_url"] == "https://stripe.test/cs"
+    assert result.checkout_url == "https://stripe.test/cs"
+    assert result.session_id == "cs_1"
+    assert result.message == "ok"
 
     with pytest.raises(ValueError):
-        billing.create_stripe_top_up(0)
+        billing.create_top_up_checkout(0)
 
 
 def make_agent():

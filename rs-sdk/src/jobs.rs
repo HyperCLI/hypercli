@@ -547,6 +547,12 @@ fn valid_lb_expiry(value: &str) -> bool {
     year != 0 && (1..=last_day).contains(&day)
 }
 
+#[derive(Deserialize)]
+struct LogsResponse {
+    #[serde(default)]
+    logs: String,
+}
+
 /// Blocking client for the jobs product API.
 ///
 /// Obtained through [`HyperCliClient::jobs`]; borrows the client so it shares
@@ -600,6 +606,15 @@ impl JobsClient<'_> {
         Job::from_value(&data)
     }
 
+    pub(crate) async fn stream_job_state(&self, job_id: &str) -> Result<Job, HyperCliError> {
+        let url = self.url(&format!("/{job_id}"));
+        let data = self
+            .client
+            .async_json_with_retry("jobs.get", reqwest::Method::GET, &url, None)
+            .await?;
+        Job::from_value(&data)
+    }
+
     /// List jobs with backend pagination metadata.
     pub fn list_page(&self, filters: &JobListFilters) -> Result<JobListPage, HyperCliError> {
         let url = self.url("");
@@ -649,12 +664,16 @@ impl JobsClient<'_> {
     /// Get a job's logs.
     pub fn logs(&self, job_id: &str) -> Result<String, HyperCliError> {
         let url = self.url(&format!("/{job_id}/logs"));
-        #[derive(Deserialize)]
-        struct LogsResponse {
-            #[serde(default)]
-            logs: String,
-        }
         Ok(self.get_value::<LogsResponse>("jobs.logs", &url, &[])?.logs)
+    }
+
+    pub(crate) async fn stream_log_dump(&self, job_id: &str) -> Result<String, HyperCliError> {
+        let url = self.url(&format!("/{job_id}/logs"));
+        let response: LogsResponse = self
+            .client
+            .async_json_with_retry("jobs.logs", reqwest::Method::GET, &url, None)
+            .await?;
+        Ok(response.logs)
     }
 
     /// Mint a bearer for the job's published HTTPS endpoint, not Director.

@@ -911,7 +911,6 @@ class ComfyUIJob(BaseJob):
     def __init__(self, client: "HyperCLI", job, template: str = None, use_lb: bool = False, use_auth: bool = False):
         super().__init__(client, job)
         self._object_info: dict | None = None
-        self._auth_headers: dict | None = None
         self._job_token: str | None = None
         self.template = template  # Template used to launch this job
         self._use_lb = use_lb  # Using HTTPS load balancer
@@ -942,14 +941,12 @@ class ComfyUIJob(BaseJob):
     @property
     def auth_headers(self) -> dict:
         """Headers for authenticated requests to ComfyUI"""
-        if self.use_auth:
+        if self.use_lb and self.use_auth:
             # Use job-specific token for LB auth
             if not self._job_token:
                 self._job_token = self.client.jobs.token(self.job_id)
             return {"Authorization": f"Bearer {self._job_token}"}
-        else:
-            # Use API key for direct connections
-            return {"Authorization": f"Bearer {self.client._api_key}"}
+        return super().auth_headers
 
     @classmethod
     def create_for_template(
@@ -1616,6 +1613,7 @@ class ComfyUIJob(BaseJob):
             output_dir.mkdir(parents=True, exist_ok=True)
 
         url = f"{self.base_url}/view"
+        secure = httpx.URL(url).scheme == "https"
         params = {"filename": filename, "type": "output"}
         if subfolder:
             params["subfolder"] = subfolder
@@ -1623,7 +1621,8 @@ class ComfyUIJob(BaseJob):
         for attempt in range(retries):
             try:
                 with httpx.Client(timeout=120) as client:
-                    resp = client.get(url, params=params, headers=self.auth_headers)
+                    headers = self.auth_headers if secure else {}
+                    resp = client.get(url, params=params, headers=headers)
                     resp.raise_for_status()
 
                     # Auto-increment filename if exists

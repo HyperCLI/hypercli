@@ -12,7 +12,7 @@ import {
   type DeploymentEvent,
   Deployments,
   type RunnerPresenceEvent,
-  flattenLaunchConfig,
+  getLaunchConfigValue,
   launchConfigHasDesktop,
   attachSlackRelayAgent,
   getSlackInstallStatus,
@@ -3011,17 +3011,14 @@ describe('Agents SDK', () => {
     })).toBe(false);
   });
 
-  it('flattens launch config and exposes desktop capability on agents', () => {
-    const launchConfig = {
-      env: { HYPER_DESKTOP_ENABLED: '0' },
-      routes: { openclaw: { port: 18789, prefix: '' } },
-    };
+  it('reads named and indexed paths directly from a launch config', () => {
+    const config = { routes: { desktop: { port: 3000 } }, command: ['run', '--debug'] };
+    expect(getLaunchConfigValue(config, 'routes.desktop.port')).toBe(3000);
+    expect(getLaunchConfigValue(config, 'command[1]')).toBe('--debug');
+    expect(getLaunchConfigValue(config, 'routes.missing.port')).toBeUndefined();
+  });
 
-    expect(flattenLaunchConfig(launchConfig)).toMatchObject({
-      'env.HYPER_DESKTOP_ENABLED': '0',
-      'routes.openclaw.port': 18789,
-    });
-
+  it('exposes desktop capability on agents', () => {
     const agent = Agent.fromDict({
       id: 'agent-123',
       user_id: 'user-456',

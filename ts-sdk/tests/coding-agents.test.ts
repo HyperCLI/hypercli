@@ -4,12 +4,6 @@ import {
   Agent,
   DEFAULT_AGENT_RUNTIME_SCOPES,
   DEFAULT_BUZZ_AGENT_IMAGE,
-  DEFAULT_BUZZ_CLAUDE_CODE_IMAGE,
-  DEFAULT_BUZZ_CODING_AGENT_IMAGES,
-  DEFAULT_BUZZ_CODEX_IMAGE,
-  DEFAULT_BUZZ_GOOSE_IMAGE,
-  DEFAULT_BUZZ_KIMI_CODE_IMAGE,
-  DEFAULT_BUZZ_OPENCODE_IMAGE,
   DEFAULT_CLAUDE_CODE_IMAGE,
   DEFAULT_CODING_AGENT_IMAGES,
   DEFAULT_CODING_AGENT_SYNC_INCLUDES,
@@ -88,7 +82,7 @@ describe('coding agents', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes explicit generic and Buzz image catalogs', () => {
+  it('publishes the default image for each coding runtime', () => {
     expect(DEFAULT_CODING_AGENT_IMAGES).toEqual({
       'buzz-agent': DEFAULT_BUZZ_AGENT_IMAGE,
       opencode: DEFAULT_OPENCODE_IMAGE,
@@ -98,16 +92,6 @@ describe('coding agents', () => {
       'kimi-code': DEFAULT_KIMI_CODE_IMAGE,
       pi: DEFAULT_PI_IMAGE,
     });
-    expect(DEFAULT_BUZZ_CODING_AGENT_IMAGES).toEqual({
-      'buzz-agent': DEFAULT_BUZZ_AGENT_IMAGE,
-      opencode: DEFAULT_BUZZ_OPENCODE_IMAGE,
-      codex: DEFAULT_BUZZ_CODEX_IMAGE,
-      'claude-code': DEFAULT_BUZZ_CLAUDE_CODE_IMAGE,
-      goose: DEFAULT_BUZZ_GOOSE_IMAGE,
-      'kimi-code': DEFAULT_BUZZ_KIMI_CODE_IMAGE,
-      pi: DEFAULT_PI_IMAGE,
-    });
-    expect(DEFAULT_BUZZ_CODING_AGENT_IMAGES).toEqual(DEFAULT_CODING_AGENT_IMAGES);
   });
 
   it.each([
@@ -361,11 +345,11 @@ describe('coding agents', () => {
 
   it.each([
     ['buzz-agent', DEFAULT_BUZZ_AGENT_IMAGE],
-    ['opencode', DEFAULT_BUZZ_OPENCODE_IMAGE],
-    ['codex', DEFAULT_BUZZ_CODEX_IMAGE],
-    ['claude-code', DEFAULT_BUZZ_CLAUDE_CODE_IMAGE],
-    ['goose', DEFAULT_BUZZ_GOOSE_IMAGE],
-    ['kimi-code', DEFAULT_BUZZ_KIMI_CODE_IMAGE],
+    ['opencode', DEFAULT_OPENCODE_IMAGE],
+    ['codex', DEFAULT_CODEX_IMAGE],
+    ['claude-code', DEFAULT_CLAUDE_CODE_IMAGE],
+    ['goose', DEFAULT_GOOSE_IMAGE],
+    ['kimi-code', DEFAULT_KIMI_CODE_IMAGE],
   ] as const)('uses the runtime default image for Buzz launch %s', async (runtime, image) => {
     const post = vi.fn().mockResolvedValue(response(runtime));
     const deployments = new Deployments(

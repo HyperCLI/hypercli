@@ -71,6 +71,11 @@ const TRANSPORT_RETRY_ATTEMPTS: u32 = 3;
 /// 1x, attempt 2 waits 2x), matching the Python SDK.
 const TRANSPORT_RETRY_BACKOFF: Duration = Duration::from_secs(1);
 
+/// A lost response does not imply the server rejected a mutation.
+fn is_retryable_read(method: &reqwest::Method) -> bool {
+    matches!(*method, reqwest::Method::GET | reqwest::Method::HEAD)
+}
+
 /// Retry pre-response transport failures (connect/proxy/timeout), mirroring
 /// the Python SDK's retryable `httpx` exception set. Anything else (decode
 /// errors, TLS policy rejections, invalid headers) is returned immediately.
@@ -210,6 +215,9 @@ pub enum HyperCliError {
     Transport(String),
     #[error("HyperCLI returned HTTP {0}")]
     Status(StatusCode),
+    /// The server may have committed the credit before the error.
+    #[error("HTTP {0}: top-up outcome unknown; check balance and transactions before retrying")]
+    TopUpOutcomeUnknown(StatusCode),
     /// A fixed runner-file error code. Arbitrary upstream detail is never echoed.
     #[error("HyperCLI file operation returned HTTP {status}: {code}")]
     FileStatus {
@@ -223,7 +231,7 @@ pub enum HyperCliError {
 impl HyperCliError {
     pub fn status(&self) -> Option<StatusCode> {
         match self {
-            Self::Status(status) => Some(*status),
+            Self::Status(status) | Self::TopUpOutcomeUnknown(status) => Some(*status),
             Self::FileStatus { status, .. } => Some(*status),
             _ => None,
         }
@@ -1728,13 +1736,7 @@ impl HyperCliClient {
             .send()
             .await
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
-        if !response.status().is_success() {
-            return Err(HyperCliError::Status(response.status()));
-        }
-        response
-            .json()
-            .await
-            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
+        decode_async_json(response).await
     }
 
     async fn async_post_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HyperCliError> {
@@ -1745,13 +1747,7 @@ impl HyperCliClient {
             .send()
             .await
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
-        if !response.status().is_success() {
-            return Err(HyperCliError::Status(response.status()));
-        }
-        response
-            .json()
-            .await
-            .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
+        decode_async_json(response).await
     }
 
     async fn create_deployment_event_token(
@@ -3558,14 +3554,7 @@ impl HyperCliClient {
             Some(request),
             builder,
         )?;
-        let token = response.into_token()?;
-        // No `self` escape hatch: the backend's shell-token route binds
-        // `agent_id` to a UUID path parameter, so "self" never reaches it and
-        // skipping the identity check for it would only weaken this guard.
-        if token.agent_id != deployment_id || token.dry_run {
-            return Err(RuntimeAuthError::InvalidShellToken);
-        }
-        Ok(token)
+        response.into_token(deployment_id)
     }
 
     /// Start the fixed native-login wrapper in an authenticated remote PTY.
@@ -3575,7 +3564,16 @@ impl HyperCliClient {
         runtime: NativeRuntime,
         challenge_timeout: std::time::Duration,
     ) -> Result<RuntimeLoginSession, RuntimeAuthError> {
-        let token = self.create_runtime_shell_token(deployment_id, Some("/bin/bash"))?;
+        let url = self.endpoint(&format!("deployments/{deployment_id}/shell/token"));
+        let response: RuntimeShellTokenResponse = self
+            .async_json_with_retry(
+                "create_runtime_shell_token",
+                reqwest::Method::POST,
+                &url,
+                Some(json!({"shell": "/bin/bash"})),
+            )
+            .await?;
+        let token = response.into_token(deployment_id)?;
         RuntimeLoginSession::connect(token, runtime, challenge_timeout).await
     }
 
@@ -3648,10 +3646,7 @@ impl HyperCliClient {
     ) -> Result<reqwest::blocking::Response, reqwest::Error> {
         let (client, request) = builder.build_split();
         let mut current = request?;
-        if !matches!(
-            *current.method(),
-            reqwest::Method::GET | reqwest::Method::HEAD
-        ) {
+        if !is_retryable_read(current.method()) {
             return client.execute(current);
         }
         let mut attempts_used = 0u32;
@@ -3675,6 +3670,57 @@ impl HyperCliClient {
                 }
             }
         }
+    }
+
+    /// Traced async REST calls for job log streaming and runtime login.
+    /// Only reads may retry, and only before a response arrives.
+    pub(crate) async fn async_json_with_retry<T: DeserializeOwned>(
+        &self,
+        operation: &str,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<Value>,
+    ) -> Result<T, HyperCliError> {
+        let started = Instant::now();
+        let mut attempt = 1;
+        let mut status = None;
+        let mut headers = BTreeMap::new();
+        let result = loop {
+            let mut request = self
+                .async_http
+                .request(method.clone(), url)
+                .bearer_auth(self.api_key.expose_secret());
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            match request.send().await {
+                Err(error)
+                    if is_retryable_read(&method)
+                        && attempt < TRANSPORT_RETRY_ATTEMPTS
+                        && transport_error_is_retryable(&error) =>
+                {
+                    tokio::time::sleep(TRANSPORT_RETRY_BACKOFF * attempt).await;
+                    attempt += 1;
+                }
+                Err(error) => break Err(HyperCliError::Transport(error.to_string())),
+                Ok(response) => {
+                    status = Some(response.status());
+                    headers = safe_trace_headers(response.headers());
+                    break decode_async_json(response).await;
+                }
+            }
+        };
+        self.trace_http(
+            operation,
+            method.as_str(),
+            url,
+            body.as_ref(),
+            started,
+            status,
+            headers,
+            result.as_ref().map(|_| ()),
+        );
+        result
     }
 
     pub(crate) fn send_json<T: DeserializeOwned>(
@@ -3776,10 +3822,22 @@ impl HyperCliError {
     fn outcome(&self) -> &'static str {
         match self {
             Self::Transport(_) => "transport_error",
-            Self::Status(_) | Self::FileStatus { .. } => "http_error",
+            Self::Status(_) | Self::TopUpOutcomeUnknown(_) | Self::FileStatus { .. } => "http_error",
             Self::InvalidResponse(_) => "decode_error",
         }
     }
+}
+
+async fn decode_async_json<T: DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, HyperCliError> {
+    if !response.status().is_success() {
+        return Err(HyperCliError::Status(response.status()));
+    }
+    response
+        .json()
+        .await
+        .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
 }
 
 fn decode_json<T: serde::de::DeserializeOwned>(
@@ -3831,6 +3889,10 @@ fn json_type_name(value: &serde_json::Value) -> &'static str {
 }
 
 fn trace_headers(response: &reqwest::blocking::Response) -> BTreeMap<String, String> {
+    safe_trace_headers(response.headers())
+}
+
+fn safe_trace_headers(headers: &reqwest::header::HeaderMap) -> BTreeMap<String, String> {
     const SAFE_HEADERS: [&str; 4] = [
         "content-type",
         "content-length",
@@ -3840,8 +3902,7 @@ fn trace_headers(response: &reqwest::blocking::Response) -> BTreeMap<String, Str
     SAFE_HEADERS
         .into_iter()
         .filter_map(|name| {
-            response
-                .headers()
+            headers
                 .get(name)
                 .and_then(|value| value.to_str().ok())
                 .map(|value| (name.to_owned(), value.to_owned()))
@@ -7367,6 +7428,77 @@ mod tests {
         // satisfy a two-read streak.
         assert_eq!(*attempts.lock().unwrap(), 4);
         assert!(outcomes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn response_timeout_retries_job_reads_but_never_replays_runtime_login() {
+        let mut server = Server::new_async().await;
+        let base = server.url();
+        let client = tokio::task::spawn_blocking(move || {
+            HyperCliClient::new_with_product_api_base(
+                ClientConfig {
+                    api_base: Url::parse(&format!("{base}/agents")).unwrap(),
+                    api_key: SecretString::from("synthetic"),
+                    trace_file: None,
+                    timeout: Some(Duration::from_millis(250)),
+                },
+                Url::parse(&base).unwrap(),
+            )
+            .unwrap()
+        })
+        .await
+        .unwrap();
+        // Accept each request but withhold response headers beyond the deadline.
+        let delayed = |_: &mockito::Request| {
+            std::thread::sleep(Duration::from_millis(500));
+            b"{}".to_vec()
+        };
+        let token = server
+            .mock("POST", "/agents/deployments/agent/shell/token")
+            .match_body(Matcher::Json(json!({"shell": "/bin/bash"})))
+            .with_body_from_request(delayed)
+            .expect(1)
+            .create_async()
+            .await;
+        let state = server
+            .mock("GET", "/api/jobs/job")
+            .with_body_from_request(delayed)
+            .expect(3)
+            .create_async()
+            .await;
+        let login = client
+            .start_runtime_login("agent", NativeRuntime::Codex, Duration::from_secs(1))
+            .await;
+        assert!(matches!(
+            login,
+            Err(RuntimeAuthError::Api(HyperCliError::Transport(_)))
+        ));
+        token.assert_async().await;
+        let logs = client.jobs().stream_logs("job", |_| {}).await;
+        assert!(matches!(logs, Err(HyperCliError::Transport(_))));
+        state.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn runtime_login_checks_token_identity_and_dry_run_before_connecting() {
+        let mut server = Server::new_async().await;
+        let client = client_for_async_test(&server).await;
+        for (agent_id, dry_run) in [("other", false), ("agent", true)] {
+            let token = server
+                .mock("POST", "/agents/deployments/agent/shell/token")
+                .match_header("authorization", "Bearer test-credential")
+                .match_body(Matcher::Json(json!({"shell": "/bin/bash"})))
+                .with_body(json!({
+                    "agent_id": agent_id, "dry_run": dry_run, "token": "fixture",
+                    "expires_at": "2026-08-05T12:00:00Z", "ws_url": "ws://127.0.0.1:0/ws/shell/agent"
+                }).to_string())
+                .create_async().await;
+            let result = client
+                .start_runtime_login("agent", NativeRuntime::Codex, Duration::from_secs(1))
+                .await;
+            assert!(matches!(result, Err(RuntimeAuthError::InvalidShellToken)));
+            token.assert_async().await;
+        }
     }
 
     #[test]

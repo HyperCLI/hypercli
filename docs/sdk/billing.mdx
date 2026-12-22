@@ -3,10 +3,13 @@ title: Billing
 description: Check balances and inspect transaction history from the Python SDK.
 ---
 
-`client.billing` covers wallet balances and ledger-style transaction history.
+`client.billing` covers wallet balances, top-ups, and transaction history.
+Use `checkout = client.billing.create_top_up_checkout(amount)` to start
+a Stripe checkout in USD (minimum $0.50). Direct the user to `checkout.checkout_url`.
+The returned `TopUpCheckoutSession` also includes `session_id` and `message`;
+creating a session does not confirm payment.
 
-HyperCLI plan billing is exposed separately through the Agents API. The current
-Python SDK surfaces are split between `client.agent` and `client.deployments`:
+Use `client.agent` for plan billing:
 
 - `client.agent.subscriptions()`
   recurring billing objects, including `cancel_at_period_end`
@@ -20,7 +23,7 @@ Python SDK surfaces are split between `client.agent` and `client.deployments`:
   schedule a recurring Stripe subscription for cancellation at period end
 - `client.agent.update_subscription(subscription_id, plan_id=..., quantity=1)`
   change a recurring subscription using one canonical plan and quantity
-- `client.deployments.redeem_grant_code(code, extend_existing=...)`
+- `client.agent.redeem_grant_code(code, extend_existing=...)`
   apply an activation-code grant
 - `client.agent.purchase_entitlement_from_balance(...)`
   charge Orchestra balance and apply the resulting grant
@@ -29,6 +32,19 @@ Concrete entitlement items are included in
 `subscription_summary().entitlement_items`. Subscription updates use one
 canonical `plan_id` and a positive `quantity`; use the dedicated cancellation
 method to cancel at period end.
+
+## Redeem a top-up code
+
+`client.billing.redeem_topup_code(code)` submits one credit for the authenticated
+account. Keep the code private. The receipt includes `transaction_id`, integer
+`amount_units`, the six-decimal string `amount_usd`, and `new_balance`.
+The SDK validates the two owner IDs internally and omits both from the receipt.
+
+The SDKs check each USD string against its integer micro-dollar amount.
+At large values, the service's floating-point formatting can lose precision.
+The SDKs reject inconsistent receipts even when the credit has already settled.
+After a missing or invalid receipt, transport failure, or HTTP 5xx, check the
+account's balance and transaction history before attempting another redemption.
 
 ## Balance
 

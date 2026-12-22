@@ -41,8 +41,8 @@ class BaseJob:
 
     @property
     def auth_headers(self) -> dict:
-        """Headers for authenticated requests. Override in subclasses for custom auth."""
-        return {"Authorization": f"Bearer {self.client._api_key}"}
+        """Workload requests never inherit the platform credential."""
+        return {}
 
     @classmethod
     def get_running(cls, client: "HyperCLI", image_filter: str = None) -> "BaseJob | None":

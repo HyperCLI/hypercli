@@ -2476,18 +2476,6 @@ def _validate_exec_result(data: object) -> ExecResult:
     raise RuntimeError("Agent exec WebSocket returned an invalid result frame")
 
 
-def is_agent_transitional_state(state: str) -> bool:
-    """Return whether a known public state represents work in progress."""
-
-    return str(state or "").upper() in AGENT_TRANSITIONAL_STATES
-
-
-def is_agent_runtime_inactive_state(state: str) -> bool:
-    """Return whether a known public state has no live runtime slot."""
-
-    return str(state or "").upper() in AGENT_RUNTIME_INACTIVE_STATES
-
-
 def is_agent_delete_offerable(agent: object) -> bool:
     """Whether an owner DELETE is worth offering for this Agent.
 
@@ -2986,29 +2974,27 @@ class Deployments:
         during explicit cold restore.
         """
         _reject_reserved_size(size, config)
-        launch_options: dict[str, Any] = {
-            "env": env,
-            "secrets": secrets,
-            "routes": routes,
-            "cors": cors,
-            "command": command,
-            "entrypoint": entrypoint,
-            "image": image,
-            "sync_root": sync_root,
-            "sync_include": sync_include,
-            "sync_exclude": sync_exclude,
-            "sync_uid": sync_uid,
-            "sync_gid": sync_gid,
-            "registry_url": registry_url,
-            "registry_auth": registry_auth,
-            "restart": restart,
-            "runtime_scopes": runtime_scopes,
-            "docker": docker,
-            "executor": executor,
-        }
-        launch_payload = _build_agent_launch(config, **launch_options)
-        complete_launch = _build_agent_launch(config, _complete=True, **launch_options)
-        body: dict = {**launch_payload}
+        body = _build_agent_launch(
+            config,
+            env=env,
+            secrets=secrets,
+            routes=routes,
+            cors=cors,
+            command=command,
+            entrypoint=entrypoint,
+            image=image,
+            sync_root=sync_root,
+            sync_include=sync_include,
+            sync_exclude=sync_exclude,
+            sync_uid=sync_uid,
+            sync_gid=sync_gid,
+            registry_url=registry_url,
+            registry_auth=registry_auth,
+            restart=restart,
+            runtime_scopes=runtime_scopes,
+            docker=docker,
+            executor=executor,
+        )
         if dry_run:
             body["dry_run"] = True
         if name:
@@ -3028,10 +3014,7 @@ class Deployments:
         if runner is not None:
             body["runner"] = _build_runner_target(runner)
         data = self._post(AGENTS_API_PREFIX, json=body)
-        agent = self._hydrate_agent(data)
-        agent.__dict__["_submitted_launch_config"] = complete_launch
-        return agent
-
+        return self._hydrate_agent(data)
 
     def create_agent(
         self,
@@ -4909,18 +4892,6 @@ class Deployments:
         if mode not in ("ask", "auto", "none"):
             raise ValueError("mode must be one of ask, auto, none")
         return self.update_session(platform_session_id, mode=mode)
-
-    def redeem_grant_code(self, code: str, *, extend_existing: bool | None = None) -> dict:
-        """Redeem a promo/activation grant code via POST /billing/grants/redeem.
-
-        Returns the applied grant plus the resulting entitlement. Codes create
-        new entitlements by default; pass ``extend_existing=True`` only for
-        renewal/extension behavior.
-        """
-        payload: dict[str, Any] = {"code": str(code)}
-        if extend_existing is not None:
-            payload["extend_existing"] = bool(extend_existing)
-        return self._post("/billing/grants/redeem", json=payload)
 
     def logs_token(self, agent_id: str) -> dict:
         """Mint a short-lived token for backend log streaming."""

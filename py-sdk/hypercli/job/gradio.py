@@ -48,10 +48,8 @@ class GradioJob(BaseJob):
     @property
     def auth_headers(self) -> dict:
         """Headers for authenticated requests"""
-        if self.use_auth:
-            if not self._job_token:
-                self._job_token = self.client.jobs.token(self.job_id)
-            return {"Authorization": f"Bearer {self._job_token}"}
+        if self.use_lb and self.use_auth:
+            return {"Authorization": f"Bearer {self.job_token}"}
         return super().auth_headers
 
     @property
