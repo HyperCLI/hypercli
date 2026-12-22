@@ -1436,9 +1436,19 @@ impl WorkspacesApiClient {
         options: Option<WaitUntilProcessedOptions>,
     ) -> Result<WorkspaceFile, WorkspacesApiError> {
         let options = options.unwrap_or_default();
-        let started = std::time::Instant::now();
-        while started.elapsed() < options.timeout {
-            let file = self.get_file(workspace_ref, file_ref).await?;
+        let started = tokio::time::Instant::now();
+        let remaining = || options.timeout.saturating_sub(started.elapsed());
+        loop {
+            let budget = remaining();
+            if budget.is_zero() {
+                break;
+            }
+            let result = tokio::time::timeout(budget, self.get_file(workspace_ref, file_ref)).await;
+            // Tokio can return a ready response on the same poll as expiry.
+            let file = match result {
+                Ok(response) if !remaining().is_zero() => response?,
+                _ => break,
+            };
             if file.file_state == "processed"
                 && file.processing_state.as_deref() == Some("processed")
             {
@@ -1453,7 +1463,7 @@ impl WorkspacesApiClient {
                     file.processing_state.as_deref().unwrap_or("unknown"),
                 )));
             }
-            tokio::time::sleep(options.poll_interval).await;
+            tokio::time::sleep(options.poll_interval.min(remaining())).await;
         }
         Err(WorkspacesApiError::InvalidResponse(format!(
             "Shared knowledge file {file_ref} did not process within {}ms",
@@ -2782,6 +2792,49 @@ mod tests {
             .unwrap();
         assert_eq!(file.path, "docs/source.md");
         mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn wait_deadline_bounds_poll_sleep_and_in_flight_get() {
+        for slow_get in [false, true] {
+            let mut server = Server::new_async().await;
+            let mock = server
+                .mock("GET", "/demo/files/f")
+                .with_body_from_request(move |_| {
+                    if slow_get {
+                        std::thread::sleep(Duration::from_secs(1));
+                        br#"{"file_state":"processed","processing_state":"processed"}"#.to_vec()
+                    } else {
+                        br#"{"file_state":"processing"}"#.to_vec()
+                    }
+                })
+                .expect(1)
+                .create_async()
+                .await;
+            let api = client(&server);
+            let started = std::time::Instant::now();
+            let error = api
+                .wait_until_processed(
+                    "demo",
+                    "f",
+                    Some(WaitUntilProcessedOptions {
+                        timeout: Duration::from_millis(200),
+                        poll_interval: Duration::from_secs(1),
+                    }),
+                )
+                .await
+                .unwrap_err();
+            let elapsed = started.elapsed();
+            assert_eq!(
+                error.to_string(),
+                "workspaces returned an invalid response: Shared knowledge file f did not process within 200ms"
+            );
+            assert!(
+                (Duration::from_millis(200)..Duration::from_millis(850)).contains(&elapsed),
+                "slow_get={slow_get}, elapsed={elapsed:?}"
+            );
+            mock.assert_async().await;
+        }
     }
 
     #[tokio::test]
