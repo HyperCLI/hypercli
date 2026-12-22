@@ -60,6 +60,14 @@ type DeploymentEventSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub const DEFAULT_HOSTNAME_SETTLE_DELAY: Duration = Duration::from_secs(15);
 const DEFAULT_DEPLOYMENT_STATE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
+/// REST observations from [`HyperCliClient::wait_deployment_state_confirmed`].
+#[derive(Debug)]
+pub enum DeploymentWaitOutcome {
+    Matched(Box<Deployment>),
+    Failed(String),
+    Deadline { last_state: Option<String> },
+}
+
 /// Default per-request HTTP timeout, shared with the Python and TypeScript
 /// SDKs. Overridable per client through [`ClientConfig::timeout`] or
 /// [`HyperCliClient::new_with_timeout`].
@@ -2140,6 +2148,99 @@ impl HyperCliClient {
             }
             Ok(None)
         };
+        if let Some(row) = self
+            .poll_deployment_state(deployment_id, timeout, poll_interval, check)
+            .await?
+        {
+            return Ok(row);
+        }
+        // Existing callers retain the ordinary HTTP timeout for their final GET.
+        check(
+            self.async_get_json(&format!("deployments/{deployment_id}"))
+                .await?,
+        )?
+        .ok_or_else(|| HyperCliError::Transport("deployment wait timed out".to_owned()))
+    }
+
+    /// Observe one target state, confirming a failure on two consecutive
+    /// identical reads or on the final read. Events only prompt a REST read.
+    /// The final read has at most five seconds beyond the polling deadline.
+    /// Service errors and invalid observations are returned immediately.
+    pub async fn wait_deployment_state_confirmed(
+        &self,
+        deployment_id: &str,
+        target: &str,
+        failure_states: &[&str],
+        timeout: Duration,
+        poll_interval: Duration,
+    ) -> Result<DeploymentWaitOutcome, HyperCliError> {
+        if deployment_id.is_empty()
+            || !deployment_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || target.trim().is_empty()
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid deployment identity or target state".into(),
+            ));
+        }
+        let mut last_state: Option<String> = None;
+        let mut check = |row: Deployment, final_read: bool| {
+            if !row.id.eq_ignore_ascii_case(deployment_id) || row.state.trim().is_empty() {
+                return Err(HyperCliError::InvalidResponse(
+                    "invalid deployment identity or state".into(),
+                ));
+            }
+            if row.state.eq_ignore_ascii_case(target) {
+                return Ok(Some(DeploymentWaitOutcome::Matched(Box::new(row))));
+            }
+            if failure_states
+                .iter()
+                .any(|s| row.state.eq_ignore_ascii_case(s))
+                && (final_read
+                    || last_state
+                        .as_ref()
+                        .is_some_and(|s| row.state.eq_ignore_ascii_case(s)))
+            {
+                return Ok(Some(DeploymentWaitOutcome::Failed(row.state)));
+            }
+            last_state = Some(row.state);
+            Ok(None)
+        };
+        let final_deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .and_then(|t| t.checked_add(Duration::from_secs(5)))
+            .ok_or_else(|| HyperCliError::InvalidResponse("deployment timeout too large".into()))?;
+        // A positive fractional timeout can round to zero milliseconds.
+        // In that case the final observation is the only request.
+        if !timeout.is_zero() {
+            if let Some(outcome) = self
+                .poll_deployment_state(deployment_id, timeout, poll_interval, |row| {
+                    check(row, false)
+                })
+                .await?
+            {
+                return Ok(outcome);
+            }
+        }
+        let path = format!("deployments/{deployment_id}");
+        if let Ok(result) =
+            tokio::time::timeout_at(final_deadline, self.async_get_json(&path)).await
+        {
+            if let Some(outcome) = check(result?, true)? {
+                return Ok(outcome);
+            }
+        }
+        Ok(DeploymentWaitOutcome::Deadline { last_state })
+    }
+
+    async fn poll_deployment_state<T>(
+        &self,
+        deployment_id: &str,
+        timeout: Duration,
+        poll_interval: Duration,
+        mut check: impl FnMut(Deployment) -> Result<Option<T>, HyperCliError>,
+    ) -> Result<Option<T>, HyperCliError> {
         let effective_poll_interval = if poll_interval.is_zero() {
             Duration::from_millis(1)
         } else {
@@ -2240,20 +2341,7 @@ impl HyperCliClient {
             }
         })
         .await;
-        match waited {
-            Ok(result) => result,
-            Err(_) => {
-                if let Some(deployment) = check(
-                    self.async_get_json(&format!("deployments/{deployment_id}"))
-                        .await?,
-                )? {
-                    return Ok(deployment);
-                }
-                Err(HyperCliError::Transport(
-                    "deployment wait timed out".to_owned(),
-                ))
-            }
-        }
+        waited.ok().transpose()
     }
 
     /// Whether this owner's Atlas slot is designated
@@ -5506,6 +5594,147 @@ mod tests {
             "Workspace namespace never became ready",
         )
         .await;
+    }
+
+    #[test]
+    fn confirmed_wait_rechecks_failure_and_validates_each_observation() {
+        let rt = runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for (states, expected) in [
+            (
+                &["STOPPED", "STARTING", "STOPPED", "FAILED", "running"][..],
+                "running",
+            ),
+            (&["STOPPED", "stopped"], "stopped"),
+            (&["STARTING", "wrong"], "invalid"),
+            (&["FAILED", " "], "invalid"),
+        ] {
+            let mut server = Server::new();
+            let token = server
+                .mock("POST", "/agents/deployments/events/token")
+                .with_status(503)
+                .expect_at_least(1)
+                .create();
+            let reads: Vec<_> = states
+                .iter()
+                .map(|&state| {
+                    let row = if state == "wrong" {
+                        json!({"id":"other","state":"RUNNING"})
+                    } else {
+                        json!({"id":"a","state":state})
+                    };
+                    server
+                        .mock("GET", "/agents/deployments/a")
+                        .with_body(row.to_string())
+                        .expect(1)
+                        .create()
+                })
+                .collect();
+            let result = rt.block_on(client(&server).wait_deployment_state_confirmed(
+                "a",
+                "RUNNING",
+                &["STOPPED", "FAILED"],
+                Duration::from_secs(3),
+                Duration::from_millis(50),
+            ));
+            match result {
+                Ok(DeploymentWaitOutcome::Matched(row)) => assert_eq!(row.state, expected),
+                Ok(DeploymentWaitOutcome::Failed(state)) => assert_eq!(state, expected),
+                Err(HyperCliError::InvalidResponse(_)) => assert_eq!(expected, "invalid"),
+                other => panic!("unexpected outcome {other:?}"),
+            }
+            token.assert();
+            for read in reads {
+                read.assert();
+            }
+        }
+    }
+
+    #[test]
+    fn confirmed_wait_final_observation_is_authoritative() {
+        let rt = runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for state in ["RUNNING", "FAILED", "STARTING", "wrong", " "] {
+            let mut server = Server::new();
+            let first = server
+                .mock("GET", "/agents/deployments/a")
+                .with_body(r#"{"id":"a","state":"CREATING"}"#)
+                .expect(1)
+                .create();
+            let last = server
+                .mock("GET", "/agents/deployments/a")
+                .with_body(
+                    json!({"id":if state=="wrong" {"b"} else {"a"}, "state":state}).to_string(),
+                )
+                .expect(1)
+                .create();
+            let result = rt.block_on(client(&server).wait_deployment_state_confirmed(
+                "a",
+                "RUNNING",
+                &["FAILED"],
+                Duration::from_millis(100),
+                Duration::from_secs(1),
+            ));
+            match result {
+                Ok(DeploymentWaitOutcome::Matched(_)) => assert_eq!(state, "RUNNING"),
+                Ok(DeploymentWaitOutcome::Failed(s)) => assert_eq!(s, "FAILED"),
+                Ok(DeploymentWaitOutcome::Deadline { last_state }) => {
+                    assert_eq!(last_state.as_deref(), Some("STARTING"))
+                }
+                Err(HyperCliError::InvalidResponse(_)) => assert!(matches!(state, "wrong" | " ")),
+                other => panic!("unexpected outcome {other:?}"),
+            }
+            first.assert();
+            last.assert();
+        }
+    }
+
+    #[test]
+    fn confirmed_wait_caps_stalled_final_read() {
+        let mut server = Server::new();
+        let first = server
+            .mock("GET", "/agents/deployments/a")
+            .with_body(r#"{"id":"a","state":"STARTING"}"#)
+            .expect(1)
+            .create();
+        let (release, stalled) = std::sync::mpsc::channel::<()>();
+        let stalled = Mutex::new(stalled);
+        let last = server
+            .mock("GET", "/agents/deployments/a")
+            .with_chunked_body(move |writer| {
+                let _ = stalled
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10));
+                writer.write_all(br#"{"id":"a","state":"RUNNING"}"#)
+            })
+            .expect(1)
+            .create();
+        let rt = runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = client(&server);
+        let start = Instant::now();
+        let result = rt.block_on(client.wait_deployment_state_confirmed(
+            "a",
+            "RUNNING",
+            &[],
+            Duration::from_millis(100),
+            Duration::from_secs(1),
+        ));
+        let elapsed = start.elapsed();
+        let _ = release.send(());
+        assert!((Duration::from_secs(5)..Duration::from_secs(7)).contains(&elapsed));
+        assert!(
+            matches!(result, Ok(DeploymentWaitOutcome::Deadline { last_state: Some(s) }) if s=="STARTING")
+        );
+        first.assert();
+        last.assert();
     }
 
     #[tokio::test(flavor = "multi_thread")]

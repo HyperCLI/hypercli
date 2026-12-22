@@ -84,9 +84,10 @@ pub use billing::{
 pub use channels::normalize_slack_relay_base_url;
 pub use chat_integrations::{build_chat_integration_config, ChatIntegrationLaunchConfig};
 pub use client::{
-    build_browser_desktop_url, DeploymentLogsSubscribeOptions, FileApiReadyOptions, HyperCliClient,
-    HyperCliError, AGENT_FILE_READ_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES,
-    DEFAULT_HOSTNAME_SETTLE_DELAY, DEFAULT_REQUEST_TIMEOUT, RUNNER_FILE_MAX_BYTES,
+    build_browser_desktop_url, DeploymentLogsSubscribeOptions, DeploymentWaitOutcome,
+    FileApiReadyOptions, HyperCliClient, HyperCliError, AGENT_FILE_READ_MAX_BYTES,
+    AGENT_FILE_WRITE_MAX_BYTES, DEFAULT_HOSTNAME_SETTLE_DELAY, DEFAULT_REQUEST_TIMEOUT,
+    RUNNER_FILE_MAX_BYTES,
 };
 pub use comfyui::{
     apply_graph_modes, apply_params, expand_subgraphs, find_node, find_nodes, graph_to_api,
