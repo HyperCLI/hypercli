@@ -16,6 +16,248 @@ fn client(server: &Server) -> HyperCliClient {
 }
 
 #[test]
+fn child_pages_and_budgets_cannot_fabricate_absence() {
+    let mut server = Server::new();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let rooms = client.rooms();
+        for value in [
+            json!({}),
+            json!({"items":null}),
+            json!({"items":[],"next_cursor":42}),
+            json!({"items":[],"next_cursor":false}),
+        ] {
+            let mock = server
+                .mock("GET", "/agents/rooms/r/sessions")
+                .with_body(value.to_string())
+                .create();
+            assert!(rooms.list_room_sessions("r", None).await.is_err());
+            mock.assert();
+        }
+        for key in [
+            "agent_turn_limit",
+            "token_limit",
+            "effective_token_limit",
+            "effective_agent_turn_limit",
+        ] {
+            let mut value = json!({
+                "agent_turn_limit":null, "token_limit":null,
+                "effective_token_limit":null, "effective_agent_turn_limit":0
+            });
+            value.as_object_mut().unwrap().remove(key);
+            let mock = server
+                .mock("GET", "/agents/sessions/c/budgets")
+                .with_body(value.to_string())
+                .create();
+            assert!(rooms.get_session_budgets("c").await.is_err());
+            mock.assert();
+            let patch = server
+                .mock("PATCH", "/agents/sessions/c/budgets")
+                .with_body(value.to_string())
+                .create();
+            let changes = super::SessionBudgetPatch {
+                token_limit: Some(None),
+                agent_turn_limit: None,
+            };
+            assert!(rooms.update_session_budgets("c", &changes).await.is_err());
+            patch.assert();
+        }
+    });
+}
+
+#[test]
+fn budgets_are_required_only_on_visible_records() {
+    let parent =
+        json!({"id":"r","status":"live","rules":[],"token_limit":null,"agent_turn_limit":0});
+    let joined = json!({"id":"c","room_id":"r","title":null,"has_access":true,"token_limit":0,"agent_turn_limit":null});
+    let detail = json!({"id":"c","room_id":"r","session_id":"c","kind":"room","status":"live",
+        "agents":[],"users":[],"rules":[],"setup_revision":1,"token_limit":0,"agent_turn_limit":4,
+        "configured_token_limit":0,"configured_agent_turn_limit":null});
+    let room = super::room_parent_from_wire(parent.as_object().unwrap()).unwrap();
+    assert_eq!((room.token_limit, room.agent_turn_limit), (None, Some(0)));
+    let child = super::RoomsClient::child(joined.as_object().unwrap(), "r").unwrap();
+    assert_eq!((child.token_limit, child.agent_turn_limit), (Some(0), None));
+    let record = super::room_record_from_wire(detail.as_object().unwrap()).unwrap();
+    assert_eq!((record.token_limit, record.agent_turn_limit), (Some(0), 4));
+    assert_eq!(
+        (
+            record.configured_token_limit,
+            record.configured_agent_turn_limit
+        ),
+        (Some(0), None)
+    );
+    for key in ["token_limit", "agent_turn_limit"] {
+        let mut bad = parent.clone();
+        bad.as_object_mut().unwrap().remove(key);
+        assert!(super::room_parent_from_wire(bad.as_object().unwrap()).is_err());
+        let mut bad = joined.clone();
+        bad.as_object_mut().unwrap().remove(key);
+        assert!(super::RoomsClient::child(bad.as_object().unwrap(), "r").is_err());
+        bad.as_object_mut().unwrap().remove("has_access");
+        assert!(super::RoomsClient::child(bad.as_object().unwrap(), "r").is_err());
+    }
+    for key in [
+        "token_limit",
+        "agent_turn_limit",
+        "configured_token_limit",
+        "configured_agent_turn_limit",
+    ] {
+        let mut bad = detail.clone();
+        bad.as_object_mut().unwrap().remove(key);
+        assert!(super::room_record_from_wire(bad.as_object().unwrap()).is_err());
+    }
+    let sparse = json!({"id":"c","room_id":"r","title":null,"has_access":false});
+    let child = super::RoomsClient::child(sparse.as_object().unwrap(), "r").unwrap();
+    assert_eq!(
+        (child.has_access, child.token_limit, child.agent_turn_limit),
+        (Some(false), None, None)
+    );
+}
+
+#[test]
+fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
+    let mut server = Server::new();
+    let client = client(&server);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rooms = client.rooms();
+    let path = "/agents/sessions/c/grants/g";
+    let mut period = json!({"id":"g","session_id":"c","subject_type":"agent","subject_id":"a",
+        "role":"member","created_at":"2026-01-01","created_by_type":"user","created_by_id":"creator"});
+    let subject = super::RoomGrantSubject {
+        subject_type: "agent",
+        subject_id: "a",
+        member_grant_id: Some("p"),
+    };
+    for binding in [
+        json!("other"),
+        json!(null),
+        json!(""),
+        json!(42),
+        json!("p"),
+    ] {
+        period["member_grant_id"] = binding.clone();
+        let post = server
+            .mock("POST", path)
+            .with_body(period.to_string())
+            .create();
+        let result =
+            rt.block_on(rooms.issue_member(super::GrantResource::Sessions, "c", "g", &subject));
+        assert_eq!(result.is_ok(), binding == "p");
+        post.assert();
+    }
+    period["subject_type"] = json!("user");
+    period["member_grant_id"] = json!("original");
+    let post = server
+        .mock("POST", path)
+        .with_body(period.to_string())
+        .create();
+    let human = super::RoomGrantSubject {
+        subject_type: "user",
+        ..subject
+    };
+    let receipt = rt
+        .block_on(rooms.issue_member(super::GrantResource::Sessions, "c", "g", &human))
+        .unwrap();
+    assert_eq!(receipt.member_grant_id.as_deref(), Some("original"));
+    post.assert();
+    period["revoked_at"] = json!("2026-01-02");
+    period["revoked_by_type"] = json!("user");
+    period["revoked_by_id"] = json!("creator");
+    let mut invalid_actor = period.clone();
+    invalid_actor["revoked_by_type"] = json!("other");
+    assert!(super::grant_period_from_wire(&invalid_actor).is_err());
+    for key in [
+        "revoked_at",
+        "revoked_by_type",
+        "revoked_by_id",
+        "revoked_under_room_grant_id",
+        "removed_with_member_grant_id",
+    ] {
+        for value in [json!(false), json!(" ")] {
+            let mut bad = period.clone();
+            bad[key] = value;
+            let revoke = server
+                .mock("POST", "/agents/sessions/c/grants/g/revoke")
+                .with_body(bad.to_string())
+                .create();
+            assert!(rt
+                .block_on(rooms.revoke_member(super::GrantResource::Sessions, "c", "g"))
+                .is_err());
+            revoke.assert();
+        }
+    }
+}
+
+#[test]
+fn mismatched_write_receipts_are_rejected() {
+    let mut server = Server::new();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let rooms = client.rooms();
+        let patch = server
+            .mock("PATCH", "/agents/rooms/r")
+            .with_body(r#"{"id":"other","status":"live","rules":[],"token_limit":null,"agent_turn_limit":null}"#)
+            .create();
+        assert!(rooms.update_room("r", &Default::default()).await.is_err());
+        patch.assert();
+        for value in [
+            json!({"id":"r","room_id":"r","token_limit":null,"agent_turn_limit":null}),
+            json!({"id":"c","room_id":"r","has_access":false}),
+            json!({"id":" ","room_id":"r","token_limit":null,"agent_turn_limit":null}),
+        ] {
+            let post = server
+                .mock("POST", "/agents/rooms/r/sessions")
+                .with_body(value.to_string())
+                .create();
+            assert!(rooms
+                .create_room_session("r", &["agent".into()], &Default::default())
+                .await
+                .is_err());
+            post.assert();
+        }
+        let receipt = json!({
+            "id":"g","room_id":"r","subject_type":"user","subject_id":"u",
+            "role":"admin","member_grant_id":"p","created_at":"2026-01-01",
+            "created_by_type":"user","created_by_id":"creator"
+        });
+        for key in ["id", "room_id", "subject_type", "subject_id", "role"] {
+            let mut bad = receipt.clone();
+            bad[key] = json!("other");
+            let post = server
+                .mock("POST", "/agents/rooms/r/grants/g")
+                .with_body(bad.to_string())
+                .create();
+            assert!(rooms.issue_room_admin("r", "g", "u", "p").await.is_err());
+            post.assert();
+        }
+        let post = server
+            .mock("POST", "/agents/rooms/r/grants/g/revoke")
+            .with_body(receipt.to_string())
+            .create();
+        assert!(rooms
+            .revoke_member(super::GrantResource::Rooms, "r", "g")
+            .await
+            .is_err());
+        post.assert();
+        for value in [
+            json!({"session_id":"c","message_id":"m"}),
+            json!({"session_id":"c","message_id":"m","body":"hello","seq":1,
+                "sender_id":"u","sender_name":"A","epoch_id":"e","fanout":{"a":"false"}}),
+        ] {
+            let post = server
+                .mock("POST", "/agents/sessions/c/room/messages")
+                .with_body(value.to_string())
+                .create();
+            assert!(rooms
+                .create_room_message("c", "hello", &Default::default())
+                .await
+                .is_err());
+            post.assert();
+        }
+    });
+}
+
+#[test]
 fn guided_creation_preserves_parent_prompt_and_child_id() {
     let mut server = Server::new();
     let text = "  調査\r\n";
@@ -27,7 +269,8 @@ fn guided_creation_preserves_parent_prompt_and_child_id() {
         })))
         .with_body(
             json!({
-                "id":"p", "session_id":"c", "status":"live", "prompt":text, "prompt_conflict":false
+                "id":"p", "session_id":"c", "status":"live", "prompt":text, "prompt_conflict":false,
+                "token_limit":null,"agent_turn_limit":null
             })
             .to_string(),
         )
@@ -94,7 +337,8 @@ fn participant_receipt_preserves_period_and_conflict() {
         .with_body(
             json!({
                 "id":"c", "session_id":"c", "room_id":"p", "kind":"room", "status":"live",
-                "agents":[], "users":[], "agent_turn_limit":25, "setup_revision":1,
+                "agents":[], "users":[], "agent_turn_limit":25, "token_limit":null,"setup_revision":1,
+                "configured_token_limit":null,"configured_agent_turn_limit":null,
                 "prompt":"exact\r\n", "prompt_conflict":true
             })
             .to_string(),

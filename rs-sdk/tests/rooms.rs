@@ -42,7 +42,10 @@ fn shared_room_draft_vectors() {
             assert_eq!(format_room_prompt(&draft).unwrap(), text);
         }
         let reopened = unroll_room_prompt(text).unwrap();
-        assert_eq!(matches!(reopened, RoomPromptDraft::Raw(_)), vector["raw"] == true);
+        assert_eq!(
+            matches!(reopened, RoomPromptDraft::Raw(_)),
+            vector["raw"] == true
+        );
         assert_eq!(format_room_prompt(&reopened).unwrap(), text);
     }
     assert!(unroll_room_prompt("\0").is_err());
@@ -51,32 +54,70 @@ fn shared_room_draft_vectors() {
 #[test]
 fn additional_child_and_participant_settings() {
     let mut server = mockito::Server::new();
-    let child = server.mock("POST", "/agents/rooms/p/sessions")
-        .match_body(Matcher::Json(json!({"agents":["a"],"title":null,"token_limit":0,"agent_turn_limit":null})))
-        .with_body(r#"{"id":"c","room_id":"p"}"#).create();
-    let legacy = server.mock("POST", "/agents/rooms/p/sessions")
-        .match_body(Matcher::Json(json!({"agents":["a"],"title":null,"purpose":"","rules":["one"],
-                                         "token_limit":0,"agent_turn_limit":null})))
-        .with_body(r#"{"id":"c","room_id":"p"}"#).create();
-    let participant = server.mock("POST", "/agents/sessions/c/room/participants")
+    let child = server
+        .mock("POST", "/agents/rooms/p/sessions")
+        .match_body(Matcher::Json(
+            json!({"agents":["a"],"title":null,"token_limit":0,"agent_turn_limit":null}),
+        ))
+        .with_body(r#"{"id":"c","room_id":"p","title":null,"has_access":true,"token_limit":0,"agent_turn_limit":null}"#)
+        .create();
+    let legacy = server
+        .mock("POST", "/agents/rooms/p/sessions")
+        .match_body(Matcher::Json(
+            json!({"agents":["a"],"title":null,"purpose":"","rules":["one"],
+                                         "token_limit":0,"agent_turn_limit":null}),
+        ))
+        .with_body(r#"{"id":"c","room_id":"p","title":null,"has_access":true,"token_limit":0,"agent_turn_limit":null}"#)
+        .create();
+    let participant = server
+        .mock("POST", "/agents/sessions/c/room/participants")
         .expect(2)
-        .with_body(json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
-                         "agents":[],"users":[],"agent_turn_limit":25,"setup_revision":1,
-                         "prompt":"","prompt_conflict":true,"purpose":"old"}).to_string()).create();
+        .with_body(
+            json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
+                         "agents":[],"users":[],"agent_turn_limit":25,"token_limit":null,"setup_revision":1,
+                         "configured_agent_turn_limit":null,"configured_token_limit":null,
+                         "prompt":"","prompt_conflict":true,"purpose":"old"})
+            .to_string(),
+        )
+        .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let api = client.rooms();
-        let invalid = RoomCreateOptions { rules: vec!["\0".into()], ..Default::default() };
-        assert!(api.create_room_session("p", &["a".into()], &invalid).await.unwrap_err().to_string().contains("Room"));
-        assert!(api.create_room_with_prompt(&[], "\0", &Default::default()).await.unwrap_err().to_string().contains("prompt"));
-        let mut options = RoomCreateOptions { token_limit: Some(0), ..Default::default() };
-        api.create_room_session("p", &["a".into()], &options).await.unwrap();
+        let invalid = RoomCreateOptions {
+            rules: vec!["\0".into()],
+            ..Default::default()
+        };
+        assert!(api
+            .create_room_session("p", &["a".into()], &invalid)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Room"));
+        assert!(api
+            .create_room_with_prompt(&[], "\0", &Default::default())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("prompt"));
+        let mut options = RoomCreateOptions {
+            token_limit: Some(0),
+            ..Default::default()
+        };
+        api.create_room_session("p", &["a".into()], &options)
+            .await
+            .unwrap();
         options.purpose = Some(String::new());
         options.rules.push("one".into());
-        api.create_room_session("p", &["a".into()], &options).await.unwrap();
+        api.create_room_session("p", &["a".into()], &options)
+            .await
+            .unwrap();
         for result in [
-            api.add_participant_with_prompt("c", "u", None).await.unwrap(),
-            api.add_participant_by_email_with_prompt("c", "u@example.com").await.unwrap(),
+            api.add_participant_with_prompt("c", "u", None)
+                .await
+                .unwrap(),
+            api.add_participant_by_email_with_prompt("c", "u@example.com")
+                .await
+                .unwrap(),
         ] {
             assert_eq!(result.prompt.as_deref(), Some(""));
             assert_eq!(result.prompt_conflict, Some(true));
@@ -97,55 +138,123 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
     let text = "  # 調査\r\n\n- text  \n";
     let parent = json!({"id":"p","status":"live","prompt":text,"prompt_conflict":false,
                         "token_limit":null,"agent_turn_limit":null});
-    let create = server.mock("POST", "/agents/rooms")
-        .match_body(Matcher::Json(json!({"agents":[],"title":"Title","prompt":text,
-                                       "token_limit":null,"agent_turn_limit":null})))
-        .with_body(parent.to_string()).create();
-    let patch = server.mock("PATCH", "/agents/rooms/p")
+    let create = server
+        .mock("POST", "/agents/rooms")
+        .match_body(Matcher::Json(
+            json!({"agents":[],"title":"Title","prompt":text,
+                                       "token_limit":null,"agent_turn_limit":null}),
+        ))
+        .with_body(parent.to_string())
+        .create();
+    let patch = server
+        .mock("PATCH", "/agents/rooms/p")
         .match_body(Matcher::Json(json!({"prompt":"","token_limit":0})))
-        .with_body(json!({"id":"p","status":"live","prompt":"","rules":["legacy"]}).to_string()).create();
-    let partial = server.mock("PATCH", "/agents/rooms/p")
+        .with_body(json!({"id":"p","status":"live","prompt":"","rules":["legacy"],"token_limit":0,"agent_turn_limit":null}).to_string())
+        .create();
+    let partial = server
+        .mock("PATCH", "/agents/rooms/p")
         .match_body(Matcher::Json(json!({"purpose":"one"})))
-        .with_body(PARENT).create();
-    let detail = server.mock("GET", "/agents/rooms/p").with_body(parent.to_string()).create();
+        .with_body(parent.to_string())
+        .create();
+    let detail = server
+        .mock("GET", "/agents/rooms/p")
+        .with_body(parent.to_string())
+        .create();
     let child = server.mock("GET", "/agents/sessions/c/room")
         .with_body(json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
-                         "agents":[],"users":[],"agent_turn_limit":25,"setup_revision":1,"prompt":text})
+                         "agents":[],"users":[],"agent_turn_limit":25,"token_limit":null,"setup_revision":1,"prompt":text,
+                         "configured_agent_turn_limit":null,"configured_token_limit":null})
                    .to_string()).create();
-    let list = server.mock("GET", "/agents/rooms")
-        .with_body(json!({"items":[parent,serde_json::from_str::<serde_json::Value>(PARENT).unwrap()],
-                          "next_cursor":"more"}).to_string()).create();
+    let list = server
+        .mock("GET", "/agents/rooms")
+        .with_body(
+            json!({"items":[parent,serde_json::from_str::<serde_json::Value>(PARENT).unwrap()],
+                          "next_cursor":"more"})
+            .to_string(),
+        )
+        .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let api = client.rooms();
-        let created = api.create_room_with_prompt(&[], text, &hypercli_sdk::RoomPromptCreateOptions {
-            title: Some("Title".into()), ..Default::default()
-        }).await.unwrap();
+        let created = api
+            .create_room_with_prompt(
+                &[],
+                text,
+                &hypercli_sdk::RoomPromptCreateOptions {
+                    title: Some("Title".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(created.prompt.as_deref(), Some(text));
         assert_eq!(created.prompt_conflict, Some(false));
         assert!(created.room.parent.rules.is_empty());
-        assert_eq!(api.get_room_with_prompt("p").await.unwrap().prompt.as_deref(), Some(text));
-        assert_eq!(api.get_room_session_with_prompt("c").await.unwrap().prompt.as_deref(), Some(text));
+        assert_eq!(
+            api.get_room_with_prompt("p")
+                .await
+                .unwrap()
+                .prompt
+                .as_deref(),
+            Some(text)
+        );
+        assert_eq!(
+            api.get_room_session_with_prompt("c")
+                .await
+                .unwrap()
+                .prompt
+                .as_deref(),
+            Some(text)
+        );
         let page = api.list_rooms_with_prompt(None).await.unwrap();
         assert_eq!(page.next_cursor.as_deref(), Some("more"));
         assert_eq!(page.items[0].prompt.as_deref(), Some(text));
         assert_eq!(page.items[1].prompt, None);
         assert_eq!(page.items[1].prompt_conflict, None);
-        let updated = api.update_room_with_prompt("p", "", &RoomUpdateOptions {
-            token_limit: Some(0), ..Default::default()
-        }).await.unwrap();
+        let updated = api
+            .update_room_with_prompt(
+                "p",
+                "",
+                &RoomUpdateOptions {
+                    token_limit: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(updated.prompt.as_deref(), Some(""));
         assert_eq!(updated.room.rules, ["legacy"]);
-        let edit = RoomUpdateOptions { purpose: Some(Some("one".into())), ..Default::default() };
+        let edit = RoomUpdateOptions {
+            purpose: Some(Some("one".into())),
+            ..Default::default()
+        };
         api.update_room("p", &edit).await.unwrap();
-        let err = api.update_room_with_prompt("p", "", &edit).await.unwrap_err();
+        let err = api
+            .update_room_with_prompt("p", "", &edit)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("prompt"));
-        for bad in [json!({"prompt":null}), json!({"prompt":42}), json!({"prompt":"","rules":[]}), json!({"prompt":"\0"})] {
-            let err = api.update_room_parent("p", bad.as_object().unwrap()).await.unwrap_err();
+        for bad in [
+            json!({"prompt":null}),
+            json!({"prompt":42}),
+            json!({"prompt":"","rules":[]}),
+            json!({"prompt":"\0"}),
+        ] {
+            let err = api
+                .update_room_parent("p", bad.as_object().unwrap())
+                .await
+                .unwrap_err();
             assert!(err.to_string().contains("prompt"));
         }
-        for bad in [json!({"rules":["\0"]}), json!({"style":1}), json!({"rules":"split"})] {
-            let err = api.update_room_parent("p", bad.as_object().unwrap()).await.unwrap_err();
+        for bad in [
+            json!({"rules":["\0"]}),
+            json!({"style":1}),
+            json!({"rules":"split"}),
+        ] {
+            let err = api
+                .update_room_parent("p", bad.as_object().unwrap())
+                .await
+                .unwrap_err();
             assert!(err.to_string().contains("Room"));
         }
     });
@@ -656,7 +765,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .with_header("content-type", "application/json")
         .with_body(
             json!({
-                "id": "period-2", "room_id": "room-9", "session_id": null,
+                "id": "grant-1", "room_id": "room-9", "session_id": null,
                 "subject_type": "agent", "subject_id": "agent-2", "role": "member",
                 "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
                 "created_by_id": "owner-1", "revoked_at": null, "revoked_by_type": null,
@@ -673,7 +782,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         .with_header("content-type", "application/json")
         .with_body(
             json!({
-                "id": "period-2", "room_id": "room-9", "session_id": null,
+                "id": "grant-1", "room_id": "room-9", "session_id": null,
                 "subject_type": "agent", "subject_id": "agent-2", "role": "member",
                 "created_at": "2026-01-01T00:00:00Z", "created_by_type": "user",
                 "created_by_id": "owner-1", "revoked_at": "2026-02-01T00:00:00Z",
@@ -742,7 +851,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
             )
             .await
             .unwrap();
-        assert_eq!(issued.id, "period-2");
+        assert_eq!(issued.id, "grant-1");
         let revoked = client
             .rooms()
             .revoke_member(GrantResource::Rooms, "room-9", "grant-1")
@@ -896,7 +1005,10 @@ fn receipt_violations_fail_closed() {
         )
         .create();
     let invalid_member = server
-        .mock("GET", "/agents/room-invitations/11111111-2222-3333-4444-555555555555")
+        .mock(
+            "GET",
+            "/agents/room-invitations/11111111-2222-3333-4444-555555555555",
+        )
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
@@ -979,14 +1091,17 @@ fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
             "token_limit": null, "agent_turn_limit": null, "firstMessage": verbatim,
         })))
         .with_status(201)
-        .with_body(r#"{"id":"c","room_id":"p"}"#)
+        .with_body(r#"{"id":"c","room_id":"p","title":null,"has_access":true,"token_limit":null,"agent_turn_limit":null}"#)
         .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let api = client.rooms();
         api.create_room(
             &["a".into()],
-            &RoomCreateOptions { first_message: Some(verbatim.into()), ..Default::default() },
+            &RoomCreateOptions {
+                first_message: Some(verbatim.into()),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -1003,14 +1118,20 @@ fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
         api.create_room_session(
             "p",
             &["a".into()],
-            &RoomCreateOptions { first_message: Some(verbatim.into()), ..Default::default() },
+            &RoomCreateOptions {
+                first_message: Some(verbatim.into()),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
         assert!(api
             .create_room(
                 &["a".into()],
-                &RoomCreateOptions { first_message: Some("bad\0".into()), ..Default::default() },
+                &RoomCreateOptions {
+                    first_message: Some("bad\0".into()),
+                    ..Default::default()
+                },
             )
             .await
             .is_err());
@@ -1018,7 +1139,10 @@ fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
             .create_room_session(
                 "p",
                 &["a".into()],
-                &RoomCreateOptions { first_message: Some("bad\0".into()), ..Default::default() },
+                &RoomCreateOptions {
+                    first_message: Some("bad\0".into()),
+                    ..Default::default()
+                },
             )
             .await
             .is_err());
