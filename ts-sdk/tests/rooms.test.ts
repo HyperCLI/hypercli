@@ -782,12 +782,12 @@ function resetAfterCommit() {
   return new TypeError('fetch failed', { cause: Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }) });
 }
 
-it('default POST retries the simulated lost receipt', async () => {
+it('POST with explicit retries recovers from the simulated lost receipt', async () => {
   const fetch = vi.fn().mockRejectedValueOnce(resetAfterCommit()).mockResolvedValueOnce(Response.json({ ok: true }));
   vi.stubGlobal('fetch', fetch);
   try {
     const http = new HTTPClient('https://example.test/agents', 'test');
-    await expect(http.post('/control', {}, { backoff: 0 })).resolves.toEqual({ ok: true });
+    await expect(http.post('/control', {}, { retries: 2, backoff: 0 })).resolves.toEqual({ ok: true });
     expect(fetch).toHaveBeenCalledTimes(2);
   } finally { vi.unstubAllGlobals(); }
 });
