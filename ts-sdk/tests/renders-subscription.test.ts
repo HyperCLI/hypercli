@@ -70,7 +70,23 @@ describe('Renders subscription routing', () => {
     expect(calls[1]).toEqual(['post', '/agents/flow/text-to-image', { prompt: 'hello' }]);
   });
 
-  it('routes audio-to-text and text-to-speech through the same subscription-aware flow path', async () => {
+  it('preserves result fields and requires ordered owned media IDs', async () => {
+    const calls: unknown[] = [];
+    const renders = new Renders({
+      get: async (path: string) => path.endsWith('/access') ? { render: true } :
+        { id: 'r', result_file_id: 'f', result_url: 'link', error: 'details' },
+      post: async (_: string, body: unknown) => { calls.push(body); return { id: 'r' }; },
+    } as any);
+    await expect(renders.imageToVideo({ prompt: 'x', fileIds: [] })).rejects.toThrow('file_ids');
+    await expect(renders.speakingVideo({ prompt: 'x', fileIds: ['i'] })).rejects.toThrow('file_ids');
+    await expect(renders.imageToImage({ prompt: 'x', fileIds: ['a','b','c','d'] })).rejects.toThrow('file_ids');
+    await expect(renders.flow('image-to-video', { image_url: 'url', file_ids: ['i'] })).rejects.toThrow('file_ids');
+    await renders.speakingVideo({ prompt: 'x', fileIds: ['i', 'a'] });
+    expect(calls).toEqual([{ prompt: 'x', file_ids: ['i', 'a'] }]);
+    expect(await renders.status('r')).toMatchObject({ resultFileId: 'f', resultUrl: 'link', error: 'details' });
+  });
+
+  it('refuses included audio without submitting or switching to paid', async () => {
     const calls: Array<[string, string, any?]> = [];
     const http = {
       get: async (path: string) => {
@@ -90,14 +106,9 @@ describe('Renders subscription routing', () => {
     };
 
     const renders = new Renders(http as any);
-    await renders.audioToText({ audioUrl: 'https://example.com/recording.mp3' });
-    await renders.textToSpeech({ text: 'Hello!', mode: 'design', voiceDescription: 'warm voice' });
-
-    const posts = calls.filter(([method]) => method === 'post');
-    expect(posts[0][1]).toBe('/agents/flow/audio-to-text');
-    expect(posts[0][2]).toMatchObject({ audio_url: 'https://example.com/recording.mp3' });
-    expect(posts[1][1]).toBe('/agents/flow/text-to-speech');
-    expect(posts[1][2]).toMatchObject({ text: 'Hello!', mode: 'design', voice_description: 'warm voice' });
+    await expect(renders.audioToText({ fileIds: ['a'] })).rejects.toThrow('Voice');
+    await expect(renders.textToSpeech({ text: 'Hello!' })).rejects.toThrow('Voice');
+    expect(calls).toEqual([['get', '/agents/flow/access'], ['get', '/agents/flow/access']]);
   });
 
   it('routes audio flows to /api/flow when the credential has no flows capability', async () => {

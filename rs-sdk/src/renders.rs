@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use reqwest::blocking::Body;
 use reqwest::StatusCode;
+use reqwest::blocking::Body;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -170,6 +170,9 @@ pub struct RenderStatus {
     pub render_id: String,
     pub state: String,
     pub progress: Option<f64>,
+    pub result_file_id: Option<String>,
+    pub result_url: Option<String>,
+    pub error: Option<String>,
 }
 
 impl RenderStatus {
@@ -184,6 +187,9 @@ impl RenderStatus {
             state: String,
             #[serde(default)]
             progress: Option<f64>,
+            result_file_id: Option<String>,
+            result_url: Option<String>,
+            error: Option<String>,
         }
         let wire: StatusWire =
             crate::client::decode_response(data.clone()).map_err(HyperCliError::InvalidResponse)?;
@@ -191,6 +197,9 @@ impl RenderStatus {
             render_id: wire.render_id.or(wire.id).unwrap_or_default(),
             state: wire.state,
             progress: wire.progress,
+            result_file_id: wire.result_file_id,
+            result_url: wire.result_url,
+            error: wire.error,
         })
     }
 }
@@ -389,6 +398,40 @@ pub struct RendersClient<'a> {
 }
 
 impl RendersClient<'_> {
+    /// Local refusal before any audio submission. Safe for CLI display.
+    pub const INCLUDED_AUDIO_UNAVAILABLE: &'static str = "Included Render does not support audio flows. Use Voice for transcription or speech. No render submitted.";
+
+    /// Check named visual flow inputs before submission or a local CLI preview.
+    pub fn validate_flow_media(
+        kind: &str,
+        params: &Map<String, Value>,
+    ) -> Result<(), &'static str> {
+        let (counts, message) = match kind {
+            "image-to-video" => (1..=1, "Provide one owned image ID in file_ids"),
+            "image-to-image" => (1..=3, "Provide 1-3 owned image IDs in file_ids"),
+            "speaking-video" => (2..=2, "Provide owned file_ids in order: image then audio"),
+            _ => return Ok(()),
+        };
+        let valid = params
+            .get("file_ids")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| {
+                counts.contains(&ids.len())
+                    && ids.iter().all(|id| {
+                        id.as_str()
+                            .is_some_and(|s| !s.trim().is_empty() && !s.contains("://"))
+                    })
+            });
+        if !valid
+            || ["image_url", "image_urls", "audio_url"]
+                .iter()
+                .any(|key| params.contains_key(*key))
+        {
+            return Err(message);
+        }
+        Ok(())
+    }
+
     fn read(
         &self,
         operation: &str,
@@ -558,6 +601,15 @@ impl RendersClient<'_> {
         Render::from_value(&data).map_err(|_| invalid())
     }
 
+    fn check_flow_availability(flow_type: &str, included: bool) -> Result<(), HyperCliError> {
+        if included && matches!(flow_type, "audio-to-text" | "text-to-speech") {
+            return Err(HyperCliError::Transport(
+                Self::INCLUDED_AUDIO_UNAVAILABLE.into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Submit once to Agents for included renders or to the account API
     /// when Agents explicitly reports that rendering is not included.
     pub fn create_flow<S: Serialize>(
@@ -571,7 +623,11 @@ impl RendersClient<'_> {
         if let Some(object) = payload.as_object_mut() {
             object.retain(|_, value| !value.is_null());
         }
-        let url = if self.has_included_render()? {
+        Self::validate_flow_media(flow_type, payload.as_object().unwrap_or(&Map::new()))
+            .map_err(|message| HyperCliError::Transport(message.into()))?;
+        let included = self.has_included_render()?;
+        Self::check_flow_availability(flow_type, included)?;
+        let url = if included {
             self.client.endpoint(&format!("flow/{flow_type}"))
         } else {
             self.client
@@ -777,17 +833,17 @@ impl RendersClient<'_> {
         self.create_flow("text-to-video", request)
     }
 
-    /// LTX 2.3 image-to-video render.
+    /// LTX 2.3 image-to-video render. Supply one owned image ID in `file_ids`.
     pub fn image_to_video(&self, request: &ImageToVideoRequest) -> Result<Render, HyperCliError> {
         self.create_flow("image-to-video", request)
     }
 
-    /// Qwen Image 2.1 image editing.
+    /// Qwen Image 2.1 image editing. Supply 1-3 owned `file_ids`, main image first.
     pub fn image_to_image(&self, request: &ImageToImageRequest) -> Result<Render, HyperCliError> {
         self.create_flow("image-to-image", request)
     }
 
-    /// LTX 2.3 image-and-audio-driven video.
+    /// LTX 2.3 video. Supply owned `file_ids` in order: image then audio.
     pub fn speaking_video(&self, request: &SpeakingVideoRequest) -> Result<Render, HyperCliError> {
         self.create_flow("speaking-video", request)
     }
@@ -812,6 +868,50 @@ mod tests {
     use serde_json::json;
     use std::time::Duration;
     use url::Url;
+
+    #[test]
+    fn flow_contract_audio_availability() {
+        for kind in ["audio-to-text", "text-to-speech"] {
+            assert!(RendersClient::check_flow_availability(kind, false).is_ok());
+            let err = RendersClient::check_flow_availability(kind, true).unwrap_err();
+            assert!(err.to_string().contains("Voice"));
+        }
+        assert!(RendersClient::check_flow_availability("speaking-video", true).is_ok());
+    }
+
+    #[test]
+    fn flow_contract_status_types() {
+        for field in ["result_file_id", "result_url", "error"] {
+            assert!(RenderStatus::from_value(&json!({(field): 123})).is_err());
+        }
+        let status = RenderStatus::from_value(
+            &json!({"id":"r","result_file_id":"f","result_url":"link","error":"details"}),
+        )
+        .unwrap();
+        assert_eq!(status.result_file_id.as_deref(), Some("f"));
+        assert_eq!(status.result_url.as_deref(), Some("link"));
+        assert_eq!(status.error.as_deref(), Some("details"));
+    }
+
+    #[test]
+    fn flow_contract_owned_media() {
+        for (kind, counts) in [
+            ("image-to-video", 1..=1),
+            ("image-to-image", 1..=3),
+            ("speaking-video", 2..=2),
+        ] {
+            for n in 0..=4 {
+                let mut params = Map::new();
+                params.insert("file_ids".into(), json!(vec!["id"; n]));
+                assert_eq!(
+                    RendersClient::validate_flow_media(kind, &params).is_ok(),
+                    counts.contains(&n)
+                );
+                params.insert("image_url".into(), json!("url"));
+                assert!(RendersClient::validate_flow_media(kind, &params).is_err());
+            }
+        }
+    }
 
     #[test]
     fn render_mismatch_omits_response_data() {
@@ -1412,22 +1512,22 @@ mod tests {
             let client = make_client(&server);
             let lookup = access(&mut server, true, 1);
             let target = server
-                .mock("POST", "/api/flow/text-to-speech")
+                .mock("POST", "/api/flow/text-to-image")
                 .expect(0)
                 .create();
             let included = server
-                .mock("POST", "/agents/flow/text-to-speech")
+                .mock("POST", "/agents/flow/text-to-image")
                 .with_status(307)
-                .with_header("location", "/api/flow/text-to-speech")
+                .with_header("location", "/api/flow/text-to-image")
                 .create();
             let direct = server
                 .mock("POST", "/api/renders")
                 .with_status(308)
-                .with_header("location", "/api/flow/text-to-speech")
+                .with_header("location", "/api/flow/text-to-image")
                 .create();
             let renders = client.renders();
             let error = renders
-                .text_to_speech(&TextToSpeechRequest::new("test"))
+                .text_to_image(&TextToImageRequest::new("test".into()))
                 .unwrap_err();
             assert_eq!(error.status(), Some(StatusCode::TEMPORARY_REDIRECT));
             let error = renders
@@ -1487,6 +1587,20 @@ mod tests {
     }
 
     #[test]
+    fn included_audio_refuses_before_post() {
+        let mut server = Server::new();
+        let lookup = access(&mut server, true, 2);
+        let post = server.mock("POST", Matcher::Any).expect(0).create();
+        let client = client(&server);
+        for kind in ["audio-to-text", "text-to-speech"] {
+            let err = client.renders().create_flow(kind, &json!({})).unwrap_err();
+            assert!(err.to_string().contains("Voice"));
+        }
+        lookup.assert();
+        post.assert();
+    }
+
+    #[test]
     fn included_rejection_never_posts_to_product() {
         let mut server = Server::new();
         let client = client(&server);
@@ -1497,8 +1611,6 @@ mod tests {
             ("image-to-image", 429),
             ("image-to-video", 503),
             ("speaking-video", 404),
-            ("audio-to-text", 404),
-            ("text-to-speech", 404),
         ];
         let lookup = access(&mut server, true, cases.len());
         let product = server
@@ -1514,11 +1626,18 @@ mod tests {
             let result = match name {
                 "text-to-image" => renders.text_to_image(&TextToImageRequest::default()),
                 "text-to-video" => renders.text_to_video(&TextToVideoRequest::default()),
-                "image-to-image" => renders.image_to_image(&ImageToImageRequest::default()),
-                "image-to-video" => renders.image_to_video(&ImageToVideoRequest::default()),
-                "speaking-video" => renders.speaking_video(&SpeakingVideoRequest::default()),
-                "audio-to-text" => renders.audio_to_text(&AudioToTextRequest::default()),
-                "text-to-speech" => renders.text_to_speech(&TextToSpeechRequest::new("test")),
+                "image-to-image" => renders.image_to_image(&ImageToImageRequest {
+                    file_ids: Some(vec!["i".into()]),
+                    ..Default::default()
+                }),
+                "image-to-video" => renders.image_to_video(&ImageToVideoRequest {
+                    file_ids: Some(vec!["i".into()]),
+                    ..Default::default()
+                }),
+                "speaking-video" => renders.speaking_video(&SpeakingVideoRequest {
+                    file_ids: Some(vec!["i".into(), "a".into()]),
+                    ..Default::default()
+                }),
                 _ => unreachable!(),
             };
             assert_eq!(

@@ -13,14 +13,13 @@
  * Canonical submit uses the server catalog's exact input names and types.
  * Compatibility create resolves each flow type to renders.flow(type, params).
  * Typed flags are per-type sugar from the FLOW_TYPES table; --param key=value
- * overrides typed flags and passes arbitrary keys through. Image/audio assets
- * referenced in params are URLs or file IDs from `hyper files upload`.
+ * overrides typed flags. Visual flows require owned IDs from `hyper files upload`.
  * Legacy types (listed: false) dispatch but are hidden from help.
  */
 
 import { createInterface } from 'node:readline/promises';
 import type { ParseArgsConfig } from 'node:util';
-import type { Render } from '@hypercli.com/sdk';
+import { Renders, type Render } from '@hypercli.com/sdk';
 import { parseCommandArgs, parseUniversal } from '../core/argv.js';
 import { CliError, redactDownloadLinks, UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
@@ -124,7 +123,8 @@ export const usage = [
   `Compatibility create types: ${LISTED_TYPES.join(', ')}`,
   "Canonical submit media takes owned file IDs from 'hyper files upload'; names and types come from describe.",
   'submit preserves declared STRING values; other --input values use JSON types, including false and 0.',
-  'status reports state and progress; wait prints the terminal record and exits nonzero for failed/cancelled.',
+  'create: repeat --file-ids for one image (image-to-video), 1-3 images (image-to-image), or image then audio (speaking-video).',
+  'status reports state, progress and available results; wait exits nonzero for failed/cancelled.',
   'Named compatibility flags remain server-validated; use describe for supported generic inputs.',
 ];
 
@@ -206,6 +206,11 @@ function resolveParams(
       throw new UsageError(`'${type}' requires ${hint} (or --param ${required}=...)`);
     }
   }
+  try {
+    Renders.validateFlowMedia(type, params);
+  } catch (error) {
+    throw new UsageError(`${(error as Error).message}. Repeat --file-ids in input order.`);
+  }
   return params;
 }
 
@@ -221,7 +226,7 @@ function formatTimestamp(value: unknown): string {
   return String(value);
 }
 
-function renderOutput(render: Render): Render {
+function renderOutput<T extends Pick<Partial<Render>, 'resultUrl' | 'error'>>(render: T): T {
   return {
     ...render,
     resultUrl: render.resultUrl && redactDownloadLinks(render.resultUrl),
@@ -310,8 +315,12 @@ async function cmdStatus(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args);
   const id = positional(parsed, 1, 'hyper flow status <id>');
   const client = await ctx.client();
-  const status = await client.renders.status(id);
-  ctx.output.result(status, `id        ${status.renderId}\nstate     ${status.state}\nprogress  ${status.progress ?? 'unknown'}`);
+  const status = renderOutput(await client.renders.status(id));
+  const lines = [`id        ${status.renderId}`, `state     ${status.state}`, `progress  ${status.progress ?? 'unknown'}`];
+  if (status.resultFileId) lines.push(`result_file_id  ${status.resultFileId}`);
+  if (status.resultUrl) lines.push(`result_url  ${status.resultUrl}`);
+  if (status.error) lines.push(`error  ${status.error}`);
+  ctx.output.result(status, lines.join('\n'));
 }
 
 async function cmdWait(ctx: CommandContext, args: string[]): Promise<void> {

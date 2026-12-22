@@ -24,6 +24,9 @@ export interface RenderStatus {
   renderId: string;
   state: string;
   progress: number | null;
+  resultFileId?: string | null;
+  resultUrl?: string | null;
+  error?: string | null;
 }
 
 export type RenderCatalog = Record<string, {
@@ -54,6 +57,9 @@ function renderStatusFromDict(data: any): RenderStatus {
     renderId: data.id || data.render_id || '',
     state: data.state || '',
     progress: data.progress ?? null,
+    resultFileId: data.result_file_id ?? null,
+    resultUrl: data.result_url ?? null,
+    error: data.error ?? null,
   };
 }
 
@@ -104,7 +110,11 @@ export class Renders {
   }
 
   private async postFlow(flowType: string, payload: Record<string, any>): Promise<Render> {
-    const primary = (await this.hasIncludedRender())
+    const included = await this.hasIncludedRender();
+    if (included && (flowType === 'audio-to-text' || flowType === 'text-to-speech')) {
+      throw new Error('Included Render does not support audio flows. Use Voice for transcription or speech. No render submitted.');
+    }
+    const primary = included
       ? `/agents/flow/${flowType}`
       : `/api/flow/${flowType}`;
     return this.submitOnce(primary, payload);
@@ -272,7 +282,27 @@ export class Renders {
     return null;
   }
 
+  /** Check named visual flow inputs before submission or a local CLI preview. */
+  static validateFlowMedia(flowType: string, params: Record<string, unknown>): void {
+    const ids = params.file_ids;
+    let expected: string;
+    let validCount: boolean;
+    const count = Array.isArray(ids) ? ids.length : 0;
+    switch (flowType) {
+      case 'image-to-video': expected = 'one image'; validCount = count === 1; break;
+      case 'image-to-image': expected = '1-3 images'; validCount = count >= 1 && count <= 3; break;
+      case 'speaking-video': expected = 'image then audio'; validCount = count === 2; break;
+      default: return;
+    }
+    if (!validCount || !Array.isArray(ids) ||
+        ids.some(id => typeof id !== 'string' || !id.trim() || id.includes('://')) ||
+        ['image_url', 'image_urls', 'audio_url'].some(key => params[key] != null)) {
+      throw new Error(`${flowType} requires owned file_ids (${expected}); upload media first`);
+    }
+  }
+
   async flow(flowType: string, params: Record<string, any>): Promise<Render> {
+    Renders.validateFlowMedia(flowType, params);
     // Filter out null/undefined values
     const payload: Record<string, any> = {};
     for (const [key, value] of Object.entries(params)) {
@@ -327,8 +357,9 @@ export class Renders {
    */
   async imageToVideo(options: {
     prompt: string;
-    imageUrl?: string;
-    fileIds?: string[];
+    /** One owned image ID. */
+    fileIds: string[];
+    imageUrl?: never;
     negative?: string;
     width?: number;
     height?: number;
@@ -350,9 +381,10 @@ export class Renders {
    */
   async speakingVideo(options: {
     prompt: string;
-    imageUrl?: string;
-    audioUrl?: string;
-    fileIds?: string[];
+    /** Owned image ID followed by owned audio ID. */
+    fileIds: string[];
+    imageUrl?: never;
+    audioUrl?: never;
     negative?: string;
     length?: number;
     width?: number;
@@ -377,8 +409,9 @@ export class Renders {
    */
   async imageToImage(options: {
     prompt: string;
-    imageUrls?: string[];
-    fileIds?: string[];
+    /** One to three owned image IDs, main image first. */
+    fileIds: string[];
+    imageUrls?: never;
     negative?: string;
     width?: number;
     height?: number;

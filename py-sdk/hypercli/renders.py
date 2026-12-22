@@ -48,6 +48,9 @@ class RenderStatus:
     render_id: str
     state: str
     progress: float | None = None
+    result_file_id: str | None = None
+    result_url: str | None = None
+    error: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> "RenderStatus":
@@ -55,6 +58,9 @@ class RenderStatus:
             render_id=data.get("id") or data.get("render_id", ""),
             state=data.get("state", ""),
             progress=data.get("progress"),
+            result_file_id=data.get("result_file_id"),
+            result_url=data.get("result_url"),
+            error=data.get("error"),
         )
 
 
@@ -115,7 +121,10 @@ class Renders:
         return access["render"]
 
     def _post_flow(self, flow_type: str, payload: dict[str, Any]) -> Render:
-        primary = f"/agents/flow/{flow_type}" if self._has_included_render() else f"/api/flow/{flow_type}"
+        included = self._has_included_render()
+        if included and flow_type in ("audio-to-text", "text-to-speech"):
+            raise ValueError("Included Render does not support audio flows. Use Voice for transcription or speech. No render submitted.")
+        primary = f"/agents/flow/{flow_type}" if included else f"/api/flow/{flow_type}"
         return self._submit_once(primary, payload)
 
     def _get_render(self, render_id: str, *, status: bool = False) -> dict[str, Any]:
@@ -257,6 +266,21 @@ class Renders:
     def create_flow(self, flow_type: str, **kwargs) -> Render:
         """Create a flow render via subscription flow when available, otherwise paid flow."""
         payload = {k: v for k, v in kwargs.items() if v is not None}
+        media = {
+            "image-to-video": ((1,), "one image"),
+            "image-to-image": ((1, 2, 3), "1-3 images"),
+            "speaking-video": ((2,), "image then audio"),
+        }
+        if flow_type in media:
+            counts, expected = media[flow_type]
+            ids = payload.get("file_ids")
+            if (
+                any(key in payload for key in ("image_url", "image_urls", "audio_url"))
+                or not isinstance(ids, list)
+                or len(ids) not in counts
+                or any(not isinstance(fid, str) or not fid.strip() or "://" in fid for fid in ids)
+            ):
+                raise ValueError(f"{flow_type} requires owned file_ids ({expected}); upload media with client.files.upload first")
         return self._post_flow(flow_type, payload)
 
     def text_to_image(
@@ -317,7 +341,6 @@ class Renders:
 
         Args:
             prompt: Description of the motion/animation
-            image_url: URL of the image to animate
             file_ids: Pre-uploaded file IDs [image_id]
             negative: Optional negative prompt (things to avoid)
             width: Optional video width
@@ -325,7 +348,7 @@ class Renders:
             notify_url: Optional webhook URL for completion notification
 
         Example:
-            render = client.renders.image_to_video("dancing", image_url="https://example.com/img.png")
+            render = client.renders.image_to_video("dancing", file_ids=[image_id])
         """
         return self.create_flow("image-to-video", prompt=prompt, image_url=image_url, file_ids=file_ids, negative=negative, width=width, height=height, notify_url=notify_url)
 
@@ -343,14 +366,8 @@ class Renders:
     ) -> Render:
         """Generate an image-and-audio-driven video using LTX 2.3.
 
-        Provide inputs as URLs or pre-uploaded file IDs:
-        - URLs: image_url + audio_url
-        - File IDs: file_ids=[image_file_id, audio_file_id]
-
         Args:
             prompt: Description of the scene/character
-            image_url: URL of the face/character image
-            audio_url: URL of the audio/speech file
             file_ids: Pre-uploaded file IDs [image_id, audio_id]
             negative: Optional negative prompt (things to avoid)
             length: Video length in frames at 25fps (calculated from audio duration)
@@ -361,8 +378,7 @@ class Renders:
         Example:
             render = client.renders.speaking_video(
                 "A person talking to camera",
-                image_url="https://example.com/face.png",
-                audio_url="https://example.com/speech.mp3"
+                file_ids=[image_id, audio_id]
             )
         """
         return self.create_flow("speaking-video", prompt=prompt, image_url=image_url, audio_url=audio_url, file_ids=file_ids, negative=negative, length=length, width=width, height=height, notify_url=notify_url)
@@ -381,8 +397,7 @@ class Renders:
 
         Args:
             prompt: Description of the transformation
-            image_urls: List of 1-3 image URLs (first is main, others are references)
-            file_ids: Pre-uploaded file IDs [main_id, ref1_id, ref2_id]
+            file_ids: One to three owned image IDs, main image first.
             negative: Optional negative prompt (things to avoid)
             width: Optional output width
             height: Optional output height
@@ -391,7 +406,7 @@ class Renders:
         Example:
             render = client.renders.image_to_image(
                 "Apply the artistic style from the references",
-                image_urls=["https://example.com/subject.jpg", "https://example.com/style.jpg"]
+                file_ids=[subject_id, style_id]
             )
         """
         return self.create_flow("image-to-image", prompt=prompt, image_urls=image_urls, file_ids=file_ids, negative=negative, width=width, height=height, notify_url=notify_url)

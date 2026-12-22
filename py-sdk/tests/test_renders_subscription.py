@@ -36,6 +36,41 @@ class DummyHTTP:
         return {"status": "cancelled"}
 
 
+@pytest.mark.parametrize("kind,count", [("image-to-video", 1), ("image-to-image", 3), ("speaking-video", 2)])
+def test_owned_visual_inputs(kind, count):
+    http = DummyHTTP()
+    submit = getattr(Renders(http), kind.replace("-", "_"))
+    ids = ["i", "a", "b"][:count]
+    for invalid in [[], ids + ["extra"], [" "] * count, "i", None]:
+        with pytest.raises(ValueError, match="file_ids"):
+            submit("test", file_ids=invalid)
+    with pytest.raises(ValueError, match="file_ids"):
+        Renders(http).create_flow(kind, file_ids=ids, image_url="https://example.invalid")
+    assert not http.calls
+    submit("test", file_ids=ids)
+    assert http.calls[-1][2] == {"prompt": "test", "file_ids": ids}
+
+
+@pytest.mark.parametrize("kind", ["audio-to-text", "text-to-speech"])
+def test_audio_routing(kind):
+    http = DummyHTTP()
+    with pytest.raises(ValueError, match="Voice"):
+        Renders(http).create_flow(kind)
+    assert http.calls == [("get", "/agents/flow/access", None)]
+    http.get = lambda path: {"render": False}
+    Renders(http).create_flow(kind)
+    assert http.calls[-1] == ("post", f"/api/flow/{kind}", {})
+
+
+def test_status_preserves_result():
+    http = DummyHTTP()
+    http.get = lambda path: {"render": True} if path.endswith("/access") else {
+        "id": "r", "result_file_id": "f", "result_url": "link", "error": "details",
+    }
+    status = Renders(http).status("r")
+    assert (status.result_file_id, status.result_url, status.error) == ("f", "link", "details")
+
+
 class Clock:
     def __init__(self):
         self.now = 0.0

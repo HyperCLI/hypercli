@@ -70,7 +70,8 @@ function baseRenders() {
       'images.image_5_1': { type: 'IMAGE', writable: true, media: true },
     } } } } })),
     submit: vi.fn(async (_family: string, _template: string, _inputs: Record<string, unknown>) => renderFixture()),
-    status: vi.fn(async () => ({ renderId: 'r_123', state: 'running', progress: 0 })),
+    status: vi.fn(async () => ({ renderId: 'r_123', state: 'running', progress: 0,
+      resultFileId: 'file-123', resultUrl: 'https://cdn.example.com/out.png', error: 'details' })),
     flow: vi.fn(async (type: string, params: Record<string, unknown>) => {
       void type;
       void params;
@@ -196,6 +197,11 @@ describe('hyper flow', () => {
     expect(stderr()).toBe('');
   });
 
+  it.each(['image-to-video', 'image-to-image', 'speaking-video'])('checks %s media even in previews', async type => {
+    const ctx = makeCtx(fakeClient(fakeRenders()));
+    await expect(flow.run(ctx, ['create', type, '--prompt', 'x', '--dry-run'])).rejects.toThrow('--file-ids');
+  });
+
   it('(d) speaking video uses owned media and is listed in help', async () => {
     const renders = fakeRenders();
 
@@ -267,6 +273,9 @@ describe('hyper flow', () => {
     const out = stdout();
     expect(out).toContain('running');
     expect(out).toContain('progress  0');
+    expect(out).toContain('file-123');
+    expect(out).toContain('https://cdn.example.com/out.png');
+    expect(out).toContain('details');
     expect(stderr()).toBe('');
   });
 
