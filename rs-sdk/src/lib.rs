@@ -109,9 +109,9 @@ pub use gpu::{
 pub use instances::{GpuConfig, GpuPricing, GpuType, InstancesClient, PricingTier, Region};
 pub use integrations::{
     connection_tags, derive_integrations_api_base, ConnectCompletion, ConnectSession,
-    ConnectionEntry, ConnectionInfo, CredentialsResponse, DisconnectReceipt, EnabledReceipt,
-    IntegrationsApiError, IntegrationsClient, IntegrationsError, LabelReceipt, Provider,
-    TokenResponse, UpdateReceipt,
+    ConnectionEntry, ConnectionInfo, ConnectionListFilters, CredentialsResponse, DisconnectReceipt,
+    EnabledReceipt, IntegrationsApiError, IntegrationsClient, IntegrationsError, LabelReceipt,
+    Provider, ProxyOptions, TokenResponse, UpdateReceipt,
 };
 pub use job_shell::ShellSession;
 pub use jobs::{

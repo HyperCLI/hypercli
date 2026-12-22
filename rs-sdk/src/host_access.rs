@@ -11,7 +11,7 @@ use uuid::Uuid;
 mod relay;
 pub use relay::{
     prepare_operation, run_computer_worker, run_share_worker, ComputerObserve, Forward,
-    HostPublisher, HostRuntime, OwnerControl, PendingApproval, Publication,
+    HostPresence, HostPublisher, HostRuntime, OwnerControl, PendingApproval, Publication,
 };
 
 /// Resource authorized by the owner. No consumer port or stdin bytes belong here.
