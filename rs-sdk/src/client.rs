@@ -2512,15 +2512,12 @@ impl HyperCliClient {
         request: &UpdateDeploymentRequest,
     ) -> Result<Deployment, HyperCliError> {
         let url = self.endpoint(&format!("deployments/{deployment_id}"));
-        let request_trace = serde_json::to_value(request)
-            .ok()
-            .map(redacted_launch_trace);
         let builder = self
             .http
             .patch(&url)
             .bearer_auth(self.api_key.expose_secret())
             .json(request);
-        self.send_json("update_deployment", "PATCH", &url, request_trace, builder)
+        self.send_json("update_deployment", "PATCH", &url, None, builder)
     }
 
     /// Resize a deployment to one exact size; a thin convenience over

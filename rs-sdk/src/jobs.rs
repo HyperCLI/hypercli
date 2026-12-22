@@ -596,7 +596,7 @@ impl JobsClient<'_> {
             "jobs.create",
             "POST",
             &url,
-            Some(payload.clone()),
+            None,
             self.client
                 .http
                 .post(&url)
@@ -755,7 +755,7 @@ impl JobsClient<'_> {
             "jobs.exec",
             "POST",
             &url,
-            Some(request.clone()),
+            None,
             self.client
                 .http
                 .post(&url)
