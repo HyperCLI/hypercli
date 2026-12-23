@@ -73,6 +73,16 @@ Job detail and dry-run output can contain credentials or environment secrets.
 Use only explicit fake values in snapshots; never put real secrets in snapshots,
 logs, or artifacts.
 
+## Private device pairing
+
+Start `hyper private pair` on the new CLI or `hyper-runner pair` on the new
+Runner. On the approving device, `hyper private requests` lists pending CLI
+and Runner requests without creating local keys. Run `hyper private approve`
+when exactly one such request is pending, or `hyper private approve PAIRING_ID`
+to select one by ID. On an empty account, approval registers this CLI as
+the first holder before prompting. Type the code displayed on the new device
+in the approving terminal. Pairing alone grants no session access.
+
 ## Agent chat setup
 
 ```sh

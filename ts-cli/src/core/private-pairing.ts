@@ -169,18 +169,30 @@ export async function privateHolder(keychain: KeychainAPI, view: KeychainAuditVi
   return { view, custody };
 }
 
-export async function approvePairing(ctx: CommandContext, pairing_id: string) {
-  if (!FULL_UUID.test(pairing_id) || !['8087', '8088'].includes(pairing_id.split('-')[2])) {
+export function automaticPairingId(id: string): boolean {
+  return FULL_UUID.test(id) && ['8087', '8088'].includes(id.split('-')[2]);
+}
+
+export async function approvePairing(ctx: CommandContext, requested?: string) {
+  if (requested !== undefined && !automaticPairingId(requested)) {
     throw new UsageError('Expected an automatic CLI or Runner pairing ID.');
   }
   if (!process.stdin.isTTY) throw new UsageError('Type the applicant’s code in a private terminal.');
   const { keychain } = await ctx.client();
+  const snapshot = await keychain.auditView({ pairing: true });
+  if (requested === undefined) {
+    const pending = snapshot.pairing_intents?.filter(row => automaticPairingId(row.pairing_id));
+    if (pending?.length !== 1) {
+      throw new CliError('Expected one pending request. Use hyper private requests and specify its pairing ID.');
+    }
+    requested = pending[0].pairing_id;
+  }
+  const pairing_id = requested;
   const selected = (view: KeychainAuditView) => {
     const asks = view.pairing_intents?.filter(row => row.pairing_id === pairing_id);
     requireMatch(asks?.length === 1 && view.account && FULL_UUID.test(view.account));
     return asks[0];
   };
-  const snapshot = await keychain.auditView({ pairing: true });
   const intent = selected(snapshot);
   const { exchange_line, expires_at } = intent;
   const remaining = deadline(expires_at);

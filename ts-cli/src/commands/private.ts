@@ -13,7 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { APIError, KeychainAPI, private_ } from '@hypercli.com/sdk';
-import { approvePairing, requestPairing } from '../core/private-pairing.js';
+import { approvePairing, automaticPairingId, requestPairing } from '../core/private-pairing.js';
 import { cliDevice, renewCustody } from '../core/private-replacement.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
@@ -38,7 +38,7 @@ export const usage = [
   'hyper private show [FILE]',
   'hyper private pair [--label TEXT] [--json] (keep the streamed pairing code private)',
   'hyper private requests [--json]',
-  'hyper private approve PAIRING_ID [--json] (type the applicant code in this terminal)',
+  'hyper private approve [PAIRING_ID] [--json] (omit ID for one pending CLI or Runner request; type the applicant code in this terminal)',
   'hyper private wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
   'hyper private pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
   'hyper private authorize --file SIGNED_PAIRING_JSON --yes',
@@ -322,7 +322,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const audit = await keychain.auditView({ pairing: true });
     const rows = (audit.pairing_intents ?? []).flatMap(({ pairing_id, label, expires_at }) => {
       const tag = pairing_id.split('-')[2];
-      return FULL_UUID.test(pairing_id) && ['8087', '8088'].includes(tag)
+      return automaticPairingId(pairing_id)
         ? [{ pairing_id, kind: tag === '8087' ? 'runner' : 'cli', label, expires_at }] : [];
     });
     ctx.output.result(rows, rows.map(r => `${r.pairing_id}  ${r.kind}  ${JSON.stringify(r.label)}  expires ${JSON.stringify(r.expires_at)}`).join('\n') ||
@@ -336,11 +336,11 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const { values, positionals } = parseCommandArgs(args, verb === 'pair'
       ? { label: { type: 'string', multiple: true } } : {});
     const labels = values.label as string[] | undefined;
-    if (positionals.length !== (verb === 'pair' ? 1 : 2) || (labels && labels.length !== 1)) {
+    if (positionals.length > (verb === 'pair' ? 1 : 2) || (labels && labels.length !== 1)) {
       throw new UsageError(`Invalid private ${verb} arguments.`);
     }
     try {
-      if (verb === 'approve') return await approvePairing(ctx, positionals[1].toLowerCase());
+      if (verb === 'approve') return await approvePairing(ctx, positionals[1]?.toLowerCase());
       return await requestPairing(ctx, labels?.[0]?.trim() || `cli@${hostname()}`);
     } catch (error) {
       if (error instanceof CliError) throw error;
