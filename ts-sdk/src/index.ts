@@ -6,6 +6,7 @@
 export { APP_VERSION } from './version.js';
 export * from './artifacts.js';
 export * as private_ from './private/index.js';
+export * from './private/pairing.js';
 export * from './chat-integrations.js';
 export { HyperCLI, type HyperCLIOptions, type SystemStatus } from './client.js';
 export { BrowserHyperCLI, type BrowserHyperCLIOptions } from './browser.js';

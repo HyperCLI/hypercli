@@ -3,6 +3,8 @@ import { KeychainAPI } from '../src/keychain.js';
 import { APIError } from '../src/errors.js';
 import { keySetPublic, popMessage, signProofOfPossession, verifyStrict, b64decode, generateKeySet } from '../src/private/index.js';
 import type { HTTPClient } from '../src/http.js';
+import * as sdk from '../src/index.js';
+import * as browser from '../src/browser.js';
 
 function httpMock(handlers: Partial<Record<'get' | 'post' | 'put' | 'delete', ReturnType<typeof vi.fn>>>): HTTPClient {
   return { ...handlers } as unknown as HTTPClient;
@@ -40,6 +42,81 @@ const AUDIT = {
     applicant_wrap_kid: 'wrap-kid-1', sas_digits: '83DCH5N9',
     created_at: '2026-12-01T00:00:00Z', consumed_at: '2026-12-01T01:00:00Z' }],
 };
+
+describe('signed pairing discovery', () => {
+  const p = sdk.private_;
+  const account = crypto.randomUUID();
+  const uid = AUDIT.generations[0].uid;
+  const signer = generateKeySet();
+  const a = { ...AUDIT.key_sets[0], ...keySetPublic(signer), generation_uid: uid };
+  const b = { ...a, ...keySetPublic(generateKeySet()), key_set_id: crypto.randomUUID() };
+  const other = { ...a, ...keySetPublic(generateKeySet()), key_set_id: crypto.randomUUID() };
+  const pairing_id = 'aaaaaaaa-bbbb-8088-8ddd-eeeeeeeeeeee';
+  const sas_digits = '83DCH5N9';
+  const message = p.concat(new TextEncoder().encode('hypercli/pairing/v1'),
+    p.hexToBytes(pairing_id.replaceAll('-', '')), new TextEncoder().encode(sas_digits),
+    b64decode(b.sig_pk), b64decode(b.wrap_pk));
+  const approval = { ...AUDIT.pairing_admissions[0], pairing_id, sas_digits, admitter_sig_kid: a.sig_kid,
+    applicant_sig_kid: b.sig_kid, applicant_wrap_kid: b.wrap_kid, applicant_sig_pk: b.sig_pk,
+    applicant_wrap_pk: b.wrap_pk, admission_sig: p.b64encode(p.sign(signer.sig_sk, message)) };
+  const view = { ...AUDIT, account, key_sets: [a, b, other], pairing_admissions: [approval] };
+  it('exposes identical verification and authenticated discovery through both entrypoints', async () => {
+    const client = new browser.BrowserHyperCLI({ apiUrl: 'https://example.test', token: 'fixture' });
+    expect(client.keychain).toBeInstanceOf(KeychainAPI);
+    expect(browser.verifyAdmission).toBe(sdk.verifyAdmission);
+    expect(browser.resolvePairingTrust).toBe(p.resolvePairingTrust);
+    const api = new KeychainAPI(httpMock({ get: vi.fn().mockResolvedValue(view) }));
+    expect(await api.auditView({ pairing: true })).toMatchObject(view);
+    expect(browser.verifyAdmission(approval, a)).toBe(true);
+  });
+  it.each([[a, b], [b, a]])('recovers only the direct peer without changing saved pins', (local, peer) => {
+    const pins = p.newView();
+    const trust = p.resolvePairingTrust(view, { local, pins, account, generationUid: uid });
+    expect(trust.pins.members).toEqual(new Set([peer.sig_kid]));
+    expect(trust.evidence[0]).toMatchObject({ pairing_id, disposition: 'verified', peer });
+    expect(pins.members.size).toBe(0);
+    expect(p.resolvePairingTrust(view, { local: other }).pins.members.size).toBe(0);
+  });
+  it.each([
+    { admission_sig: signProofOfPossession(signer) }, { admission_sig: approval.admission_sig + '=' },
+    { sas_digits: '83DC-H5N9' }, { sas_digits: '83dch5n9' }, { sas_digits: '83DCH5N8' },
+    { pairing_id: crypto.randomUUID() }, { applicant_sig_pk: other.sig_pk }, { applicant_wrap_pk: other.wrap_pk },
+    { applicant_sig_kid: other.sig_kid }, { applicant_wrap_kid: other.wrap_kid }, { admitter_sig_kid: other.sig_kid },
+  ])('refuses changed signed evidence %j', change => {
+    expect(p.verifyAdmission({ ...approval, ...change }, a)).toBe(false);
+  });
+  it.each([
+    ['missing', { admission_sig: null }], ['pending', { consumed_at: null }],
+    ['invalid', { consumed_at: 'yesterday' }], ['invalid', { admission_sig: 'bad' }],
+  ] as const)('reports %s evidence without granting trust', (disposition, change) => {
+    const result = p.resolvePairingTrust({ ...view, pairing_admissions: [{ ...approval, ...change }] }, { local: a });
+    expect(result.evidence[0].disposition).toBe(disposition);
+    expect(result.pins.members.size).toBe(0);
+  });
+  it.each([
+    { key_sets: [a] }, { key_sets: [a, b, b] }, { key_sets: [a, { ...b, revoked_at: b.created_at }] },
+    { key_sets: [a, { ...b, generation_uid: crypto.randomUUID() }] },
+    { key_sets: [a, { ...b, sig_alg: 'unsupported' }] }, { key_sets: [a, { ...b, kind: 'runner' }] },
+    { pairing_admissions: [approval, approval] },
+  ])('requires one live matching registration and admission (%#)', change => {
+    expect(p.resolvePairingTrust({ ...view, ...change }, { local: a }).pins.members.size).toBe(0);
+  });
+  it('rejects account, generation and recovery regressions', () => {
+    for (const mismatch of [{ account: crypto.randomUUID() }, { generationUid: crypto.randomUUID() },
+      { pins: { ...p.newView(), p0_generation: 2 } }]) {
+      expect(() => p.resolvePairingTrust(view, { local: a, ...mismatch })).toThrow();
+    }
+    expect(() => p.resolvePairingTrust({ ...view, generations: [] }, { local: a })).toThrow();
+  });
+  it('refuses malformed device roles and absent consumption instead of inferring a valid record', async () => {
+    for (const patch of [{ p0: 'false' }, { runner_id: 0 }, { runner_id: '' }]) {
+      const get = vi.fn().mockResolvedValue({ ...view, key_sets: [a, { ...b, ...patch }] });
+      await expect(new KeychainAPI(httpMock({ get })).auditView({ pairing: true })).rejects.toThrow();
+    }
+    const get = vi.fn().mockResolvedValue({ ...view, pairing_admissions: [{ ...approval, consumed_at: undefined }] });
+    await expect(new KeychainAPI(httpMock({ get })).auditView({ pairing: true })).rejects.toThrow();
+  });
+});
 
 describe('Keychain SDK', () => {
   it('uses the strict announcement and exact account exchange without tracing or replay', async () => {

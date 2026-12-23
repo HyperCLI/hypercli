@@ -6,6 +6,10 @@ import { resolveAgentsApiBase } from './agent-urls.js';
 import { HTTPClient } from './http.js';
 import { Instances } from './instances.js';
 import { KeysAPI } from './keys.js';
+import { KeychainAPI } from './keychain.js';
+export * from './keychain.js';
+export * from './private/pairing.js';
+export * as private_ from './private/index.js';
 import { HyperAgent } from './agent.js';
 import { UserAPI } from './user.js';
 import { VoiceAPI } from './voice.js';
@@ -60,6 +64,7 @@ export class BrowserHyperCLI {
   public readonly user: UserAPI;
   public readonly instances: Instances;
   public readonly keys: KeysAPI;
+  public readonly keychain: KeychainAPI;
   public readonly voice: VoiceAPI;
   public readonly sessions: SessionsAPI;
 
@@ -74,6 +79,7 @@ export class BrowserHyperCLI {
       getAgentsApiBaseUrl(Boolean(options.agentDev), apiUrl), true);
     const agentsHttp = new HTTPClient(agentsApiBaseUrl, options.agentApiKey ?? options.token, options.timeout);
     this.sessions = new SessionsAPI(agentsHttp);
+    this.keychain = new KeychainAPI(agentsHttp);
     this.agent = new HyperAgent(
       this.http,
       options.agentApiKey ?? options.token,

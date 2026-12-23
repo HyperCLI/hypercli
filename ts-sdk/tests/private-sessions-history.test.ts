@@ -39,6 +39,16 @@ function fixture() {
   return { page, context };
 }
 
+it('opens only the authenticated current stanza with the supplied effective pins', () => {
+  const { context } = fixture();
+  context.bag.stanzas = [p.wrapSessionKey(host, runner.sig_kid, owner, sessionUuid, 2, key.sk, 1)];
+  expect(() => p.openCurrentEpochKey(context)).toThrow('outside the pinned view');
+  p.addMember(context.pins, runner.sig_kid);
+  expect(p.openCurrentEpochKey(context)).toEqual(key);
+  context.bag.stanzas[0].sig = '';
+  expect(() => p.openCurrentEpochKey(context)).toThrow('Invalid private session stanza');
+});
+
 it('opens a current page without changing ACP, order, metadata or the caller’s page', () => {
   const { page, context } = fixture();
   const before = structuredClone(page);

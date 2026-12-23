@@ -45,6 +45,8 @@ export interface KeychainStanzaWrite {
  * public-key material only; private halves never leave the holder. */
 export interface KeychainKeySetView {
   generation_uid?: string;
+  sig_alg?: string;
+  wrap_alg?: string;
   key_set_id: string;
   kind: 'recovery' | 'app' | 'cli' | 'runner' | (string & {});
   label: string;
@@ -69,6 +71,10 @@ export interface KeychainGenerationView {
 
 /** One recorded pairing admission (consumed at the applicant's register). */
 export interface KeychainPairingAdmissionView {
+  /** Older registries omit these fields. Historical signatures cannot be recovered. */
+  applicant_sig_pk?: string;
+  applicant_wrap_pk?: string;
+  admission_sig?: string | null;
   pairing_id: string;
   admitter_sig_kid: string;
   applicant_sig_kid: string;
@@ -138,6 +144,7 @@ export interface KeychainHealIntentView {
 
 /** `GET /keys` — older registries may omit session inventories and heal requests. */
 export interface KeychainAuditView {
+  account?: string;
   key_sets: KeychainKeySetView[];
   generations: KeychainGenerationView[];
   pairing_admissions: KeychainPairingAdmissionView[];
@@ -248,11 +255,6 @@ function stringField(row: Record<string, unknown>, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-function timestampField(row: Record<string, unknown>, key: string): string | null {
-  const value = row[key];
-  return typeof value === 'string' ? value : null;
-}
-
 function auditRows(row: Record<string, unknown>, field: keyof KeychainAuditView): unknown[] | undefined {
   if (!(field in row)) return undefined;
   const rows = row[field];
@@ -334,12 +336,17 @@ function inventoryFromWire(data: unknown): KeychainSessionInventoryView {
   };
 }
 
-function keySetFromWire(data: unknown): KeychainKeySetView {
+function keySetFromWire(data: unknown, scoped: boolean): KeychainKeySetView {
   const row = asRecord(data);
+  if (scoped && (typeof row.p0 !== 'boolean' || (row.runner_id !== null && !stringField(row, 'runner_id')))) {
+    throw new Error('Invalid key set role.');
+  }
   if (row.revoked_at !== null && typeof row.revoked_at !== 'string') {
     throw new Error('Invalid key set revocation status.');
   }
   return {
+    ...('sig_alg' in row ? { sig_alg: stringField(row, 'sig_alg') } : {}),
+    ...('wrap_alg' in row ? { wrap_alg: stringField(row, 'wrap_alg') } : {}),
     key_set_id: stringField(row, 'key_set_id'),
     ...(typeof row.generation_uid === 'string' ? { generation_uid: row.generation_uid } : {}),
     kind: stringField(row, 'kind'),
@@ -441,7 +448,7 @@ export class KeychainAPI {
     if (options?.pairing && (!Array.isArray(row.key_sets) || !Array.isArray(row.generations))) {
       throw new Error('Invalid pairing registry.');
     }
-    const keySets = auditRows(row, 'key_sets')?.map(keySetFromWire) ?? [];
+    const keySets = auditRows(row, 'key_sets')?.map(item => keySetFromWire(item, 'account' in row)) ?? [];
     const generations = auditRows(row, 'generations')?.map((item): KeychainGenerationView => {
       const entry = asRecord(item);
       if (entry.invalidated_at !== null && typeof entry.invalidated_at !== 'string') {
@@ -456,20 +463,27 @@ export class KeychainAPI {
     }) ?? [];
     const admissions = auditRows(row, 'pairing_admissions')?.map((item): KeychainPairingAdmissionView => {
       const entry = asRecord(item);
+      if (entry.consumed_at !== null && typeof entry.consumed_at !== 'string') {
+        throw new Error('Invalid pairing consumption status.');
+      }
       return {
+        ...('applicant_sig_pk' in entry ? { applicant_sig_pk: stringField(entry, 'applicant_sig_pk') } : {}),
+        ...('applicant_wrap_pk' in entry ? { applicant_wrap_pk: stringField(entry, 'applicant_wrap_pk') } : {}),
+        ...('admission_sig' in entry ? { admission_sig: entry.admission_sig === null ? null : stringField(entry, 'admission_sig') } : {}),
         pairing_id: stringField(entry, 'pairing_id'),
         admitter_sig_kid: stringField(entry, 'admitter_sig_kid'),
         applicant_sig_kid: stringField(entry, 'applicant_sig_kid'),
         applicant_wrap_kid: stringField(entry, 'applicant_wrap_kid'),
         sas_digits: stringField(entry, 'sas_digits'),
         created_at: stringField(entry, 'created_at'),
-        consumed_at: timestampField(entry, 'consumed_at'),
+        consumed_at: entry.consumed_at,
       };
     }) ?? [];
     const intents = auditRows(row, 'pairing_intents')?.map(pairingIntentFromWire) ?? [];
     const inventories = auditRows(row, 'session_inventories')?.map(inventoryFromWire);
     const heals = auditRows(row, 'heal_intents')?.map(healIntentFromWire);
     return {
+      ...('account' in row ? { account: stringField(row, 'account') } : {}),
       key_sets: keySets, generations, pairing_admissions: admissions, pairing_intents: intents,
       ...(inventories !== undefined ? { session_inventories: inventories } : {}),
       ...(heals !== undefined ? { heal_intents: heals } : {}),

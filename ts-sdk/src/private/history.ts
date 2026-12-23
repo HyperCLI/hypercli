@@ -55,7 +55,13 @@ function signer(roster: readonly Signer[], kid: string): Signer {
   return row;
 }
 
-function currentKey({ sessionId, bag, holder, pins, roster }: HistoryContext, uuid: Uint8Array): EpochKey {
+/** Authenticate the holder, stanza, wrapper and epoch key before reading or
+ * rewrapping. Pass the effective pins from resolvePairingTrust. */
+export function openCurrentEpochKey({ sessionId, bag, holder, pins, roster }: HistoryContext): EpochKey {
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(sessionId)) {
+    throw new Error('Invalid private session ID');
+  }
+  const uuid = hexToBytes(sessionId.replaceAll('-', ''));
   if (bag.sessionId !== sessionId || bag.enc_v !== 2 || !Number.isInteger(bag.epoch) ||
       bag.epoch < 1 || bag.epoch > 0xffffffff || bag.state !== undefined || !bag.enc_pk) {
     throw new Error('Current private session keybag unavailable');
@@ -146,11 +152,8 @@ function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid:
 
 /** Authenticate one complete current-epoch page. No network, pin updates or cross-page state. */
 export function openHistoryPage(page: AcpSessionMessagePage, context: HistoryContext): HistoryPage {
-  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(context.sessionId)) {
-    throw new Error('Invalid private session ID');
-  }
+  const key = openCurrentEpochKey(context);
   const uuid = hexToBytes(context.sessionId.replaceAll('-', ''));
-  const key = currentKey(context, uuid);
   const sequences = new Set<number>();
   const positions = new Set<string>();
   const nonces = new Set<string>();
