@@ -46,8 +46,8 @@ export function identityFlags(identity: IdentityHalf): number {
   return flags;
 }
 
-const DOMAIN_LABEL = new TextEncoder().encode("hypercli/enc/v1\0");
-const V1_LAYOUT_BYTE = 0x02;
+const DOMAIN_LABEL = new TextEncoder().encode("hypercli/enc/v2\0");
+const V2_LAYOUT_BYTE = 0x03;
 const WRAP_LAYOUT_BYTE = 0x01;
 const KEYBAG_LABEL = new TextEncoder().encode("hypercli/keybag/v1");
 
@@ -59,8 +59,10 @@ function u8(value: number): Uint8Array {
   return new Uint8Array([value & 0xff]);
 }
 
-/** The v1 record AAD — the exact pinned layout (byte-identical with the crate). */
-export function recordAadV1(input: {
+/** The v2 record AAD — the exact pinned layout (byte-identical with the
+ * crate): the layout byte is a function of enc_v (v2 → 0x03), the domain
+ * label is hypercli/enc/v2, and the version field binds the codec. */
+export function recordAadV2(input: {
   sessionUuid: Uint8Array;
   wireSessionId: string;
   leg: LegRecord;
@@ -70,7 +72,7 @@ export function recordAadV1(input: {
   nonce: Uint8Array;
 }): Uint8Array {
   const parts: Uint8Array[] = [];
-  parts.push(u8(V1_LAYOUT_BYTE));
+  parts.push(u8(V2_LAYOUT_BYTE));
   parts.push(DOMAIN_LABEL);
   parts.push(be32(input.leg.v));
   parts.push(input.sessionUuid);

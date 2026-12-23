@@ -77,9 +77,11 @@ describe('private-keys account and session operations', () => {
       { ...custody.public, key_set_id: ownerId, revoked_at: null },
       { ...applicant, key_set_id: otherId, revoked_at: null },
     ];
-    const dek = crypto.getRandomValues(new Uint8Array(32));
-    const own = private_.wrapDek(custody.keySet, custody.public.sig_kid, custody.public, uuid, 1, dek, 1);
-    const bag = { sessionId: session, epoch: 1, enc_v: 1, stanzas: [own] };
+    const epochKey = private_.mintEpochKey();
+    const sk = epochKey.sk;
+    const own = private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, custody.public, uuid, 1, sk, 1);
+    const bag = { sessionId: session, epoch: 1, enc_v: 2,
+                  enc_pk: private_.b64encode(epochKey.pk), stanzas: [own] };
     const keychain = {
       auditView: vi.fn(async () => ({ key_sets: rows })),
       getKeybag: vi.fn(async () => bag),
@@ -91,7 +93,7 @@ describe('private-keys account and session operations', () => {
     const ctx = makeCtx(vi.fn()).ctx;
     ctx.client = async () => ({ keychain } as unknown as HyperCLI);
     const run = (...args: string[]) => privateKeys.run(ctx, args);
-    return { ctx, run, custody, other, applicant, dek, bag, keychain, rows };
+    return { ctx, run, custody, other, applicant, sk, bag, keychain, rows };
   }
 
   it('records only the confirmed signed pairing file and keeps the ceremony out of output', async () => {
@@ -122,7 +124,7 @@ describe('private-keys account and session operations', () => {
   });
 
   it.each([false, true])('adds only the selected wrap, preserving the epoch and key (explicit --yes: %s)', async explicit => {
-    const { run, keychain, other, dek, custody, applicant } = fixture();
+    const { run, keychain, other, sk, custody, applicant } = fixture();
     await run('admit', '--session', session, '--key-set', otherId, ...(explicit ? ['--yes'] : []));
     expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
     const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
@@ -130,20 +132,24 @@ describe('private-keys account and session operations', () => {
     expect(body.stanzas[0]).not.toHaveProperty('wrapped_at');
     const stanza = { ...body.stanzas[0], wrapped_at: 1 };
     private_.verifyStanza(private_.b64decode(custody.public.sig_pk), uuid, epoch, private_.b64decode(applicant.wrap_kid), stanza);
-    expect(private_.unwrapDek(stanza, other, uuid, epoch)).toEqual(dek);
+    expect(private_.unwrapSessionKey(stanza, other, uuid, epoch)).toEqual(sk);
     expect(stdout()).not.toContain(stanza.ct);
-    expect(stdout()).not.toContain(private_.b64encode(dek));
+    expect(stdout()).not.toContain(private_.b64encode(sk));
   });
 
-  it('rotates to a fresh key for exactly the selected holders', async () => {
-    const { run, keychain, custody, dek, bag, other, applicant } = fixture();
-    bag.stanzas.push(private_.wrapDek(custody.keySet, custody.public.sig_kid, applicant, uuid, 1, dek, 1));
+  it('rotates to a fresh epoch keypair for exactly the selected holders', async () => {
+    const { run, keychain, custody, sk, bag, other, applicant } = fixture();
+    bag.stanzas.push(private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, applicant, uuid, 1, sk, 1));
     await run('rotate', '--session', session, '--recipient', ownerId, '--recipient', otherId, '--yes');
     const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
     expect([sid, epoch, body.stanzas.length]).toEqual([session, 2, 2]);
-    const opened = body.stanzas.map((s, i) => private_.unwrapDek({ ...s, wrapped_at: 1 }, [custody.keySet, other][i], uuid, epoch));
-    expect(opened[0]).not.toEqual(dek);
+    expect(typeof body.enc_pk).toBe('string');
+    const opened = body.stanzas.map((s: private_.Stanza, i: number) =>
+      private_.unwrapSessionKey({ ...s, wrapped_at: 1 } as private_.Stanza, [custody.keySet, other][i], uuid, epoch));
+    expect(opened[0]).not.toEqual(sk);
     expect(opened[1]).toEqual(opened[0]);
+    // The uploaded pk is the pair of the wrapped sk (the pk<->sk check).
+    expect(private_.epochPkOf(opened[0])).toEqual(private_.b64decode(body.enc_pk));
     expect(stdout()).not.toContain(private_.b64encode(opened[0]));
   });
 

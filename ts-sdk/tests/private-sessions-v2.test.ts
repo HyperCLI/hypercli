@@ -22,7 +22,7 @@ import golden from "../../fixtures/private-sessions/golden.json";
 import { b64decode, b64encode, hexToBytes } from "../src/private/b64.js";
 import { wrapSessionKey, unwrapSessionKey, confirmEpochKey, type Stanza } from "../src/private/bag.js";
 import { mintEpochKey, epochPkOf, getCodec, type SealedRecord } from "../src/private/record.js";
-import { generateKeySet, keySetFromSeeds, keySetPublic, validatePublicKeySet } from "../src/private/keys.js";
+import { generateKeySet, keySetFromSeeds, keySetPublic } from "../src/private/keys.js";
 import { RecordClass } from "../src/private/leg.js";
 
 const SESSION_UUID = new Uint8Array(16).map((_, i) => i);
@@ -82,11 +82,10 @@ describe("the v2 codec", () => {
     }, new TextEncoder().encode("the signed user turn")) as SealedRecord;
     expect(b64decode(sealed.ciphertext).length)
       .toBe(32 + "the signed user turn".length + 16 + 64);
-    const [sigPk] = validatePublicKeySet(senderPublic.sig_pk, senderPublic.wrap_pk);
     const opened = codec.open(key, {
       sessionUuid: SESSION_UUID, wireSessionId: WIRE, leg: sealed.leg,
       recordClass: RecordClass.UserTurn, identity: {},
-    }, b64decode(sealed.ciphertext), b64decode(sigPk));
+    }, b64decode(sealed.ciphertext), b64decode(senderPublic.sig_pk));
     expect(opened.signed).toBe(true);
     // A tampered signature refuses, never silently downgrades.
     const tampered = b64decode(sealed.ciphertext);
@@ -94,7 +93,7 @@ describe("the v2 codec", () => {
     expect(() => codec.open(key, {
       sessionUuid: SESSION_UUID, wireSessionId: WIRE, leg: sealed.leg,
       recordClass: RecordClass.UserTurn, identity: {},
-    }, tampered, b64decode(sigPk))).toThrow();
+    }, tampered, b64decode(senderPublic.sig_pk))).toThrow();
   });
 });
 

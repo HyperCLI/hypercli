@@ -1,24 +1,32 @@
 /**
- * The CLI's private-sessions custody and per-session stream state (087).
+ * The CLI's private-sessions custody and per-session stream state (v2).
  *
  * Custody lives under the CLI home (`$HYPER_HOME`, default `~/.hypercli`) as
  * `private-keys.json` (0600) — never under `.hyper`, and never inside the
- * agent sync root. DEKs are never persisted: only the holder's private key
- * set is at rest, and the per-session sender idx (the receiver's
- * strictly-greater rule makes reuse a replay, so the outbound stream
- * position must survive process exits).
+ * agent sync root. The epoch keypair's private half is never persisted:
+ * only the holder's private key set is at rest, and the per-session sender
+ * idx (the receiver's strictly-greater rule makes reuse a replay, so the
+ * outbound stream position must survive process exits).
  *
- * The Node zeroization honesty is the SDK module's: the DEK necessarily
- * passes through JS in this stack (a local, user-owned process; stated,
- * accepted).
+ * The v2 chat lane: the session sk held in memory for this invocation
+ * only, the served roster resolving the leg sender kid (kid→row via the
+ * recomputed kid — never a row's declared kid), "unverified, unknown
+ * signer" for unresolvable kids (the forgery signal, never a silent
+ * skip), and the Ed25519 check never gated on current admission (revoked
+ * senders keep verifying — the signature IS the verification).
+ *
+ * The Node zeroization honesty is the SDK module's: the session sk
+ * necessarily passes through JS in this stack (a local, user-owned
+ * process; stated, accepted).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cliConfigDir } from './config-file.js';
-import { private_ } from '@hypercli.com/sdk';
+import { private_, type KeychainKeybag } from '@hypercli.com/sdk';
 import { UsageError } from './errors.js';
 
-const { b64decode, b64encode, checkGeneratedPair, generateKeySet, keySetPublic, getCodec, RecordClass, unwrapDek } = private_;
+const { b64decode, b64encode, checkGeneratedPair, generateKeySet, keySetPublic,
+        getCodec, RecordClass, unwrapSessionKey, confirmEpochKey, epochPkOf } = private_;
 
 /** The default custody file: `$HYPER_HOME/private-keys.json` (0600). */
 export function cliPrivateKeysPath(): string {
@@ -135,7 +143,7 @@ export function saveNextSenderIdx(sessionId: string, epoch: number, nextIdx: num
 }
 
 // ---------------------------------------------------------------------------
-// The chat lane over an unlocked session.
+// The chat lane over an unlocked session (v2: the epoch keypair).
 // ---------------------------------------------------------------------------
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -155,27 +163,75 @@ export class PrivateNotAdmittedError extends Error {
   constructor(detail: string) {
     super(
       `this CLI key is registered but not admitted (${detail}). ` +
-      'A current holder must wrap the session DEK for this key with private-keys admit or the desktop app; ' +
-      'the CLI never admits itself, and the turn is not sent in plaintext.',
+      'A capable creator self-admits at creation (wrap-first); otherwise a current ' +
+      'holder must wrap the session key for this key with private-keys admit, and ' +
+      'the turn is not sent in plaintext.',
     );
     this.name = 'PrivateNotAdmittedError';
   }
 }
 
-/** One unlocked private session: the DEK held in memory for this invocation. */
+/** The served roster row: a registry key set with its display identity. */
+export interface RosterRow {
+  key_set_id?: string;
+  sig_kid: string;
+  sig_pk: string;
+  wrap_kid: string;
+  wrap_pk: string;
+  kind?: string;
+  label?: string;
+  revoked_at?: string | null;
+}
+
+/** The kid→row resolution (the valid() discipline): the row's declared kid
+ * is never trusted — the recomputed kid must match; the sender's Ed25519
+ * key resolves the signature; unresolvable kids fail loud. */
+function resolveSender(roster: RosterRow[], kid: string):
+    { sender?: { kind: string; label: string; revoked: boolean }; sigPk?: Uint8Array } {
+  for (const row of roster) {
+    if (row.sig_kid !== kid) continue;
+    const sigPk = b64decode(row.sig_pk);
+    // The kid recheck: kid(sig_pk) must equal the declared kid.
+    if (private_.kid(sigPk) !== kid) continue;
+    return {
+      sender: {
+        kind: row.kind ?? 'unknown',
+        label: row.label ?? 'unknown',
+        revoked: row.revoked_at != null,
+      },
+      sigPk,
+    };
+  }
+  return {};
+}
+
+/** One decrypted legged update: the content, the signature state, and the
+ * resolved sender (a rendering annotation — never a verification gate). */
+export interface OpenedUpdate {
+  content: unknown;
+  signed: boolean;
+  sender?: { kind: string; label: string; revoked: boolean };
+  unresolved?: boolean;
+}
+
+/** One unlocked private session: the epoch keypair held in memory for this
+ * invocation, plus the served roster the signed rows resolve against. */
 export class PrivateChatLane {
   private constructor(
     readonly sessionId: string,
     readonly epoch: number,
     readonly senderKid: string,
-    private readonly dek: Uint8Array,
+    private readonly key: private_.EpochKey,
+    private readonly sigSk: Uint8Array,
     private readonly sessionUuid: Uint8Array,
+    private readonly roster: RosterRow[],
   ) {}
 
   static open(
     sessionId: string,
     custody: PrivateCustody,
-    bag: { state?: string; epoch: number; stanzas: private_.Stanza[] },
+    bag: KeychainKeybag & { enc_pk?: string },
+    roster: RosterRow[] = [],
   ): PrivateChatLane {
     if (bag.state === 'key_missing') {
       throw new PrivateNotAdmittedError('the session has no keybag yet');
@@ -185,17 +241,28 @@ export class PrivateChatLane {
       throw new PrivateNotAdmittedError('the session keybag holds no stanza for this key');
     }
     const sessionUuid = sessionUuidBytes(sessionId);
-    // unwrapDek throws its own honest error on a bad stanza.
-    const dek = unwrapDek(own, custody.keySet, sessionUuid, bag.epoch);
-    return new PrivateChatLane(sessionId, bag.epoch, custody.public.sig_kid, dek, sessionUuid);
+    const sk = unwrapSessionKey(own, custody.keySet, sessionUuid, bag.epoch);
+    // The pk↔sk confirmation at bag open (wired in every stack): the served
+    // epoch pk must match the unwrapped pair, or the open refuses loudly.
+    const pk = typeof bag.enc_pk === 'string' && bag.enc_pk !== ''
+      ? b64decode(bag.enc_pk) : epochPkOf(sk);
+    confirmEpochKey(sk, pk);
+    return new PrivateChatLane(sessionId, bag.epoch, custody.public.sig_kid,
+      { sk, pk }, custody.keySet.sig_sk, sessionUuid, roster);
   }
 
-  /** Seal one user turn: the blocks become one ciphertext body + the leg
-   * record the caller stamps under `_meta` on the prompt. */
+  /** The epoch public key (the served/uploaded half). */
+  get epochPk(): Uint8Array {
+    return this.key.pk;
+  }
+
+  /** Seal one user turn — SIGNED by this custody's Ed25519 half (the
+   * user-turn final granularity): the prompt blocks become one record body
+   * + the leg record the caller stamps under `_meta`. */
   sealPrompt(promptText: string, idx: number, nonce?: Uint8Array): { ciphertext: string; leg: private_.LegRecord } {
-    const codec = getCodec(1);
+    const codec = getCodec(2);
     const plaintext = new TextEncoder().encode(JSON.stringify([{ type: 'text', text: promptText }]));
-    return codec.seal(this.dek, {
+    return codec.seal(this.key, {
       sessionUuid: this.sessionUuid,
       wireSessionId: this.sessionId,
       epoch: this.epoch,
@@ -203,14 +270,16 @@ export class PrivateChatLane {
       idx,
       recordClass: RecordClass.UserTurn,
       identity: {},
-    }, plaintext, nonce);
+      signature: { kind: 'signed', sigSk: this.sigSk },
+      ...(nonce !== undefined ? { seed: { nonce, ikmE: crypto.getRandomValues(new Uint8Array(32)) } } : {}),
+    }, plaintext);
   }
 
-  /** Decrypt one legged agent update (record class 2). The identity half is
-   * the row's own visible fields — a closed, content-free set. Detection is
-   * keyed solely on the leg record's presence; a body without one never
-   * renders. */
-  decryptUpdate(leg: private_.LegRecord, update: Record<string, unknown>): unknown {
+  /** Decrypt one legged agent update: the unsigned delta opens as unsigned
+   * (surfaced, never rendered as verified); the signed item final verifies
+   * against the resolved sender key. An unresolvable kid on a signed row
+   * fails LOUD — "unverified, unknown signer". */
+  decryptUpdate(leg: private_.LegRecord, update: Record<string, unknown>): OpenedUpdate {
     const enc = update.enc;
     if (typeof enc !== 'string') {
       throw new Error('a legged update carries no ciphertext body');
@@ -222,13 +291,51 @@ export class PrivateChatLane {
     if (typeof update.compactionId === 'string') identity.compactionId = update.compactionId;
     if (typeof update.agentId === 'string') identity.agentId = update.agentId;
     const codec = getCodec(leg.v);
-    const plaintext = codec.open(this.dek, {
-      sessionUuid: this.sessionUuid,
-      wireSessionId: this.sessionId,
-      leg,
-      recordClass: RecordClass.AgentUpdate,
-      identity,
-    }, b64decode(enc));
-    return JSON.parse(new TextDecoder().decode(plaintext));
+    const body = b64decode(enc);
+    const { sender, sigPk } = resolveSender(this.roster, leg.sender);
+    if (sigPk !== undefined) {
+      // The resolved lane: try the SIGNED expectation first. An unsigned
+      // delta fails the signature slice and falls to the unsigned parse;
+      // a genuinely signed body can never open unsigned (the tail breaks
+      // the tag) — the two expectations are unambiguous in both
+      // directions, so a failure of both is a genuine decrypt failure.
+      let opened;
+      try {
+        opened = codec.open(this.key, {
+          sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
+          recordClass: RecordClass.AgentUpdate, identity,
+        }, body, sigPk);
+      } catch {
+        opened = codec.open(this.key, {
+          sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
+          recordClass: RecordClass.AgentUpdate, identity,
+        }, body);
+      }
+      const content = JSON.parse(new TextDecoder().decode(opened.plaintext));
+      if (!opened.signed) return { content, signed: false };
+      if (sender === undefined) {
+        // The signature verified but the roster renders nothing — the loud
+        // state ("unverified, unknown signer"), never a silent skip.
+        return { content, signed: true, unresolved: true };
+      }
+      return { content, signed: true, sender };
+    }
+    // No resolvable signer key: the unsigned expectation. A body carrying
+    // the signature tail fails its tag there — the LOUD unresolvable state
+    // (the forgery signal this feature exists to surface), never a silent
+    // plaintext render.
+    try {
+      const opened = codec.open(this.key, {
+        sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
+        recordClass: RecordClass.AgentUpdate, identity,
+      }, body);
+      const content = JSON.parse(new TextDecoder().decode(opened.plaintext));
+      return { content, signed: false };
+    } catch (error) {
+      if (body.length >= 32 + 16 + 64) {
+        return { content: null, signed: false, unresolved: true };
+      }
+      throw error;
+    }
   }
 }

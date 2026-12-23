@@ -52,8 +52,9 @@ import { parseAction, preview, previewExec } from '../core/dry-run.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import {
   cliPrivateKeysPath, ensurePrivateCustody, loadNextSenderIdx, PrivateChatLane,
-  PrivateNotAdmittedError, saveNextSenderIdx,
+  PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes, type RosterRow,
 } from '../core/private-sessions.js';
+import { private_ } from '@hypercli.com/sdk';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
 import { CliError, UsageError } from '../core/errors.js';
@@ -1950,14 +1951,24 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
                 stop(new CliError('chat: a legged session/update carries no ciphertext body; it is undecryptable, never rendered as plaintext'));
                 return;
               }
-              let decrypted: unknown;
+              let opened;
               try {
-                decrypted = privateLane.decryptUpdate(legged, update);
+                opened = privateLane.decryptUpdate(legged, update);
               } catch (error) {
                 stop(new CliError(`chat: the legged session/update failed to decrypt (${describeFailure(error)})`));
                 return;
               }
-              update = decrypted as typeof update;
+              if (opened.unresolved) {
+                // The loud state (the forgery signal): a signed row whose
+                // sender kid resolves to no roster row — unverified, never
+                // rendered as verified, never a silent skip.
+                stop(new CliError('chat: a legged session/update names an unresolvable sender (unverified, unknown signer)'));
+                return;
+              }
+              if (opened.signed && opened.sender?.revoked) {
+                ctx.output.info('chat: a signed row from a since-revoked key (the signature verifies)');
+              }
+              update = opened.content as typeof update;
             } else if (typeof update.enc === 'string') {
               // P4: a stripped leg record is undecryptable, never plaintext.
               stop(new CliError('chat: a private session/update arrived without its leg record; it is undecryptable, never rendered as plaintext'));
@@ -1979,19 +1990,46 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       sessionResumed = sessionName !== undefined;
       ctx.output.info(`session opened ${sessionId}`);
       if (privateAgent) {
-        // The private unlock: the CLI's custody + the session's bag → the
-        // DEK for this invocation (never persisted). The explicit honest
-        // states surface here — no custody, no bag, or no stanza for this
-        // key — and the prompt below is never sent in plaintext.
+        // The private unlock (v2): the CLI's custody + the session's bag →
+        // the epoch keypair for this invocation (never persisted), with the
+        // served roster the signed rows resolve against. The CAPABLE-CREATOR
+        // branch (the owner's CLI-membership ruling): a registered custody
+        // facing key_missing mints the per-(session,epoch) keypair, uploads
+        // the epoch public key, and self-wraps — all in the creation flow.
+        // A keyless creator keeps the honest deferral: the turn is never
+        // sent in plaintext.
         privateLane = await atStage('unlock', async () => {
           const custodyPath = cliPrivateKeysPath();
           if (!existsSync(custodyPath)) {
             throw new CliError(`no private-keys custody at ${custodyPath}; run: hyper private-keys register`);
           }
           const { custody } = ensurePrivateCustody(custodyPath);
-          const bag = await api('fetch keybag', () => client.keychain.getKeybag(sessionId));
+          const [fetched, view] = await Promise.all([
+            api('fetch keybag', () => client.keychain.getKeybag(sessionId)),
+            api('fetch registry', () => client.keychain.auditView()),
+          ]);
+          const bag = fetched as typeof fetched & { enc_pk?: string };
+          const roster = view.key_sets as RosterRow[];
+          const registered = roster.some(row =>
+            row.wrap_kid === custody.public.wrap_kid &&
+            row.sig_kid === custody.public.sig_kid && row.revoked_at === null);
+          if (bag.state === 'key_missing' && registered) {
+            // The creation-time self-admission (wrap-first inline): mint
+            // the epoch keypair, upload the pk, self-wrap, confirm.
+            const epochKey = private_.mintEpochKey();
+            const encPk = private_.b64encode(epochKey.pk);
+            const bytes = sessionUuidBytes(sessionId);
+            const { wrapped_at, ...stanza } = private_.wrapSessionKey(
+              custody.keySet, custody.public.sig_kid, custody.public, bytes,
+              bag.epoch, epochKey.sk, 0);
+            await api('first wrap', () => client.keychain.putKeybag(sessionId, bag.epoch,
+              { enc_v: 2, enc_pk: encPk, stanzas: [stanza] }));
+            const resealed = await api('refetch keybag', () => client.keychain.getKeybag(sessionId));
+            ctx.output.info(`chat: created session key at epoch ${bag.epoch} (self-admission)`);
+            return PrivateChatLane.open(sessionId, custody, resealed, roster);
+          }
           try {
-            return PrivateChatLane.open(sessionId, custody, bag);
+            return PrivateChatLane.open(sessionId, custody, bag, roster);
           } catch (error) {
             if (error instanceof PrivateNotAdmittedError) {
               throw new CliError(`chat: private session ${sessionId}: ${error.message}`);

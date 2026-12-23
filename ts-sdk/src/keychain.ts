@@ -145,12 +145,19 @@ export interface KeychainKeybag {
   epoch: number;
   state?: 'key_missing';
   enc_v: number;
+  /** The epoch-keyed session public key (v2): served beside the stanzas on
+   * both fetch lanes once the first wrap or a re-key uploaded it; absent
+   * while the bag predates it. */
+  enc_pk?: string;
   stanzas: KeychainStanza[];
 }
 
-/** `PUT /sessions/{id}/keybag/{epoch}` body. */
+/** `PUT /sessions/{id}/keybag/{epoch}` body. The epoch public key rides
+ * the FIRST wrap and the re-key (INSERT-only; same-epoch admissions carry
+ * no pk). */
 export interface KeychainKeybagWrite {
   enc_v?: number;
+  enc_pk?: string;
   stanzas: KeychainStanzaWrite[];
 }
 
@@ -351,6 +358,7 @@ export class KeychainAPI {
   async putKeybag(sessionId: string, epoch: number, body: KeychainKeybagWrite): Promise<{ stored: boolean; epoch: number }> {
     const data = await this.http.put(`/sessions/${encodeURIComponent(sessionId)}/keybag/${encodeURIComponent(String(epoch))}`, {
       ...(body.enc_v !== undefined ? { enc_v: body.enc_v } : {}),
+      ...(body.enc_pk !== undefined ? { enc_pk: body.enc_pk } : {}),
       stanzas: body.stanzas,
     });
     const row = asRecord(data);

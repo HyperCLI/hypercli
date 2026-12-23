@@ -12,6 +12,7 @@ import { sealBase, openBase, KEYBAG_INFO } from "./hpke.js";
 import { sign, verifyStrict } from "./keys.js";
 import { KeySetPrivate, KeySetPublic } from "./keys.js";
 import { wrapAad } from "./leg.js";
+import { epochPkOf } from "./record.js";
 
 export const STANZA_SIG_LABEL = new TextEncoder().encode("hypercli/keybag-stanza/v1");
 export const KEM_X25519 = "x25519";
@@ -60,14 +61,16 @@ export function verifyStanza(wrapperSigPk: Uint8Array, sessionUuid: Uint8Array, 
   }
 }
 
-/** Wrap one DEK for a recipient (fresh encapsulation per stanza). */
-export function wrapDek(wrapper: KeySetPrivate, wrapperKid: string, recipient: KeySetPublic,
-                        sessionUuid: Uint8Array, epoch: number, dek: Uint8Array,
-                        nowSeconds: number, ikmE?: Uint8Array): Stanza {
+/** Wrap the session sk for a recipient (fresh encapsulation per stanza;
+ * the envelope is byte-identical with the v1 wrap — only the wrapped
+ * secret changed). */
+export function wrapSessionKey(wrapper: KeySetPrivate, wrapperKid: string, recipient: KeySetPublic,
+                               sessionUuid: Uint8Array, epoch: number, sk: Uint8Array,
+                               nowSeconds: number, ikmE?: Uint8Array): Stanza {
   const recipientKid = b64decode(recipient.wrap_kid);
   const wrapPk = b64decode(recipient.wrap_pk);
   const aad = wrapAad(sessionUuid, epoch, recipientKid);
-  const { enc, ct } = sealBase(wrapPk, KEYBAG_INFO, aad, dek, ikmE);
+  const { enc, ct } = sealBase(wrapPk, KEYBAG_INFO, aad, sk, ikmE);
   const stanza: Stanza = {
     recipient_kid: recipient.wrap_kid,
     kem: KEM_X25519,
@@ -81,14 +84,28 @@ export function wrapDek(wrapper: KeySetPrivate, wrapperKid: string, recipient: K
   return stanza;
 }
 
-/** Open one's own stanza (unknown-`kem` stanzas are never reached here). */
-export function unwrapDek(stanza: Stanza, secret: KeySetPrivate, sessionUuid: Uint8Array, epoch: number): Uint8Array {
+/** Open one's own stanza and recover the session sk (unknown-`kem`
+ * stanzas are never reached here). */
+export function unwrapSessionKey(stanza: Stanza, secret: KeySetPrivate,
+                                 sessionUuid: Uint8Array, epoch: number): Uint8Array {
   if (stanza.kem !== KEM_X25519) throw new UnrecognizedWrapError();
   const recipientKid = b64decode(stanza.recipient_kid);
   const aad = wrapAad(sessionUuid, epoch, recipientKid);
-  const dek = openBase(b64decode(stanza.enc), secret.wrap_sk, KEYBAG_INFO, aad, b64decode(stanza.ct));
-  if (dek.length !== 32) throw new UnrecognizedWrapError();
-  return dek;
+  const sk = openBase(b64decode(stanza.enc), secret.wrap_sk, KEYBAG_INFO, aad, b64decode(stanza.ct));
+  if (sk.length !== 32) throw new UnrecognizedWrapError();
+  return sk;
+}
+
+/** The pk↔sk confirmation check at bag open (wired in every stack): the
+ * unwrapped private half must derive exactly the epoch's served/uploaded
+ * public key — a mismatched pair refuses loudly, never a wrong-key
+ * unlock. */
+export function confirmEpochKey(sk: Uint8Array, expectedPk: Uint8Array): void {
+  const derived = epochPkOf(sk);
+  if (derived.length !== expectedPk.length ||
+      derived.some((byte, index) => byte !== expectedPk[index])) {
+    throw new Error("the session key does not confirm against the epoch public key");
+  }
 }
 
 /** First-writer-wins with byte-identity (a conflicting rewrite is surfaced). */

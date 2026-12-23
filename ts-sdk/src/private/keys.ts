@@ -142,3 +142,10 @@ function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
+
+/** Build a key set from raw seed material (the deterministic fixture
+ * path — the crate's key_set_from_seeds twin; production mints from the
+ * OS CSPRNG). */
+export function keySetFromSeeds(sigSk: Uint8Array, wrapSk: Uint8Array): KeySetPrivate {
+  return { sig_sk: sigSk, wrap_sk: wrapSk };
+}

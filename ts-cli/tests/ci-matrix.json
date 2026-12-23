@@ -875,6 +875,7 @@
           ]
         },
         { "argv": ["authorize", "--help"] },
+        { "argv": ["wrap-first", "--help"] },
         { "argv": ["admit", "--help"] },
         { "argv": ["heal", "--help"] },
         { "argv": ["revoke", "--help"] },

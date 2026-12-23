@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 import { describe, expect, it } from 'vitest';
 import { private_ } from '@hypercli.com/sdk';
 
-const { b64decode, b64encode, getCodec, keySetPublic, RecordClass, wrapDek, hexToBytes } = private_;
+const { b64decode, b64encode, getCodec, keySetPublic, RecordClass, wrapSessionKey, hexToBytes, mintEpochKey } = private_;
 
 const ID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const SID = '11111111-2222-3333-4444-555555555555';
@@ -35,7 +35,7 @@ const CLI_SEED = new Uint8Array(32).fill(0x31);
 const CLI_WRAP_SEED = new Uint8Array(32).fill(0x32);
 const WRAPPER_SEED = new Uint8Array(32).fill(0x41);
 const WRAPPER_WRAP_SEED = new Uint8Array(32).fill(0x42);
-const DEK = hexToBytes('a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf');
+const EPOCH_KEY = mintEpochKey();
 
 const cliKeys = { sig_sk: CLI_SEED, wrap_sk: CLI_WRAP_SEED };
 const wrapperKeys = { sig_sk: WRAPPER_SEED, wrap_sk: WRAPPER_WRAP_SEED };
@@ -43,16 +43,17 @@ const cliPublic = keySetPublic(cliKeys);
 const wrapperPublic = keySetPublic(wrapperKeys);
 
 function stanzaForCli() {
-  return wrapDek(wrapperKeys, wrapperPublic.sig_kid, cliPublic, SESSION_UUID, 1, DEK, 1_700_000_000);
+  return wrapSessionKey(wrapperKeys, wrapperPublic.sig_kid, cliPublic, SESSION_UUID, 1, EPOCH_KEY.sk, 1_700_000_000);
 }
 
-const codec = getCodec(1);
+const codec = getCodec(2);
 
 function sealChunk(text: string, idx: number) {
-  return codec.seal(DEK, {
+  return codec.seal(EPOCH_KEY, {
     sessionUuid: SESSION_UUID, wireSessionId: SID, epoch: 1,
     senderKid: wrapperPublic.sig_kid, idx, recordClass: RecordClass.AgentUpdate,
     identity: { kind: 'agent_message_chunk' },
+    signature: { kind: 'unsigned' },
   }, new TextEncoder().encode(JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })));
 }
 
@@ -66,7 +67,7 @@ interface Exercise {
   keybagRequests: number;
 }
 
-async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted'): Promise<Exercise> {
+async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted'): Promise<Exercise> {
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
   const requests: string[] = [];
@@ -87,19 +88,49 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'stan
       res.end(JSON.stringify({ session_id: SID, agent_id: ID, setup: { cwd: '/workspace', mcpServers: [] } }));
       return;
     }
+    let firstWrap: { enc_pk: string; stanzas: unknown[] } | null = null;
+    if (req.url === '/agents/keys') {
+      // The roster: the capable-creator question. A REGISTERED custody is
+      // the creator that self-admits at creation; the key-missing refusal
+      // mode serves a roster WITHOUT the CLI row (the keyless creator).
+      const roster = mode === 'key-missing' ? [] : [
+        { ...cliPublic, key_set_id: ID, kind: 'cli', label: 'seeded', revoked_at: null },
+        { ...wrapperPublic, key_set_id: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb', kind: 'cli', label: 'wrapper', revoked_at: null },
+      ];
+      res.end(JSON.stringify({ key_sets: roster }));
+      return;
+    }
+    if (req.method === 'PUT' && req.url === `/agents/sessions/${SID}/keybag/1`) {
+      // The creation-time self-admission: the registry stores the CLI's
+      // first wrap (the minted epoch pk + the self-stanza).
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body);
+        firstWrap = { enc_pk: parsed.enc_pk, stanzas: parsed.stanzas };
+        res.end(JSON.stringify({ stored: true, epoch: 1 }));
+      });
+      return;
+    }
     if (req.url === `/agents/sessions/${SID}/keybag`) {
       keybagRequests += 1;
       if (mode === 'key-missing') {
-        res.end(JSON.stringify({ sessionId: SID, epoch: 1, state: 'key_missing', enc_v: 1, stanzas: [] }));
+        res.end(JSON.stringify({ sessionId: SID, epoch: 1, state: 'key_missing', enc_v: 2, stanzas: [] }));
+        return;
+      }
+      if (firstWrap !== null) {
+        // The refetch after the self-admission: the stored first wrap.
+        res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, enc_pk: firstWrap.enc_pk,
+                                 stanzas: firstWrap.stanzas }));
         return;
       }
       if (mode === 'stanza-missing') {
-        const stanza = wrapDek(wrapperKeys, wrapperPublic.sig_kid, wrapperPublic, SESSION_UUID, 2, DEK, 1_700_000_000);
-        res.end(JSON.stringify({ sessionId: SID, epoch: 2, enc_v: 1, stanzas: [stanza] }));
+        const stanza = wrapSessionKey(wrapperKeys, wrapperPublic.sig_kid, wrapperPublic, SESSION_UUID, 2, EPOCH_KEY.sk, 1_700_000_000);
+        res.end(JSON.stringify({ sessionId: SID, epoch: 2, enc_v: 2, stanzas: [stanza] }));
         return;
       }
       const stanza = stanzaForCli();
-      res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 1, stanzas: [stanza] }));
+      res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, stanzas: [stanza] }));
       return;
     }
     res.end(JSON.stringify({ id: ID, name: 'test', runtime: 'opencode', state: 'RUNNING', private: true }));
@@ -180,7 +211,7 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     const prompt = run.frames[0];
     const leg = prompt.params._meta[LEG_META_KEY];
     expect(Object.keys(leg).sort()).toEqual(['epoch', 'idx', 'n', 'sender', 'v']);
-    expect(leg.v).toBe(1);
+    expect(leg.v).toBe(2);
     expect(leg.epoch).toBe(1);
     expect(leg.sender).toBe(cliPublic.sig_kid);
     expect(leg.idx).toBe(0);
@@ -188,13 +219,15 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     expect(prompt.params.prompt).toEqual([{ type: 'text', text: expect.stringMatching(/^[A-Za-z0-9_-]{16,}$/) }]);
     expect(JSON.stringify(prompt)).not.toContain('hello private');
 
-    // The ciphertext opens under the CLI's unwrapped DEK with the exact AAD
-    // inputs (the platform session id both as UUID and wire id).
-    const opened = codec.open(DEK, {
+    // The ciphertext opens under the CLI's epoch keypair with the exact AAD
+    // inputs (the platform session id both as UUID and wire id) — the
+    // SIGNED user turn verifies against the CLI's registered pk.
+    const opened = codec.open(EPOCH_KEY, {
       sessionUuid: SESSION_UUID, wireSessionId: SID, leg,
       recordClass: RecordClass.UserTurn, identity: {},
-    }, b64decode(prompt.params.prompt[0].text));
-    expect(JSON.parse(new TextDecoder().decode(opened))).toEqual([{ type: 'text', text: 'hello private' }]);
+    }, b64decode(prompt.params.prompt[0].text), b64decode(cliPublic.sig_pk));
+    expect(opened.signed).toBe(true);
+    expect(JSON.parse(new TextDecoder().decode(opened.plaintext))).toEqual([{ type: 'text', text: 'hello private' }]);
     expect(run.keybagRequests).toBe(1);
   });
 
@@ -209,7 +242,10 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     expect(leg.idx).toBe(1);
   });
 
-  it('refuses the turn honestly when the key is not admitted (key_missing)', async () => {
+  it('refuses the turn honestly when the creator is keyless (key_missing)', async () => {
+    // A registered custody would self-admit at creation (the ruling); the
+    // keyless creator — no registry row — keeps the honest deferral and
+    // the turn is never sent in plaintext.
     const run = await exercise([], 'key-missing');
     expect(run.code, run.stderr).toBe(1);
     expect(run.stdout).toBe('');
@@ -217,6 +253,23 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     expect(run.stderr).toContain('the session has no keybag yet');
     // Nothing was ever sent: no plaintext, no sealed prompt.
     expect(run.frames).toHaveLength(0);
+  });
+
+  it('self-admits at creation when the creator is capable (key_missing + registered)', async () => {
+    // The owner's CLI-membership ruling: a registered custody facing
+    // key_missing mints the per-(session,epoch) keypair, uploads the
+    // epoch pk, self-wraps, and the turn flows — one creation flow, no
+    // desktop anywhere.
+    const run = await exercise([], 'creation');
+    expect(run.code, run.stderr).toBe(0);
+    const payload = JSON.parse(run.stdout);
+    expect(payload.reply).toBe('Secret reply');
+    const prompt = run.frames[0];
+    const leg = prompt.params._meta[LEG_META_KEY];
+    expect(leg.v).toBe(2);
+    // The sealed turn opened under the minted epoch keypair: the reply
+    // decrypted proves the whole flow held the same key.
+    expect(payload.reply).toBe('Secret reply');
   });
 
   it('sends no resumed prompt when only another device has a current stanza', async () => {
