@@ -56,7 +56,7 @@ mod session_opening;
 mod session_operations;
 pub use session_operations::{
     PromptCapabilityStatus, ResubmitState, RoomEvent, RoomEventPhase, RoomEventType,
-    SessionMessageResubmit, SessionOperationError, SessionPromptCapabilities,
+    SessionDeleted, SessionMessageResubmit, SessionOperationError, SessionPromptCapabilities,
 };
 pub use session_files::{
     resolve_session_file_modified_since, SessionFileListOptions, SessionFilePage,

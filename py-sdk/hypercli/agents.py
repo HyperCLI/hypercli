@@ -83,6 +83,13 @@ class SessionBudgets(TypedDict):
     effective_token_limit: int | None
 
 
+class SessionDeleted(TypedDict):
+    id: str
+    room_id: str | None
+    status: Literal["deleted"]
+    deleted_at: str
+
+
 class SessionMessageResubmit(TypedDict):
     session_id: str
     seq: int
@@ -5019,6 +5026,18 @@ class Deployments:
         row = TypeAdapter(SessionMessageResubmit).validate_python(data, strict=True)
         if row["session_id"] != session_id or row["seq"] != seq:
             raise ValueError("Invalid resubmit receipt")
+        return row
+
+    def delete_session(self, session_id: str) -> SessionDeleted:
+        """Delete one platform conversation, leaving its parent and siblings intact."""
+        sid = _context_session_id(session_id)
+        data = self._session_operation("DELETE", f"/sessions/{sid}")
+        row = TypeAdapter(SessionDeleted).validate_python(data, strict=True)
+        room = row["room_id"]
+        if (len(data) != 4 or row["id"] != sid or room == sid
+                or (room is not None and _context_session_id(room) != room)
+                or datetime.fromisoformat(row["deleted_at"].replace("Z", "+00:00")).tzinfo is None):
+            raise ValueError("Invalid session deletion receipt")
         return row
 
     def request_session_import(self, session_id: str) -> None:

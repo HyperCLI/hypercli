@@ -569,7 +569,7 @@ export {
   type AcpSessionPage,
   type AcpSessionParticipant,
   type AcpSessionRecord,
-  type RoomEvent, type SessionMessageResubmit, type SessionPromptCapabilities,
+  type RoomEvent, type SessionDeleted, type SessionMessageResubmit, type SessionPromptCapabilities,
   type SessionDiscoveryStatus,
   type GrantPeriod,
   type SessionBudgets, type RoomParent, type RoomCreated, type RoomChild, type JoinedRoomChild, type RoomPage,

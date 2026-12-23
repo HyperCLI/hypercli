@@ -1177,8 +1177,29 @@ function checkedEvent(event: RoomEvent): RoomEvent {
   return event;
 }
 
+export interface SessionDeleted {
+  id: string;
+  room_id: string | null;
+  status: 'deleted';
+  deleted_at: string;
+}
+
 export class SessionsAPI {
   constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'postAccepted' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
+
+  /** Delete one platform conversation, leaving its parent and siblings intact. */
+  async deleteSession(sessionId: string): Promise<SessionDeleted> {
+    if (!this.http.delete) throw new Error('Session deletion requires a writable HTTP client');
+    const id = contextSessionId(sessionId);
+    const row = await this.http.delete<SessionDeleted>(`/sessions/${id}`, undefined,
+      { singleTransmission: true, expectedStatus: 200 });
+    if (row?.id !== id || Object.keys(row).length !== 4 || row.status !== 'deleted' ||
+        (row.room_id !== null && (typeof row.room_id !== 'string' || row.room_id === id ||
+          canonicalUuid(row.room_id) !== row.room_id)) ||
+        typeof row.deleted_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(row.deleted_at) ||
+        !Number.isFinite(Date.parse(row.deleted_at))) throw new TypeError('Invalid session deletion receipt');
+    return row;
+  }
 
   /** Explicitly requeue one stored input. Never called by resume or import. */
   async resubmitSessionMessage(sessionId: string, seq: number, agentId?: string): Promise<SessionMessageResubmit> {

@@ -49,6 +49,14 @@ def test_contract(api):
         check("GET", f"/sessions/{S}/capabilities?agent_id={A}", caps,
               lambda: client.get_session_prompt_capabilities(S, A))
     check("DELETE", f"/rooms/{R}", F["deleted"], lambda: client.delete_room(R))
+    for room_id in (None, R):
+        receipt = dict(id=S, room_id=room_id, status="deleted", deleted_at="2026-12-01T10:00:00Z")
+        check("DELETE", f"/sessions/{S}", receipt, lambda: client.delete_session(S))
+        for patch in (dict(id=R), dict(room_id=S), dict(status="live"), dict(deleted_at="bad"), dict(extra=1)):
+            replies.append(httpx.Response(200, json={**receipt, **patch}))
+            with pytest.raises(ValueError):
+                client.delete_session(S)
+        calls.clear()
 
 
 def test_errors_and_single_transmission(api):

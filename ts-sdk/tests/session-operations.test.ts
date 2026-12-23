@@ -30,6 +30,15 @@ it('maps the authenticated session and parent contracts', async () => {
   for (const events of [[], f.events]) await check('GET', `/sessions/${s}/room/events`, events, () => api.getRoomEvents(s));
   for (const c of f.capabilities) await check('GET', `/sessions/${s}/capabilities?agent_id=${a}`, c, () => api.getSessionPromptCapabilities(s, a));
   await check('DELETE', `/rooms/${r}`, f.deleted, () => api.deleteRoom(r));
+  for (const room_id of [null, r]) {
+    const receipt = { id: s, room_id, status: 'deleted', deleted_at: '2026-12-01T10:00:00Z' };
+    await check('DELETE', `/sessions/${s}`, receipt, () => api.deleteSession(s));
+    for (const patch of [{ id: r }, { room_id: s }, { status: 'live' }, { deleted_at: 'bad' }, { extra: 1 }]) {
+      fetch.mockResolvedValueOnce(Response.json({ ...receipt, ...patch }));
+      await expect(api.deleteSession(s)).rejects.toThrow();
+    }
+    fetch.mockClear();
+  }
 });
 
 it('rejects malformed or mismatched successes and retains status and detail', async () => {

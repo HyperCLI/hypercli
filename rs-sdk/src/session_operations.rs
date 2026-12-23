@@ -211,7 +211,53 @@ impl TryFrom<Record> for RoomEvent {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Record")]
+pub struct SessionDeleted {
+    pub id: String,
+    pub room_id: Option<String>,
+    pub status: String,
+    pub deleted_at: String,
+}
+
+impl TryFrom<Record> for SessionDeleted {
+    type Error = &'static str;
+
+    fn try_from(mut row: Record) -> Result<Self, Self::Error> {
+        let receipt = Self {
+            id: row.field("id")?,
+            room_id: row.field("room_id")?,
+            status: row.field("status")?,
+            deleted_at: row.field("deleted_at")?,
+        };
+        if !row.0.is_empty()
+            || receipt.status != "deleted"
+            || canonical_uuid(&receipt.id).as_ref() != Some(&receipt.id)
+            || receipt.room_id.as_ref().is_some_and(|room| {
+                room == &receipt.id || canonical_uuid(room).as_ref() != Some(room)
+            })
+            || chrono::DateTime::parse_from_rfc3339(&receipt.deleted_at).is_err()
+        {
+            return Err("Invalid session deletion receipt");
+        }
+        Ok(receipt)
+    }
+}
+
 impl SessionsClient<'_> {
+    /// Delete one platform conversation, leaving its parent and siblings intact.
+    pub async fn delete_session(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDeleted, SessionOperationError> {
+        let session = canonical_uuid(session_id).ok_or_else(invalid)?;
+        let receipt: SessionDeleted = read(self.request(Method::DELETE, &[&session])?).await?;
+        if receipt.id != session {
+            return Err(invalid());
+        }
+        Ok(receipt)
+    }
+
     /// Explicit owner action only. Multi-leg sessions require an agent selection.
     pub async fn resubmit_session_message(
         &self,

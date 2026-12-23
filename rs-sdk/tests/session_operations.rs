@@ -58,6 +58,26 @@ async fn operations() {
     let receipt = api.resubmit_session_message(s, 7, Some(a)).await.unwrap();
     assert_eq!(json!(receipt), f["queued"]);
     m.assert_async().await;
+    for room in [None, Some(r)] {
+        let body =
+            json!({"id":s,"room_id":room,"status":"deleted","deleted_at":"2026-12-01T10:00:00Z"});
+        let m = route!("DELETE", format!("/sessions/{s}"), 200, body.to_string());
+        assert_eq!(json!(api.delete_session(s).await.unwrap()), body);
+        m.assert_async().await;
+        for (field, invalid) in [
+            ("id", r),
+            ("room_id", s),
+            ("status", "live"),
+            ("deleted_at", "bad"),
+            ("extra", "x"),
+        ] {
+            let mut bad = body.clone();
+            bad[field] = json!(invalid);
+            let m = route!("DELETE", format!("/sessions/{s}"), 200, bad.to_string());
+            assert!(api.delete_session(s).await.is_err());
+            m.assert_async().await;
+        }
+    }
     let m = route!("POST", format!("/sessions/{s}/import"), 202, "");
     api.request_session_import(s).await.unwrap();
     m.assert_async().await;
