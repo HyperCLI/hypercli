@@ -364,6 +364,16 @@ describe('hyper routines run', () => {
     return { client, get, deploymentsGet, acpConnect, acp };
   }
 
+  it('runs bound private routines through the owner service only', async () => {
+    const { client, acpConnect } = runClient({ sessionId: 'bound' }, { private: true });
+    const runPrivate = vi.fn(async () => ({ session_id: 'bound', stop_reason: 'end_turn' }));
+    Object.assign(client.routines, { runPrivate });
+    await routines.run(makeCtx(client, 'table').ctx, ['run', 'routine-1']);
+    expect(acpConnect).not.toHaveBeenCalled();
+    expect(runPrivate).toHaveBeenCalledOnce();
+    expect(stdout()).toContain('end_turn');
+  });
+
   it('unbound routine: creates a fresh session, sends the prompt, prints session + stop reason', async () => {
     const { client, acpConnect, acp } = runClient();
     const { ctx } = makeCtx(client, 'table');

@@ -437,6 +437,13 @@ async function cmdRunNow(ctx: CommandContext, args: string[]): Promise<void> {
   });
 
   const work = (async (): Promise<RunResult> => {
+    if (agent.private) {
+      const sessionId = routine.sessionId;
+      if (!sessionId) throw new CliError('Private routines require a bound session');
+      stage = 'prompt';
+      const receipt = await client.routines.runPrivate(routine.id, agent.id, sessionId);
+      return { sessionId, resume: true, stopReason: receipt.stop_reason, reply: '' };
+    }
     let reply = '';
     const acpBase = {
       clientInfo: { name: 'hypercli-cli' },

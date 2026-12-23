@@ -142,6 +142,17 @@ export class RoutinesAPI {
     return items.map(routineFromDict);
   }
 
+  async runPrivate(routineId: string, agentId: string, sessionId: string,
+                   occurrence: string = crypto.randomUUID()): Promise<{ session_id: string; stop_reason: string }> {
+    const receipt = await this.request('POST', `/${encodeURIComponent(routineId)}/run`, {
+      agent_id: agentId, session_id: sessionId, occurrence,
+    });
+    if (receipt?.session_id !== sessionId || receipt.stop_reason !== 'end_turn') {
+      throw new Error('Private routine completion unconfirmed; check session history');
+    }
+    return receipt;
+  }
+
   async get(routineId: string): Promise<Routine> {
     const data = await this.request('GET', `/${encodeRef(routineId)}`);
     return routineFromDict(data);

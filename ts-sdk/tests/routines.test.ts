@@ -7,6 +7,17 @@ afterEach(() => {
 });
 
 describe('Routines SDK', () => {
+  it('runs a stored private routine by identity without forwarding its prompt', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ session_id: 's', stop_reason: 'end_turn' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new RoutinesAPI('key', { apiBase: 'http://routines.test/routines' });
+    await api.runPrivate('routine-1', 'agent-1', 's', 'occurrence');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://routines.test/routines/routine-1/run');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      agent_id: 'agent-1', session_id: 's', occurrence: 'occurrence',
+    });
+  });
   it('derives routines API base from agents API base', () => {
     expect(deriveRoutinesApiBase('https://api.agents.dev.hypercli.com/agents')).toBe(
       'https://api.agents.dev.hypercli.com/routines',
