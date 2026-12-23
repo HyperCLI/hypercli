@@ -1,6 +1,6 @@
-"""The single approved product correlation extension; all other ACP behavior stays vanilla.
+"""First message correlation for a deliberate fresh DM.
 
-The root ACP policy permits exactly one HyperCLI ``_meta`` semantic: the
+The root ACP policy permits the
 ``com.hypercli/session-opening`` record on a deliberate fresh-DM ``session/new``
 and its single first message ``session/prompt``. SDKs construct and validate it;
 Backend and Hyper-ACP preserve it as opaque metadata. The record carries no

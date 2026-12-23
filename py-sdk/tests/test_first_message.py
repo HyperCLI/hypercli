@@ -45,6 +45,8 @@ def test_constructs_and_reads_only_the_approved_first_message_record():
     )
     assert metadata == record()
     params = first_message_meta(metadata)
+    from hypercli import session_opening_meta
+    assert session_opening_meta(opening=metadata) == params
     assert params == {"_meta": {FIRST_MESSAGE_META_KEY: metadata}}
     assert first_message_of(params) == metadata
 
