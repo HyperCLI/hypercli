@@ -100,9 +100,22 @@ describe('signed pairing discovery', () => {
     expect(p.verifyAdmission({ ...approval, ...change }, a)).toBe(false);
   });
   it.each([
+    '2028-02-29T23:59:59.123456Z',
+    '2028-02-29T23:59:59.123456-05:00',
+    '2028-03-01T00:00:00+05:30',
+  ])('accepts a signed approval consumed at %s', consumed_at => {
+    const result = p.resolvePairingTrust({ ...view, pairing_admissions: [{ ...approval, consumed_at }] }, { local: a });
+    expect(result.evidence[0].disposition).toBe('verified');
+    expect(result.pins.members).toEqual(new Set([b.sig_kid]));
+  });
+  it.each([
     ['missing', { admission_sig: null }], ['pending', { consumed_at: null }],
+    ['invalid', { consumed_at: '2026-02-30T00:00:00Z' }],
+    ['invalid', { consumed_at: '2027-02-29T12:00:00+01:00' }],
+    ['invalid', { consumed_at: '2026-12-01T24:00:00Z' }],
+    ['invalid', { consumed_at: '2026-12-01T01:00:00.123456' }],
     ['invalid', { consumed_at: 'yesterday' }], ['invalid', { admission_sig: 'bad' }],
-  ] as const)('reports %s evidence without granting trust', (disposition, change) => {
+  ] as const)('reports %s evidence without granting trust for %j', (disposition, change) => {
     const result = p.resolvePairingTrust({ ...view, pairing_admissions: [{ ...approval, ...change }] }, { local: a });
     expect(result.evidence[0].disposition).toBe(disposition);
     expect(result.pins.members.size).toBe(0);
@@ -362,6 +375,8 @@ describe('Keychain SDK', () => {
         await expect(read(current)).resolves.toStrictEqual(current);
         const older = { ...AUDIT, pairing_intents: [legacy] };
         await expect(read(older)).resolves.toStrictEqual(older);
+        const naive = { ...AUDIT, pairing_intents: [{ ...legacy, expires_at: '2026-12-04T04:41:00.654321' }] };
+        await expect(read(naive)).resolves.toStrictEqual(naive);
       });
 
       for (const [collection, valid] of [['heal_intents', heal], ['pairing_intents', pairing]] as const) {
