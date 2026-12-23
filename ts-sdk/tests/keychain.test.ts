@@ -154,7 +154,7 @@ describe('Keychain SDK', () => {
   it('serves the honest key_missing bag without raising', async () => {
     const get = vi.fn().mockResolvedValue({
       sessionId: '66666666-6666-4666-8666-666666666666', epoch: 1,
-      state: 'key_missing', enc_v: 1, stanzas: [],
+      state: 'key_missing', enc_v: 2, stanzas: [],
     });
     const api = new KeychainAPI(httpMock({ get }));
 
@@ -162,14 +162,15 @@ describe('Keychain SDK', () => {
 
     expect(bag).toEqual({
       sessionId: '66666666-6666-4666-8666-666666666666', epoch: 1,
-      state: 'key_missing', enc_v: 1, stanzas: [],
+      state: 'key_missing', enc_v: 2, stanzas: [],
     });
     expect(get).toHaveBeenCalledWith('/sessions/66666666-6666-4666-8666-666666666666/keybag');
   });
 
-  it('reads the current bag with the seven-field stanzas', async () => {
+  it('reads the served v2 epoch public key beside the seven-field stanzas', async () => {
+    const enc_pk = 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc';
     const get = vi.fn().mockResolvedValue({
-      sessionId: '66666666-6666-4666-8666-666666666666', epoch: 3, enc_v: 1,
+      sessionId: '66666666-6666-4666-8666-666666666666', epoch: 3, enc_v: 2, enc_pk,
       stanzas: [{
         recipient_kid: 'wrap-kid-1', kem: 'x25519', enc: 'e', ct: 'c',
         wrapped_by: 'sig-kid-0', wrapped_at: 1700000000, sig: 's',
@@ -180,6 +181,7 @@ describe('Keychain SDK', () => {
     const bag = await api.getKeybag('66666666-6666-4666-8666-666666666666');
 
     expect(bag.epoch).toBe(3);
+    expect(bag.enc_pk).toBe(enc_pk);
     expect(bag.state).toBeUndefined();
     expect(bag.stanzas).toEqual([{
       recipient_kid: 'wrap-kid-1', kem: 'x25519', enc: 'e', ct: 'c',

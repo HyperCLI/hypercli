@@ -11,6 +11,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,8 +49,8 @@ function stanzaForCli() {
 
 const codec = getCodec(2);
 
-function sealChunk(text: string, idx: number) {
-  return codec.seal(EPOCH_KEY, {
+function sealChunk(text: string, idx: number, key: private_.EpochKey) {
+  return codec.seal(key, {
     sessionUuid: SESSION_UUID, wireSessionId: SID, epoch: 1,
     senderKid: wrapperPublic.sig_kid, idx, recordClass: RecordClass.AgentUpdate,
     identity: { kind: 'agent_message_chunk' },
@@ -65,14 +66,19 @@ interface Exercise {
   frames: any[];
   requests: string[];
   keybagRequests: number;
+  savedSenderState: boolean;
 }
 
-async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted'): Promise<Exercise> {
+async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted',
+                        fault?: 'missing' | 'mismatch'): Promise<Exercise> {
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
   const requests: string[] = [];
   const prompts: any[] = [];
   let keybagRequests = 0;
+  let firstWrap: { enc_pk: string; stanzas: private_.Stanza[] } | undefined;
+  const servedPk = (pk: string) => fault === 'missing' ? undefined
+    : fault === 'mismatch' ? b64encode(mintEpochKey().pk) : pk;
   const server = createServer((req, res) => {
     requests.push(req.url!);
     res.setHeader('Content-Type', 'application/json');
@@ -88,7 +94,6 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
       res.end(JSON.stringify({ session_id: SID, agent_id: ID, setup: { cwd: '/workspace', mcpServers: [] } }));
       return;
     }
-    let firstWrap: { enc_pk: string; stanzas: unknown[] } | null = null;
     if (req.url === '/agents/keys') {
       // The roster: the capable-creator question. A REGISTERED custody is
       // the creator that self-admits at creation; the key-missing refusal
@@ -107,20 +112,20 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
       req.on('data', chunk => { body += chunk; });
       req.on('end', () => {
         const parsed = JSON.parse(body);
-        firstWrap = { enc_pk: parsed.enc_pk, stanzas: parsed.stanzas };
+        firstWrap = { enc_pk: parsed.enc_pk, stanzas: parsed.stanzas.map((s: private_.Stanza) => ({ ...s, wrapped_at: 1 })) };
         res.end(JSON.stringify({ stored: true, epoch: 1 }));
       });
       return;
     }
     if (req.url === `/agents/sessions/${SID}/keybag`) {
       keybagRequests += 1;
-      if (mode === 'key-missing') {
+      if (mode === 'key-missing' || (mode === 'creation' && !firstWrap)) {
         res.end(JSON.stringify({ sessionId: SID, epoch: 1, state: 'key_missing', enc_v: 2, stanzas: [] }));
         return;
       }
-      if (firstWrap !== null) {
+      if (firstWrap) {
         // The refetch after the self-admission: the stored first wrap.
-        res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, enc_pk: firstWrap.enc_pk,
+        res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, enc_pk: servedPk(firstWrap.enc_pk),
                                  stanzas: firstWrap.stanzas }));
         return;
       }
@@ -130,7 +135,7 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
         return;
       }
       const stanza = stanzaForCli();
-      res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, stanzas: [stanza] }));
+      res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, enc_pk: servedPk(b64encode(EPOCH_KEY.pk)), stanzas: [stanza] }));
       return;
     }
     res.end(JSON.stringify({ id: ID, name: 'test', runtime: 'opencode', state: 'RUNNING', private: true }));
@@ -148,7 +153,11 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
       if (frame.method === 'session/resume') result({});
       if (frame.method === 'session/prompt') {
         prompts.push(frame);
-        const sealed = sealChunk('Secret reply', 1);
+        const key = firstWrap ? {
+          pk: b64decode(firstWrap.enc_pk),
+          sk: private_.unwrapSessionKey(firstWrap.stanzas[0], cliKeys, SESSION_UUID, 1),
+        } : EPOCH_KEY;
+        const sealed = sealChunk('Secret reply', 1, key);
         send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: SID,
           update: { sessionUpdate: 'agent_message_chunk', enc: sealed.ciphertext } },
           _meta: { [LEG_META_KEY]: sealed.leg } });
@@ -187,7 +196,8 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
     const deadline = setTimeout(() => child.kill('SIGKILL'), CHILD_DEADLINE_MS);
     const [code, signal] = await once(child, 'close');
     clearTimeout(deadline);
-    return { code, signal: signal ?? null, stdout, stderr, frames: prompts, requests, keybagRequests };
+    return { code, signal: signal ?? null, stdout, stderr, frames: prompts, requests, keybagRequests,
+      savedSenderState: existsSync(join(home, 'private-sessions.json')) };
   } finally {
     for (const client of ws.clients) client.terminate();
     await new Promise<void>(resolve => ws.close(() => resolve()));
@@ -262,6 +272,8 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     // desktop anywhere.
     const run = await exercise([], 'creation');
     expect(run.code, run.stderr).toBe(0);
+    expect(run.keybagRequests).toBe(2);
+    expect(run.requests.filter(path => path.endsWith('/keybag/1'))).toHaveLength(1);
     const payload = JSON.parse(run.stdout);
     expect(payload.reply).toBe('Secret reply');
     const prompt = run.frames[0];
@@ -270,6 +282,20 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     // The sealed turn opened under the minted epoch keypair: the reply
     // decrypted proves the whole flow held the same key.
     expect(payload.reply).toBe('Secret reply');
+  });
+
+  describe.each(['admitted', 'creation'] as const)('%s bag', mode => {
+    it.each(['missing', 'mismatch'] as const)('refuses a %s epoch public key before reserving an idx or sending', async fault => {
+      const run = await exercise([], mode, fault);
+      expect(run.code, run.stderr).toBe(1);
+      expect(run.stderr).toMatch(/epoch public key/i);
+      expect(run.stderr).not.toContain('created session key');
+      expect(run.keybagRequests).toBe(mode === 'creation' ? 2 : 1);
+      expect(run.requests.filter(path => path.endsWith('/keybag/1'))).toHaveLength(mode === 'creation' ? 1 : 0);
+      expect(run.savedSenderState).toBe(false);
+      expect(run.frames).toHaveLength(0);
+      expect(run.stdout).toBe('');
+    });
   });
 
   it('sends no resumed prompt when only another device has a current stanza', async () => {

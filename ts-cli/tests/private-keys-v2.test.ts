@@ -104,10 +104,10 @@ describe('the rotate port', () => {
   it('mints the next-epoch keypair and uploads its pk with the re-key', async () => {
     const { custody } = ensurePrivateCustody(custodyPath());
     const uuid = sessionUuidBytes(SESSION);
-    const sk = crypto.getRandomValues(new Uint8Array(32));
-    const own = private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, custody.public, uuid, 1, sk, 1);
+    const key = private_.mintEpochKey();
+    const own = private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, custody.public, uuid, 1, key.sk, 1);
     const rows = [{ ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', revoked_at: null }];
-    const keychain = keychainMock({ sessionId: SESSION, epoch: 1, enc_v: 2, stanzas: [own] }, rows);
+    const keychain = keychainMock({ sessionId: SESSION, epoch: 1, enc_v: 2, enc_pk: private_.b64encode(key.pk), stanzas: [own] }, rows);
     const ctx = makeCtx(keychain);
     await expect(privateKeys.run(ctx, [
       'rotate', '--session', SESSION, '--recipient', '77777777-7777-4777-8777-777777777777', '--yes',

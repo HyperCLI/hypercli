@@ -123,12 +123,36 @@ describe('private-keys account and session operations', () => {
     expect(stdout()).not.toMatch(/register/i);
   });
 
+  it('opens a supplied bag and reports only the confirmed public key and epoch', async () => {
+    const { run, bag } = fixture();
+    await run('open', '--session', session.replaceAll('-', ''), '--bag', JSON.stringify(bag));
+    expect(JSON.parse(stdout())).toEqual({ epoch: 1, enc_pk: bag.enc_pk });
+  });
+
+  describe.each(['open', 'admit', 'rotate'])('%s epoch confirmation', verb => {
+    it.each(['missing', 'empty', 'padded', 'short', 'mismatch', 'non-string'])('rejects a %s public key before output or write', async fault => {
+      const { run, bag, keychain } = fixture();
+      const invalid: Record<string, unknown> = {
+        missing: undefined, empty: '', padded: `${bag.enc_pk}=`, short: 'AQ',
+        mismatch: private_.b64encode(private_.mintEpochKey().pk), 'non-string': [bag.enc_pk],
+      };
+      Object.assign(bag, { enc_pk: invalid[fault] });
+      const args = verb === 'open' ? ['--session', session.replaceAll('-', ''), '--bag', JSON.stringify(bag)]
+        : verb === 'admit' ? ['--session', session, '--key-set', otherId]
+        : ['--session', session, '--recipient', ownerId, '--yes'];
+      await expect(run(verb, ...args)).rejects.toThrow();
+      expect(keychain.putKeybag).not.toHaveBeenCalled();
+      expect(stdout()).toBe('');
+    });
+  });
+
   it.each([false, true])('adds only the selected wrap, preserving the epoch and key (explicit --yes: %s)', async explicit => {
     const { run, keychain, other, sk, custody, applicant } = fixture();
     await run('admit', '--session', session, '--key-set', otherId, ...(explicit ? ['--yes'] : []));
     expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
     const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
     expect([sid, epoch, body.stanzas.length]).toEqual([session, 1, 1]);
+    expect(body).not.toHaveProperty('enc_pk');
     expect(body.stanzas[0]).not.toHaveProperty('wrapped_at');
     const stanza = { ...body.stanzas[0], wrapped_at: 1 };
     private_.verifyStanza(private_.b64decode(custody.public.sig_pk), uuid, epoch, private_.b64decode(applicant.wrap_kid), stanza);
