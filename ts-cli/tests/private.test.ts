@@ -107,8 +107,9 @@ it('requires both replacement flags before touching custody or the registry', as
   await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
 }, 15000);
 
-it('can create after a rejected replacement followed by a separate reset', async () => {
+it.each([true, false])('can create after refused replacement and separate reset, prior custody: %s', async hadKeys => {
   expect((await cli('private', 'create')).code).toBe(0);
+  if (!hadKeys) await rm(file);
   fault = 'conflict';
   expect((await cli('private', 'create', '--replace', '--yes')).code).toBe(1);
   roster[0].revoked_at = invalidatedAt = '2026-01-01T00:00:00Z';
