@@ -236,11 +236,9 @@ export class Renders {
     let deadline = Date.now() + timeoutMs;
     let queueGraceUsed = false;
     let activeGraceUsed = false;
-    let lastRender: Render | null = null;
 
     while (true) {
       const render = await this.get(renderId);
-      lastRender = render;
       const state = (render.state || '').toLowerCase();
       if (state === 'completed' || state === 'failed' || state === 'cancelled') {
         return render;
@@ -257,9 +255,8 @@ export class Renders {
           deadline = Math.max(deadline, startedAt + activeGraceMs);
         } else {
           throw new Error(
-            `Render ${renderId} did not complete within ${(timeoutMs / 1000).toFixed(0)}s ` +
-            `(+${(queueGraceMs / 1000).toFixed(0)}s queue grace, +${(activeGraceMs / 1000).toFixed(0)}s active grace); ` +
-            `lastRender=${JSON.stringify(lastRender)}`,
+            `Render did not complete within ${(timeoutMs / 1000).toFixed(0)}s ` +
+            `(+${(queueGraceMs / 1000).toFixed(0)}s queue grace, +${(activeGraceMs / 1000).toFixed(0)}s active grace)`,
           );
         }
       }
@@ -282,6 +279,11 @@ export class Renders {
     return null;
   }
 
+  /** File identifiers are opaque resource segments. Ownership is checked by Orchestra. */
+  static isFileId(value: unknown): value is string {
+    return typeof value === 'string' && value !== '.' && value !== '..' && /^[A-Za-z0-9._~-]+$/.test(value);
+  }
+
   /** Check named visual flow inputs before submission or a local CLI preview. */
   static validateFlowMedia(flowType: string, params: Record<string, unknown>): void {
     const ids = params.file_ids;
@@ -295,7 +297,7 @@ export class Renders {
       default: return;
     }
     if (!validCount || !Array.isArray(ids) ||
-        ids.some(id => typeof id !== 'string' || !id.trim() || id.includes('://')) ||
+        !ids.every(Renders.isFileId) ||
         ['image_url', 'image_urls', 'audio_url'].some(key => params[key] != null)) {
       throw new Error(`${flowType} requires owned file_ids (${expected}); upload media first`);
     }

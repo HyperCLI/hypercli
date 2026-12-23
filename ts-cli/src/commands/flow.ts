@@ -274,7 +274,11 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const params = resolveParams(type, row, parsed.values);
   if (parsed.values['dry-run'] === true) {
-    const resolved = { type, params };
+    const preview = Object.entries(params)
+      .filter(([key]) => /^[A-Za-z0-9._~-]+$/.test(key))
+      .map(([key, value]) => [key, Array.isArray(value) ? value.map(() => '[redacted]')
+        : typeof value === 'string' ? '[redacted]' : value]);
+    const resolved = { type, params: Object.fromEntries(preview) };
     ctx.output.result(resolved, JSON.stringify(resolved, null, 2));
     return;
   }
@@ -341,11 +345,12 @@ async function cmdWait(ctx: CommandContext, args: string[]): Promise<void> {
     if (err instanceof Error && /did not complete within/.test(err.message)) {
       let finalState = 'unknown';
       try {
-        finalState = (await client.renders.get(id)).state || 'unknown';
+        const state = (await client.renders.get(id)).state;
+        if (/^(pending|queued|running|processing|completed|failed|cancelled)$/i.test(state)) finalState = state;
       } catch {
         finalState = 'unknown';
       }
-      throw new CliError(`flow ${id} did not complete within ${timeoutS}s (final state: ${finalState})`);
+      throw new CliError(`flow did not complete within ${timeoutS}s (final state: ${finalState})`);
     }
     throw err;
   }
@@ -422,10 +427,11 @@ const COMMANDS: Record<string, (ctx: CommandContext, args: string[]) => Promise<
         const spec = catalog[family]?.templates[template]?.inputs[key];
         if (!spec?.writable) throw new UsageError(`unknown or fixed input '${key}'`);
         if (kind === 'media') {
-          if (!spec.media || !value) throw new UsageError(`input '${key}' requires a declared media input and owned file ID`);
+          if (!spec.media || !Renders.isFileId(value)) throw new UsageError(`input '${key}' requires a declared media input and owned file ID`);
           inputs[key] = { file_id: value };
         }
-        else if (spec?.type === 'STRING') inputs[key] = value;
+        else if (spec.media) throw new UsageError(`input '${key}' requires --media NAME=FILE_ID`);
+        else if (spec.type === 'STRING') inputs[key] = value;
         else {
           try { inputs[key] = JSON.parse(value); }
           catch { throw new UsageError(`input '${key}' requires a JSON value (or a declared STRING)`); }

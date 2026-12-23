@@ -185,15 +185,17 @@ describe('hyper flow', () => {
     expect(ctx.client).not.toHaveBeenCalled();
   });
 
-  it('(c) --dry-run prints the resolved {type, params} with zero SDK calls', async () => {
+  it('previews parameter shapes without exposing media or prompts', async () => {
     const renders = fakeRenders();
     const ctx = makeCtx(fakeClient(renders));
 
-    await flow.run(ctx, ['create', 'text-to-image', '--prompt', 'a cat', '--dry-run']);
+    await flow.run(ctx, ['create', 'text-to-image', '--prompt', 'a cat', '--dry-run',
+      '--notify-url', 'https://private.test/link?token=SECRET', '--param', 'secret=SECRET']);
 
     expect(ctx.client).not.toHaveBeenCalled();
     expect(renders.flow).not.toHaveBeenCalled();
-    expect(JSON.parse(stdout())).toEqual({ type: 'text-to-image', params: { prompt: 'a cat' } });
+    expect(JSON.parse(stdout())).toEqual({ type: 'text-to-image',
+      params: { prompt: '[redacted]', notify_url: '[redacted]', secret: '[redacted]' } });
     expect(stderr()).toBe('');
   });
 
@@ -214,7 +216,7 @@ describe('hyper flow', () => {
 
     const resolved = JSON.parse(stdout());
     expect(resolved.type).toBe('speaking-video');
-    expect(resolved.params.file_ids).toEqual(['image', 'audio']);
+    expect(resolved.params.file_ids).toEqual(['[redacted]', '[redacted]']);
     expect(renders.flow).not.toHaveBeenCalled();
 
     stdoutChunks = [];
@@ -225,6 +227,23 @@ describe('hyper flow', () => {
     expect(help).toContain('speaking-video');
     expect(help).not.toContain('hidream');
     expect(help).not.toContain('first-last-frame-video');
+  });
+
+  it.each([['--media', 'https://private.test/file'], ['--media', '/tmp/a'],
+    ['--media', 'data:image/png;base64,xyz'], ['--input', '{"file_id":"id"}']])(
+    'rejects unsupported catalog media via %s before submission', async (flag, source) => {
+      const renders = fakeRenders();
+      await expect(flow.run(makeCtx(fakeClient(renders)), ['submit', 'qwen21', 'sample',
+        flag, `images.image_5_1=${source}`])).rejects.toThrow(UsageError);
+      expect(renders.submit).not.toHaveBeenCalled();
+    });
+
+  it('does not echo an untrusted timeout state', async () => {
+    const renders = fakeRenders({
+      wait: vi.fn(async () => { throw new Error('did not complete within 1s SECRET'); }),
+      get: vi.fn(async () => renderFixture({ state: 'https://example.test/SECRET' })),
+    });
+    await expect(flow.run(makeCtx(fakeClient(renders)), ['wait', 'r_123'])).rejects.toThrow('final state: unknown');
   });
 
   it('(e) wait maps an SDK timeout to CliError naming the final state', async () => {

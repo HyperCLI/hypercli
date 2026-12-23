@@ -86,6 +86,19 @@ describe('Renders subscription routing', () => {
     expect(await renders.status('r')).toMatchObject({ resultFileId: 'f', resultUrl: 'link', error: 'details' });
   });
 
+  it('never serializes result links or errors in a timeout', async () => {
+    const renders = new Renders({ get: async (path: string) => path.endsWith('/access')
+      ? { render: true } : { id: 'r', state: 'pending', result_url: 'https://test/SECRET', error: 'SECRET' } } as any);
+    const timeout = renders.wait('r', { timeoutMs: 0, queueGraceMs: 0, pollIntervalMs: 0 });
+    await expect(timeout).rejects.toThrow('did not complete within');
+    await expect(timeout).rejects.not.toThrow('SECRET');
+  });
+
+  it.each(['./image.png', 'data:image/png;base64,xyz', 'bad id', 'a?sig=private'])(
+    'rejects non-ID visual sources: %s', source => {
+      expect(() => Renders.validateFlowMedia('image-to-video', { file_ids: [source] })).toThrow('file_ids');
+    });
+
   it('refuses included audio without submitting or switching to paid', async () => {
     const calls: Array<[string, string, any?]> = [];
     const http = {
