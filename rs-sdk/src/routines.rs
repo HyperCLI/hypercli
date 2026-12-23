@@ -462,6 +462,33 @@ impl RoutinesApiClient {
         Self::decode(data)
     }
 
+    /// Ask the owner service to execute its stored binding. No prompt or ACP fallback.
+    pub async fn run_private(
+        &self,
+        routine_id: &str,
+        agent_id: &str,
+        session_id: &str,
+        occurrence: uuid::Uuid,
+    ) -> Result<(), RoutinesApiError> {
+        let body = serde_json::json!({
+            "agent_id": agent_id, "session_id": session_id, "occurrence": occurrence
+        });
+        let receipt = self
+            .request(
+                Method::POST,
+                &format!("/{}/run", encode_ref(routine_id)),
+                &[],
+                Some(&body),
+            )
+            .await?;
+        if receipt["session_id"] != session_id || receipt["stop_reason"] != "end_turn" {
+            return Err(RoutinesApiError::InvalidResponse(
+                "Private routine completion unconfirmed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn create(&self, request: &RoutineCreate) -> Result<Routine, RoutinesApiError> {
         self.post_routine(request).await
     }
