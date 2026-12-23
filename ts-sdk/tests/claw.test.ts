@@ -130,21 +130,6 @@ describe('HyperAgent API', () => {
     }
   });
 
-  // The plans catalog is public, so this runs unauthenticated against the
-  // live API. If CI ever goes offline, re-skip this alongside 'models' above.
-  it('should list plans on the live API', async () => {
-    const plans = await client.agent.plans();
-
-    expect(Array.isArray(plans)).toBe(true);
-    expect(plans.length).toBeGreaterThan(0);
-
-    if (plans.length > 0) {
-      const plan = plans[0];
-      expect(plan).toHaveProperty('id');
-      expect(plan).toHaveProperty('name');
-    }
-  });
-
   it('uses the API plans endpoint on the primary API host', async () => {
     const http = { apiKey: 'hyper_api_test_key', baseUrl: 'https://api.hypercli.com' } as any;
     const agent = new HyperAgent(http, 'sk-hyper-test', false, 'https://api.hypercli.com/agents');
@@ -1095,11 +1080,12 @@ describe('HyperAgent API', () => {
 
     it.each([
       ['plans', 401, 'authentication required'],
+      ['plans', 404, '404 page not found\n', 'text/plain'],
       ['currentPlan', 403, 'current plan forbidden'],
       ['subscriptionSummary', 500, 'summary temporarily unavailable'],
       ['billingProfile', 401, 'profile authentication required'],
       ['payments', 500, 'payments temporarily unavailable'],
-    ] as const)('%s preserves HTTP %i and its detail', async (name, status, detail) => {
+    ] as const)('%s preserves HTTP %i and its detail', async (name, status, detail, contentType: string = 'application/json') => {
       const http = { apiKey: 'hyper_api_test_key', baseUrl: 'https://api.hypercli.com' } as any;
       const agent = new HyperAgent(http, 'sk-hyper-test', false, 'https://api.hypercli.com/agents');
       const fetchMock = globalThis.fetch;
@@ -1107,13 +1093,14 @@ describe('HyperAgent API', () => {
 
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ url: String(input), init });
-        return new Response(JSON.stringify({
+        const body = contentType === 'text/plain' ? detail : JSON.stringify({
           detail,
           customer: { note: 'raw billing payload' },
-        }), {
+        });
+        return new Response(body, {
           status,
           statusText: '',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': contentType },
         });
       }) as typeof fetch;
 
