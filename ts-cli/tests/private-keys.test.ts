@@ -74,7 +74,7 @@ describe('automatic enrollment', () => {
     ...makeCtx(vi.fn()).ctx, client: async () => ({ keychain } as unknown as HyperCLI),
   }, [...args, '--json']);
 
-  it.each(['cli', 'app', 'unconsumed', 'account', 'unsigned', 'foreign', 'generation',
+  it.each(['cli', 'app', 'pristine', 'reset during pairing', 'unconsumed', 'account', 'unsigned', 'foreign', 'generation',
     'write failed', 'custody changed', 'recovery changed'])('pins only the verified approving identity: %s', async mode => {
     if (['write failed', 'custody changed', 'recovery changed'].includes(mode)) {
       const local = sessions.pairingCustody(true);
@@ -91,6 +91,7 @@ describe('automatic enrollment', () => {
     let polls = 0, registered = false;
     const keychain = {
       auditView: async () => {
+        if (!registered && ['pristine', 'reset during pairing'].includes(mode)) return { ...audit([]), generations: [] };
         if (!registered) return audit([signer]);
         const row = approval(signingKey, applicant, pairing_id, private_.sasDigits(code));
         if (mode === 'unsigned') Object.assign(row, { admission_sig: null });
@@ -99,6 +100,7 @@ describe('automatic enrollment', () => {
         const view = audit(mode === 'recovery changed' ? [...keys,
           { ...private_.keySetPublic(private_.generateKeySet()), kind: 'recovery', p0: true, p0_generation: 1 }] : keys, [row]);
         if (mode === 'foreign') view.account = crypto.randomUUID();
+        if (mode === 'reset during pairing') view.generations[0].generation = 2;
         if (mode === 'generation') {
           view.generations[0].uid = crypto.randomUUID();
           for (const key of view.key_sets) key.generation_uid = view.generations[0].uid;
@@ -121,7 +123,7 @@ describe('automatic enrollment', () => {
         expect(body).toEqual({ ...applicant, label, kind: 'cli', pairing_id,
           admission_sig: private_.signProofOfPossession(ensurePrivateCustody(custodyPath()).custody.keySet) });
         registered = true;
-        return REGISTER_OK;
+        return mode === 'reset during pairing' ? { ...REGISTER_OK, generation: 2 } : REGISTER_OK;
       }),
     };
     const result = cli(keychain, 'pair');
@@ -133,7 +135,7 @@ describe('automatic enrollment', () => {
       expect(stderr()).not.toContain('simulated');
       return;
     }
-    if (!['cli', 'app'].includes(mode)) {
+    if (!['cli', 'app', 'pristine'].includes(mode)) {
       await expect(result).rejects.toThrow();
       expect(registered).toBe(mode !== 'account');
       expect(stdout()).not.toContain('cli_paired');
