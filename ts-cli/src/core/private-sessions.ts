@@ -23,10 +23,26 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import { cliConfigDir } from './config-file.js';
 import { private_, type KeychainKeybag } from '@hypercli.com/sdk';
-import { UsageError } from './errors.js';
+import { CliError, UsageError } from './errors.js';
 
 const { b64decode, b64encode, checkGeneratedPair, generateKeySet, keySetPublic,
-        getCodec, RecordClass, unwrapSessionKey, confirmEpochKey, epochPkOf } = private_;
+        getCodec, RecordClass, unwrapSessionKey, confirmEpochKey } = private_;
+
+/** Every CLI bag opener must confirm against the independently served key. */
+export function openEpochKey(
+  bag: Pick<KeychainKeybag, 'epoch' | 'enc_pk'>,
+  own: private_.Stanza,
+  keySet: private_.KeySetPrivate,
+  sessionUuid: Uint8Array,
+): private_.EpochKey {
+  if (typeof bag.enc_pk !== 'string' || !bag.enc_pk) {
+    throw new CliError('The session keybag is missing its epoch public key.');
+  }
+  const pk = b64decode(bag.enc_pk);
+  const sk = unwrapSessionKey(own, keySet, sessionUuid, bag.epoch);
+  confirmEpochKey(sk, pk);
+  return { sk, pk };
+}
 
 /** The default custody file: `$HYPER_HOME/private-keys.json` (0600). */
 export function cliPrivateKeysPath(): string {
@@ -230,7 +246,7 @@ export class PrivateChatLane {
   static open(
     sessionId: string,
     custody: PrivateCustody,
-    bag: KeychainKeybag & { enc_pk?: string },
+    bag: KeychainKeybag,
     roster: RosterRow[] = [],
   ): PrivateChatLane {
     if (bag.state === 'key_missing') {
@@ -241,14 +257,9 @@ export class PrivateChatLane {
       throw new PrivateNotAdmittedError('the session keybag holds no stanza for this key');
     }
     const sessionUuid = sessionUuidBytes(sessionId);
-    const sk = unwrapSessionKey(own, custody.keySet, sessionUuid, bag.epoch);
-    // The pk↔sk confirmation at bag open (wired in every stack): the served
-    // epoch pk must match the unwrapped pair, or the open refuses loudly.
-    const pk = typeof bag.enc_pk === 'string' && bag.enc_pk !== ''
-      ? b64decode(bag.enc_pk) : epochPkOf(sk);
-    confirmEpochKey(sk, pk);
+    const key = openEpochKey(bag, own, custody.keySet, sessionUuid);
     return new PrivateChatLane(sessionId, bag.epoch, custody.public.sig_kid,
-      { sk, pk }, custody.keySet.sig_sk, sessionUuid, roster);
+      key, custody.keySet.sig_sk, sessionUuid, roster);
   }
 
   /** The epoch public key (the served/uploaded half). */

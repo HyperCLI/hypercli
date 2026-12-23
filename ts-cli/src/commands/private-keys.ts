@@ -19,14 +19,12 @@ import type { CommandContext } from '../core/types.js';
 import { renderGroupHelp } from '../core/help.js';
 import {
   cliPrivateKeysPath, ensurePrivateCustody, readCustody, sessionUuidBytes,
-  PrivateChatLane, type RosterRow,
+  openEpochKey, type RosterRow,
 } from '../core/private-sessions.js';
 const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode,
-        unwrapSessionKey, wrapSessionKey, confirmEpochKey, mintEpochKey, epochPkOf,
+        wrapSessionKey, mintEpochKey,
         pairingSide, exchangeLine, ceremonySas, sasDigits, admissionMessage, sign,
         signProofOfPossession } = private_;
-/** The bag stanza's wire shape (structural — the SDK type is not re-exported). */
-interface Stanza { recipient_kid: string; kem: string; enc: string; ct: string; wrapped_by: string; wrapped_at: number; sig: string; }
 
 export const name = 'private-keys';
 export const summary = 'Manage private-session devices, pairing, access and session key rotation.';
@@ -98,15 +96,6 @@ function readStdinLine(): Promise<string> {
 // surface — mint, first-wrap, and admit in full).
 // ---------------------------------------------------------------------------
 
-interface SessionBag {
-  sessionId?: string;
-  epoch: number;
-  state?: string;
-  enc_v?: number;
-  enc_pk?: string;
-  stanzas: Stanza[];
-}
-
 async function manage(ctx: CommandContext, args: string[], verb: string) {
   // Collect repeats so a second selector can never silently replace the first.
   const strings = { type: 'string', multiple: true } as const;
@@ -157,7 +146,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   }
 
   const [bag, view] = await Promise.all([keychain.getKeybag(sid), keychain.auditView()]);
-  const sessionBag: SessionBag = { ...(bag as SessionBag), stanzas: (bag as SessionBag).stanzas ?? [] };
+  const sessionBag = { ...bag, stanzas: bag.stanzas ?? [] };
   const roster = view.key_sets as RosterRow[];
   // The v1 keybag is dead machinery (the owner's drop ruling): refuse
   // loudly, never operate on it.
@@ -223,11 +212,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   const wrapper = roster.find(row => row.sig_kid === own.wrapped_by);
   if (!wrapper) throw new CliError('Unknown signer of the current stanza');
   private_.verifyStanza(b64decode(wrapper.sig_pk), bytes, sessionBag.epoch, b64decode(own.recipient_kid), own);
-  const sk = unwrapSessionKey(own, custody.keySet, bytes, sessionBag.epoch);
-  // The pk↔sk check at bag open: the served epoch pk confirms the pair.
-  if (typeof sessionBag.enc_pk === 'string' && sessionBag.enc_pk !== '') {
-    confirmEpochKey(sk, b64decode(sessionBag.enc_pk));
-  }
+  const { sk } = openEpochKey(sessionBag, own, custody.keySet, bytes);
   if (rotating) {
     // The re-key: mint the NEXT epoch's keypair, upload its pk, re-wrap.
     const epoch = sessionBag.epoch + 1;
@@ -473,19 +458,14 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     const { readFileSync } = await import('node:fs');
     const record = JSON.parse(readFileSync(path, 'utf8')) as { sig_sk: string; wrap_sk: string };
-    const bag = JSON.parse(bagText) as { epoch: number; enc_pk?: string; stanzas: Stanza[] };
+    const bag = JSON.parse(bagText) as { epoch: number; enc_pk?: string; stanzas: private_.Stanza[] };
     const keySet = { sig_sk: b64decode(record.sig_sk), wrap_sk: b64decode(record.wrap_sk) };
     const publicView = keySetPublic(keySet);
     const own = bag.stanzas.find((s) => s.recipient_kid === publicView.wrap_kid);
     if (!own) throw new UsageError('no stanza for this holder (the explicit unpaired state)');
     const sessionUuid = new Uint8Array(16);
     for (let i = 0; i < 16; i++) sessionUuid[i] = parseInt(sessionHex.slice(i * 2, i * 2 + 2), 16);
-    const sk = unwrapSessionKey(own, keySet, sessionUuid, bag.epoch);
-    // The pk↔sk check: the served pk confirms the pair, or the derived pk
-    // reports the epoch identity.
-    const pk = typeof bag.enc_pk === 'string' && bag.enc_pk !== ''
-      ? b64decode(bag.enc_pk) : epochPkOf(sk);
-    confirmEpochKey(sk, pk);
+    const { pk } = openEpochKey(bag, own, keySet, sessionUuid);
     ctx.output.result({ epoch: bag.epoch, enc_pk: b64encode(pk) },
       `epoch      ${bag.epoch}\nepoch pk   ${b64encode(pk)} (the session key is held in memory only)`);
     return;

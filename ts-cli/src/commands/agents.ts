@@ -2004,11 +2004,10 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
             throw new CliError(`no private-keys custody at ${custodyPath}; run: hyper private-keys register`);
           }
           const { custody } = ensurePrivateCustody(custodyPath);
-          const [fetched, view] = await Promise.all([
+          const [bag, view] = await Promise.all([
             api('fetch keybag', () => client.keychain.getKeybag(sessionId)),
             api('fetch registry', () => client.keychain.auditView()),
           ]);
-          const bag = fetched as typeof fetched & { enc_pk?: string };
           const roster = view.key_sets as RosterRow[];
           const registered = roster.some(row =>
             row.wrap_kid === custody.public.wrap_kid &&
@@ -2025,8 +2024,9 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
             await api('first wrap', () => client.keychain.putKeybag(sessionId, bag.epoch,
               { enc_v: 2, enc_pk: encPk, stanzas: [stanza] }));
             const resealed = await api('refetch keybag', () => client.keychain.getKeybag(sessionId));
+            const lane = PrivateChatLane.open(sessionId, custody, resealed, roster);
             ctx.output.info(`chat: created session key at epoch ${bag.epoch} (self-admission)`);
-            return PrivateChatLane.open(sessionId, custody, resealed, roster);
+            return lane;
           }
           try {
             return PrivateChatLane.open(sessionId, custody, bag, roster);

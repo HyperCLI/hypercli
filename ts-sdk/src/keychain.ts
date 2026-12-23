@@ -146,8 +146,8 @@ export interface KeychainKeybag {
   state?: 'key_missing';
   enc_v: number;
   /** The epoch-keyed session public key (v2): served beside the stanzas on
-   * both fetch lanes once the first wrap or a re-key uploaded it; absent
-   * while the bag predates it. */
+   * both fetch lanes after first wrap or re-key. A populated v2 bag
+   * requires this key for confirmation; key_missing has no key yet. */
   enc_pk?: string;
   stanzas: KeychainStanza[];
 }
@@ -230,6 +230,7 @@ function keybagFromWire(data: unknown): KeychainKeybag {
     epoch: Number.isSafeInteger(row.epoch) ? row.epoch as number : 0,
     ...(row.state === 'key_missing' ? { state: 'key_missing' as const } : {}),
     enc_v: Number.isSafeInteger(row.enc_v) ? row.enc_v as number : 0,
+    ...(typeof row.enc_pk === 'string' ? { enc_pk: row.enc_pk } : {}),
     stanzas,
   };
 }
