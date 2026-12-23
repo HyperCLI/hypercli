@@ -1095,6 +1095,22 @@ impl RoomsClient<'_> {
 }
 
 impl RoomsClient<'_> {
+    /// Rename the parent room. `None` clears its label.
+    pub async fn rename_room(
+        &self,
+        room_id: &str,
+        title: Option<&str>,
+    ) -> Result<RoomParent, HyperCliError> {
+        self.update_room(
+            room_id,
+            &RoomUpdateOptions {
+                title: Some(title.map(str::to_owned)),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
     /// Owner-edit a room's brief, policy knobs, or status (`PATCH /rooms`).
     /// Omitted fields are preserved; `Some(None)` clears brief text; policy
     /// changes take effect at the next human-message epoch.

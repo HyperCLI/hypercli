@@ -441,6 +441,22 @@ impl SessionsClient<'_> {
         Self::read(self.request(Method::GET, &[session_id])?).await
     }
 
+    /// Rename one conversation by platform session ID. `None` clears its label.
+    pub async fn rename_session(
+        &self,
+        session_id: &str,
+        title: Option<&str>,
+    ) -> Result<SessionRecord, HyperCliError> {
+        self.update_session(
+            session_id,
+            &SessionUpdate {
+                title: Some(title.map(str::to_owned)),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
     pub async fn update_session(
         &self,
         session_id: &str,

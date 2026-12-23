@@ -368,6 +368,20 @@ def test_get_room_exact_wire(monkeypatch):
     assert room["status"] == "live"
 
 
+@pytest.mark.parametrize("title", [" 文 ", None])
+def test_rename_room_and_session(monkeypatch, title):
+    stored = title.strip() if title else None
+    requests = patch_transport(monkeypatch, {
+        ("PATCH", "/agents/rooms/r/id"): parent_row(id="r/id", title=stored),
+        ("PATCH", "/agents/sessions/s/id"): {"id": "s/id", "summary_text": stored},
+    })
+    api = make_api()
+    assert api.rename_room("r/id", title)["title"] == stored
+    assert api.rename_session("s/id", title).summary_text == stored
+    assert [r.url.raw_path for r in requests] == [b"/agents/rooms/r%2Fid", b"/agents/sessions/s%2Fid"]
+    assert [json.loads(r.content) for r in requests] == [{"title": title}, {"title": title}]
+
+
 def test_update_room_omits_unsupplied_fields(monkeypatch):
     requests = patch_transport(
         monkeypatch,

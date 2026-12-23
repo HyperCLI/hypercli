@@ -1354,6 +1354,13 @@ export class SessionsAPI {
     return sessionFromWire(payload);
   }
 
+  /** Rename one conversation by platform session ID. Null clears its label. */
+  async renameSession(platformSessionId: string, title: string | null): Promise<AcpSessionRecord> {
+    if (!this.http.patch) throw new Error('Session updates require a writable HTTP client');
+    const row = await this.http.patch<Record<string, unknown>>(`/sessions/${encodeURIComponent(platformSessionId)}`, { title });
+    return sessionFromWire(row);
+  }
+
   /** Session catalog page, newest activity first (`(updated_at, id)` keyset). */
   async listSessions(options: AcpSessionListOptions = {}): Promise<AcpSessionPage<AcpSessionRecord>> {
     const payload = await this.http.get<Record<string, unknown>>('/sessions', {
@@ -1507,6 +1514,11 @@ export class SessionsAPI {
     checkRoomSettings(patch, 'patch');
     const row = await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch);
     return roomParentFromWire(checkedLimits(row));
+  }
+
+  /** Rename the parent room. Null clears its label. */
+  async renameRoom(roomId: string, title: string | null): Promise<RoomParent> {
+    return this.updateRoom(roomId, { title });
   }
 
   async listRooms(cursor?: string): Promise<RoomPage<RoomParent>> {

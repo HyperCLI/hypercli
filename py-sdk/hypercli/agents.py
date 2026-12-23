@@ -4523,6 +4523,10 @@ class Deployments:
             self._get(f"/sessions/{quote(platform_session_id, safe='')}")
         )
 
+    def rename_session(self, platform_session_id: str, title: str | None) -> SessionRecord:
+        """Rename one conversation by platform session ID. None clears its label."""
+        return self.update_session(platform_session_id, title=title)
+
     def update_session(
         self, platform_session_id: str, *, title: str | None | object = _UNSET,
         mode: str | object = _UNSET, meta: dict[str, Any] | object = _UNSET,
@@ -4741,6 +4745,10 @@ class Deployments:
                     return value if isinstance(value, str) else None
             return None
         return None
+
+    def rename_room(self, room_id: str, title: str | None) -> RoomParent:
+        """Rename the parent room. None clears its label."""
+        return self.update_room(room_id, title=title)
 
     def update_room(
         self, room_id: str, *, title: str | object = _UNSET, purpose: str | object = _UNSET,

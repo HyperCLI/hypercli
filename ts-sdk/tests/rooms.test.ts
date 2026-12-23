@@ -377,6 +377,19 @@ describe('room read and owner updates', () => {
     expect(room.id).toBe(OWNER_ID);
   });
 
+  it.each([' 文 ', null])('renames only the addressed room or session with %j', async title => {
+    const stored = title?.trim() ?? null;
+    const http = { get: vi.fn(), patch: vi.fn()
+      .mockResolvedValueOnce(roomRow({ id: 'r/id', title: stored }))
+      .mockResolvedValueOnce({ id: 's/id', summary_text: stored }) };
+    const api = new SessionsAPI(http);
+    expect((await api.renameRoom('r/id', title)).title).toBe(stored);
+    expect((await api.renameSession('s/id', title)).summaryText).toBe(stored);
+    expect(http.patch.mock.calls).toEqual([
+      ['/rooms/r%2Fid', { title }], ['/sessions/s%2Fid', { title }],
+    ]);
+  });
+
   it('patches only supplied fields and maps them to the snake_case wire', async () => {
     const http = {
       get: vi.fn(),

@@ -27,6 +27,41 @@ const PARENT: &str = r#"{
 }"#;
 
 #[test]
+fn rename_room_and_session() {
+    let mut server = mockito::Server::new();
+    let client = client(&server);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for title in [Some(" 文 "), None] {
+        let stored = title.map(str::trim);
+        let mut parent: serde_json::Value = serde_json::from_str(PARENT).unwrap();
+        parent["id"] = json!("r/id");
+        parent["title"] = json!(stored);
+        let room = server
+            .mock("PATCH", "/agents/rooms/r%2Fid")
+            .match_body(Matcher::Json(json!({"title": title})))
+            .with_body(parent.to_string())
+            .create();
+        let child = server
+            .mock("PATCH", "/agents/sessions/s%2Fid")
+            .match_body(Matcher::Json(json!({"title": title})))
+            .with_body(json!({"id":"s/id","summary_text":stored}).to_string())
+            .create();
+        runtime.block_on(async {
+            let row = client.rooms().rename_room("r/id", title).await.unwrap();
+            assert_eq!(row.title.as_deref(), stored);
+            let session = client
+                .sessions()
+                .rename_session("s/id", title)
+                .await
+                .unwrap();
+            assert_eq!(session.summary_text.as_deref(), stored);
+        });
+        room.assert();
+        child.assert();
+    }
+}
+
+#[test]
 fn shared_room_draft_vectors() {
     use hypercli_sdk::{format_room_prompt, unroll_room_prompt, RoomPromptDraft};
     let vectors: Vec<serde_json::Value> =
