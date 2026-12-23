@@ -454,6 +454,51 @@ it.each([
   expect(getMessages.mock.calls.every(call => call[0] === sessionId && call[1].cursor === 'older-page' && call[1].limit === 25)).toBe(true);
 });
 
+it.each(['initial', 'reconnect'])('keeps following after %s private history refusal', async phase => {
+  const row = { ...reactionFixture.row, sessionId, messageId: 'message-1' };
+  const valid = { items: [row] };
+  // Legacy sessions can carry encrypted rows even without a private flag.
+  const refused = { items: [row, { ...row, seq: 2, acp: { params: { update: { enc: JWT } } } }] };
+  const getMessages = vi.fn();
+  if (phase === 'reconnect') getMessages.mockResolvedValueOnce(valid);
+  getMessages.mockResolvedValueOnce(refused).mockResolvedValueOnce(valid);
+  const subscribe = vi.fn(async (handler, options) => {
+    if (phase === 'reconnect') await options.onReady();
+    const before = stdout();
+    await options.onReady();
+    expect(options.signal.aborted).toBe(false);
+    expect(stderr()).toBe('error: Cannot read private session history\n');
+    expect(stdout()).toBe(before);
+    await handler({ ...reactionFixture.event, session_id: sessionId });
+    expect(stdout()).toBe(before);
+    await options.onReady();
+    const recovered = stdout().slice(before.length);
+    expect(JSON.parse(recovered).items[0].meta.reactions).toEqual({});
+    if (phase === 'reconnect') expect(recovered).toBe(before);
+    await handler({ ...reactionFixture.event, session_id: sessionId });
+    expect(stdout()).toContain('"type":"addReaction"');
+  });
+  const sessions = { getSession: async () => ({ private: false, participants: [{ kind: 'agent', participantId: 'agent-1' }] }), getMessages };
+  const { ctx } = makeCtx({ sessions, deployments: { subscribe } } as unknown as HyperCLI, 'json');
+  await expect(agents.run(ctx, ['messages', sessionId, '--follow'])).resolves.toBe(0);
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  expect(getMessages).toHaveBeenCalledTimes(phase === 'reconnect' ? 3 : 2);
+});
+
+it.each([new Error('read failed'), new CliError('ordinary CLI failure')])(
+  'propagates unrelated follow read failures to the subscription: %s', async error => {
+    const sessions = { getSession: async () => ({ participants: [] }), getMessages: vi.fn().mockRejectedValue(error) };
+    const subscribe = vi.fn(async (_, options) => {
+      await expect(options.onReady()).rejects.toBe(error);
+      expect(options.signal.aborted).toBe(false);
+    });
+    const { ctx } = makeCtx({ sessions, deployments: { subscribe } } as unknown as HyperCLI, 'json');
+    await expect(agents.run(ctx, ['messages', sessionId, '--follow'])).resolves.toBe(0);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(stdout() + stderr()).toBe('');
+  },
+);
+
 async function runErr(ctx: CommandContext, args: string[]): Promise<unknown> {
   return agents.run(ctx, args).then(
     () => null,
