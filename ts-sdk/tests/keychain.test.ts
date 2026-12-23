@@ -143,7 +143,7 @@ describe('Keychain SDK', () => {
     expect((await new KeychainAPI(httpMock({ get })).auditView()).generations).toEqual(generations);
   });
 
-  it.each([undefined, false, 0, {}, []])('rejects invalid generation status %j', async invalidated_at => {
+  it.each([[undefined], [false], [0], [{}], [[]]])('rejects invalid generation status %j', async invalidated_at => {
     const generations = [{ ...AUDIT.generations[0], invalidated_at }];
     const get = vi.fn().mockResolvedValue(JSON.parse(JSON.stringify({ ...AUDIT, generations })));
     await expect(new KeychainAPI(httpMock({ get })).auditView()).rejects.toThrow('Invalid generation invalidation status.');
