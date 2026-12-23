@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { APIError, KeychainAPI, private_ } from '@hypercli.com/sdk';
+import { approvePairing, requestPairing } from '../core/private-pairing.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import type { CommandContext } from '../core/types.js';
@@ -34,6 +35,8 @@ export const usage = [
   'hyper private mint [--out FILE]',
   'hyper private register [--key-file FILE] [--label TEXT] [--pairing-id UUID]',
   'hyper private show [FILE]',
+  'hyper private pair [--label TEXT] [--json] (keep the streamed pairing code private)',
+  'hyper private approve PAIRING_ID [--json] (type the applicant code in this terminal)',
   'hyper private wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
   'hyper private pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
   'hyper private authorize --file SIGNED_PAIRING_JSON --yes',
@@ -326,6 +329,25 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       'Revoke removes a device account-wide. Rotate each affected session for future turns;\n' +
       'list every recipient explicitly, including your own key set and the runtime host.\n');
     return;
+  }
+  if (verb === 'approve' || (verb === 'pair' && !args.some(arg => arg === '--pairing-id' || arg.startsWith('--pairing-id=')))) {
+    if (args.some(arg => arg === '--pin' || arg.startsWith('--pin='))) {
+      throw new UsageError('Enter the pairing code only at the terminal prompt.');
+    }
+    const { values, positionals } = parseCommandArgs(args, verb === 'pair'
+      ? { label: { type: 'string', multiple: true } } : {});
+    const labels = values.label as string[] | undefined;
+    if (positionals.length !== (verb === 'pair' ? 1 : 2) || (labels && labels.length !== 1)) {
+      throw new UsageError(`Invalid private ${verb} arguments.`);
+    }
+    try {
+      if (verb === 'approve') return await approvePairing(ctx, positionals[1].toLowerCase());
+      return await requestPairing(ctx, labels?.[0]?.trim() || `cli@${hostname()}`);
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      const status = error instanceof APIError ? ` (HTTP ${error.statusCode})` : '';
+      throw new CliError(`private ${verb} failed${status}. Check your devices before retrying.`);
+    }
   }
   if (['create', 'reset', 'authorize', 'admit', 'heal', 'revoke', 'rotate', 'wrap-first'].includes(verb)) {
     try {

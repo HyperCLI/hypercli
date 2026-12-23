@@ -19,7 +19,7 @@
  * necessarily passes through JS in this stack (a local, user-owned
  * process; stated, accepted).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cliConfigDir } from './config-file.js';
 import { private_, type KeychainKeybag } from '@hypercli.com/sdk';
@@ -54,7 +54,7 @@ interface CustodyRecord {
   version: number;
   sig_sk: string;
   wrap_sk: string;
-  view: { members: string[]; p0_generation: number };
+  view: { members: string[]; p0_generation: number; p0_kid?: string | null };
   public?: private_.KeySetPublic;
 }
 
@@ -101,6 +101,43 @@ function writeCustody(path: string, keySet: private_.KeySetPrivate): PrivateCust
 export function ensurePrivateCustody(path: string): { custody: PrivateCustody; minted: boolean } {
   if (existsSync(path)) return { custody: readCustody(path), minted: false };
   return { custody: writeCustody(path, generateKeySet()), minted: true };
+}
+
+/** Automatic enrollment may update only the pinned view of this exact custody. */
+export function pairingCustody(create: boolean) {
+  const path = cliPrivateKeysPath();
+  const custody = create ? ensurePrivateCustody(path).custody : readCustody(path);
+  const original = readFileSync(path, 'utf8');
+  const record: CustodyRecord = JSON.parse(original);
+  const view = record.view;
+  const check = () => {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.mode & 0o077)) ||
+        record.sig_sk !== b64encode(custody.keySet.sig_sk) || record.wrap_sk !== b64encode(custody.keySet.wrap_sk) ||
+        readFileSync(path, 'utf8') !== original) throw new CliError('Private custody is unsafe or changed during pairing.');
+  };
+  check();
+  if (!Array.isArray(view?.members) || view.members.some(kid => typeof kid !== 'string') ||
+      !Number.isSafeInteger(view.p0_generation) || view.p0_generation < 0 ||
+      (view.p0_kid != null && (typeof view.p0_kid !== 'string' || !view.p0_generation))) {
+    throw new CliError('Invalid private custody view.');
+  }
+  const pins: private_.PinnedView = { members: new Set(view.members),
+    p0_generation: view.p0_generation, p0_kid: view.p0_kid ?? undefined };
+  const pin = (kid: string) => {
+    private_.addMember(pins, kid);
+    record.view = { ...pins, members: [...pins.members] };
+    const temp = `${path}.${crypto.randomUUID()}`;
+    writeFileSync(temp, JSON.stringify(record) + '\n', { mode: 0o600, flag: 'wx' });
+    try {
+      check();
+      renameSync(temp, path);
+    } catch (error) {
+      unlinkSync(temp);
+      throw error;
+    }
+  };
+  return { ...custody, pins, check, pin };
 }
 
 // ---------------------------------------------------------------------------

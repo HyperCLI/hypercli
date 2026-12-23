@@ -362,13 +362,13 @@ export class HTTPClient {
   async get<T = any>(
     path: string,
     params?: Record<string, string | number | Array<string | number>>,
-    options: JsonOverrides & Pick<RequestOptions, 'cache'> & ResponseCheck = {},
+    options: JsonOverrides & Pick<RequestOptions, 'cache'> & ResponseCheck & { trace?: false } = {},
   ): Promise<T> {
     return requestWithRetryHandled({
       method: 'GET',
       validateResponse: options.validateResponse,
       url: `${this.baseUrl}${path}`,
-      trace: this.traceOf(path),
+      trace: options.trace === false ? undefined : this.traceOf(path),
       headers: this.headers,
       params,
       cache: options.cache,

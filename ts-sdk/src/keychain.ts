@@ -77,11 +77,40 @@ export interface KeychainPairingAdmissionView {
   consumed_at: string | null;
 }
 
+export interface PairingExchange {
+  public: string;
+  commitment: string;
+  key_set?: KeySetPublic | null;
+}
+
+export interface PairingIntent {
+  pairing_id: string;
+  label: string | null;
+  exchange_line: PairingExchange & { key_set: KeySetPublic };
+  expires_at: string;
+}
+
+export type PairingStatus = { pairing_id: string; account: string; applicant: KeySetPublic } & (
+  { response: PairingExchange | null } |
+  { sas_digits: string; consumed: boolean; runner_id: string | null }
+);
+
+const pairingWrite = { singleTransmission: true, trace: false } as const;
+const pairingRead = { trace: false, redirect: 'error', retries: 1, cache: 'no-store' } as const;
+
+function responsePath(id: string): string {
+  if (!/^[\da-f]{8}-[\da-f]{4}-808[78]-[\da-f]{4}-[\da-f]{12}$/i.test(id)) {
+    throw new Error('Invalid automatic pairing ID.');
+  }
+  return `/keys/pairing/${id}/response`;
+}
+
 /** `GET /keys` — the roster, the generations, the pairing admissions. */
 export interface KeychainAuditView {
   key_sets: KeychainKeySetView[];
   generations: KeychainGenerationView[];
   pairing_admissions: KeychainPairingAdmissionView[];
+  pairing_intents?: PairingIntent[];
 }
 
 /** `POST /keys/register` body inputs. `admissionSig` is the Ed25519 proof of
@@ -268,8 +297,13 @@ export class KeychainAPI {
     };
     if (options.runner_id !== undefined) payload.runner_id = options.runner_id;
     if (options.pairing_id !== undefined) payload.pairing_id = options.pairing_id;
-    const data = await this.http.post('/keys/register', payload);
+    const data = options.pairing_id === undefined
+      ? await this.http.post('/keys/register', payload)
+      : await this.http.post('/keys/register', payload, pairingWrite);
     const row = asRecord(data);
+    if (options.pairing_id && (typeof row.p0 !== 'boolean' || !Array.isArray(row.superseded))) {
+      throw new Error('Invalid paired registration receipt.');
+    }
     return {
       key_set_id: stringField(row, 'key_set_id'),
       generation: Number.isSafeInteger(row.generation) ? row.generation as number : 0,
@@ -284,18 +318,26 @@ export class KeychainAPI {
    * bag-writer can discover recipients in one read), the generation
    * anchors, and the recorded pairing admissions.
    */
-  async auditView(): Promise<KeychainAuditView> {
-    const data = await this.http.get('/keys');
+  async auditView(options?: { pairing: true }): Promise<KeychainAuditView> {
+    const data = options?.pairing
+      ? await this.http.get('/keys', undefined, pairingRead)
+      : await this.http.get('/keys');
     const row = asRecord(data);
+    if (options?.pairing && (!Array.isArray(row.key_sets) || !Array.isArray(row.generations))) {
+      throw new Error('Invalid pairing registry.');
+    }
     const keySets = Array.isArray(row.key_sets) ? row.key_sets.map(keySetFromWire) : [];
     const generations = Array.isArray(row.generations)
       ? row.generations.map((item): KeychainGenerationView => {
           const entry = asRecord(item);
+          if (entry.invalidated_at !== null && typeof entry.invalidated_at !== 'string') {
+            throw new Error('Invalid generation invalidation status.');
+          }
           return {
             generation: Number.isSafeInteger(entry.generation) ? entry.generation as number : 0,
             uid: stringField(entry, 'uid'),
             created_at: stringField(entry, 'created_at'),
-            invalidated_at: timestampField(entry, 'invalidated_at'),
+            invalidated_at: entry.invalidated_at,
           };
         })
       : [];
@@ -313,7 +355,30 @@ export class KeychainAPI {
           };
         })
       : [];
-    return { key_sets: keySets, generations, pairing_admissions: admissions };
+    const intents = Array.isArray(row.pairing_intents) ? row.pairing_intents.map((item): PairingIntent => {
+      const entry = asRecord(item);
+      return {
+        pairing_id: stringField(entry, 'pairing_id'),
+        label: typeof entry.label === 'string' ? entry.label : null,
+        exchange_line: entry.exchange_line as PairingIntent['exchange_line'],
+        expires_at: stringField(entry, 'expires_at'),
+      };
+    }) : [];
+    return { key_sets: keySets, generations, pairing_admissions: admissions, pairing_intents: intents };
+  }
+
+  async announcePairing({ pairing_id, label, exchange_line }: Omit<PairingIntent, 'expires_at'>):
+    Promise<{ pairing_id: string; refreshed: boolean; expires_at: string }> {
+    return this.http.post('/keys/pairing/intent', { pairing_id, label, exchange_line }, pairingWrite);
+  }
+
+  async replyToPairing(id: string, reply: { applicant: PairingIntent['exchange_line']; response: PairingExchange }):
+    Promise<{ pairing_id: string }> {
+    return this.http.post(responsePath(id), reply, pairingWrite);
+  }
+
+  async pairingStatus(id: string): Promise<PairingStatus> {
+    return this.http.get(responsePath(id), undefined, pairingRead);
   }
 
   /**
@@ -424,7 +489,7 @@ export class KeychainAPI {
    * anything else is refused.
    */
   async recordPairing(admission: KeychainPairingAdmissionWrite): Promise<KeychainPairingRecordResult> {
-    const data = await this.http.post('/keys/pairing', admission);
+    const data = await this.http.post('/keys/pairing', admission, pairingWrite);
     const row = asRecord(data);
     const pairingId = stringField(row, 'pairing_id');
     if (pairingId.toLowerCase() !== admission.pairing_id.toLowerCase()) {
