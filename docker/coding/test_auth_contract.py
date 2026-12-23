@@ -38,8 +38,7 @@ sys.stdin.read()
             fixture = Path(directory) / "parent-golden.json"
             fixture.write_text(json.dumps({
                 "common": {"command": ["/bin/hyper-acp", "plugin", "buzz"]},
-                "runtimes": {"fixture": {"agent_command": "/bin/agent", "agent_args": "acp",
-                                          "claude_code_executable": None}},
+                "runtimes": {"fixture": {"agent_command": "/bin/agent", "agent_args": "acp"}},
             }))
             payload = {"uid": 1000, "env": {"BUZZ_ACP_AGENT_COMMAND": "/bin/agent", "BUZZ_ACP_AGENT_ARGS": "acp"},
                        "executables": {"/bin/hyper-acp": True, "/bin/agent": True}}
@@ -55,7 +54,7 @@ sys.stdin.read()
         self.assertEqual(run.call_args.args[1][3], "initialize")
         self.assertEqual(json.loads(run.call_args.args[1][4]), ["agent"])
 
-    def test_recorded_claude(self):
+    def test_historical_claude_adapter_terminal_method(self):
         self.check_methods([RECORDED["claude"]["method"]], {"claude-ai-login"}, {"claude-ai-login"})
 
     def test_recorded_opencode(self):
@@ -88,12 +87,16 @@ sys.stdin.read()
             self.check_methods([method], {"opencode-login"}, {"opencode-login"})
 
     def test_all_image_auth_call_sites(self):
-        # Synthetic coverage of every image's exact IDs and routing contract.
-        count = 0
+        # Only ACP-speaking children expose ACP auth methods directly.
+        direct_acp = set()
+        translated = set()
         for source in ROOT.glob("*/test.py"):
             for call in ast.walk(ast.parse(source.read_text())):
                 if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
                     continue
+                if call.func.id == "assert_native_cli":
+                    self.assertEqual(ast.literal_eval(call.args[1]), source.parent.name)
+                    translated.add(source.parent.name)
                 if call.func.id != "assert_auth_methods":
                     continue
                 kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords
@@ -104,8 +107,9 @@ sys.stdin.read()
                            for mid in kwargs["expected"]]
                 with self.subTest(image=source.parent.name):
                     self.check_methods(methods, **kwargs)
-                count += 1
-        self.assertEqual(count, 6)
+                direct_acp.add(source.parent.name)
+        self.assertEqual(direct_acp, {"buzz-agent", "goose", "kimi-code", "opencode"})
+        self.assertEqual(translated, {"claude", "codex"})
 
     def test_negative_controls(self):
         original = RECORDED["claude"]["method"]

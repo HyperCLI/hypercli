@@ -9,15 +9,24 @@ import time
 
 command = (json.loads(sys.argv[2]) if len(sys.argv) > 2 else
            [os.environ["BUZZ_ACP_AGENT_COMMAND"], *shlex.split(os.environ.get("BUZZ_ACP_AGENT_ARGS", ""))])
+operation = sys.argv[1]
+if operation == "claude-initialize":
+    command.extend(["--print", "--verbose", "--input-format", "stream-json",
+                    "--output-format", "stream-json"])
+elif operation == "codex-initialize":
+    command.extend(["app-server", "--listen", "stdio://"])
 child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, bufsize=0)
 buffer = b""
 
 
-def request(identifier, method, params):
-    global buffer
-    child.stdin.write((json.dumps({"jsonrpc": "2.0", "id": identifier, "method": method, "params": params}) + "\n").encode())
+def send(frame):
+    child.stdin.write((json.dumps(frame) + "\n").encode())
     child.stdin.flush()
+
+
+def frames(method):
+    global buffer
     deadline = time.monotonic() + 30
     while True:
         while b"\n" not in buffer:
@@ -29,23 +38,61 @@ def request(identifier, method, params):
                 raise RuntimeError(f"native {method} transport closed")
             buffer += data
         line, buffer = buffer.split(b"\n", 1)
-        frame = json.loads(line)
+        yield json.loads(line)
+
+
+def request(identifier, method, params):
+    frame = {"id": identifier, "method": method, "params": params}
+    if operation != "codex-initialize":
+        frame["jsonrpc"] = "2.0"
+    send(frame)
+    for frame in frames(method):
         if frame.get("id") == identifier and "method" not in frame:
             if "error" in frame:
                 raise RuntimeError(f"native {method} error code={frame['error'].get('code')}")
             return frame["result"]
 
 
-try:
+def initialize():
+    # Native CLI probes exercise only the child side of the Rust translation.
+    if operation == "claude-initialize":
+        send({"type": "control_request", "request_id": "initialize",
+              "request": {"subtype": "initialize", "hooks": {}}})
+        for frame in frames("initialize"):
+            if frame.get("type") != "control_response":
+                continue
+            response = frame["response"]
+            if response["request_id"] != "initialize":
+                continue
+            assert response["subtype"] == "success" and response.get("error") is None
+            payload = response["response"]
+            for key in ("commands", "models", "agents", "available_output_styles"):
+                assert isinstance(payload[key], list)
+            assert isinstance(payload["account"], dict)
+            assert isinstance(payload["output_style"], str)
+            return {"initialized": "claude"}
+    if operation == "codex-initialize":
+        payload = request(1, "initialize", {
+            "clientInfo": {"name": "image_test", "version": "1"},
+            "capabilities": {"experimentalApi": True, "requestAttestation": False},
+        })
+        assert isinstance(payload["userAgent"], str)
+        send({"method": "initialized"})
+        return {"initialized": "codex"}
+
     # Discovery profile supports the standard v1 terminal-auth launch contract.
     initialized = request(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {"auth": {"terminal": True}}})
     assert initialized["protocolVersion"] == 1
     result = {"initialize": initialized}
-    if sys.argv[1] == "session/new":
+    if operation == "session/new":
         result["session"] = request(2, "session/new", {"cwd": os.getcwd(), "mcpServers": []})
     else:
-        assert sys.argv[1] == "initialize"
-    print(json.dumps(result))
+        assert operation == "initialize"
+    return result
+
+
+try:
+    print(json.dumps(initialize()))
 finally:
     child.terminate()
     try:

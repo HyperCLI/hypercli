@@ -69,7 +69,7 @@ Tauri. OpenCode can appear Ready because its binary is already available on
 the Desktop machine.
 
 Those actions do not install software in a hosted deployment. Hosted runtimes
-are immutable images with the selected CLI and adapter already installed.
+are immutable images with the selected CLI and any required adapter already installed.
 Desktop's local install and login machinery is therefore useful source
 material, but it is not part of the remote provider protocol.
 
@@ -231,8 +231,8 @@ error without upstream response bodies or secrets.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Buzz Agent | `ghcr.io/hypercli/hypercli-buzz-agent:latest` | `buzz-agent` | `/usr/local/bin/buzz-agent` | none | none | none — hosted Buzz sessions send `mcpServers: []`; system instructions rejected | environment-only for hosted OpenAI-compatible chat auth |
 | OpenCode | `ghcr.io/hypercli/hypercli-opencode:latest` | `opencode` | `/opt/hypercli/bin/opencode` | `acp` | none | native instruction configuration | `.config/opencode`, `.local/share/opencode`, `.local/state/opencode`, `.cache/opencode` |
-| Codex | `ghcr.io/hypercli/hypercli-codex:latest` | `codex-acp` | `/opt/hypercli/bin/codex-acp` | none | none | none — passthrough | `.codex` |
-| Claude Code | `ghcr.io/hypercli/hypercli-claude:latest` | `claude-agent-acp` | `/opt/hypercli/bin/claude-agent-acp` | none | none | none — passthrough | `.claude`, `.claude.json` |
+| Codex | `ghcr.io/hypercli/hypercli-codex:latest` | `codex` | `/opt/hypercli/bin/codex` | none | none | Hyper-ACP → app-server | `.codex` |
+| Claude Code | `ghcr.io/hypercli/hypercli-claude:latest` | `claude` | `/opt/hypercli/bin/claude` | none | none | Hyper-ACP → stream-json | `.claude`, `.claude.json` |
 | Goose | `ghcr.io/hypercli/hypercli-goose:latest` | `goose` | `/usr/local/bin/goose` | `acp` | none | none — passthrough | `.goose` |
 | Kimi Code | `ghcr.io/hypercli/hypercli-kimi-code:latest` | `kimi` | `/opt/hypercli/bin/kimi` | `acp` | none | none — passthrough | `.kimi-code` |
 | Pi | `hypercli-pi:local` (local gate) / `ghcr.io/hypercli/hypercli-pi:latest` (hosted) | `pi-acp` | `/opt/hypercli/bin/pi-acp` | none | none | none — passthrough | `.pi/agent` |
@@ -241,6 +241,17 @@ Hyper-acp forwards ordinary ACP turns without injecting system instructions.
 System instructions belong in native runtime configuration. The Buzz plugin
 supplies no compiled prompt asset; see
 `acp/hyper-acp/plugins/buzz/README.md` for its execution/signing boundary.
+
+Codex and Claude Code require an agent-base with the Rust Hyper-ACP translators.
+The images leave `HYPER_ACP_AGENT_ARGS` empty. Hyper-ACP supplies the native
+protocol arguments and translates ACP v1. The same native binaries handle
+interactive authentication. Neither image installs an npm wrapper or ACP shim.
+For Linux amd64 and arm64, update each version and both SHA-256 values together:
+[Codex 0.175.0 release assets](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
+and [Claude Code 2.1.328 manifest](https://downloads.claude.ai/claude-code-releases/2.1.328/manifest.json).
+The image gates verify ELF executables, native initialization, login help and
+signed-out status offline. ACP auth advertisement and session setup through
+Hyper-ACP require separate integration checks.
 
 Pi's minimal image installs the official `@earendil-works/pi-coding-agent` and
 ordinary `pi-acp` releases, pinned by `PI_VERSION` and `PI_ACP_VERSION` build
@@ -433,7 +444,8 @@ is built. From this directory:
 python3 -m unittest -q test_auth_contract test_probe_contract
 ```
 
-`test_auth_contract.py` covers auth discovery. `test_probe_contract.py` checks
+`test_auth_contract.py` covers auth discovery. `test_probe_contract.py` exercises
+the native handshake probes with synthetic peers and checks
 the generated probes: no undefined names, and no call into `testlib` passing a
 keyword its definition does not accept. Such a call would otherwise fail only
 inside the built image.
@@ -652,7 +664,7 @@ Provider, SDK, ACP, or image changes must verify:
    The shared image test reads the tracked mono launch fixture on the CI host
    (outside the Docker build context). The provider's executable protocol test
    pins emitted requests to that fixture; all six image tests then check its
-   launcher, child, MCP, and optional Claude executable paths inside the real
+    launcher and child executable paths inside the real
    candidate image as UID 1000 after entrypoint setup, and exercise the emitted
    `hyper-acp --help` command with networking disabled. Missing
    fixtures, dangling links, non-executable files, and overwritten launch env

@@ -202,6 +202,21 @@ def assert_auth_methods(
     assert set(ids) == expected, payload
 
 
+def assert_native_cli(image: str, cli: str) -> None:
+    """Verify PATH, ELF format and the CLI's actual wire protocol without a turn."""
+    executable = f"/opt/hypercli/bin/{cli}"
+    probe = run_python(image, f"""
+import json, shutil
+with open({executable!r}, "rb") as binary:
+    print(json.dumps({{"path": shutil.which({cli!r}), "elf": binary.read(4) == b"\\x7fELF"}}))
+""")
+    assert probe == {"path": executable, "elf": True}, probe
+    source = Path(__file__).with_name("native_acp_setup.py").read_text()
+    result = run_json(image, ["python3", "-c", source, f"{cli}-initialize",
+                              json.dumps([executable])])
+    assert result == {"initialized": cli}, result
+
+
 def assert_runtime_auth_wrapper(
     image: str,
     *,
@@ -457,18 +472,19 @@ def assert_buzz_launch_contract(image: str, *, runtime: str) -> None:
     golden = json.loads(fixture.read_text(encoding="utf-8"))
     contract = golden["runtimes"][runtime]
     command = golden["common"]["command"]
+    if runtime in {"claude-code", "codex"}:
+        cli = "claude" if runtime == "claude-code" else "codex"
+        assert contract["agent_command"] == f"/opt/hypercli/bin/{cli}"
+        assert contract["agent_args"] == ""
+        assert not contract.get("claude_code_executable")
     env = {
         "BUZZ_ACP_AGENT_COMMAND": contract["agent_command"],
         "BUZZ_ACP_AGENT_ARGS": contract["agent_args"],
     }
-    if contract["claude_code_executable"]:
-        env["CLAUDE_CODE_EXECUTABLE"] = contract["claude_code_executable"]
     # The provider's real-binary protocol test checks emitted requests against
     # this golden for all six runtimes. This independent leg must resolve those
     # same paths inside each built image, as UID 1000 after its real entrypoint.
     paths = [command[0], contract["agent_command"]]
-    if contract["claude_code_executable"]:
-        paths.append(contract["claude_code_executable"])
     payload = run_python(
         image,
         f"""

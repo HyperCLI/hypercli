@@ -10,9 +10,8 @@ BUZZ_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BUZZ_DIR))
 
 from testlib import (  # noqa: E402
-    assert_auth_methods,
     assert_common_contract,
-    assert_models,
+    assert_native_cli,
     assert_runtime_auth_wrapper,
     require_image_argument,
     run,
@@ -23,24 +22,15 @@ image = require_image_argument()
 assert_common_contract(
     image,
     runtime="claude-code",
-    agent_command="/opt/hypercli/bin/claude-agent-acp",
+    agent_command="/opt/hypercli/bin/claude",
     agent_args="",
     entrypoint="/opt/hypercli/bin/claude-entrypoint",
 )
-assert_auth_methods(
-    image,
-    agent_command="/opt/hypercli/bin/claude-agent-acp",
-    agent_args="",
-    expected={"claude-ai-login", "console-login"},
-    terminal={"claude-ai-login", "console-login"},
-)
+assert_native_cli(image, "claude")
 assert_runtime_auth_wrapper(
     image,
     runtime_command="/usr/local/bin/hypercli-claude-auth",
 )
-
-claude_path = run(image, ["sh", "-lc", "command -v claude"]).stdout.strip()
-assert claude_path == "/opt/hypercli/bin/claude", claude_path
 
 with tempfile.TemporaryDirectory() as home_name:
     home = Path(home_name)
@@ -170,16 +160,5 @@ wrapper_token_help = run(
     ["hypercli-runtime-auth", "setup-token", "--help"],
 ).stdout
 assert "setup-token" in wrapper_token_help.lower()
-assert_models(
-    image,
-    agent_command="/opt/hypercli/bin/claude-agent-acp",
-    agent_args="",
-    env={
-        "HYPERCLI_RUNTIME_INFERENCE": "hypercli",
-        "BUZZ_ACP_MODEL": "runtime-model",
-        "HYPER_API_BASE": "https://api.dev.hypercli.com/",
-        "HYPER_AGENTS_API_KEY": "runtime-secret",
-    },
-)
 
 print(f"{image}: Claude Code contract passed")

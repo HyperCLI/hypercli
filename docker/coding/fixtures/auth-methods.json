@@ -2,7 +2,7 @@
   "claude": {
     "source": "https://github.com/HyperCLI/hypercli-mono/actions/runs/37486643622/job/112358821999",
     "runtime": "claude-code 2.1.207 / claude-agent-acp 0.59.0",
-    "capture": "Single method printed by the failing assertion, not a complete initialize response",
+    "capture": "Historical ACP adapter sample for terminal method validation only. The native Claude CLI does not speak ACP.",
     "method": {
       "description": "Use Claude subscription ",
       "name": "Claude Subscription",

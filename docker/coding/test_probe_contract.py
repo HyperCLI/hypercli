@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import ast
 import builtins
+import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,6 +125,59 @@ def scanned_sources() -> list[tuple[str, str]]:
 
 
 class ProbeContractTests(unittest.TestCase):
+    def test_native_image_commands(self):
+        for cli in ("claude", "codex"):
+            with self.subTest(cli=cli):
+                recipe = (ROOT / cli / "Dockerfile").read_text()
+                self.assertIn(f"HYPER_ACP_AGENT_COMMAND=/opt/hypercli/bin/{cli} ", recipe)
+                self.assertIn("HYPER_ACP_AGENT_ARGS=\n", recipe)
+                self.assertNotIn("npm install", recipe)
+                self.assertIn("sha256sum -c", recipe)
+                for arch in ("amd64", "arm64"):
+                    self.assertIn(f"{arch})", recipe)
+
+    def test_native_handshakes(self):
+        for cli, reply in (
+            ("claude", {"type": "control_response", "response": {
+                "request_id": "initialize", "subtype": "success",
+                "response": {"commands": [], "models": [], "agents": [], "account": {},
+                             "output_style": "default", "available_output_styles": []}}}),
+            ("codex", {"id": 1, "result": {"userAgent": "fixture"}}),
+        ):
+            child = """
+import json, sys
+cli, reply, *args = sys.argv[1:]
+request = json.loads(sys.stdin.readline())
+if cli == 'claude':
+    assert '--print' in args
+    for flag in ('--input-format', '--output-format'):
+        assert args[args.index(flag)+1] == 'stream-json'
+    assert request == {'type':'control_request', 'request_id':'initialize',
+                       'request':{'subtype':'initialize', 'hooks':{}}}
+else:
+    assert args == ['app-server', '--listen', 'stdio://']
+    assert 'jsonrpc' not in request
+    assert request['method'] == 'initialize' and request['id'] == 1
+    assert request['params']['capabilities']['experimentalApi']
+    assert 'protocolVersion' not in request['params']
+print(reply, flush=True)
+sys.stdin.read()
+"""
+            for ok in (True, False):
+                with self.subTest(cli=cli, ok=ok):
+                    response = reply if ok else {"id": 1, "error": {"code": -32601},
+                        "type": "control_response", "response": {
+                            "request_id": "initialize", "subtype": "error"}}
+                    result = subprocess.run([
+                        sys.executable, str(ROOT / "native_acp_setup.py"), f"{cli}-initialize",
+                        json.dumps([sys.executable, "-c", child, cli, json.dumps(response)]),
+                    ], capture_output=True, text=True, timeout=10)
+                    if ok:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(json.loads(result.stdout), {"initialized": cli})
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+
     def test_common_generated_probe_is_self_contained(self):
         check(testlib.COMMON_PROBE, "common generated probe")
 
