@@ -185,11 +185,11 @@ For an agent created with `--private`, `chat` encrypts the prompt locally and
 decrypts the reply on this machine. Register this device first:
 
 ```bash
-hyper private-keys register --label laptop
+hyper private create
 ```
 
 On a device that already holds the session key, run
-`hyper private-keys admit --session UUID --key-set UUID` with the session ID
+`hyper private admit --session UUID --key-set UUID` with the session ID
 and the new device's `key_set_id`. Then use
 `hyper agents chat AGENT_ID PROMPT --session UUID` on the new device.
 `chat` reads the default custody file under `$HYPER_HOME`. Without a current
@@ -200,7 +200,7 @@ doesn't set up a session key.
 per-session message counter is persisted under `$HYPER_HOME` so a resumed turn
 never replays a position the runtime already saw. `--first-message` is refused
 on a private agent: the deferred opening cannot be sealed by this path. See
-[`hyper private-keys`](/cli/commands/private-keys).
+[`hyper private`](/cli/commands/private).
 
 ## Logs, commands, and files
 

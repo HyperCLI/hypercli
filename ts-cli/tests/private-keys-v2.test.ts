@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { private_, type HyperCLI } from '@hypercli.com/sdk';
-import * as privateKeys from '../src/commands/private-keys.js';
+import * as privateKeys from '../src/commands/private.js';
 import {
   PrivateChatLane,
   ensurePrivateCustody,

@@ -55,7 +55,7 @@ import {
   PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes,
 } from '../core/private-sessions.js';
 import { KeychainAPI, private_ } from '@hypercli.com/sdk';
-import { confirmFirstWrap, registeredCustody } from './private-keys.js';
+import { confirmFirstWrap, registeredCustody } from './private.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
 import { CliError, UsageError } from '../core/errors.js';
@@ -2002,7 +2002,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
         privateLane = await atStage('unlock', async () => {
           const custodyPath = cliPrivateKeysPath();
           if (!existsSync(custodyPath)) {
-            throw new CliError(`no private-keys custody at ${custodyPath}; run: hyper private-keys register`);
+            throw new CliError(`no private custody at ${custodyPath}; run: hyper private create`);
           }
           const { custody } = ensurePrivateCustody(custodyPath);
           const [bag, view] = await Promise.all([

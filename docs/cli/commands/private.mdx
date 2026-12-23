@@ -1,9 +1,9 @@
 ---
-title: hyper private-keys
-description: Register devices, authorize pairing, grant private session access, request a heal, revoke devices and rotate session keys.
+title: hyper private
+description: Initialize or reset the account keychain, register devices and manage private session access.
 ---
 
-`hyper private-keys` manages devices on your account and access to individual
+`hyper private` manages devices on your account and access to individual
 private sessions. Register a device once, then grant access separately for
 each conversation.
 
@@ -11,7 +11,7 @@ each conversation.
 
 The default custody file is `$HYPER_HOME/private-keys.json`
 (`~/.hypercli/private-keys.json` when `HYPER_HOME` is unset), written with mode
-0600. `hyper private-keys register` creates it when absent and reuses it when
+0600. `hyper private create` creates it when absent and reuses it when
 present. The CLI keeps session encryption keys in memory during each command.
 Use `mint --out FILE` with a **new** path: it overwrites an existing file.
 Omitting `--out` prints private key material to stdout. Never share a custody
@@ -19,13 +19,16 @@ file or send it to `authorize`.
 
 ## Commands
 
-| `hyper private-keys` command | Effect |
+| `hyper private` command | Effect |
 | --- | --- |
+| `create` | Initialize this CLI's keys and confirm active account registration. |
+| `reset --yes` | Permanently invalidate the account's current keys and encrypted sessions across devices. |
 | `mint [--out FILE]` | Generate a local key set. |
 | `show [FILE]` | Print only the public keys and their IDs. |
 | `pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]` | Exchange pairing lines locally and compare codes. |
 | `authorize --file SIGNED_PAIRING_JSON --yes` | Record a signed pairing for one registration. |
 | `register [--key-file FILE] [--label TEXT] [--pairing-id UUID]` | Register this device's public keys with proof of possession. |
+| `wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes` | Create the first key bag for a session missing its key. |
 | `admit --session UUID --key-set UUID [--key-file FILE]` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
 | `revoke --key-set UUID --yes` | Revoke a device across the account. |
@@ -35,14 +38,26 @@ file or send it to `authorize`.
 ## Register a device
 
 ```bash
-hyper private-keys register --label laptop
+hyper private create --json
 ```
 
 Success reports `registered: true`, `admitted: false` and a `key_set_id`.
 Use that full UUID for `--key-set` and `--recipient`. A label or the public
 key IDs printed by `show` won't work.
 
-### Optional pairing before registration
+Running `create` again confirms the same active registration. It never replaces
+existing custody, resets the account or grants access to a conversation.
+Use `hyper private register --label laptop` for a named registration.
+
+## Reset the account keychain
+
+**This is irreversible.** `hyper private reset --yes` revokes the current
+generation's keys and permanently invalidates its encrypted sessions on all
+devices. It leaves local custody files in place. `--json` alone cannot confirm
+a reset. With `--yes --json`, the receipt reports `invalidated_generation`
+and `next_generation`.
+
+## Optional pairing before registration
 
 1. On the new device, use `mint --out FILE`. Run `pair --pairing-id UUID --key-file FILE` there and `pair --pairing-id UUID --admit-file FILE` on a registered device. Use the same fresh pairing UUID and each device's own custody file.
 2. Paste each device's exchange line into the other. Compare the v2 short authentication strings (SAS) directly on both devices: eight characters displayed as `XXXX-XXXX`. Stop if they differ. The code checks the exchange channel; verify the applicant's public keys separately.
@@ -55,7 +70,8 @@ On a device that can already open the current session key, run
 `admit --session UUID --key-set UUID`. This adds one encrypted copy (a stanza)
 without changing the key, epoch or existing copies. It grants access to content
 encrypted under that key. It doesn't supply previous epochs' keys or access to
-future sessions. The CLI cannot create the first key bag.
+future sessions. For a session missing its first key, a registered creator
+can use `wrap-first` with the required runtime and device recipients.
 
 If an active device had a stanza in an earlier epoch and lacks one now, run
 `heal` on that device. A current holder fulfills the request with `admit`.

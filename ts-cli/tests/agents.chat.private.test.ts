@@ -335,8 +335,8 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     const run = await exercise([], 'no-custody');
     expect(run.code, run.stderr).toBe(1);
     expect(run.stdout).toBe('');
-    expect(run.stderr).toContain('no private-keys custody');
-    expect(run.stderr).toContain('hyper private-keys register');
+    expect(run.stderr).toContain('no private custody');
+    expect(run.stderr).toContain('hyper private create');
     expect(run.frames).toHaveLength(0);
   });
 });

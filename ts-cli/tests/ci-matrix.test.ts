@@ -108,8 +108,9 @@ const isBareGroupHelp = (smoke: Smoke) =>
 describe('ci-matrix.json structure', () => {
   it.each([
     ['agents', 'agents.chat.private'],
-    ['private-keys', 'private-keys'],
-    ['private-keys', 'private-keys-v2'],
+    ['private', 'private'],
+    ['private', 'private-keys'],
+    ['private', 'private-keys-v2'],
   ])('selects the private-session suite for %s: %s', (group, suite) => {
     expect(manifest.groups[group].tests).toContain(suite);
   });

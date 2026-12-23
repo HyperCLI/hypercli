@@ -1,5 +1,5 @@
 /**
- * Tests for `hyper private-keys register` (087): the CLI-home custody
+ * Tests for `hyper private register` (087): the CLI-home custody
  * ($HYPER_HOME/private-keys.json, 0600), the kind='cli' registration with a
  * verifiable proof of possession, and the honest non-admitted state.
  *
@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APIError, private_, type HyperCLI, type KeychainRegisterOptions, type KeychainRegisterResult } from '@hypercli.com/sdk';
-import * as privateKeys from '../src/commands/private-keys.js';
+import * as privateKeys from '../src/commands/private.js';
 import { CliError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
 import { ensurePrivateCustody, sessionUuidBytes } from '../src/core/private-sessions.js';
@@ -63,7 +63,7 @@ const REGISTER_OK: KeychainRegisterResult = {
   superseded: [],
 };
 
-describe('private-keys account and session operations', () => {
+describe('private account and session operations', () => {
   const session = '11111111-1111-4111-8111-111111111111';
   const ownerId = REGISTER_OK.key_set_id;
   const otherId = '22222222-2222-4222-8222-222222222222';
@@ -211,7 +211,7 @@ describe('private-keys account and session operations', () => {
       .mockRejectedValueOnce(new APIError(409, 'sensitive body'));
     const admit = () => run('admit', '--session', session, '--key-set', otherId);
     await expect(admit()).rejects.toThrow('did not confirm');
-    await expect(admit()).rejects.toThrow(/^private-keys admit failed \(HTTP 409\)$/);
+    await expect(admit()).rejects.toThrow(/^private admit failed \(HTTP 409\)$/);
     expect(stdout() + stderr()).toBe('');
   });
 
@@ -228,7 +228,7 @@ describe('private-keys account and session operations', () => {
   });
 });
 
-describe('hyper private-keys register', () => {
+describe('hyper private register', () => {
   it('mints the CLI-home custody (0600) and registers kind=cli with a verifiable PoP', async () => {
     const register = vi.fn(async () => structuredClone(REGISTER_OK));
     const { ctx } = makeCtx(register);

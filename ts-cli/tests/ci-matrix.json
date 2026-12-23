@@ -833,9 +833,10 @@
         }
       ]
     },
-    "private-keys": {
+    "private": {
       "tests": [
         "ci-matrix",
+        "private",
         "private-keys",
         "private-keys-v2"
       ],
@@ -876,6 +877,8 @@
             "--help"
           ]
         },
+        { "argv": ["create", "--help"] },
+        { "argv": ["reset", "--help"] },
         { "argv": ["authorize", "--help"] },
         { "argv": ["wrap-first", "--help"] },
         { "argv": ["admit", "--help"] },

@@ -69,7 +69,7 @@ export function readCustody(path: string): PrivateCustody {
   try {
     record = JSON.parse(readFileSync(path, 'utf8')) as CustodyRecord;
   } catch {
-    throw new UsageError(`could not read the private-keys custody file at ${path}`);
+    throw new UsageError(`could not read the private custody file at ${path}`);
   }
   if (record?.version !== 1 || typeof record.sig_sk !== 'string' || typeof record.wrap_sk !== 'string') {
     throw new UsageError(`unknown custody file shape at ${path} (expected version 1)`);
@@ -88,7 +88,7 @@ function writeCustody(path: string, keySet: private_.KeySetPrivate): PrivateCust
     public: keySetPublic(keySet),
   };
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+  writeFileSync(path, JSON.stringify(record, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   try {
     chmodSync(path, 0o600);
   } catch {
@@ -180,7 +180,7 @@ export class PrivateNotAdmittedError extends Error {
     super(
       `this CLI key is registered but not admitted (${detail}). ` +
       'A capable creator self-admits at creation (wrap-first); otherwise a current ' +
-      'holder must wrap the session key for this key with private-keys admit, and ' +
+      'holder must wrap the session key for this key with hyper private admit, and ' +
       'the turn is not sent in plaintext.',
     );
     this.name = 'PrivateNotAdmittedError';

@@ -26,20 +26,22 @@ const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode,
         pairingSide, exchangeLine, ceremonySas, sasDigits, admissionMessage, sign,
         signProofOfPossession } = private_;
 
-export const name = 'private-keys';
-export const summary = 'Manage private-session devices, pairing, access and session key rotation.';
+export const name = 'private';
+export const summary = 'Manage the account keychain, device pairing and private session access.';
 export const usage = [
-  'hyper private-keys mint [--out FILE]',
-  'hyper private-keys register [--key-file FILE] [--label TEXT] [--pairing-id UUID]',
-  'hyper private-keys show [FILE]',
-  'hyper private-keys wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
-  'hyper private-keys pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
-  'hyper private-keys authorize --file SIGNED_PAIRING_JSON --yes',
-  'hyper private-keys admit --session UUID --key-set UUID [--key-file FILE] [--yes]',
-  'hyper private-keys heal --session UUID [--key-file FILE]',
-  'hyper private-keys revoke --key-set UUID --yes',
-  'hyper private-keys rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
-  'hyper private-keys open --key-file FILE --bag JSON --session HEX',
+  'hyper private create',
+  'hyper private reset --yes',
+  'hyper private mint [--out FILE]',
+  'hyper private register [--key-file FILE] [--label TEXT] [--pairing-id UUID]',
+  'hyper private show [FILE]',
+  'hyper private wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
+  'hyper private pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
+  'hyper private authorize --file SIGNED_PAIRING_JSON --yes',
+  'hyper private admit --session UUID --key-set UUID [--key-file FILE] [--yes]',
+  'hyper private heal --session UUID [--key-file FILE]',
+  'hyper private revoke --key-set UUID --yes',
+  'hyper private rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
+  'hyper private open --key-file FILE --bag JSON --session HEX',
 ];
 
 function uuid(value: unknown, flag: string): string {
@@ -61,7 +63,7 @@ function signedPairing(file: unknown, ): Parameters<KeychainAPI['recordPairing']
       return body;
     }
   } catch { /* Do not echo the file or a parser excerpt. */ }
-  throw new UsageError('expected a signed pairing JSON body from private-keys pair');
+  throw new UsageError('expected a signed pairing JSON body from private pair');
 }
 
 /** One line from stdin (the ceremony's peer ferry). */
@@ -119,12 +121,50 @@ export async function confirmFirstWrap(
   return PrivateChatLane.open(sessionId, custody, served, roster);
 }
 
+async function createOwner(ctx: CommandContext) {
+  const { keychain } = await ctx.client();
+  const { custody } = ensurePrivateCustody(cliPrivateKeysPath());
+  const identity = custody.public;
+  const lookup = async () => {
+    const view = await keychain.auditView();
+    const matches = view.key_sets.filter(row =>
+      row.sig_kid === identity.sig_kid || row.wrap_kid === identity.wrap_kid ||
+      row.sig_pk === identity.sig_pk || row.wrap_pk === identity.wrap_pk);
+    if (!matches.length) return;
+    const [row] = matches;
+    const live = view.generations.filter(anchor => anchor.invalidated_at === null);
+    if (matches.length !== 1 || row.kind !== 'cli' || row.p0 || row.runner_id !== null ||
+        !FULL_UUID.test(row.key_set_id) || !registeredCustody(matches, identity) ||
+        live.length !== 1 || live[0].generation < 1) {
+      throw new CliError('Cannot confirm an active CLI registration for this custody.');
+    }
+    return { key_set_id: row.key_set_id, generation: live[0].generation, label: row.label };
+  };
+  let active = await lookup();
+  if (!active) {
+    const receipt = await keychain.register({
+      kind: 'cli', label: `cli@${hostname()}`.slice(0, 128), ...identity,
+      admission_sig: signProofOfPossession(custody.keySet),
+    });
+    active = await lookup();
+    if (!active || active.key_set_id !== receipt.key_set_id || active.generation !== receipt.generation ||
+        receipt.p0 || receipt.superseded.length) {
+      throw new CliError('The registry did not confirm this CLI registration.');
+    }
+  }
+  ctx.output.result({ registered: true, admitted: false, ...active,
+    sig_kid: identity.sig_kid, wrap_kid: identity.wrap_kid },
+    `Registered CLI ${active.key_set_id} in generation ${active.generation}. No session access granted.`);
+}
+
 async function manage(ctx: CommandContext, args: string[], verb: string) {
   // Collect repeats so a second selector can never silently replace the first.
   const strings = { type: 'string', multiple: true } as const;
   const yes = { type: 'boolean' } as const;
   const sessionOptions = { session: strings, 'key-file': strings, recipient: strings };
   const { values, positionals } = parseCommandArgs(args,
+    verb === 'create' ? {} :
+    verb === 'reset' ? { yes } :
     verb === 'authorize' ? { file: strings, yes } :
     verb === 'revoke' ? { 'key-set': strings, yes } :
     verb === 'wrap-first' ? { ...sessionOptions, yes } :
@@ -136,8 +176,19 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     if (entries && entries.length !== 1) throw new UsageError(`specify --${flag} only once`);
     return entries?.[0];
   };
-  if (['authorize', 'revoke', 'rotate', 'wrap-first'].includes(verb) && !values.yes) {
-    throw new UsageError(`private-keys ${verb} requires --yes`);
+  if (['reset', 'authorize', 'revoke', 'rotate', 'wrap-first'].includes(verb) && !values.yes) {
+    throw new UsageError(`private ${verb} requires --yes`);
+  }
+  if (verb === 'create') return createOwner(ctx);
+  if (verb === 'reset') {
+    const receipt = await (await ctx.client()).keychain.reset();
+    if (!Number.isSafeInteger(receipt.invalidated_generation) || receipt.invalidated_generation < 1 ||
+        !Number.isSafeInteger(receipt.next_generation) || receipt.next_generation <= receipt.invalidated_generation) {
+      throw new CliError('The registry did not confirm the keychain reset.');
+    }
+    ctx.output.result(receipt, `Reset account keychain generation ${receipt.invalidated_generation}. ` +
+      `Its encrypted sessions are permanently invalid. Next generation: ${receipt.next_generation}.`);
+    return;
   }
   if (verb === 'authorize') {
     const body = signedPairing(one('file'));
@@ -267,6 +318,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const [verb] = scan.positionals;
   if (scan.help || !verb) {
     process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n\n` +
+      'Create registers or reuses this CLI device. Reset permanently invalidates the account’s\n' +
+      'current keys and encrypted sessions across devices. Only --yes confirms reset.\n' +
       'Authorize only after comparing both pairing codes. Registering a device gives it no session access.\n' +
       'A capable creator self-admits at creation (wrap-first); a keyless creator defers to a first\n' +
       'admission by a current holder, who uses admit — or fulfills a heal request — for one session.\n' +
@@ -274,13 +327,13 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       'list every recipient explicitly, including your own key set and the runtime host.\n');
     return;
   }
-  if (['authorize', 'admit', 'heal', 'revoke', 'rotate', 'wrap-first'].includes(verb)) {
+  if (['create', 'reset', 'authorize', 'admit', 'heal', 'revoke', 'rotate', 'wrap-first'].includes(verb)) {
     try {
       return await manage(ctx, args, verb);
     } catch (error) {
       if (error instanceof CliError) throw error;
       const status = error instanceof APIError ? ` (HTTP ${error.statusCode})` : '';
-      throw new CliError(`private-keys ${verb} failed${status}`);
+      throw new CliError(`private ${verb} failed${status}`);
     }
   }
   const parsed = parseCommandArgs(args, {
@@ -293,7 +346,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     label: { type: 'string' },
   });
   if (parsed.positionals.length > 2) {
-    throw new UsageError(`unexpected argument '${parsed.positionals[2]}' (hyper private-keys --help)`);
+    throw new UsageError(`unexpected argument '${parsed.positionals[2]}' (hyper private --help)`);
   }
   if (verb === 'mint') {
     const keySet = generateKeySet();
@@ -346,7 +399,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       });
     } catch (err) {
       const detail = err instanceof APIError ? `HTTP ${err.statusCode}: ${err.detail}` : String(err);
-      throw new CliError(`private-keys register failed: ${detail}`);
+      throw new CliError(`private register failed: ${detail}`);
     }
     // The honest state: registered is NOT admitted by registering. The
     // capable-creator path (wrap-first at creation) is where self-admission
@@ -380,7 +433,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const path = parsed.positionals[1] ?? (parsed.values['key-file'] as string | undefined)
       ?? cliPrivateKeysPath();
     if (!existsSync(path)) {
-      throw new UsageError(`no custody file at ${path} (run: hyper private-keys register)`);
+      throw new UsageError(`no custody file at ${path} (run: hyper private create)`);
     }
     const { readFileSync } = await import('node:fs');
     const record = JSON.parse(readFileSync(path, 'utf8')) as { version: number; sig_sk: string; wrap_sk: string };
@@ -393,7 +446,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   }
   if (verb === 'pair') {
     const pairingId = parsed.values['pairing-id'] as string | undefined;
-    if (!pairingId) throw new UsageError('private-keys pair requires --pairing-id (a UUID shared by both ceremony sides)');
+    if (!pairingId) throw new UsageError('private pair requires --pairing-id (a UUID shared by both ceremony sides)');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pairingId)) {
       throw new UsageError('the pairing id must be a UUID');
     }
@@ -457,7 +510,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       ctx.output.result({ sas: code }, `SAS: ${code}`);
       if (admission) {
         ctx.output.result(admission as object, JSON.stringify(admission, null, 2));
-        process.stderr.write('After comparing the codes, save this body and run hyper private-keys authorize --file FILE --yes\n');
+        process.stderr.write('After comparing the codes, save this body and run hyper private authorize --file FILE --yes\n');
       }
     }
     return;
@@ -466,12 +519,12 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const path = (parsed.values['key-file'] as string | undefined) ?? cliPrivateKeysPath();
     const bagText = parsed.values.bag as string | undefined;
     const sessionHex = parsed.values.session as string | undefined;
-    if (!bagText) throw new UsageError('private-keys open requires --bag');
+    if (!bagText) throw new UsageError('private open requires --bag');
     if (!existsSync(path)) {
-      throw new UsageError(`no custody file at ${path} (run: hyper private-keys register)`);
+      throw new UsageError(`no custody file at ${path} (run: hyper private create)`);
     }
     if (!sessionHex || !/^[0-9a-f]{32}$/i.test(sessionHex)) {
-      throw new UsageError('private-keys open requires --session (the platform session UUID, 32 hex chars) — the wrap AAD binds it');
+      throw new UsageError('private open requires --session (the platform session UUID, 32 hex chars) — the wrap AAD binds it');
     }
     const { readFileSync } = await import('node:fs');
     const record = JSON.parse(readFileSync(path, 'utf8')) as { sig_sk: string; wrap_sk: string };
@@ -487,5 +540,5 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       `epoch      ${bag.epoch}\nepoch pk   ${b64encode(pk)} (the session key is held in memory only)`);
     return;
   }
-  throw new UsageError(`unknown private-keys verb '${verb}' (hyper private-keys --help)`);
+  throw new UsageError(`unknown private verb '${verb}' (hyper private --help)`);
 }
