@@ -136,6 +136,84 @@ describe('Keychain SDK', () => {
     expect(view.pairing_admissions[0].consumed_at).toBe('2026-12-01T01:00:00Z');
   });
 
+  describe('GET /keys during pairing', () => {
+    const empty = {
+      key_sets: [], generations: [], pairing_admissions: [], pairing_intents: [],
+      session_inventories: [], heal_intents: [],
+    };
+
+    it('preserves empty collections when there are no registrations or requests', async () => {
+      const get = vi.fn().mockResolvedValue(structuredClone(empty));
+      const api = new KeychainAPI(httpMock({ get }));
+      await expect(api.auditView({ pairing: true })).resolves.toStrictEqual(empty);
+      expect(get).toHaveBeenCalledWith('/keys', undefined, expect.objectContaining({ trace: false, cache: 'no-store' }));
+    });
+
+    it.each(Object.keys(empty))('rejects a present non-array %s instead of reporting no rows', async field => {
+      const get = vi.fn().mockResolvedValue({ ...empty, [field]: {} });
+      await expect(new KeychainAPI(httpMock({ get })).auditView({ pairing: true })).rejects.toThrow();
+    });
+
+    it('keeps the original creation, latest announcement and expiry of CLI and Runner requests', async () => {
+      const pairing_intents = [
+        {
+          pairing_id: 'aaaaaaaa-bbbb-8088-8ddd-eeeeeeeeeeee', label: null,
+          exchange_line: { public: 'cli-public', commitment: 'cli-commitment', key_set: keySetPublic(generateKeySet()) },
+          created_at: '2026-12-04T10:00:00Z', announced_at: '2026-12-04T10:02:00Z',
+          expires_at: '2026-12-04T10:12:00Z',
+        },
+        {
+          pairing_id: 'bbbbbbbb-cccc-8087-8ddd-eeeeeeeeeeee', label: 'workstation',
+          exchange_line: { public: 'runner-public', commitment: 'runner-commitment', key_set: keySetPublic(generateKeySet()) },
+          created_at: '2026-12-04T10:01:00.123456+00:00', announced_at: '2026-12-04T10:03:00.123456+00:00',
+          expires_at: '2026-12-04T10:13:00.123456+00:00',
+        },
+      ];
+      const get = vi.fn().mockResolvedValue({ ...empty, ...AUDIT, pairing_intents: structuredClone(pairing_intents) });
+      const view = await new KeychainAPI(httpMock({ get })).auditView({ pairing: true });
+      expect(view.pairing_intents).toStrictEqual(pairing_intents);
+    });
+
+    it('distinguishes recorded and consumed approvals from session membership and explicit heal requests', async () => {
+      const [cli, revoked] = AUDIT.key_sets;
+      const runner = {
+        ...cli, key_set_id: '55555555-5555-4555-8555-555555555555', kind: 'runner', label: 'worker',
+        runner_id: '99999999-9999-4999-8999-999999999999',
+        sig_kid: 'sig-kid-3', wrap_kid: 'wrap-kid-3', sig_pk: 'sig-pk-3', wrap_pk: 'wrap-pk-3',
+        created_at: '2026-12-04T09:00:00Z',
+      };
+      const session_id = '66666666-6666-4666-8666-666666666666';
+      const current = { sig_kid: cli.sig_kid, wrap_kid: cli.wrap_kid, kind: cli.kind, label: cli.label,
+        state: 'admitted', stanza_epochs: [1, 2] };
+      const previous = { sig_kid: runner.sig_kid, wrap_kid: runner.wrap_kid, kind: runner.kind, label: runner.label,
+        state: 'stanza_missing', stanza_epochs: [1] };
+      const retained = { sig_kid: revoked.sig_kid, wrap_kid: revoked.wrap_kid, kind: revoked.kind, label: revoked.label,
+        state: 'revoked', stanza_epochs: [1] };
+      const audit = {
+        key_sets: [cli, revoked, runner], generations: AUDIT.generations,
+        pairing_admissions: [
+          { pairing_id: 'aaaaaaaa-bbbb-8087-8ddd-eeeeeeeeeeee', admitter_sig_kid: cli.sig_kid,
+            applicant_sig_kid: runner.sig_kid, applicant_wrap_kid: runner.wrap_kid, sas_digits: '83DCH5N9',
+            created_at: '2026-12-04T08:59:00Z', consumed_at: runner.created_at },
+          { pairing_id: 'bbbbbbbb-cccc-8088-8ddd-eeeeeeeeeeee', admitter_sig_kid: cli.sig_kid,
+            applicant_sig_kid: 'sig-kid-4', applicant_wrap_kid: 'wrap-kid-4', sas_digits: '74DFH5N9',
+            created_at: '2026-12-04T10:01:00Z', consumed_at: null },
+        ],
+        pairing_intents: [],
+        session_inventories: [
+          { session_id, epoch: 2, members: [current, retained, previous] },
+          // A removed recipient has no row here. A missing stanza alone is not a heal request.
+          { session_id: '77777777-7777-4777-8777-777777777777', epoch: 2, members: [current, previous] },
+        ],
+        heal_intents: [{ session_id, asker_sig_kid: runner.sig_kid, created_at: '2026-12-04T09:30:00Z',
+          announced_at: '2026-12-04T10:00:00Z', expires_at: '2026-12-05T10:00:00Z' }],
+      };
+      const get = vi.fn().mockResolvedValue(structuredClone(audit));
+      const view = await new KeychainAPI(httpMock({ get })).auditView({ pairing: true });
+      expect(view).toStrictEqual(audit);
+    });
+  });
+
   it('preserves the invalidation timestamp of a past generation', async () => {
     const invalidated_at = '2026-12-03T00:00:00Z';
     const generations = [{ ...AUDIT.generations[0], invalidated_at }];
