@@ -3058,7 +3058,8 @@ class Deployments:
         agent = self._hydrate_agent(data)
         if (agent.kind != expected or agent.private != private
                 or (private and (runner is None) != (agent.runner is None))
-                or (private and runner is not None and runner.get("runner_id") is not None
+                or (private and runner is not None and agent.runner is not None
+                    and runner.get("runner_id") is not None
                     and str(runner["runner_id"]) != agent.runner["runner_id"])):
             raise ValueError("Deployment response does not match requested placement")
         return agent

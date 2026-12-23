@@ -1,6 +1,7 @@
 import type { KeychainKeybag } from '../keychain.js';
 import type { EncryptedSessionAttachment, SessionAttachment } from '../acp.js';
 import type { AcpSessionMessage, AcpSessionMessagePage } from '../sessions.js';
+import { validAgentBinding } from './agent-binding.js';
 import { b64decode, hexToBytes } from './b64.js';
 import { confirmEpochKey, UnrecognizedWrapError, unwrapSessionKey, verifyStanza } from './bag.js';
 import { keySetPublic, validatePublicKeySet, type KeySetPrivate, type KeySetPublic } from './keys.js';
@@ -50,9 +51,7 @@ function signer(roster: readonly Signer[], kid: string): Signer {
   } catch {
     throw new Error('Invalid private signer public keys');
   }
-  if ((row.kind === 'agent' ? (row.runner_id !== null || row.p0 !== false ||
-      typeof row.agent_id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(row.agent_id))
-      : row.agent_id != null) || kids[0] !== kid || kids[1] !== row.wrap_kid ||
+  if (!validAgentBinding(row) || kids[0] !== kid || kids[1] !== row.wrap_kid ||
       (row.revoked_at !== null && (typeof row.revoked_at !== 'string' || !row.revoked_at))) {
     throw new Error('Inconsistent private signer');
   }

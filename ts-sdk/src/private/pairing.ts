@@ -1,6 +1,7 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
 import type { KeychainAPI, KeychainAuditView, KeychainKeySetView, KeychainPairingAdmissionView } from '../keychain.js';
 import { APIError } from '../errors.js';
+import { agentKey, validAgentBinding } from './agent-binding.js';
 import { b64decode, hexToBytes } from './b64.js';
 import { validatePublicKeySet, type KeySetPublic } from './keys.js';
 import { admissionMessage, sasDigits } from './sas.js';
@@ -23,10 +24,6 @@ function valid(key: PairingIdentity): boolean {
   } catch {
     return false;
   }
-}
-
-function agentKey(row: KeychainKeySetView): boolean {
-  return row.kind === 'agent' && uuid(row.agent_id) && row.runner_id === null && row.p0 === false;
 }
 
 /** Recheck a specific approved identity against a fresh authenticated snapshot.
@@ -127,7 +124,7 @@ function activeHolder(view: KeychainAuditView, options: PairingTrustOptions) {
   }
   const keys = view.key_sets;
   function active(row: KeychainKeySetView | undefined): row is KeychainKeySetView {
-    return !!row && (row.kind === 'agent' ? agentKey(row) : row.agent_id == null) &&
+    return !!row && validAgentBinding(row) &&
       uuid(row.key_set_id) && row.revoked_at === null && row.generation_uid === anchor.uid &&
       keys.filter(k => k.key_set_id === row.key_set_id || k.sig_kid === row.sig_kid || k.wrap_kid === row.wrap_kid ||
         k.sig_pk === row.sig_pk || k.wrap_pk === row.wrap_pk).length === 1 && valid(row);

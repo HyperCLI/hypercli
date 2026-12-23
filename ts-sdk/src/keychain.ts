@@ -1,3 +1,5 @@
+import { validAgentBinding } from './private/agent-binding.js';
+
 /**
  * The private-sessions keychain surface (087): the typed, construction-only
  * client lane over the Backend's verifier-and-store routes. The Backend never
@@ -342,9 +344,7 @@ function inventoryFromWire(data: unknown): KeychainSessionInventoryView {
 
 function keySetFromWire(data: unknown, scoped: boolean): KeychainKeySetView {
   const row = asRecord(data);
-  if (row.kind === 'agent' ? (typeof row.agent_id !== 'string' ||
-      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(row.agent_id) ||
-      row.runner_id !== null || row.p0 !== false) : row.agent_id != null) {
+  if (!validAgentBinding(row)) {
     throw new Error('Invalid agent key binding.');
   }
   if (scoped && (typeof row.p0 !== 'boolean' || (row.runner_id !== null && !stringField(row, 'runner_id')))) {
