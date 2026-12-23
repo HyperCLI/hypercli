@@ -1,8 +1,9 @@
-"""Contract tests for the canonical hosted coding-agent runtime surface."""
+"""Contract tests for hosted and Runner-managed agent runtimes."""
 from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -353,7 +354,7 @@ def _created_agent_payload(runtime: str) -> dict:
     }
 
 
-def _capture_create(monkeypatch, runtime: str = "opencode"):
+def _capture_create(monkeypatch, runtime: str = "opencode", **receipt):
     http = Mock()
     http.api_key = "hyper_api_test"
     deployments = Deployments(
@@ -363,10 +364,55 @@ def _capture_create(monkeypatch, runtime: str = "opencode"):
 
     def fake_post(path, json=None):
         posts.append((path, json))
-        return _created_agent_payload(runtime)
+        return {**_created_agent_payload(runtime), **receipt}
 
     monkeypatch.setattr(deployments, "_post", fake_post)
     return deployments, posts
+
+
+_PROCESS_RUNTIMES = json.loads(
+    (Path(__file__).parents[2] / "rs-sdk/tests/fixtures/runtime-agent-commands.json").read_text()
+)["runtimes"]
+
+
+@pytest.mark.parametrize("runtime", _PROCESS_RUNTIMES)
+@pytest.mark.parametrize("private", [False, True])
+def test_managed_process_launch(monkeypatch, runtime, private):
+    runner = {"runner_id": "11111111-2222-4333-8444-555555555555"}
+    placement = {"private": True, "kind": "agent"} if private else {}
+    deployments, posts = _capture_create(
+        monkeypatch, runtime, runner=runner, launch_config={"executor": "process"}, **placement
+    )
+    deployments.create_agent(runtime, executor="process", runner=runner, **placement)
+    body = posts[0][1]
+    assert body["runner"] == runner and body["executor"] == "process"
+    assert body.get("private", False) is private
+    assert body.get("kind", "host") == ("agent" if private else "host")
+    assert "image" not in body
+    assert body["command"] == _PROCESS_RUNTIMES[runtime]["process_argv"]
+
+
+@pytest.mark.parametrize("runtime", _PROCESS_RUNTIMES)
+def test_managed_process_overrides(monkeypatch, runtime):
+    deployments, posts = _capture_create(monkeypatch, runtime)
+    options = {"executor": "process", "runner": {"tags": ["local"]}}
+    with pytest.raises(ValueError, match="image requires the docker executor"):
+        deployments.create_agent(runtime, image="example:1", **options)
+    assert not posts
+    command = ["/opt/custom", "--arg", "two words"]
+    deployments.create_agent(runtime, command=command, **options)
+    assert posts[0][1]["command"] == command
+    assert "image" not in posts[0][1]
+
+
+@pytest.mark.parametrize("runtime", _PROCESS_RUNTIMES)
+def test_managed_docker_keeps_hosted_defaults(monkeypatch, runtime):
+    deployments, posts = _capture_create(monkeypatch, runtime)
+    deployments.create_agent(runtime)
+    deployments.create_agent(runtime, executor="docker", runner={"tags": ["local"]})
+    hosted, docker = (body for _, body in posts)
+    assert docker["image"] == hosted["image"]
+    assert docker.get("command") == hosted.get("command")
 
 
 class TestCreateAgentCodingRuntimes:
