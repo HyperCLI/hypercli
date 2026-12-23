@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { KeychainAPI } from '../src/keychain.js';
+import { APIError } from '../src/errors.js';
 import { keySetPublic, popMessage, signProofOfPossession, verifyStrict, b64decode, generateKeySet } from '../src/private/index.js';
 import type { HTTPClient } from '../src/http.js';
 
@@ -63,6 +64,76 @@ describe('Keychain SDK', () => {
     ]);
     expect(get.mock.calls[1][0]).toBe(`/keys/pairing/${pairing_id}/response`);
   });
+  describe('cancelling an automatic pairing response', () => {
+    const runner = 'aaaaaaaa-bbbb-8087-8ddd-eeeeeeeeeeee';
+    const cli = 'bbbbbbbb-cccc-8088-8ddd-eeeeeeeeeeee';
+    const material = (byte: number) => Buffer.alloc(32, byte).toString('base64url');
+    const reply = {
+      applicant: { public: material(1), commitment: material(2), key_set: keySetPublic(generateKeySet()) },
+      response: { public: material(3), commitment: material(4) },
+    };
+
+    it.each([runner, cli])('cancels only the exact answered exchange for %s in one untraced POST', async id => {
+      const { signal } = new AbortController();
+      const post = vi.fn().mockResolvedValue({ pairing_id: id });
+      const get = vi.fn();
+      const api = new KeychainAPI(httpMock({ get, post }));
+      const receipt: { pairing_id: string } = await api.cancelPairingResponse(id, structuredClone(reply), { signal });
+      expect(receipt).toStrictEqual({ pairing_id: id });
+      expect(post.mock.calls).toEqual([
+        [`/keys/pairing/${id}/cancel`, reply, expect.objectContaining({ singleTransmission: true, trace: false })],
+      ]);
+      expect(post.mock.calls[0][2].signal).toBe(signal);
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it.each(['aaaaaaaa-bbbb-4087-8ddd-eeeeeeeeeeee', `${runner}/response`])(
+      'rejects a non-automatic or malformed ID before posting: %s', async id => {
+        const post = vi.fn();
+        const api = new KeychainAPI(httpMock({ post }));
+        await expect(api.cancelPairingResponse(id, reply)).rejects.toThrow();
+        expect(post).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([{}, { pairing_id: cli }])('refuses an unconfirmed cancellation receipt %j', async receipt => {
+      const post = vi.fn().mockResolvedValue(receipt);
+      const api = new KeychainAPI(httpMock({ post }));
+      await expect(api.cancelPairingResponse(runner, reply)).rejects.toThrow();
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it('propagates an in-flight abort without starting another operation', async () => {
+      const controller = new AbortController();
+      const reason = new DOMException('Cancelled by caller', 'AbortError');
+      const post = vi.fn(async (_path, _body, options) => {
+        controller.abort(reason);
+        options.signal.throwIfAborted();
+        return { pairing_id: cli };
+      });
+      const get = vi.fn();
+      const api = new KeychainAPI(httpMock({ get, post }));
+      await expect(api.cancelPairingResponse(cli, reply, { signal: controller.signal })).rejects.toBe(reason);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      new APIError(404, 'Pairing request absent or expired'),
+      new APIError(409, 'Pairing admission already recorded'),
+      new APIError(409, 'Pairing request changed'),
+      new APIError(409, 'Pairing response unavailable or changed'),
+      new Error('Connection lost before receipt'),
+    ])('surfaces $message without retrying or inferring cancellation', async error => {
+      const post = vi.fn().mockRejectedValue(error);
+      const get = vi.fn();
+      const api = new KeychainAPI(httpMock({ get, post }));
+      await expect(api.cancelPairingResponse(runner, reply)).rejects.toBe(error);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(get).not.toHaveBeenCalled();
+    });
+  });
+
   it('asks for a heal for exactly one session and signing identity', async () => {
     const receipt = { session_id: 'sid', asker_sig_kid: 'kid', refreshed: false, expires_at: '2026-03-03T00:00:00Z' };
     const post = vi.fn().mockResolvedValueOnce(receipt).mockResolvedValueOnce({ ...receipt, session_id: 'other' });
