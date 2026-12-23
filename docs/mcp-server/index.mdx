@@ -70,8 +70,19 @@ for exact session binding, request IDs, retries, and receipt handling.
 
 ## Available Tools
 
-Use product `hyper_skills` with no arguments to list authorized skills, or with
-`name` to read a complete skill document. The catalog matches `hyper skills`.
+Agents discover and read skills through product MCP `hyper_skills`. The
+authenticated `hyper skills` CLI reads the same live catalog through the API.
+
+- List general skills with no arguments. Pass `persona` to include skills for
+  that persona. This filter applies only to listings.
+- Pass `name` to read a skill. Bodies up to 8,192 bytes return inline. Larger
+  bodies return metadata, a SHA-256 digest, byte count and section IDs.
+  With `name`, pass `section` for one section or `full: true` for the whole document.
+- Pass `names` for up to eight bounded reads. Check `errors` for individual failures.
+
+Use `hyper_skill_artifacts` with `name` for the manifest and fetch commands.
+Run the listed `hyper skills get` command to download and verify each file
+through the API. MCP does not transfer artifact bytes.
 
 The public product endpoint and the hosted agent's local `hypercli-agents`
 listener expose different tools. Discover `host_request`, `host_connect` and

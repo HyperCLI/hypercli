@@ -11,8 +11,7 @@ description: >
   requests to create, visualize, show, ask, resend, or inspect an artifact and
   its receipt. Do not use it for host approval, native permission, credential
   collection, or an external action; those remain on their owning surfaces.
-commands:
-  - hyper skills generate-artifact
+commands: []
 ---
 
 # Generate an artifact
