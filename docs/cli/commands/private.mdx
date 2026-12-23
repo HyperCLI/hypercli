@@ -30,8 +30,8 @@ file or send it to `authorize`.
 | `pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]` | Exchange pairing lines locally and compare codes. |
 | `authorize --file SIGNED_PAIRING_JSON --yes` | Record a signed pairing for one registration. |
 | `register [--key-file FILE] [--label TEXT] [--pairing-id UUID]` | Register this device's public keys with proof of possession. |
-| `wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes` | Create the first key bag for a session missing its key. |
-| `admit --session UUID --key-set UUID [--key-file FILE]` | Wrap the current session key for one registered device. |
+| `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
+| `admit --session UUID --key-set KEY_SET_UUID [--key-file FILE] --yes` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
 | `revoke --key-set UUID --yes` | Revoke a device across the account. |
 | `rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes` | Create the next session key for the listed recipients. |
@@ -138,13 +138,24 @@ separately.
 ## Grant or restore session access
 
 On a device that can already open the current session key, run
-`admit --session UUID --key-set UUID`. This adds one encrypted copy (a stanza)
+`hyper private admit --session UUID --key-set KEY_SET_UUID --yes` after
+checking both IDs. This adds one encrypted copy (a stanza)
 without changing the key, epoch or existing copies. Registration and admission
 alone don't guarantee readable history: `hyper agents messages` checks that
 the recipient trusts the signer of its stanza. Admission doesn't supply
-previous epochs' keys or access to future sessions. For a session missing
-its first key, a registered creator
-can use `wrap-first` with the required runtime and device recipients.
+previous epochs' keys or access to future sessions.
+
+For a session missing its first key, `hyper private wrap-first --session UUID`
+selects this device and all live pinned members by default. Use `--self-only`
+to select just this device, or repeat `--recipient KEY_SET_UUID` to include
+only this device and the named key sets. These two options are mutually
+exclusive. Agent keys require an explicit selection and a matching
+`--agent-recipient AGENT_UUID:WRAP_KID`. Review them with
+`hyper private agent-recipients --session UUID`.
+
+For both `wrap-first` and `admit`, use `--dry-run` to preview the selection
+locally without looking up key sets. Replace `--dry-run` with `--yes` to
+confirm the grant, including when using `--json`.
 
 If an active device had a stanza in an earlier epoch and lacks one now, run
 `heal` on that device. A current holder fulfills the request with `admit`.

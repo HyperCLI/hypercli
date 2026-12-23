@@ -266,6 +266,7 @@
               "cli/commands/routines",
               "cli/commands/webhooks",
               "cli/commands/rooms",
+              "cli/commands/sessions",
               "cli/commands/soul",
               "cli/commands/voice",
               "cli/commands/websearch",

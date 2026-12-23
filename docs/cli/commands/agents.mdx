@@ -182,6 +182,9 @@ and reactions. In JSON, `items[].acp` contains the original message frame.
 ready and updates the snapshot for reactions until Ctrl+C. With `--json`,
 each changed snapshot is one line. Run `messages` again to fetch new turns.
 
+To preview deletion of one conversation for everyone, use
+[`hyper sessions delete SESSION_ID --dry-run`](/cli/commands/sessions).
+
 ### Private agents
 
 For an agent created with `--private`, `chat` encrypts the prompt locally and
@@ -198,8 +201,8 @@ access. It must already hold the current session key.
    shown on the new CLI. Wait for `pair` to confirm registration. Once it
    verifies that registration consumed the approval, the new CLI records
    the holder's signing key ID as trusted.
-3. On that same holder, run `hyper private admit --session UUID --key-set UUID`
-   with the session ID and the new CLI's `key_set_id`.
+3. On that same holder, verify the session ID and the new CLI's `key_set_id`,
+   then run `hyper private admit --session UUID --key-set KEY_SET_UUID --yes`.
 
 To resume, use `hyper agents chat AGENT_ID PROMPT --session UUID`.
 `chat` reads the default custody file under `$HYPER_HOME`. Without a current

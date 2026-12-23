@@ -1,0 +1,29 @@
+---
+title: hyper sessions
+description: Preview or delete one standalone or Room conversation.
+---
+
+`hyper sessions delete` deletes one conversation for everyone and withdraws
+its file links. Supply the full session UUID explicitly. The command never
+uses `HYPER_SESSION_ID` to choose a deletion target.
+
+## Preview the target
+
+```bash
+hyper sessions delete SESSION_ID --dry-run --json
+```
+
+Replace `SESSION_ID` with the conversation's UUID. The preview runs locally
+without credentials or a network request. It returns `operation`, `session_id`,
+`dry_run: true` and `executed: false`. It does not check access or existence.
+
+## Confirm deletion
+
+```bash
+hyper sessions delete SESSION_ID
+```
+
+Review the ID at the prompt. Enter `yes` to delete the conversation.
+For scripts, pass `--yes` explicitly. JSON output (`--json` or `-o json`)
+also requires `--yes` to delete. A successful JSON receipt includes `id`,
+`room_id` (null for a standalone conversation), `status` and `deleted_at`.

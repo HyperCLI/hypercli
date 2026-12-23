@@ -29,8 +29,7 @@ pub struct ClientConfig {
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error(
-        "no HyperCLI credential found; set HYPER_API_KEY, run `hyper configure`, \
-         set HYPER_AGENTS_API_KEY, or run `hyper agent login`"
+        "no HyperCLI credential found; run `hyper configure` or set HYPER_API_KEY or HYPER_AGENTS_API_KEY"
     )]
     MissingCredential,
     #[error("invalid HyperCLI agents API URL")]

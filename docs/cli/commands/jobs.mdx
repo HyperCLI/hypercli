@@ -30,7 +30,7 @@ hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 \
   --gpu l40s --runtime 3600 --dry-run -- nvidia-smi
 ```
 
-`hyper me` confirms the paying identity. `gpus` reads live inventory; use `--json` for both spot and on-demand prices. `--dry-run` prints the request without credentials, remote validation, or billing. Remove it to submit once and record the printed job ID.
+`hyper me` confirms the paying identity. `gpus` reads live inventory; use `--json` for both spot and on-demand prices. `--dry-run` previews the job locally without credentials, remote validation, or billing. Remove it to submit once and record the printed job ID.
 
 | Flag | Meaning |
 | --- | --- |
@@ -48,7 +48,13 @@ hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 \
 | `--constraint KEY=VALUE` | Placement constraint; repeatable |
 | `--cpu-vendor VENDOR` | Shorthand for `--constraint cpu_vendor=VENDOR` |
 | `--dockerfile PATH`, `-f` | Build from this Dockerfile; no build context is sent |
-| `--dry-run` | Print the request without creating a job |
+| `--dry-run` | Preview counts and switches without creating a job or reading the Dockerfile |
+
+The Rust CLI reports GPU and argument counts, effective port, environment
+and constraint counts, the runtime limit, and whether you selected a region,
+name, Dockerfile, on-demand capacity or authentication. JSON previews include
+`dry_run: true` and `executed: false`. A preview cannot confirm that a
+Dockerfile exists or that the requested capacity is available.
 
 The platform reserves the full runtime cost at submission and refunds unused time when the job ends.
 
@@ -67,12 +73,13 @@ hyper jobs create --image my-api:latest --gpu l40s \
 For [vLLM jobs](/examples/glm-5.3), use `--port lb=8000` without `--auth`.
 Pass `--env "VLLM_API_KEY=${VLLM_API_KEY:?}"` and send that key as the
 bearer token on `/v1` requests. Other paths such as `/health` can be public.
-Use dummy values with `--dry-run`, which prints environment values.
+The Rust CLI omits environment values and command text from previews. Use
+dummy values with older CLI versions that print the full request.
 
 ### Preserve command arguments
 
 The CLI preserves argument boundaries, including quotes inside JSON.
-Preview the parsed command without launching a job:
+Check the argument count without launching a job:
 
 ```bash
 hyper jobs create --image python:3.12-slim --dry-run -- \
