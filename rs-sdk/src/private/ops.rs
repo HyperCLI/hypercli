@@ -500,7 +500,7 @@ mod tests {
         let key = EpochKey::mint().expect("epoch key");
         let sk = key.sk().expect("sk");
         let session = session();
-        let stanzas = wrap_session_key_for_view(&wrapper, &session, &sk, &[recipient.public()], 1)
+        let stanzas = wrap_session_key_for_view(&wrapper, &session, sk, &[recipient.public()], 1)
             .expect("wrap");
         assert_eq!(stanzas.len(), 1);
         let recovered = open_own_session_key(&stanzas[0], &recipient, &session).expect("open");

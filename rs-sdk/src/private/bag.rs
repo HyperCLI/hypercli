@@ -280,7 +280,7 @@ mod tests {
             &recipient.public(),
             &session,
             1,
-            &sk,
+            sk,
             1_700_000_000,
             None,
         )
@@ -311,7 +311,7 @@ mod tests {
             &recipient.public(),
             &session,
             1,
-            &sk,
+            sk,
             1_700_000_000,
             None,
         )
@@ -344,7 +344,7 @@ mod tests {
             &recipient.public(),
             &session,
             1,
-            &sk,
+            sk,
             1,
             None,
         )
@@ -355,7 +355,7 @@ mod tests {
             &recipient.public(),
             &session,
             1,
-            &sk,
+            sk,
             2,
             None,
         )
@@ -378,7 +378,7 @@ mod tests {
             &recipient.public(),
             &session,
             1,
-            &sk,
+            sk,
             1,
             None,
         )

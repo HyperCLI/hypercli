@@ -319,7 +319,7 @@ mod tests {
         let seed: [u8; 32] = core::array::from_fn(|index| index as u8);
         let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
         let sig_pk = ed25519_dalek::VerifyingKey::from(&signing).to_bytes();
-        let expanded = sha2::Sha512::digest(&seed);
+        let expanded = sha2::Sha512::digest(seed);
         let mut scalar = [0u8; 32];
         scalar.copy_from_slice(&expanded[..32]);
         // The RFC 8032 clamp — identical to the X25519 clamp.
