@@ -26,7 +26,6 @@ import {
   applySessionReactionOperation,
   newerSessionMessageMeta,
   sessionReactionDisplay,
-  type AcpSessionMessagePage,
   getAgentsApiBaseUrl,
   type Agent,
   type AgentCapturedLogsEvent,
@@ -55,6 +54,7 @@ import {
   PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes,
 } from '../core/private-sessions.js';
 import { KeychainAPI, private_ } from '@hypercli.com/sdk';
+import { readHistoryPage } from '../core/private-history.js';
 import { confirmFirstWrap, registeredCustody } from './private.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
@@ -2390,9 +2390,10 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new UsageError('--limit must be an integer from 1 through 200');
   const client = await ctx.client();
   const state = await client.sessions.getSession(sessionId);
+  if (state.id !== undefined && state.id !== sessionId) throw new CliError('Session identity mismatch');
   const agents = new Set(state.participants.filter(p => p.kind === 'agent').map(p => p.participantId));
   let previousSnapshot: string | undefined;
-  let page: AcpSessionMessagePage | undefined;
+  let page: private_.HistoryPage | undefined;
   const render = (type?: 'addReaction' | 'removeReaction' | 'roomReaction') => {
     if (!page) return;
     // Receipts are native removal evidence, not display data.
@@ -2404,13 +2405,16 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
     const snapshot = JSON.stringify(result);
     if (parsed.values.follow && snapshot === previousSnapshot) return;
     previousSnapshot = snapshot;
+    const opened = result.items.some(row => row.privateContent);
     if (ctx.format === 'json' && parsed.values.follow) process.stdout.write(`${JSON.stringify({ ...result, ...(type ? { type } : {}) })}\n`);
-    else ctx.output.result(result, { columns: ['SEQ', 'MESSAGE', 'ROLE', 'REACTIONS'], rows: result.items.map(row => [row.seq, row.messageId ?? '', row.role,
+    else ctx.output.result(result, { columns: ['SEQ', 'MESSAGE', 'ROLE', 'REACTIONS', ...(opened ? ['SIGNATURE', 'CONTENT'] : [])], rows: result.items.map(row => [row.seq, row.messageId ?? '', row.role,
       row.meta ? Object.entries(row.meta.reactions).map(([key, group]) => `${sessionReactionDisplay(key)}: ${group.count ?? '?'} (${Object.keys(group.actors).join(', ')}${group.actorsComplete ? '' : '; actors incomplete'})`).join(' · ') : 'unknown',
+      ...(opened ? [row.privateContent?.signature ?? '', row.privateContent ? JSON.stringify(row.privateContent.content) : ''] : []),
     ]) });
   };
   const read = async () => {
-    const fresh = await client.sessions.getMessages(sessionId, { cursor: str(parsed, 'cursor'), limit });
+    const raw = await client.sessions.getMessages(sessionId, { cursor: str(parsed, 'cursor'), limit });
+    const fresh = await readHistoryPage(client.keychain, sessionId, state.private, raw);
     const items = fresh.items.map(row => {
       const prior = page?.items.find(prior => prior.sessionId === row.sessionId && prior.seq === row.seq && prior.messageId === row.messageId);
       const meta = newerSessionMessageMeta(prior?.meta, row.meta);
@@ -2421,6 +2425,7 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   };
   if (!parsed.values.follow) return read();
   const controller = new AbortController();
+  let historyFailure: CliError | undefined;
   const onSigint = () => controller.abort();
   process.once('SIGINT', onSigint);
   try {
@@ -2431,8 +2436,18 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
           if (items !== page.items) { page = { ...page, items }; render(event.type); }
         }
       }
-    }, { signal: controller.signal, onReady: read });
+    }, { signal: controller.signal, onReady: async () => {
+      try {
+        await read();
+      } catch (error) {
+        // The socket retries generic callback failures. A refused page is terminal.
+        if (!(error instanceof CliError)) throw error;
+        historyFailure = error;
+        controller.abort();
+      }
+    } });
   } finally { process.removeListener('SIGINT', onSigint); }
+  if (historyFailure) throw historyFailure;
   return controller.signal.aborted ? 130 : 0;
 }
 

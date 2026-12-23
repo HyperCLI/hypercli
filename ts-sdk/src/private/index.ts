@@ -13,3 +13,4 @@ export * from "./hpke.js";
 export * from "./sas.js";
 export * from "./view.js";
 export * from "./bag.js";
+export * from "./history.js";
