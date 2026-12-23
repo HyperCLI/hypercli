@@ -121,6 +121,47 @@ const PROCESSING_STATES: readonly SessionFileProcessingState[] = ['notrun', 'que
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const DURATION = /^(\d{1,10})([dhms])$/;
 const HEX64 = /^[0-9a-f]{64}$/;
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+// Match the storage basename exactly, before any URL parser can normalize
+// credentials, dot segments, escaping or ports. Never rebuild the request URL.
+function memberLocation(origin: string, stat: SessionFileStat, value: unknown): string {
+  const prefix = `${origin}/file-content/member/`;
+  const object = typeof value === 'string' ? value.slice(prefix.length, prefix.length + 36) : '';
+  const basename = stat.filename.split(/[/\\]/).pop()!.replace(/^[ .]+|[ .]+$/g, '') || 'file';
+  const encoded = encodeURIComponent(basename).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  if (!UUID.test(object) || value !== `${prefix}${object}/${encoded}?session_id=${stat.sessionId}`) {
+    throw new TypeError('Invalid session file location');
+  }
+  return value;
+}
+
+async function verifiedBody(response: Response, stat: SessionFileStat, current: () => void): Promise<Uint8Array> {
+  const length = response.headers.get('content-length');
+  const reader = response.body?.getReader();
+  try {
+    current();
+    if (response.status !== 200 || response.redirected || response.headers.has('content-range') ||
+        (length !== null && length !== String(stat.sizeBytes)) || (!reader && stat.sizeBytes)) {
+      throw new Error('Incomplete session file download');
+    }
+    const bytes = new Uint8Array(stat.sizeBytes);
+    let offset = 0;
+    while (reader) {
+      const { done, value } = await reader.read();
+      current();
+      if (done) break;
+      if (value.length > bytes.length - offset) throw new Error('Excess session file data');
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    if (offset !== bytes.length || await sha256Hex(bytes) !== stat.sha256) throw new Error('Invalid session file data');
+    current();
+    return bytes;
+  } finally {
+    void reader?.cancel().catch(() => {});
+  }
+}
 
 function pick<T>(row: Record<string, unknown>, snake: string, camel: string): T | undefined {
   const value = row[snake] ?? row[camel];
@@ -285,16 +326,61 @@ export class SessionFilesAPI {
    * link, or starts conversion or summarization.
    */
   async stat(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
-    const row = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files/stat`, selectorParams(selector, options.revisionId),
-      { retries: 1, expectedStatus: 200, redirect: 'error' });
+    return (await this.fetchStat(sessionId, selector, options.revisionId)).stat;
+  }
+
+  private async fetchStat(sessionId: string, selector: SessionFileSelector, revisionId?: string, signal?: AbortSignal) {
+    const row = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files/stat`, selectorParams(selector, revisionId),
+      { retries: 1, expectedStatus: 200, redirect: 'error', cache: 'no-store', signal });
     if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file stat');
     const stat = statFromWire(row as Record<string, unknown>);
     if (stat.sessionId !== sessionId || (selector.path !== undefined && stat.path !== selector.path) ||
         (selector.fileId !== undefined && stat.fileId !== selector.fileId) ||
-        (options.revisionId !== undefined && stat.revisionId !== options.revisionId)) {
+        (revisionId !== undefined && stat.revisionId !== revisionId)) {
       throw new TypeError('Mismatched session file stat');
     }
-    return stat;
+    return { stat, location: row.member_url };
+  }
+
+  /** Reauthorize and verify a listing's immutable original. The member URL
+   * stays private to this operation and is never used as an API base. */
+  async readMemberOriginal(
+    sessionId: string,
+    pin: Pick<SessionFileStat, 'fileId' | 'revisionId' | 'filename' | 'sizeBytes' | 'sha256'>,
+    options: { signal?: AbortSignal; isCurrent?: () => boolean } = {},
+  ): Promise<Uint8Array> {
+    const origin = this.http.base === 'https://api.dev.hypercli.com/agents' ? 'https://files.dev.hypercli.com'
+      : this.http.base === 'https://api.hypercli.com/agents' ? 'https://files.hypercli.com' : null;
+    const { fileId, revisionId, filename, sizeBytes, sha256 } = pin;
+    const credential = this.http.credential;
+    if (!origin || !credential || !UUID.test(sessionId) || !fileId || !revisionId ||
+        !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > 100_000_000 || !HEX64.test(sha256)) {
+      throw new TypeError('Invalid session file request');
+    }
+    const signal = options.signal;
+    const current = () => {
+      if (signal?.aborted || credential !== this.http.credential || (options.isCurrent && !options.isCurrent())) {
+        throw new Error('Session file selection changed');
+      }
+    };
+    current();
+    try {
+      const { stat, location } = await this.fetchStat(sessionId, { fileId }, revisionId, signal);
+      current();
+      if (stat.deletedAt || stat.filename !== filename || stat.sizeBytes !== sizeBytes || stat.sha256 !== sha256) {
+        throw new Error('Session file changed');
+      }
+      const url = memberLocation(origin, stat, location);
+      const request = {
+        headers: { Authorization: `Bearer ${credential}` }, redirect: 'error', credentials: 'omit',
+        referrerPolicy: 'no-referrer', cache: 'no-store', signal,
+      } as const;
+      const response = await fetch(url, request);
+      return await verifiedBody(response, stat, current);
+    } catch {
+      // Transport exceptions and server error bodies can include private URLs.
+      throw new Error('Could not verify session file');
+    }
   }
 
   /** One authorized listing page. Filters and ordering apply across the whole listing before pagination. */
