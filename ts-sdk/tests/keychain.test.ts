@@ -41,6 +41,28 @@ const AUDIT = {
 };
 
 describe('Keychain SDK', () => {
+  it('uses the strict announcement and exact account exchange without tracing or replay', async () => {
+    const pairing_id = 'aaaaaaaa-bbbb-8088-8ddd-eeeeeeeeeeee';
+    const exchange_line = { public: 'public', commitment: 'commitment', key_set: keySetPublic(generateKeySet()) };
+    const response = { public: 'reply', commitment: 'commitment' };
+    const expires_at = new Date(Date.now() + 600000).toISOString();
+    const intent = { pairing_id, exchange_line, label: 'device', expires_at };
+    const status = { pairing_id, applicant: exchange_line.key_set, account: AUDIT.generations[0].uid, response };
+    const get = vi.fn().mockResolvedValueOnce({ ...AUDIT, pairing_intents: [intent] }).mockResolvedValueOnce(status);
+    const post = vi.fn().mockResolvedValueOnce({ pairing_id, refreshed: false, expires_at }).mockResolvedValueOnce({ pairing_id });
+    const api = new KeychainAPI(httpMock({ get, post }));
+    const announcement = { pairing_id, exchange_line, label: 'device' };
+    await api.announcePairing(announcement);
+    expect((await api.auditView()).pairing_intents).toEqual([intent]);
+    await api.replyToPairing(pairing_id, { applicant: exchange_line, response });
+    expect(await api.pairingStatus(pairing_id)).toEqual(status);
+    const safe = expect.objectContaining({ trace: false, singleTransmission: true });
+    expect(post.mock.calls).toEqual([
+      ['/keys/pairing/intent', announcement, safe],
+      [`/keys/pairing/${pairing_id}/response`, { applicant: exchange_line, response }, safe],
+    ]);
+    expect(get.mock.calls[1][0]).toBe(`/keys/pairing/${pairing_id}/response`);
+  });
   it('asks for a heal for exactly one session and signing identity', async () => {
     const receipt = { session_id: 'sid', asker_sig_kid: 'kid', refreshed: false, expires_at: '2026-03-03T00:00:00Z' };
     const post = vi.fn().mockResolvedValueOnce(receipt).mockResolvedValueOnce({ ...receipt, session_id: 'other' });
@@ -344,7 +366,8 @@ describe('the keychain registry mutations', () => {
     const receipt = await api.recordPairing(ADMISSION);
 
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]).toEqual(['/keys/pairing', ADMISSION]);
+    expect(post.mock.calls[0]).toEqual(['/keys/pairing', ADMISSION,
+      expect.objectContaining({ trace: false, singleTransmission: true })]);
     expect(receipt).toEqual({ pairing_id: ADMISSION.pairing_id, consumed: false });
   });
 

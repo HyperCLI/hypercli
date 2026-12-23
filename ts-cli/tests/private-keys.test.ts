@@ -9,6 +9,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APIError, private_, type HyperCLI, type KeychainRegisterOptions, type KeychainRegisterResult } from '@hypercli.com/sdk';
 import * as privateKeys from '../src/commands/private.js';
@@ -62,6 +63,109 @@ const REGISTER_OK: KeychainRegisterResult = {
   p0_generation: 0,
   superseded: [],
 };
+
+describe('automatic enrollment', () => {
+  const account = '11111111-1111-4111-8111-111111111111';
+  const generations = [{ generation: 1, invalidated_at: null }];
+  const expires_at = new Date(Date.now() + 600000).toISOString();
+  const events = () => stdout().trim().split('\n').map(line => JSON.parse(line));
+  const cli = (keychain: object, ...args: string[]) => privateKeys.run({
+    ...makeCtx(vi.fn()).ctx, client: async () => ({ keychain } as unknown as HyperCLI),
+  }, [...args, '--json']);
+
+  it.each(['cli', 'app', 'unconsumed', 'account'])('pins only the verified approving identity: %s', async mode => {
+    const side = private_.pairingSide();
+    const signer = { ...private_.keySetPublic(private_.generateKeySet()), kind: mode === 'app' ? 'app' : 'cli',
+      revoked_at: null, key_set_id: account, runner_id: null, p0: false };
+    let pairing_id: string, code: string, applicant: private_.KeySetPublic, label: string;
+    let polls = 0, registered = false;
+    const keychain = {
+      auditView: async () => ({ generations, key_sets: registered ? [signer, {
+        ...applicant, key_set_id: REGISTER_OK.key_set_id, label, kind: 'cli', revoked_at: null, runner_id: null, p0: false,
+      }] : [signer], pairing_admissions: registered ? [{ pairing_id, applicant_sig_kid: applicant.sig_kid,
+        applicant_wrap_kid: applicant.wrap_kid, admitter_sig_kid: signer.sig_kid, sas_digits: private_.sasDigits(code),
+        consumed_at: mode === 'unconsumed' ? null : new Date().toISOString() }] : [] }),
+      announcePairing: async (body: any) => {
+        expect(Object.keys(body).sort()).toEqual(['exchange_line', 'label', 'pairing_id']);
+        ({ pairing_id, label } = body);
+        expect(pairing_id.split('-')[2]).toBe('8088');
+        applicant = body.exchange_line.key_set;
+        code = private_.ceremonySas(side, true, sessionUuidBytes(pairing_id), JSON.stringify(body.exchange_line));
+        return { pairing_id, refreshed: false, expires_at };
+      },
+      pairingStatus: async () => ++polls === 1
+        ? { pairing_id, account, applicant, response: JSON.parse(private_.exchangeLine(side)) }
+        : { pairing_id, account: mode === 'account' ? REGISTER_OK.key_set_id : account, applicant,
+            sas_digits: private_.sasDigits(code), runner_id: null, consumed: false },
+      register: vi.fn(async (body: any) => {
+        expect(body).toEqual({ ...applicant, label, kind: 'cli', pairing_id,
+          admission_sig: private_.signProofOfPossession(ensurePrivateCustody(custodyPath()).custody.keySet) });
+        registered = true;
+        return REGISTER_OK;
+      }),
+    };
+    const result = cli(keychain, 'pair');
+    if (mode === 'account' || mode === 'unconsumed') {
+      await expect(result).rejects.toThrow();
+      expect(registered).toBe(mode === 'unconsumed');
+      expect(stdout()).not.toContain('cli_paired');
+      expect(JSON.parse(readFileSync(custodyPath(), 'utf8')).view.members).toEqual([]);
+    } else {
+      await result;
+      expect(events()).toEqual([{ event: 'pairing_pending', pairing_id: pairing_id! },
+        { event: 'pairing_code', code: code! }, { event: 'cli_paired', key_set_id: REGISTER_OK.key_set_id }]);
+      expect(JSON.parse(readFileSync(custodyPath(), 'utf8')).view.members).toEqual([signer.sig_kid]);
+    }
+    expect(stderr()).toBe('');
+  }, 10000);
+
+  it.each(['8087', '8088', 'wrong', 'changed'])('approves only after terminal comparison: %s', async mode => {
+    const owner = ensurePrivateCustody(custodyPath()).custody;
+    const pairing_id = `aaaaaaaa-bbbb-${mode === '8087' ? '8087' : '8088'}-8ddd-eeeeeeeeeeee`;
+    const applicant = private_.keySetPublic(private_.generateKeySet());
+    const side = private_.pairingSide();
+    const exchange_line = JSON.parse(private_.exchangeLine(side, applicant));
+    const intent = { pairing_id, exchange_line, expires_at, label: 'applicant' };
+    const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'stdin')!;
+    let response: any = null, code = '';
+    const keychain = {
+      auditView: async () => ({ generations, key_sets: [{ ...owner.public, key_set_id: account,
+        revoked_at: null, kind: 'cli', runner_id: null, p0: false }], pairing_intents: [intent] }),
+      pairingStatus: async () => ({ account: response && mode === 'changed' ? REGISTER_OK.key_set_id : account,
+        pairing_id, applicant, response }),
+      replyToPairing: async (id: string, body: any) => {
+        expect(id).toBe(pairing_id);
+        expect(body.applicant).toEqual(exchange_line);
+        response = body.response;
+        code = private_.ceremonySas(side, false, sessionUuidBytes(id), JSON.stringify(response));
+        setImmediate(() => input.write((mode === 'wrong' ? 'invalid' : code) + '\n'));
+        return { pairing_id };
+      },
+      recordPairing: vi.fn(async () => ({ pairing_id, consumed: false })),
+    };
+    Object.defineProperty(process, 'stdin', { configurable: true, value: input });
+    try {
+      const result = cli(keychain, 'approve', pairing_id);
+      if (mode === 'wrong' || mode === 'changed') {
+        await expect(result).rejects.toThrow();
+        expect(keychain.recordPairing).not.toHaveBeenCalled();
+      } else {
+        await result;
+        expect(events()).toEqual([{ event: 'awaiting_pin', pairing_id },
+          { event: 'pairing_approved', pairing_id, consumed: false }]);
+        const message = private_.admissionMessage(sessionUuidBytes(pairing_id), private_.sasDigits(code),
+          private_.b64decode(applicant.sig_pk), private_.b64decode(applicant.wrap_pk));
+        expect(keychain.recordPairing).toHaveBeenCalledWith({ pairing_id, applicant, sas_code: code,
+          admitter_sig_kid: owner.public.sig_kid, admission_sig: private_.b64encode(private_.sign(owner.keySet.sig_sk, message)) });
+      }
+      expect(code).not.toBe('');
+      expect(stdout() + stderr()).not.toContain(code);
+    } finally {
+      Object.defineProperty(process, 'stdin', descriptor);
+    }
+  });
+});
 
 describe('private account and session operations', () => {
   const session = '11111111-1111-4111-8111-111111111111';
