@@ -193,6 +193,9 @@ function timestampField(row: Record<string, unknown>, key: string): string | nul
 
 function keySetFromWire(data: unknown): KeychainKeySetView {
   const row = asRecord(data);
+  if (row.revoked_at !== null && typeof row.revoked_at !== 'string') {
+    throw new Error('Invalid key set revocation status.');
+  }
   return {
     key_set_id: stringField(row, 'key_set_id'),
     kind: stringField(row, 'kind'),
@@ -203,7 +206,7 @@ function keySetFromWire(data: unknown): KeychainKeySetView {
     wrap_pk: stringField(row, 'wrap_pk'),
     runner_id: stringField(row, 'runner_id') || null,
     created_at: stringField(row, 'created_at'),
-    revoked_at: timestampField(row, 'revoked_at'),
+    revoked_at: row.revoked_at,
     p0: row.p0 === true,
     p0_generation: Number.isSafeInteger(row.p0_generation) ? row.p0_generation as number : 0,
   };
@@ -211,32 +214,41 @@ function keySetFromWire(data: unknown): KeychainKeySetView {
 
 function stanzaFromWire(data: unknown): KeychainStanza {
   const row = asRecord(data);
+  if (!['recipient_kid', 'kem', 'enc', 'ct', 'wrapped_by', 'sig'].every(key => stringField(row, key)) ||
+      typeof row.wrapped_at !== 'number' || !Number.isSafeInteger(row.wrapped_at)) {
+    throw new Error('Invalid keybag stanza.');
+  }
   return {
     recipient_kid: stringField(row, 'recipient_kid'),
     kem: stringField(row, 'kem'),
     enc: stringField(row, 'enc'),
     ct: stringField(row, 'ct'),
     wrapped_by: stringField(row, 'wrapped_by'),
-    wrapped_at: Number.isFinite(row.wrapped_at) ? row.wrapped_at as number : 0,
+    wrapped_at: row.wrapped_at,
     sig: stringField(row, 'sig'),
-  };
-}
-
-function keybagFromWire(data: unknown): KeychainKeybag {
-  const row = asRecord(data);
-  const stanzas = Array.isArray(row.stanzas) ? row.stanzas.map(stanzaFromWire) : [];
-  return {
-    sessionId: stringField(row, 'sessionId'),
-    epoch: Number.isSafeInteger(row.epoch) ? row.epoch as number : 0,
-    ...(row.state === 'key_missing' ? { state: 'key_missing' as const } : {}),
-    enc_v: Number.isSafeInteger(row.enc_v) ? row.enc_v as number : 0,
-    ...(typeof row.enc_pk === 'string' ? { enc_pk: row.enc_pk } : {}),
-    stanzas,
   };
 }
 
 export class KeychainAPI {
   constructor(private http: HTTPClient) {}
+
+  /** Check the original envelope before projecting fields: only an explicit
+   * key_missing response with no public key or stanzas permits bootstrap. */
+  static validateKeybagEnvelope(sessionId: string, data: unknown):
+    asserts data is Omit<KeychainKeybag, 'stanzas'> & { stanzas: unknown[] } {
+    const row = asRecord(data);
+    if (!sessionId || row.sessionId !== sessionId || row.enc_v !== 2 ||
+        typeof row.epoch !== 'number' || !Number.isInteger(row.epoch) || row.epoch < 1 || row.epoch > 0xffffffff ||
+        !Array.isArray(row.stanzas)) {
+      throw new Error('Invalid session, epoch, version or stanzas in the current keybag.');
+    }
+    if (row.state === 'key_missing') {
+      if (row.stanzas.length || 'enc_pk' in row) throw new Error('Inconsistent key_missing keybag.');
+    } else {
+      if ('state' in row || !row.stanzas.length) throw new Error('Invalid current keybag state.');
+      if (!stringField(row, 'enc_pk')) throw new Error('The session keybag is missing its epoch public key.');
+    }
+  }
 
   /**
    * Register a public key set with its proof of possession. Construction
@@ -335,8 +347,13 @@ export class KeychainAPI {
    * stand-in.
    */
   async getKeybag(sessionId: string): Promise<KeychainKeybag> {
-    const data = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/keybag`);
-    return keybagFromWire(data);
+    const row = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/keybag`);
+    KeychainAPI.validateKeybagEnvelope(sessionId, row);
+    return {
+      sessionId, epoch: row.epoch, enc_v: row.enc_v,
+      ...(row.state === 'key_missing' ? { state: row.state } : { enc_pk: row.enc_pk }),
+      stanzas: row.stanzas.map(stanzaFromWire),
+    };
   }
 
   /** Ask a current holder to restore this device's missing stanza. */

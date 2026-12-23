@@ -12,14 +12,14 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { APIError, type KeychainAPI, private_ } from '@hypercli.com/sdk';
+import { APIError, KeychainAPI, private_ } from '@hypercli.com/sdk';
 import { CliError, UsageError } from '../core/errors.js';
 import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import type { CommandContext } from '../core/types.js';
 import { renderGroupHelp } from '../core/help.js';
 import {
   cliPrivateKeysPath, ensurePrivateCustody, readCustody, sessionUuidBytes,
-  openEpochKey, type RosterRow,
+  openEpochKey, PrivateChatLane, type PrivateCustody, type RosterRow,
 } from '../core/private-sessions.js';
 const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode,
         wrapSessionKey, mintEpochKey,
@@ -96,6 +96,29 @@ function readStdinLine(): Promise<string> {
 // surface — mint, first-wrap, and admit in full).
 // ---------------------------------------------------------------------------
 
+export function registeredCustody(roster: RosterRow[], identity: private_.KeySetPublic): boolean {
+  return roster.some(row => row.revoked_at === null &&
+    row.sig_kid === identity.sig_kid && row.wrap_kid === identity.wrap_kid &&
+    row.sig_pk === identity.sig_pk && row.wrap_pk === identity.wrap_pk);
+}
+
+/** Both creators confirm the exact write and reopen the served self-stanza
+ * before reporting success or allowing a prompt. */
+export async function confirmFirstWrap(
+  keychain: KeychainAPI, sessionId: string, epoch: number, encPk: string,
+  receipt: { stored: boolean; epoch: number }, custody: PrivateCustody, roster: RosterRow[],
+): Promise<PrivateChatLane> {
+  if (receipt.stored !== true || receipt.epoch !== epoch) {
+    throw new CliError('The registry did not confirm this session key write.');
+  }
+  const served = await keychain.getKeybag(sessionId);
+  KeychainAPI.validateKeybagEnvelope(sessionId, served);
+  if (served.epoch !== epoch || served.enc_pk !== encPk) {
+    throw new CliError('The refetched keybag does not confirm the first wrap epoch public key.');
+  }
+  return PrivateChatLane.open(sessionId, custody, served, roster);
+}
+
 async function manage(ctx: CommandContext, args: string[], verb: string) {
   // Collect repeats so a second selector can never silently replace the first.
   const strings = { type: 'string', multiple: true } as const;
@@ -145,25 +168,18 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     return;
   }
 
-  const [bag, view] = await Promise.all([keychain.getKeybag(sid), keychain.auditView()]);
-  const sessionBag = { ...bag, stanzas: bag.stanzas ?? [] };
-  const roster = view.key_sets as RosterRow[];
-  // The v1 keybag is dead machinery (the owner's drop ruling): refuse
-  // loudly, never operate on it.
-  if (sessionBag.enc_v !== undefined && sessionBag.enc_v !== 2) {
-    throw new CliError(`This session's keybag carries enc_v ${sessionBag.enc_v}: the v1 keybag machinery was dropped (the cutover purged it); the session needs a fresh first wrap.`);
+  const [sessionBag, view] = await Promise.all([keychain.getKeybag(sid), keychain.auditView()]);
+  const roster = view.key_sets;
+  try {
+    KeychainAPI.validateKeybagEnvelope(sid, sessionBag);
+  } catch {
+    throw new CliError('Invalid current session keybag.');
   }
   const own = sessionBag.stanzas.find(s => s.recipient_kid === custody.public.wrap_kid);
-  const registered = view.key_sets.some(row => row.wrap_kid === custody.public.wrap_kid &&
-    row.sig_kid === custody.public.sig_kid && row.revoked_at === null);
+  const registered = registeredCustody(roster, custody.public);
   if (firstWrap) {
-    // The B11 bootstrap allowance: the first wrap is exactly the
-    // no-stanza-at-the-current-epoch state. A non-empty bag refuses — a
-    // second keypair beside existing stanzas would open a different key
-    // (the two-epoch-key corruption hazard).
-    if (sessionBag.stanzas.length > 0) {
-      throw new CliError('This session already holds a current-epoch keybag: wrap-first refuses over a non-empty bag (a second epoch key beside existing stanzas is the corruption hazard); the same-epoch member lane is admit.');
-    }
+    if (sessionBag.state !== 'key_missing') throw new CliError('wrap-first refuses a non-empty current keybag; use admit.');
+    if (!registered) throw new CliError('wrap-first requires an active registration for this custody.');
     const explicit = (values.recipient ?? []) as string[];
     const targets: RosterRow[] = [];
     for (const id of explicit) {
@@ -186,13 +202,13 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
       return write;
     });
     const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, enc_pk: encPk, stanzas });
-    if (!receipt.stored || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
+    await confirmFirstWrap(keychain, sid, epoch, encPk, receipt, custody, roster);
     ctx.output.result({ session_id: sid, epoch, enc_pk: encPk, key_set_ids: explicit, stored: true },
       `First-wrapped session ${sid} at epoch ${epoch}: the epoch public key is ${encPk}`);
     return;
   }
 
-  if (!own || !registered) {
+  if (sessionBag.state !== undefined || !own || !registered) {
     throw new CliError('This device needs a current session stanza to admit or rotate.');
   }
   const targets = ids.map(id => {
@@ -215,6 +231,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   const { sk } = openEpochKey(sessionBag, own, custody.keySet, bytes);
   if (rotating) {
     // The re-key: mint the NEXT epoch's keypair, upload its pk, re-wrap.
+    if (sessionBag.epoch === 0xffffffff) throw new CliError('The next keybag epoch exceeds the protocol limit.');
     const epoch = sessionBag.epoch + 1;
     const epochKey = mintEpochKey();
     const encPk = b64encode(epochKey.pk);
@@ -226,7 +243,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
       return write;
     });
     const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, enc_pk: encPk, stanzas });
-    if (!receipt.stored || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
+    if (receipt.stored !== true || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
     ctx.output.result({ session_id: sid, epoch, enc_pk: encPk, key_set_ids: ids, stored: true },
       `Rotated session ${sid} at epoch ${epoch}: ${ids.join(', ')}`);
     return;
@@ -240,7 +257,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     return write;
   });
   const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, stanzas });
-  if (!receipt.stored || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
+  if (receipt.stored !== true || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
   ctx.output.result({ session_id: sid, epoch, key_set_ids: ids, stored: true },
     `Admitted to session ${sid} at epoch ${epoch}: ${ids.join(', ')}`);
 }

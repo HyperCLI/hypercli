@@ -52,9 +52,10 @@ import { parseAction, preview, previewExec } from '../core/dry-run.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import {
   cliPrivateKeysPath, ensurePrivateCustody, loadNextSenderIdx, PrivateChatLane,
-  PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes, type RosterRow,
+  PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes,
 } from '../core/private-sessions.js';
-import { private_ } from '@hypercli.com/sdk';
+import { KeychainAPI, private_ } from '@hypercli.com/sdk';
+import { confirmFirstWrap, registeredCustody } from './private-keys.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
 import { CliError, UsageError } from '../core/errors.js';
@@ -2008,11 +2009,9 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
             api('fetch keybag', () => client.keychain.getKeybag(sessionId)),
             api('fetch registry', () => client.keychain.auditView()),
           ]);
-          const roster = view.key_sets as RosterRow[];
-          const registered = roster.some(row =>
-            row.wrap_kid === custody.public.wrap_kid &&
-            row.sig_kid === custody.public.sig_kid && row.revoked_at === null);
-          if (bag.state === 'key_missing' && registered) {
+          KeychainAPI.validateKeybagEnvelope(sessionId, bag);
+          const roster = view.key_sets;
+          if (!sessionResumed && bag.state === 'key_missing' && registeredCustody(roster, custody.public)) {
             // The creation-time self-admission (wrap-first inline): mint
             // the epoch keypair, upload the pk, self-wrap, confirm.
             const epochKey = private_.mintEpochKey();
@@ -2021,10 +2020,10 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
             const { wrapped_at, ...stanza } = private_.wrapSessionKey(
               custody.keySet, custody.public.sig_kid, custody.public, bytes,
               bag.epoch, epochKey.sk, 0);
-            await api('first wrap', () => client.keychain.putKeybag(sessionId, bag.epoch,
+            const receipt = await api('first wrap', () => client.keychain.putKeybag(sessionId, bag.epoch,
               { enc_v: 2, enc_pk: encPk, stanzas: [stanza] }));
-            const resealed = await api('refetch keybag', () => client.keychain.getKeybag(sessionId));
-            const lane = PrivateChatLane.open(sessionId, custody, resealed, roster);
+            const lane = await api('confirm first wrap', () =>
+              confirmFirstWrap(client.keychain, sessionId, bag.epoch, encPk, receipt, custody, roster));
             ctx.output.info(`chat: created session key at epoch ${bag.epoch} (self-admission)`);
             return lane;
           }
