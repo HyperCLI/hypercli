@@ -61,6 +61,7 @@
         "agents.chat",
         "agents.chat.acp",
         "agents.chat.private",
+        "agents.messages.private",
         "agents.logs",
         "captured-logs",
         "agent-login"
