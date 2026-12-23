@@ -3019,15 +3019,13 @@ mod tests {
             .await
             .unwrap();
         // Reader fn reconstructs the record from the retained params.
-        assert!(
-            crate::first_message::first_message_of(&json!({
-                "_meta": {"com.hypercli/session-opening": {
-                    "app": "hypercli", "version": "9.9.9-test",
-                    "requestId": "123e4567-e89b-42d3-a456-426614174000",
-                    "agentId": "agent-7", "runner": true }}
-            }))
-            .is_some()
-        );
+        assert!(crate::first_message::first_message_of(&json!({
+            "_meta": {"com.hypercli/session-opening": {
+                "app": "hypercli", "version": "9.9.9-test",
+                "requestId": "123e4567-e89b-42d3-a456-426614174000",
+                "agentId": "agent-7", "runner": true }}
+        }))
+        .is_some());
         let later = client.prompt(&session_id, "Follow-up turn").await.unwrap();
         assert_eq!(later.stop_reason.as_deref(), Some("end_turn"));
         client.close();

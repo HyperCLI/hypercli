@@ -47,6 +47,7 @@ pub use rooms::invitations::{
 pub use rooms::{
     RoomAccessRoster, RoomAgentReceipt, RoomParticipantAccess, RoomParticipantReceipt,
 };
+mod first_message;
 mod routines;
 mod runners;
 mod runtime_auth;
@@ -54,7 +55,6 @@ mod runtime_auth;
 pub mod self_update;
 mod session_files;
 mod session_observer;
-mod first_message;
 mod session_operations;
 pub use session_operations::{
     PromptCapabilityStatus, ResubmitState, RoomEvent, RoomEventPhase, RoomEventType,
@@ -204,13 +204,13 @@ pub use self_update::{ReleaseTag, SelfUpdateError, SelfUpdateReport, SelfUpdateS
 pub use session_observer::{SessionObserverEvent, SessionObserverOptions, SessionRoomActor};
 // Compatibility exports for callers using the original correlation API.
 pub use first_message::{
-    FIRST_MESSAGE_META_KEY as SESSION_OPENING_META_KEY, FirstMessageError as SessionOpeningError,
-    FirstMessageMetadata as SessionOpeningMetadata, first_message_meta as session_opening_meta,
-    first_message_of as session_opening_of,
+    first_message_meta as session_opening_meta, first_message_of as session_opening_of,
+    FirstMessageError as SessionOpeningError, FirstMessageMetadata as SessionOpeningMetadata,
+    FIRST_MESSAGE_META_KEY as SESSION_OPENING_META_KEY,
 };
 pub use first_message::{
-    FIRST_MESSAGE_META_KEY, FirstMessageError, FirstMessageMetadata, first_message_meta,
-    first_message_of,
+    first_message_meta, first_message_of, FirstMessageError, FirstMessageMetadata,
+    FIRST_MESSAGE_META_KEY,
 };
 pub use sessions::{
     RoomParticipant, RoomParticipants, RoomReactionReceipt, SessionDiscoveryStatus,
