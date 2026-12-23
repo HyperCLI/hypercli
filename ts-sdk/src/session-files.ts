@@ -350,6 +350,24 @@ export class SessionFilesAPI {
     destPath: string,
     options: SessionFileUploadOptions = {},
   ): Promise<SessionFileStat> {
+    return this.transfer(sessionId, content, destPath, options, 'publish');
+  }
+
+  /** Commit a DM user's file without a chat message. Retry with the same
+   * requestId and payload. Never substitute ordinary publication. */
+  async uploadCatalogBytes(
+    sessionId: string,
+    content: Uint8Array,
+    destPath: string,
+    options: SessionFileUploadOptions & { isCurrent?: () => boolean } = {},
+  ): Promise<SessionFileStat> {
+    return this.transfer(sessionId, content, destPath, options, 'publish-catalog', options.isCurrent);
+  }
+
+  private async transfer(
+    sessionId: string, content: Uint8Array, destPath: string, options: SessionFileUploadOptions,
+    operation: 'publish' | 'publish-catalog', isCurrent?: () => boolean,
+  ): Promise<SessionFileStat> {
     if (!this.http.postRaw || !this.http.post) throw new Error('Session file upload requires a writable HTTP client');
     checkedRelativePath(destPath);
     const requestId = SessionFilesAPI.requestId(options.requestId);
@@ -358,6 +376,7 @@ export class SessionFilesAPI {
     const query = new URLSearchParams({ path: destPath, request_id: requestId, filename, content_type: contentType });
     const bytes = new Uint8Array(content);
     const digest = await sha256Hex(bytes);
+    if (isCurrent && !isCurrent()) throw new Error('Session file selection changed');
     const draft = await this.http.postRaw<Record<string, unknown>>(
       `/sessions/${encodeURIComponent(sessionId)}/files/upload?${query}`, bytes, 'application/octet-stream',
       { singleTransmission: true, expectedStatus: 202 });
@@ -366,7 +385,7 @@ export class SessionFilesAPI {
         draft.path !== destPath || draft.filename !== filename ||
         draft.content_type !== contentType || draft.size_bytes !== bytes.length || draft.sha256 !== digest ||
         !nullableTimestamp(draft.expires_at, 'expires_at')) throw new TypeError('Invalid session file draft');
-    const stat = await this.publish(sessionId, requestId, destPath);
+    const stat = await this.commit(sessionId, requestId, destPath, operation, isCurrent);
     if (stat.sha256 !== digest || stat.sizeBytes !== bytes.length || stat.filename !== filename || stat.contentType !== contentType) {
       throw new TypeError('Mismatched session file publication');
     }
@@ -375,15 +394,26 @@ export class SessionFilesAPI {
 
   /** Retry publication with the original request identity, without re-staging. */
   async publish(sessionId: string, requestId: string, expectedPath?: string): Promise<SessionFileStat> {
+    return this.commit(sessionId, requestId, expectedPath, 'publish');
+  }
+
+  private async commit(
+    sessionId: string, requestId: string, expectedPath: string | undefined,
+    operation: 'publish' | 'publish-catalog', isCurrent?: () => boolean,
+  ): Promise<SessionFileStat> {
     if (!this.http.post) throw new Error('Session file publication requires a writable HTTP client');
-    const row = await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/files/publish`,
+    if (isCurrent && !isCurrent()) throw new Error('Session file selection changed');
+    const row = await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/files/${operation}`,
       { request_id: SessionFilesAPI.requestId(requireText(requestId, 'request_id')) }, { singleTransmission: true, expectedStatus: 201 });
     checkReceipt(row, sessionId, requestId);
     const path = requireText(row.path, 'path');
-    if (row.published !== true || (expectedPath !== undefined && expectedPath !== path) || !nullableTimestamp(row.published_at, 'published_at')) {
+    if ((operation === 'publish-catalog' && row.catalog_only !== true) ||
+        row.published !== true || (expectedPath !== undefined && expectedPath !== path) || !nullableTimestamp(row.published_at, 'published_at')) {
       throw new TypeError('Invalid session file publication');
     }
+    if (isCurrent && !isCurrent()) throw new Error('Session file selection changed');
     const stat = await this.stat(sessionId, { fileId: requireText(row.file_id, 'file_id') }, { revisionId: requireText(row.revision_id, 'revision_id') });
+    if (isCurrent && !isCurrent()) throw new Error('Session file selection changed');
     if (stat.path !== path || stat.publishedAt !== row.published_at) throw new TypeError('Mismatched session file publication');
     return stat;
   }

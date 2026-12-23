@@ -155,6 +155,46 @@ describe('SessionFilesAPI', () => {
     await expect(api.publish(id, 'req-1')).rejects.toThrow(TypeError);
   });
 
+  it('commits DM catalog bytes only through the dedicated route and fences every phase', async () => {
+    const bytes = new Uint8Array([1]);
+    const common = { session_id: id, path: statWire.path, request_id: 'dm-upload', replay: false };
+    const wire = { ...statWire, size_bytes: 1, sha256: '4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a' };
+    const stage = { ...common, filename: wire.filename, content_type: wire.content_type, size_bytes: 1,
+      sha256: wire.sha256, published: false, expires_at: wire.created_at };
+    const receipt = { ...common, published: true, published_at: wire.published_at, file_id: fileId,
+      revision_id: revisionId, catalog_only: true };
+    const postRaw = vi.fn().mockResolvedValue(stage);
+    const post = vi.fn().mockResolvedValue(receipt);
+    const get = vi.fn().mockResolvedValue(wire);
+    const api = new SessionFilesAPI({ postRaw, post, get, getStream: vi.fn(), base: 'https://example.test', credential: '' });
+    let active = true;
+    const upload = () => api.uploadCatalogBytes(id, bytes, wire.path, {
+      requestId: common.request_id, contentType: wire.content_type, isCurrent: () => active,
+    });
+    post.mockRejectedValueOnce(new Error('404'));
+    await expect(upload()).rejects.toThrow('404');
+    expect(post).toHaveBeenCalledTimes(1);
+    post.mockResolvedValueOnce({ ...receipt, catalog_only: undefined });
+    await expect(upload()).rejects.toThrow(TypeError);
+    get.mockRejectedValueOnce(new Error('lost stat'));
+    await expect(upload()).rejects.toThrow('lost stat');
+    postRaw.mockResolvedValueOnce({ ...stage, published: true, replay: true });
+    post.mockResolvedValueOnce({ ...receipt, replay: true });
+    expect((await upload()).revisionId).toBe(revisionId);
+    expect(get).toHaveBeenCalledTimes(2);
+    post.mockImplementationOnce(async () => { active = false; return receipt; });
+    await expect(upload()).rejects.toThrow();
+    expect(get).toHaveBeenCalledTimes(2);
+    active = true;
+    postRaw.mockImplementationOnce(async () => { active = false; return stage; });
+    await expect(upload()).rejects.toThrow();
+    await expect(upload()).rejects.toThrow();
+    expect(postRaw).toHaveBeenCalledTimes(6);
+    expect(post).toHaveBeenCalledTimes(5);
+    for (const call of post.mock.calls) expect(call).toEqual([`/sessions/${id}/files/publish-catalog`,
+      { request_id: common.request_id }, { singleTransmission: true, expectedStatus: 201 }]);
+  });
+
   it('correlates processing receipts and rejects mismatched replies', async () => {
     const post = vi.fn();
     const api = new SessionFilesAPI({ post } as never);
