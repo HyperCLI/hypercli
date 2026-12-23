@@ -175,9 +175,12 @@ The result carries the `session_id`. `messages` reads that session, read-only.
 Use `--id SESSION_ID` (alias `--session-id`) or a positional session UUID.
 If omitted, it reads `HYPER_SESSION_ID`. This is paginated history.
 `--limit N` takes 1 to 200 messages, 20 by default. `--cursor` pages with the
-`nextCursor` of `--json` output. `--follow` (or `-f`) reprints the snapshot when
-it changes, until Ctrl+C. The table lists sequence, message id, role and
-reactions; the text is in the `acp` field of `--json` output.
+`nextCursor` of `--json` output. The table lists sequence, message ID, role
+and reactions. In JSON, `items[].acp` contains the original message frame.
+
+`--follow` (or `-f`) reads the selected page when the subscription becomes
+ready and updates the snapshot for reactions until Ctrl+C. With `--json`,
+each changed snapshot is one line. Run `messages` again to fetch new turns.
 
 ### Private agents
 
@@ -201,6 +204,33 @@ per-session message counter is persisted under `$HYPER_HOME` so a resumed turn
 never replays a position the runtime already saw. `--first-message` is refused
 on a private agent: the deferred opening cannot be sealed by this path. See
 [`hyper private`](/cli/commands/private).
+
+### Read private history
+
+```bash
+hyper agents messages SESSION_ID --json
+```
+
+The CLI opens private messages locally using the default custody file.
+This device needs an active registration and a current session key wrapped
+by itself or a signer it trusts. The original `acp` frame stays encrypted.
+Each decrypted item adds `privateContent`:
+
+- `privateContent.content` is an array of prompt blocks for a user message
+  or an object for a session update.
+- `privateContent.signature` is `verified`, `verified-revoked` (the signature
+  verified but the signer's key has since been revoked), or `unsigned` for
+  an unsigned service update.
+
+When a page contains decrypted items, the table adds `SIGNATURE` and
+`CONTENT` columns. Both table and JSON output can contain plaintext.
+
+**Only the current key epoch is readable.** After rotation, even the default
+page can include older messages. If any encrypted item belongs to another
+epoch or fails verification, the CLI prints none of that page. `--limit`
+and `--cursor` select rows; they don't retrieve earlier keys. In `--follow`
+mode, a failed private read clears the previous snapshot and reports an error
+while the subscription stays open.
 
 ## Logs, commands, and files
 

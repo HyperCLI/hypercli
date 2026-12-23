@@ -25,6 +25,8 @@ file or send it to `authorize`.
 | `reset --yes` | Permanently invalidate the account's current keys and encrypted sessions across devices. |
 | `mint [--out FILE]` | Generate a local key set. |
 | `show [FILE]` | Print only the public keys and their IDs. |
+| `pair [--label TEXT] [--json]` | Request approval on this account and register this CLI once approved. |
+| `approve PAIRING_ID [--json]` | Answer a CLI or Runner request and type the applicant's code to authorize registration. |
 | `pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]` | Exchange pairing lines locally and compare codes. |
 | `authorize --file SIGNED_PAIRING_JSON --yes` | Record a signed pairing for one registration. |
 | `register [--key-file FILE] [--label TEXT] [--pairing-id UUID]` | Register this device's public keys with proof of possession. |
@@ -57,11 +59,48 @@ devices. It leaves local custody files in place. `--json` alone cannot confirm
 a reset. With `--yes --json`, the receipt reports `invalidated_generation`
 and `next_generation`.
 
-## Optional pairing before registration
+## Pair a new CLI automatically
+
+Use separate custody files on two devices signed in to the same account.
+On the new CLI, skip `create` and `register` and run `pair` directly.
+It creates local keys if needed, refuses an already registered identity,
+posts a pairing request and waits. Leave this command running:
+
+```bash
+hyper private pair --label laptop
+```
+
+On an already registered CLI, replace `PAIRING_ID` with the UUID shown
+on the new device. The same command also accepts a Runner's pairing ID.
+
+```bash
+hyper private approve PAIRING_ID
+```
+
+After the registered CLI answers, the applicant displays a code. Type it
+at the registered CLI's private terminal prompt. Never put it in command
+arguments or logs. If the code doesn't match, the CLI won't sign approval.
+
+`approve` records permission for one registration. Wait for `pair` on the
+new CLI to consume that approval and confirm registration. Neither step
+grants access to a session. Use `admit` separately for each conversation.
+
+With `--json`, these commands stream one event per line on stdout:
+
+- `pair`: `pairing_pending` with `pairing_id`, `pairing_code` with the
+  private `code`, then `cli_paired` with `key_set_id`.
+- `approve`: `awaiting_pin` with `pairing_id`, then `pairing_approved` with
+  `pairing_id` and `consumed: false`. A terminal is still required for input.
+
+## Exchange pairing lines manually
+
+Supplying `--pairing-id` selects the local exchange. Only this form of
+`pair` works without posting a request. You run `authorize` and `register`
+separately.
 
 1. On the new device, use `mint --out FILE`. Run `pair --pairing-id UUID --key-file FILE` there and `pair --pairing-id UUID --admit-file FILE` on a registered device. Use the same fresh pairing UUID and each device's own custody file.
 2. Paste each device's exchange line into the other. Compare the v2 short authentication strings (SAS) directly on both devices: eight characters displayed as `XXXX-XXXX`. Stop if they differ. The code checks the exchange channel; verify the applicant's public keys separately.
-3. The registered device also prints a signed JSON body. Save only that body to a file. After verifying the codes and applicant, run `authorize --file SIGNED_PAIRING_JSON --yes` on the account. `pair` itself posts nothing.
+3. The registered device also prints a signed JSON body. Save only that body to a file. After verifying the codes and applicant, run `authorize --file SIGNED_PAIRING_JSON --yes` on the account.
 4. On the new device, run `register --key-file FILE --pairing-id UUID` with the original custody file. This consumes the recorded authorization once.
 
 ## Grant or restore session access
