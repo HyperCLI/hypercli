@@ -86,6 +86,39 @@ def make_api():
     return HyperCLI(api_key="caller-key", api_url="https://example.com").deployments
 
 
+def test_participant_access(monkeypatch):
+    child = json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/room-access.json").read_text())
+    rid, sid = child["room_id"], child["session_id"]
+    owner, agent = child["participants"]
+    parent = dict(child, session_id=None, participants=[
+        dict(owner, access="room", can_post=False), dict(agent, access="room", can_read=False, session_grant_id=None)])
+    paths = {("GET", f"/agents/rooms/{rid}/participants"): parent,
+             ("GET", f"/agents/sessions/{sid}/room/participant-access"): child}
+    requests = patch_transport(monkeypatch, paths)
+    api = make_api()
+    members = api.list_room_participants(rid.replace("-", "")).participants
+    assert members[0].access == "room" and not members[1].can_read
+    assert api.list_room_session_participants(sid).participants[1].session_grant_id == agent["session_grant_id"]
+    assert len(requests) == 2
+    with pytest.raises(ValueError):
+        api.list_room_participants(sid + "/bad")
+    assert len(requests) == 2
+    parent["room_id"] = sid
+    with pytest.raises(ValueError):
+        api.list_room_participants(rid)
+    for bad in [dict(child, session_id=rid), dict(child, participants=[owner, owner]),
+                dict(child, participants=[dict(agent, room_role="owner")]),
+                dict(child, participants=[dict(agent, can_post="false")]),
+                dict(child, participants=[dict(agent, session_grant_id=None)]), []]:
+        paths["GET", f"/agents/sessions/{sid}/room/participant-access"] = bad
+        with pytest.raises(ValueError):
+            api.list_room_session_participants(sid)
+    paths["GET", f"/agents/sessions/{sid}/room/participant-access"] = httpx.Response(403, json={"detail": "Denied"})
+    with pytest.raises(APIError) as exc:
+        api.list_room_session_participants(sid)
+    assert exc.value.status_code == 403
+
+
 def test_shared_room_drafts():
     from hypercli import format_room_prompt, unroll_room_prompt
     for case in json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/room-prompt.json").read_text()):

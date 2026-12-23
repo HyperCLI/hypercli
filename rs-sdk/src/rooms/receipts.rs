@@ -16,6 +16,76 @@ fn client(server: &Server) -> HyperCliClient {
 }
 
 #[test]
+fn participant_access_checks_scope_and_rows() {
+    let mut server = Server::new();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let rooms = client.rooms();
+        let child: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/room-access.json")).unwrap();
+        let rid = child["room_id"].as_str().unwrap();
+        let sid = child["session_id"].as_str().unwrap();
+        let mut parent = child.clone();
+        parent["session_id"] = json!(null);
+        parent["participants"][0]["access"] = json!("room");
+        parent["participants"][0]["can_post"] = json!(false);
+        parent["participants"][1]["access"] = json!("room");
+        parent["participants"][1]["can_read"] = json!(false);
+        parent["participants"][1]["session_grant_id"] = json!(null);
+        let path = format!("/agents/rooms/{rid}/participants");
+        let mock = server
+            .mock("GET", path.as_str())
+            .with_body(parent.to_string())
+            .create();
+        let result = rooms
+            .list_room_participants(&rid.replace('-', ""))
+            .await
+            .unwrap();
+        assert_eq!(result.room_id, rid);
+        assert!(!result.participants[1].can_read);
+        mock.assert();
+        parent["room_id"] = json!(sid);
+        let mock = server
+            .mock("GET", path.as_str())
+            .with_body(parent.to_string())
+            .create();
+        assert!(rooms.list_room_participants(rid).await.is_err());
+        mock.assert();
+        assert!(rooms.list_room_participants("bad/path").await.is_err());
+        let path = format!("/agents/sessions/{sid}/room/participant-access");
+        let mock = server
+            .mock("GET", path.as_str())
+            .with_body(child.to_string())
+            .create();
+        let result = rooms.list_room_session_participants(sid).await.unwrap();
+        assert_eq!(result.participants[1].handle, "atlas");
+        mock.assert();
+        let denied = server.mock("GET", path.as_str()).with_status(403).create();
+        assert!(matches!(
+            rooms.list_room_session_participants(sid).await,
+            Err(crate::HyperCliError::Status(reqwest::StatusCode::FORBIDDEN))
+        ));
+        denied.assert();
+        for (pointer, value) in [
+            ("/session_id", json!(rid)),
+            ("/participants/1/room_role", json!("admin")),
+            ("/participants/1/session_grant_id", json!(null)),
+            ("/participants/1/can_read", json!(1)),
+            ("/participants/1", child["participants"][0].clone()),
+        ] {
+            let mut bad = child.clone();
+            *bad.pointer_mut(pointer).unwrap() = value;
+            let mock = server
+                .mock("GET", path.as_str())
+                .with_body(bad.to_string())
+                .create();
+            assert!(rooms.list_room_session_participants(sid).await.is_err());
+            mock.assert();
+        }
+    });
+}
+
+#[test]
 fn child_pages_and_budgets_cannot_fabricate_absence() {
     let mut server = Server::new();
     let client = client(&server);

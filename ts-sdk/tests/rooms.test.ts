@@ -8,6 +8,31 @@ const AGENT_A = '3f6c9a20-1b4d-4e5f-8a7c-2d0e9f1b3a45';
 const AGENT_B = '8d1f2b34-56a7-48b9-9c01-d23e4f5a6b7c';
 const OWNER_ID = '81c2f4e6-7a8b-49c0-b1d2-3e4f5a6b7c8d';
 
+it('reads exact parent and child participant access and rejects invalid projections', async () => {
+  const child = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/room-access.json', import.meta.url), 'utf8'));
+  const [owner, agent] = child.participants;
+  const parent = { ...child, session_id: null, participants: [{ ...owner, access: 'room', can_post: false },
+    { ...agent, access: 'room', can_read: false, session_grant_id: null }] };
+  const get = vi.fn().mockResolvedValueOnce(parent).mockResolvedValueOnce(child);
+  const api = new SessionsAPI({ get });
+  expect(await api.listRoomParticipants(child.room_id.replaceAll('-', ''))).toEqual(parent);
+  expect(await api.listRoomSessionParticipants(child.session_id)).toEqual(child);
+  await expect(api.listRoomParticipants('bad/path')).rejects.toThrow(TypeError);
+  expect(get.mock.calls).toEqual([[`/rooms/${child.room_id}/participants`],
+    [`/sessions/${child.session_id}/room/participant-access`]]);
+  get.mockResolvedValueOnce({ ...parent, room_id: AGENT_A });
+  await expect(api.listRoomParticipants(child.room_id)).rejects.toThrow(TypeError);
+  for (const bad of [null, { ...child, session_id: AGENT_A }, { ...child, participants: [owner, owner] },
+    ...[{ can_read: 1 }, { room_role: 'admin' }, { session_grant_id: null }, { handle: '' }]
+      .map(change => ({ ...child, participants: [{ ...agent, ...change }] }))]) {
+    get.mockResolvedValueOnce(bad);
+    await expect(api.listRoomSessionParticipants(child.session_id)).rejects.toThrow(TypeError);
+  }
+  const denied = new Error('Forbidden');
+  get.mockRejectedValueOnce(denied);
+  await expect(api.listRoomSessionParticipants(child.session_id)).rejects.toBe(denied);
+});
+
 it('addresses grant issue and revoke by the same exact period and session', async () => {
   const post = vi.fn().mockResolvedValueOnce({ id: AGENT_B, revoked_at: null }).mockResolvedValueOnce({ id: AGENT_B, revoked_at: 'closed' });
   const api = new SessionsAPI({ post, get: vi.fn() });

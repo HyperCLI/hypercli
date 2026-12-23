@@ -46,6 +46,7 @@ from .config import (
 from .http import HTTPClient, APIError, _handle_response, request_with_retry
 from .personas import PersonaResolution, _persona_resolution_from_data
 from .room_prompt import _check_room_settings, _text as _room_text
+from .room_access import RoomAccessRoster
 from .room_invitations import (
     RoomInvitation, RoomInvitationList, RoomInvitationSessionGrant, invitation_list, invitation_receipt, invitation_uuid,
 )
@@ -4563,6 +4564,16 @@ class Deployments:
         if cursor is not None:
             params["cursor"] = cursor
         return SessionPage.from_dict(self._get("/sessions", params=params))
+
+    def list_room_participants(self, room_id: str) -> RoomAccessRoster:
+        """List current parent membership as a Room owner or admin."""
+        rid = _context_session_id(room_id)
+        return RoomAccessRoster.from_wire(self._get(f"/rooms/{rid}/participants"), room_id=rid)
+
+    def list_room_session_participants(self, session_id: str) -> RoomAccessRoster:
+        """List current access to one conversation, including observation-only grants."""
+        sid = _context_session_id(session_id)
+        return RoomAccessRoster.from_wire(self._get(f"/sessions/{sid}/room/participant-access"), session_id=sid)
 
     def list_grants(self, resource: Literal["rooms", "sessions"], resource_id: str, cursor: str | None = None) -> list[GrantPeriod]:
         if resource not in ("rooms", "sessions"):

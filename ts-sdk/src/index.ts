@@ -584,6 +584,8 @@ export {
   type RoomAgent,
   type RoomParticipant,
   type RoomParticipants,
+  type RoomAccessRoster,
+  type RoomParticipantAccess,
   type RoomAttachment,
   formatRoomPrompt,
   unrollRoomPrompt,

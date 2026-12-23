@@ -10,6 +10,8 @@ use serde_json::{json, Map, Value};
 
 use crate::{HyperCliClient, HyperCliError};
 
+mod access;
+pub use access::{RoomAccessRoster, RoomParticipantAccess};
 pub(crate) mod invitations;
 #[cfg(test)]
 mod receipts;

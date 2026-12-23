@@ -433,6 +433,29 @@ export interface RoomParticipants {
   participants: RoomParticipant[];
 }
 
+/** Current membership or conversation access; identity is (kind, id). */
+export interface RoomParticipantAccess {
+  kind: 'user' | 'agent';
+  id: string;
+  name: string;
+  handle: string;
+  room_role: 'owner' | 'admin' | 'member';
+  room_grant_id: string;
+  admission_id: string;
+  session_grant_id: string | null;
+  access: 'room' | 'chat' | 'observe';
+  can_read: boolean;
+  can_post: boolean;
+  can_list_grants: boolean;
+}
+
+export interface RoomAccessRoster {
+  room_id: string;
+  session_id: string | null;
+  status: 'live' | 'archived';
+  participants: RoomParticipantAccess[];
+}
+
 /** Explicit multiparty room (docs/MULTIPARTY.md) as the product API reads it. */
 export interface RoomRecord {
   /** Child session UUID. The shared parent is roomId. */
@@ -788,6 +811,38 @@ function contextSessionId(value: string): string {
   const id = typeof value === 'string' && canonicalUuid(value);
   if (!id) throw new TypeError('Invalid session UUID');
   return id;
+}
+
+function roomAccessRoster(data: RoomAccessRoster, id: string, child: boolean): RoomAccessRoster {
+  const canonical = (value: string) => typeof value === 'string' && canonicalUuid(value) === value;
+  if (!canonical(data?.room_id) || data.session_id !== (child ? id : null) ||
+      (child ? data.room_id === id : data.room_id !== id) ||
+      !['live', 'archived'].includes(data.status) || !Array.isArray(data.participants)) {
+    throw new TypeError('Invalid Room participant scope');
+  }
+  const subjects = new Set<string>();
+  const handles = new Set<string>();
+  const participants = data.participants.map(row => {
+    if (!row || !canonical(row.id) || !canonical(row.room_grant_id) || !canonical(row.admission_id) ||
+        typeof row.handle !== 'string' || !row.handle.trim() || typeof row.name !== 'string' || !row.name.trim() ||
+        subjects.has(`${row.kind}:${row.id}`) || handles.has(row.handle) ||
+        !(row.kind === 'user' && ['owner', 'admin', 'member'].includes(row.room_role) ||
+          row.kind === 'agent' && row.room_role === 'member') ||
+        (child ? !(row.access === 'chat' || row.kind === 'agent' && row.access === 'observe') : row.access !== 'room') ||
+        (row.session_grant_id === null ? child && row.room_role !== 'owner' : !child || !canonical(row.session_grant_id)) ||
+        typeof row.can_read !== 'boolean' || (!row.can_read && (child || row.kind === 'user')) ||
+        row.can_list_grants !== (row.room_role !== 'member') ||
+        row.can_post !== (data.status === 'live' && row.access === 'chat')) {
+      throw new TypeError('Invalid Room participant access');
+    }
+    subjects.add(`${row.kind}:${row.id}`);
+    handles.add(row.handle);
+    const { kind, id, handle, name, room_role, room_grant_id, admission_id, session_grant_id,
+      access, can_read, can_post, can_list_grants } = row;
+    return { kind, id, handle, name, room_role, room_grant_id, admission_id, session_grant_id,
+      access, can_read, can_post, can_list_grants };
+  });
+  return { room_id: data.room_id, session_id: data.session_id, status: data.status, participants };
 }
 
 function roomMessageFromWire(row: Record<string, unknown>, sessionId: string, messageId: string): RoomMessage {
@@ -1281,6 +1336,18 @@ export class SessionsAPI {
     const revision = await this.artifactRevision(sessionId, match[1], 1);
     return revision.sessionId === sessionId && revision.artifactId === match[1] && revision.rev === 1 &&
       revision.uri === uri ? revision : null;
+  }
+
+  /** List current parent membership as a Room owner or admin. */
+  async listRoomParticipants(roomId: string): Promise<RoomAccessRoster> {
+    const id = contextSessionId(roomId);
+    return roomAccessRoster(await this.http.get<RoomAccessRoster>(`/rooms/${id}/participants`), id, false);
+  }
+
+  /** List access to one conversation, including observation-only grants. */
+  async listRoomSessionParticipants(sessionId: string): Promise<RoomAccessRoster> {
+    const id = contextSessionId(sessionId);
+    return roomAccessRoster(await this.http.get<RoomAccessRoster>(`/sessions/${id}/room/participant-access`), id, true);
   }
 
   async listGrants(resource: 'rooms'|'sessions', resourceId: string, cursor?: string): Promise<GrantPeriod[]> {

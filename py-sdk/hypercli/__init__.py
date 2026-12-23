@@ -43,6 +43,7 @@ from .voice_transcription import (
     TalkEditResult, TalkSubmission, TalkTerminalFailed, TalkTerminalStopped, TalkUpdate, VoiceTranscriptionSession,
 )
 from .room_prompt import format_room_prompt, unroll_room_prompt
+from .room_access import RoomAccessRoster, RoomParticipantAccess
 from .artifacts import (
     ArtifactInteraction, ArtifactOption, ArtifactReceipt, ArtifactResolutionRequest,
     ArtifactResolutionEvent, ArtifactRevision, ChoiceInteraction, SessionArtifact, TextInteraction,
@@ -255,6 +256,8 @@ __all__ = [
     "RoomAgent",
     "RoomParticipant",
     "RoomParticipants",
+    "RoomAccessRoster",
+    "RoomParticipantAccess",
     "RoomAttachment",
     "RoomAttachmentDelivery",
     "RoomMessage",
