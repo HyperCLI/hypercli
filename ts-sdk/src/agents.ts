@@ -1407,8 +1407,6 @@ export function supportsBuzzRuntime(runtime: string | null | undefined): runtime
 
 export interface RuntimeAuthMethod {
   id: string;
-  name: string;
-  description: string;
   kind: string;
   command: string[];
   metadata: Record<string, unknown>;
@@ -1714,40 +1712,6 @@ export function canonicalDeploymentName(displayName: string, identity: string): 
   while (base.endsWith('-')) base = base.slice(0, -1);
   if (base.length < 2) base = 'buzz';
   return `${base}-${suffix}`;
-}
-
-/** Seconds a hosted Agent must have been in STOPPING before an owner DELETE is worth offering. */
-export const AGENT_STOPPING_DELETE_OFFER_SECONDS = 300;
-
-const AGENT_DELETE_OFFERED_STATES: ReadonlySet<AgentState> = new Set([
-  'STOPPED',
-  'FAILED',
-  'ARCHIVED',
-  'NO_NAMESPACE',
-]);
-
-/**
- * Whether an owner DELETE is worth offering for this Agent. Presentation only:
- * never permission, and never a promise that the DELETE succeeds. The Backend
- * admits every DELETE and Lagoon decides one from STOPPING, refusing it for as
- * long as the Agent owner or its Namespace remains, whatever the age.
- *
- * STOPPED, FAILED, ARCHIVED and NO_NAMESPACE keep their ordinary delete
- * eligibility. A hosted STOPPING Agent is offered only once `sinceSeconds`
- * reaches {@link AGENT_STOPPING_DELETE_OFFER_SECONDS}; below that a healthy
- * stop is usually still in progress. Runner-placed Agents are offered only for
- * STOPPED, and a hosted STOPPING Agent with unknown age is never offered.
- */
-export function isAgentDeleteOfferable(
-  agent: Pick<AgentStateFields, 'state' | 'runner' | 'sinceSeconds'>,
-): boolean {
-  const state = String(agent.state ?? '').toUpperCase();
-  const hosted = agent.runner === null || agent.runner === undefined;
-  if (state === 'STOPPED') return true;
-  if (!hosted) return false;
-  if (state !== 'STOPPING') return AGENT_DELETE_OFFERED_STATES.has(state);
-  return typeof agent.sinceSeconds === 'number'
-    && agent.sinceSeconds >= AGENT_STOPPING_DELETE_OFFER_SECONDS;
 }
 
 export type DeploymentMetaObservedState = 'RUNNING' | 'STOPPED';
@@ -3354,8 +3318,6 @@ const RUNTIME_AUTH_CONFIG: Record<CodingAgentRuntime, RuntimeAuthConfig> = {
     logoutCommand: ['codex', 'logout'],
     nativeMethods: [{
       id: 'device',
-      name: 'Device authentication',
-      description: 'Authenticate Codex with a device code.',
       kind: 'native',
       command: ['codex', 'login', '--device-auth'],
       metadata: {},
@@ -3366,9 +3328,9 @@ const RUNTIME_AUTH_CONFIG: Record<CodingAgentRuntime, RuntimeAuthConfig> = {
     statusCommand: ['claude', 'auth', 'status', '--json'],
     logoutCommand: ['claude', 'auth', 'logout'],
     nativeMethods: [
-      { id: 'claude-ai', name: 'Claude.ai', description: '', kind: 'native', command: ['claude', 'auth', 'login', '--claudeai'], metadata: {} },
-      { id: 'console', name: 'Anthropic Console', description: '', kind: 'native', command: ['claude', 'auth', 'login', '--console'], metadata: {} },
-      { id: 'sso', name: 'Enterprise SSO', description: '', kind: 'native', command: ['claude', 'auth', 'login', '--sso'], metadata: {} },
+      { id: 'claude-ai', kind: 'native', command: ['claude', 'auth', 'login', '--claudeai'], metadata: {} },
+      { id: 'console', kind: 'native', command: ['claude', 'auth', 'login', '--console'], metadata: {} },
+      { id: 'sso', kind: 'native', command: ['claude', 'auth', 'login', '--sso'], metadata: {} },
     ],
   },
   goose: {
@@ -3546,8 +3508,6 @@ export class RuntimeAuthClient {
     if (this.agent.runtime === 'opencode' && discovered.length === 0) {
       discovered.push({
         id: 'provider',
-        name: 'Provider login',
-        description: '',
         kind: 'native',
         command: ['opencode', 'auth', 'login'],
         metadata: {},

@@ -25,7 +25,6 @@ import {
   APIError,
   applySessionReactionOperation,
   newerSessionMessageMeta,
-  sessionReactionDisplay,
   getAgentsApiBaseUrl,
   type Agent,
   type AgentCapturedLogsEvent,
@@ -2402,6 +2401,10 @@ async function cmdInference(ctx: CommandContext, args: string[]): Promise<void> 
 // ---------------------------------------------------------------------------
 // help + dispatch
 // ---------------------------------------------------------------------------
+
+function sessionReactionDisplay(key: string): string {
+  return key.startsWith('unicode:') ? key.slice('unicode:'.length) : `Custom reaction ${key.slice('custom:'.length)}`;
+}
 
 async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number | void> {
   const parsed = parseCommandArgs(args, { ...sessionIdOptions,

@@ -53,8 +53,9 @@ construction, publication, preview, and complete interaction examples.
 
 ## Rooms
 
-`formatRoomPrompt` formats a complete draft; `unrollRoomPrompt` keeps raw
-Markdown unless the guided fields round-trip exactly. Inspect `prompt` and
+Send user-authored `prompt` text unchanged, or supply the legacy `purpose`,
+`style` and `rules` fields separately. A write cannot combine the two forms.
+Inspect `prompt` and
 the conflict flag (`prompt_conflict` on the parent, `promptConflict` on the
 session view) when present. See [Room write compatibility](/cli/commands/rooms#room-write-compatibility)
 before sending `prompt`; reads never require an automatic rewrite.

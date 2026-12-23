@@ -265,10 +265,6 @@ export function applySessionReactionOperation<T extends AcpSessionMessage>(rows:
   return next;
 }
 
-export function sessionReactionDisplay(key: string): string {
-  return key.startsWith('unicode:') ? key.slice('unicode:'.length) : `Custom reaction ${key.slice('custom:'.length)}`;
-}
-
 /** One `session_messages` row (backend `SessionMessage`): the durable full-fidelity truth for a session. */
 export interface AcpSessionMessage {
   /** Stable platform history identity; never an ACP wire field. */
@@ -417,8 +413,6 @@ export interface RoomUser {
   name: string;
   role: 'owner' | 'user';
 }
-
-export { formatRoomPrompt, unrollRoomPrompt, type RoomPromptDraft } from './room-prompt.js';
 
 export interface RoomParticipant {
   kind: 'user' | 'agent';

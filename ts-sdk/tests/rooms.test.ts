@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { formatRoomPrompt, SessionsAPI, unrollRoomPrompt, type RoomUpdateOptions } from '../src/sessions.js';
+import { SessionsAPI, type RoomUpdateOptions } from '../src/sessions.js';
 import { HTTPClient } from '../src/http.js';
 
 const ROOM_ID = '2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31';
@@ -149,22 +149,22 @@ function messageRow(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
-describe('user-authored room drafts', () => {
-  it('matches shared 084 formatting and lossless reopen vectors', () => {
+describe('user-authored room settings', () => {
+  it('transports the shared 084 prompt vectors byte-for-byte', async () => {
     const fixtures = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/room-prompt.json', import.meta.url), 'utf8'));
-    for (const { draft, prompt, raw } of fixtures) {
-      if (draft) expect(formatRoomPrompt(draft)).toBe(prompt);
-      const reopened = unrollRoomPrompt(prompt);
-      expect('prompt' in reopened).toBe(!!raw);
-      expect(formatRoomPrompt(reopened)).toBe(prompt);
+    const patch = vi.fn();
+    const api = new SessionsAPI({ get: vi.fn(), patch });
+    for (const { prompt } of fixtures) {
+      patch.mockResolvedValueOnce({ id: OWNER_ID, session_id: null, token_limit: null, agent_turn_limit: null, prompt });
+      expect((await api.updateRoomParent(OWNER_ID, { prompt })).prompt).toBe(prompt);
+      expect(patch).toHaveBeenLastCalledWith(`/rooms/${OWNER_ID}`, { prompt });
     }
   });
 
-  it.each(['\0', '\ud800', '\udfff'])('rejects invalid text before formatting or dispatch: %j', async text => {
+  it.each(['\0', '\ud800', '\udfff'])('rejects invalid text before dispatch: %j', async text => {
     const post = vi.fn(), patch = vi.fn();
     const api = new SessionsAPI({ get: vi.fn(), post, patch });
-    expect(() => formatRoomPrompt({ rules: [text] })).toThrow(/Room/);
-    expect(() => unrollRoomPrompt(text)).toThrow(/Room/);
+    await expect(api.createRoom([], { rules: [text] })).rejects.toThrow(/Room/);
     await expect(api.createRoom([], { prompt: text })).rejects.toThrow(/Room/);
     await expect(api.createRoom([AGENT_A], { firstMessage: text })).rejects.toThrow(/Room/);
     await expect(api.updateRoom('p', { style: text })).rejects.toThrow(/Room/);
@@ -173,46 +173,14 @@ describe('user-authored room drafts', () => {
     expect(post).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
   });
-  it('distinguishes omitted raw input from an explicit empty prompt', () => {
-    const text: string = formatRoomPrompt({ prompt: undefined, purpose: 'actual text' });
-    expect(text).toBe('## Purpose\nactual text');
-    expect(formatRoomPrompt({ prompt: '', style: undefined })).toBe('');
-    // @ts-expect-error The two input modes must also be exclusive for typed callers.
-    expect(() => formatRoomPrompt({ prompt: '', purpose: 'actual text' })).toThrow(/prompt/);
-    // @ts-expect-error Only strings are valid raw Markdown.
-    expect(() => formatRoomPrompt({ prompt: null })).toThrow(/prompt/);
-  });
-
-  it.each([{ prompt: 'raw', style: '' }, { prompt: '', rules: [] }, { prompt: 42 }])(
-    'rejects malformed or mixed raw input from JS: %j', input => {
-      expect(() => formatRoomPrompt(JSON.parse(JSON.stringify(input)))).toThrow(/prompt/);
+  it.each([{ prompt: 'raw', style: '' }, { prompt: '', rules: [] }, { prompt: 42 }, { prompt: null }])(
+    'rejects malformed or mixed raw input from JS: %j', async input => {
+      const post = vi.fn();
+      const api = new SessionsAPI({ get: vi.fn(), post });
+      await expect(api.createRoom([], JSON.parse(JSON.stringify(input)))).rejects.toThrow(/prompt/);
+      expect(post).not.toHaveBeenCalled();
     },
   );
-
-  it('preserves the bytes when a literal heading also matches a canonical separator', () => {
-    const text = formatRoomPrompt({ purpose: 'One\n\n## Style\nTwo' });
-    expect(text).toBe(formatRoomPrompt({ purpose: 'One', style: 'Two' }));
-    expect(formatRoomPrompt(unrollRoomPrompt(text))).toBe(text);
-  });
-
-  it('orders only populated sections and retains user text inside them', () => {
-    const text = '## Purpose\n調査\n\n  notes\n\n## Style\nBrief\n\n## Rules\n- One\n- Two';
-    const draft = { purpose: '調査\n\n  notes', style: 'Brief', rules: ['One', 'Two'] };
-    expect(formatRoomPrompt({ ...draft, purpose: '調査\r\n\r\n  notes', rules: 'One\r\n \r\nTwo' })).toBe(text);
-    expect(unrollRoomPrompt(text)).toEqual(draft);
-    expect(formatRoomPrompt({ purpose: ' ', rules: ['\t'], style: 'Brief' })).toBe('## Style\nBrief');
-    expect(formatRoomPrompt({ purpose: '\n', style: '', rules: [] })).toBe('');
-    expect(formatRoomPrompt(unrollRoomPrompt(''))).toBe('');
-  });
-
-  it.each([
-    '  # Raw\r\n## Purpose\r\nx\r\n', '## Rules\n1. One', '## Rules\n- One\ncontinuation',
-    '## Purpose\nx\n\n## Purpose\ny', '## Style\nx\n\n## Purpose\ny', '## Purpose\nx\n## Style\ny',
-    '## Purpose\nx\n\n## Other\ny', '## Purpose\n```\n\n## Style\ny\n```', '## Purpose\nx\n',
-  ])('keeps noncanonical or ambiguous Markdown raw: %j', prompt => {
-    expect(unrollRoomPrompt(prompt)).toEqual({ prompt });
-    expect(formatRoomPrompt({ prompt })).toBe(prompt);
-  });
 });
 
 describe('explicit room creation and readback', () => {

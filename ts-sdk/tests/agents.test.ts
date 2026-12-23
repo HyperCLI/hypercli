@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AGENT_RUNTIME_INACTIVE_STATES,
-  AGENT_STOPPING_DELETE_OFFER_SECONDS,
   AGENT_TRANSITIONAL_STATES,
   Agent,
   CANONICAL_AGENT_STATES,
@@ -16,7 +15,6 @@ import {
   launchConfigHasDesktop,
   attachSlackRelayAgent,
   getSlackInstallStatus,
-  isAgentDeleteOfferable,
   isAgentRuntimeInactiveState,
   isAgentTransitionalState,
   listSlackDirectoryConversations,
@@ -2126,56 +2124,6 @@ describe('Agents SDK', () => {
     expect(agent.sinceSeconds).toBe(expected);
     expect(Agent.fromDict({ id: 'bare', user_id: 'user-456', state: 'STOPPING' }).sinceSeconds).toBeNull();
   });
-
-  it('offers Delete on hosted STOPPING at the exact 300s boundary and never below it', () => {
-    expect(AGENT_STOPPING_DELETE_OFFER_SECONDS).toBe(300);
-    const hostedStopping = (sinceSeconds: number | null) => ({ state: 'STOPPING', runner: null, sinceSeconds });
-
-    expect(isAgentDeleteOfferable(hostedStopping(299))).toBe(false);
-    expect(isAgentDeleteOfferable(hostedStopping(299.999))).toBe(false);
-    expect(isAgentDeleteOfferable(hostedStopping(300))).toBe(true);
-    expect(isAgentDeleteOfferable(hostedStopping(3600))).toBe(true);
-    // Unknown age is never offered, whatever the spelling.
-    expect(isAgentDeleteOfferable(hostedStopping(null))).toBe(false);
-    expect(isAgentDeleteOfferable({ state: 'STOPPING', runner: null })).toBe(false);
-  });
-
-  it('never offers Delete for a runner-placed STOPPING Agent, however old', () => {
-    const runner = { tags: ['linux'], runnerId: 'ab72fe95-8821-40ab-978c-158890c162aa' };
-
-    expect(isAgentDeleteOfferable({ state: 'STOPPING', runner, sinceSeconds: 3600 })).toBe(false);
-  });
-
-  it.each(['FAILED', 'NO_NAMESPACE', 'ARCHIVED'])(
-    'never offers Delete for a runner-placed %s Agent',
-    (state) => {
-      const runner = { tags: ['linux'], runnerId: 'ab72fe95-8821-40ab-978c-158890c162aa' };
-
-      expect(isAgentDeleteOfferable({ state, runner, sinceSeconds: 7200 })).toBe(false);
-    },
-  );
-
-  it('offers Delete for a runner-placed STOPPED Agent', () => {
-    const runner = { tags: ['linux'], runnerId: 'ab72fe95-8821-40ab-978c-158890c162aa' };
-
-    expect(isAgentDeleteOfferable({ state: 'STOPPED', runner, sinceSeconds: null })).toBe(true);
-  });
-
-  it.each(['STOPPED', 'FAILED', 'ARCHIVED', 'NO_NAMESPACE'])(
-    'keeps ordinary delete eligibility for %s regardless of age',
-    (state) => {
-      expect(isAgentDeleteOfferable({ state, runner: null, sinceSeconds: null })).toBe(true);
-      expect(isAgentDeleteOfferable({ state, runner: null, sinceSeconds: 0 })).toBe(true);
-      expect(isAgentDeleteOfferable({ state: state.toLowerCase(), runner: null, sinceSeconds: 7200 })).toBe(true);
-    },
-  );
-
-  it.each(['CREATING', 'STARTING', 'RESTORING', 'RUNNING', 'ARCHIVING', 'DELETED', 'FUTURE_SERVER_STATE'])(
-    'never offers Delete for %s',
-    (state) => {
-      expect(isAgentDeleteOfferable({ state, runner: null, sinceSeconds: 99999 })).toBe(false);
-    },
-  );
 
   it.each([
     ['ARCHIVING', true, false, false],

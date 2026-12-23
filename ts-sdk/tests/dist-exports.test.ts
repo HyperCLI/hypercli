@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
@@ -24,6 +25,60 @@ beforeAll(() => {
 // moves ahead without a rebuild, apps and their test suites silently run
 // stale code (missing exports, old behavior). This guard fails loudly.
 describe('dist export parity', () => {
+  it('compiles the published transport types without presentation fields', () => {
+    execFileSync(process.execPath, [fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
+      '--noEmit', '--strict', '--skipLibCheck', '--module', 'NodeNext', '--target', 'ES2022',
+      'tests/transport-surface.mts'], { cwd: sdkRoot, stdio: 'inherit' });
+  });
+
+  it('keeps display helpers and draft types out of public entries and declarations', async () => {
+    const removed = ['AGENT_STOPPING_DELETE_OFFER_SECONDS', 'isAgentDeleteOfferable', 'sessionReactionDisplay',
+      'formatRoomPrompt', 'unrollRoomPrompt', 'RoomPromptDraft', 'RoomPromptInput'];
+    for (const target of Object.values(pkg.exports)) {
+      if (typeof target === 'string') continue; // Artifact catalog JSON.
+      const entry = 'node' in target ? target.node : target;
+      const exports = await import(resolve(sdkRoot, entry.import));
+      for (const name of removed) expect(exports, entry.import).not.toHaveProperty(name);
+      const declaration = readFileSync(resolve(sdkRoot, entry.types), 'utf8');
+      expect(declaration, entry.types).not.toMatch(new RegExp(`\\b(${removed.join('|')})\\b`));
+    }
+    for (const module of ['sessions', 'room-prompt']) {
+      const declaration = readFileSync(resolve(sdkRoot, `dist/${module}.d.ts`), 'utf8');
+      for (const name of removed) expect(declaration, module).not.toContain(name);
+    }
+  });
+
+  it('retains ordered key permissions and connector configuration without display copy', async () => {
+    const root = await import('../dist/index.js');
+    const browser = await import('../dist/browser.js');
+    const keys = await import('../dist/keys.js');
+    const families = ['api', 'user', 'jobs', 'renders', 'files', 'agents', 'models', 'voice', 'flow'];
+    for (const entry of [root, browser, keys]) {
+      expect(entry.API_KEY_BASELINE_FAMILIES).toEqual(families.map(key => ({
+        key, allowed: ['models', 'voice', 'flow'].includes(key) ? ['none', '*'] : ['none', 'self', '*'],
+      })));
+    }
+    for (const entry of [root, browser]) {
+      expect(Object.keys(entry.CHAT_INTEGRATIONS)).toEqual(['slack', 'buzz', 'teams', 'telegram']);
+      for (const config of Object.values(entry.CHAT_INTEGRATIONS)) {
+        expect(Object.keys(config).sort()).toEqual(['defaults', 'fields', 'secrets']);
+      }
+    }
+  });
+
+  it('returns native runtime method data without sign-in copy', async () => {
+    const { Agent } = await import('../dist/agents.js');
+    for (const [runtime, ids] of Object.entries({
+      codex: ['device'], 'claude-code': ['claude-ai', 'console', 'sso'], opencode: ['provider'],
+    })) {
+      const methods = await Agent.fromDict({ id: 'a', runtime, state: 'RUNNING' }).auth.methods();
+      expect(methods.map(method => method.id)).toEqual(ids);
+      for (const method of methods) {
+        expect(Object.keys(method).sort()).toEqual(['command', 'id', 'kind', 'metadata']);
+        expect(method.command.length).toBeGreaterThan(0);
+      }
+    }
+  });
   it('exports the Node-only host clients through the published subpath', async () => {
     const hosts = await import('@hypercli.com/sdk/hosts');
     expect(typeof hosts.HostPublisher.register).toBe('function');

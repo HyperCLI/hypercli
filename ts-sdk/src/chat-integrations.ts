@@ -3,25 +3,21 @@
  */
 export const CHAT_INTEGRATIONS = {
   slack: {
-    name: 'Slack',
     fields: ['SLACK_MODE', 'SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'SLACK_SIGNING_SECRET'],
     secrets: ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'SLACK_SIGNING_SECRET'],
     defaults: { SLACK_MODE: 'socket' },
   },
   buzz: {
-    name: 'Buzz',
     fields: ['BUZZ_RELAY_URL', 'BUZZ_PRIVATE_KEY', 'BUZZ_AUTH_TAG'],
     secrets: ['BUZZ_PRIVATE_KEY', 'BUZZ_AUTH_TAG'],
     defaults: {},
   },
   teams: {
-    name: 'Microsoft Teams',
     fields: ['TEAMS_APP_ID', 'TEAMS_APP_SECRET', 'TEAMS_TENANT_ID', 'TEAMS_TRUSTED_SERVICE_BASES'],
     secrets: ['TEAMS_APP_SECRET'],
     defaults: {},
   },
   telegram: {
-    name: 'Telegram',
     fields: ['TELEGRAM_MODE', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_URL', 'TELEGRAM_WEBHOOK_SECRET'],
     secrets: ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET'],
     defaults: { TELEGRAM_MODE: 'polling' },

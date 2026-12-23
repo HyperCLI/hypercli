@@ -392,6 +392,21 @@ function asDeployments(client: HyperCLI): MockDeployments {
 
 const sessionId = '58387b0b-d4aa-43b3-875c-888750d43c57';
 
+it('formats Unicode and custom reactions in the messages table without exposing receipts', async () => {
+  const sessions = {
+    getSession: vi.fn().mockResolvedValue({ participants: [] }),
+    getMessages: vi.fn().mockResolvedValue({
+      items: [{ ...reactionFixture.row, sessionId, meta: reactionFixture.event.meta }],
+    }),
+  };
+  const { ctx } = makeCtx({ sessions } as unknown as HyperCLI, 'table');
+  await agents.run(ctx, ['messages', sessionId]);
+  expect(stdout()).toContain('👍: 2');
+  expect(stdout()).toContain('Custom reaction teams:reaction:heart: ?');
+  expect(stdout()).toContain('actors incomplete');
+  expect(stdout()).not.toContain('private-native-receipt');
+});
+
 it('rejects removed --first-human flag on messages before constructing a client', async () => {
   vi.stubEnv('HYPER_SESSION_ID', sessionId);
   const { ctx, clientFactory } = makeCtx(fakeClient(), 'json');
