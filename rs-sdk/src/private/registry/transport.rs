@@ -123,6 +123,18 @@ impl Registry {
         )
     }
 
+    /// End an automatic request account-wide before signed approval, even after a reply.
+    pub fn dismiss_pairing_intent(&self, id: Uuid) -> Result<Uuid> {
+        if !matches!(id.as_fields().2, 0x8087 | 0x8088) {
+            return Err(Error::Invalid("Invalid automatic pairing ID".into()));
+        }
+        let receipt = self.send(Method::POST, &format!("/keys/pairing/{id}/dismiss"), None)?;
+        if receipt["pairing_id"] != id.to_string() {
+            return Err(invalid());
+        }
+        Ok(id)
+    }
+
     pub fn cancel_reply(&self, id: Uuid, body: Value) -> Result<Value> {
         self.send(
             Method::POST,

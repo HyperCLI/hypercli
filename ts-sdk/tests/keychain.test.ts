@@ -230,6 +230,35 @@ describe('Keychain SDK', () => {
     });
   });
 
+  describe('dismissing an automatic pairing request', () => {
+    const runner = 'aaaaaaaa-bbbb-8087-8ddd-eeeeeeeeeeee';
+    const cli = 'bbbbbbbb-cccc-8088-8ddd-eeeeeeeeeeee';
+
+    it.each([runner, cli])('sends only the ID once for %s', async id => {
+      const { signal } = new AbortController();
+      const post = vi.fn().mockResolvedValue({ pairing_id: id });
+      const api = new KeychainAPI(httpMock({ post }));
+      expect(await api.dismissPairingIntent(id, { signal })).toStrictEqual({ pairing_id: id });
+      expect(post.mock.calls).toEqual([
+        [`/keys/pairing/${id}/dismiss`, undefined, { singleTransmission: true, trace: false, signal }],
+      ]);
+    });
+
+    it('rejects invalid IDs before sending and never infers success from errors or mismatched receipts', async () => {
+      const error = new Error('lost receipt');
+      const post = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce({}).mockResolvedValueOnce({ pairing_id: cli });
+      const api = new KeychainAPI(httpMock({ post }));
+      for (const id of [runner.replace('8087', '4087'), `${cli}/cancel`]) {
+        await expect(api.dismissPairingIntent(id)).rejects.toThrow();
+      }
+      expect(post).not.toHaveBeenCalled();
+      await expect(api.dismissPairingIntent(runner)).rejects.toBe(error);
+      await expect(api.dismissPairingIntent(runner)).rejects.toThrow();
+      await expect(api.dismissPairingIntent(runner)).rejects.toThrow();
+      expect(post).toHaveBeenCalledTimes(3);
+    });
+  });
+
   describe('cancelling an automatic pairing response', () => {
     const runner = 'aaaaaaaa-bbbb-8087-8ddd-eeeeeeeeeeee';
     const cli = 'bbbbbbbb-cccc-8088-8ddd-eeeeeeeeeeee';

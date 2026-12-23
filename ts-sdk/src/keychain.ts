@@ -111,7 +111,7 @@ const pairingRead = { trace: false, redirect: 'error', retries: 1, cache: 'no-st
 
 type PairingReply = { applicant: PairingIntent['exchange_line']; response: PairingExchange };
 
-function pairingPath(id: string, action: 'response' | 'cancel'): string {
+function pairingPath(id: string, action: 'response' | 'cancel' | 'dismiss'): string {
   if (!/^[\da-f]{8}-[\da-f]{4}-808[78]-[\da-f]{4}-[\da-f]{12}$/i.test(id)) {
     throw new Error('Invalid automatic pairing ID.');
   }
@@ -506,6 +506,17 @@ export class KeychainAPI {
   async replyToPairing(id: string, reply: PairingReply):
     Promise<{ pairing_id: string }> {
     return this.http.post(pairingPath(id, 'response'), reply, pairingWrite);
+  }
+
+  /** End an automatic request account-wide before signed approval, even after a reply. */
+  async dismissPairingIntent(id: string, options: { signal?: AbortSignal } = {}): Promise<{ pairing_id: string }> {
+    const data = await this.http.post<unknown>(pairingPath(id, 'dismiss'), undefined,
+      { ...pairingWrite, signal: options.signal });
+    const pairingId = stringField(asRecord(data), 'pairing_id');
+    if (pairingId !== id.toLowerCase()) {
+      throw new Error('The registry did not confirm the pairing dismissal.');
+    }
+    return { pairing_id: pairingId };
   }
 
   /** Cancel only the answered exchange. A lost receipt leaves the outcome unknown. */

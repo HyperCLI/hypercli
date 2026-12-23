@@ -291,3 +291,35 @@ fn request_discovery_requires_a_unique_choice_and_does_not_log_error_bodies() {
     assert!(error.contains("403") && !error.contains("private marker"));
     denial.assert();
 }
+
+#[test]
+fn dismiss_automatic_intent_once_by_id() {
+    let mut server = mockito::Server::new();
+    let client = Registry::new(server.url().parse().unwrap(), "example".into()).unwrap();
+    assert!(client.dismiss_pairing_intent(Uuid::new_v4()).is_err());
+    for (profile, status, valid) in [
+        ("8087", 200, true),
+        ("8088", 200, true),
+        ("8087", 200, false),
+        ("8088", 409, false),
+        ("8087", 503, false),
+    ] {
+        let id = Uuid::parse_str(&format!("aaaaaaaa-bbbb-{profile}-8ddd-eeeeeeeeeeee")).unwrap();
+        let receipt = if valid { id } else { Uuid::new_v4() };
+        let request = server
+            .mock("POST", format!("/keys/pairing/{id}/dismiss").as_str())
+            .match_body("")
+            .with_status(status)
+            .with_body(format!(r#"{{"pairing_id":"{receipt}"}}"#))
+            .expect(1)
+            .create();
+        let result = client.dismiss_pairing_intent(id);
+        if valid {
+            assert_eq!(result.unwrap(), id);
+        } else {
+            assert!(result.is_err());
+        }
+        request.assert();
+        request.remove();
+    }
+}
