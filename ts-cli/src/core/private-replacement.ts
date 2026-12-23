@@ -10,7 +10,7 @@ function refuse(): never {
   throw new CliError('Cannot confirm keychain replacement. Check the account and pending custody before retrying.');
 }
 
-function device(view: KeychainAuditView, key: private_.KeySetPublic) {
+export function cliDevice(view: KeychainAuditView, key: private_.KeySetPublic) {
   const rows = view.key_sets.filter(r => r.sig_kid === key.sig_kid || r.wrap_kid === key.wrap_kid ||
     r.sig_pk === key.sig_pk || r.wrap_pk === key.wrap_pk);
   if (!rows.length) return;
@@ -39,22 +39,28 @@ function checked(path: string) {
 export async function renewCustody(path: string, api: KeychainAPI, view: KeychainAuditView,
   replace: boolean, original?: PrivateCustody) {
   const pending = `${path}.pending`;
-  const old = original && device(view, original.public);
+  const old = original && cliDevice(view, original.public);
   const staged = existsSync(pending);
   if (!staged && !replace && (!old || old.revoked_at === null)) return;
+  if (process.platform === 'win32') {
+    throw new CliError('Use the native Rust CLI for owner-only replacement custody on Windows.');
+  }
   if (original && (!old || readCustody(path).public.sig_kid !== original.public.sig_kid ||
       readCustody(path).public.wrap_kid !== original.public.wrap_kid)) refuse();
   const previous = original && checked(path);
   const live = view.generations.filter(g => g.invalidated_at === null);
-  const uid = old?.generation_uid ?? (!original && live.length === 1 ? live[0].uid : undefined);
+  const existing = staged ? JSON.parse(checked(pending)) : undefined;
+  const uid = existing?.predecessor ?? old?.generation_uid ?? (!original && live.length === 1 ? live[0].uid : undefined);
+  const anchors = view.generations.filter(g => g.uid === uid);
+  if (typeof uid !== 'string' || !FULL_UUID.test(uid) || anchors.length !== 1 ||
+      anchors[0].generation < 1 || (old && old.generation_uid !== uid) || (!original && existsSync(path))) refuse();
+  const [anchor] = anchors;
+  const ready = !view.generations.some(g => g.generation > anchor.generation) &&
+    (replace ? live.length === 1 && live[0] === anchor && (!old || old.revoked_at === null)
+      : !live.length && Number.isFinite(Date.parse(old?.revoked_at ?? '')) &&
+        Number.isFinite(Date.parse(anchor.invalidated_at ?? '')));
   if (!staged) {
-    if (!uid || !FULL_UUID.test(uid) || (!original && existsSync(path))) refuse();
-    const anchors = view.generations.filter(g => g.uid === uid);
-    if (anchors.length !== 1 || anchors[0].generation < 1 ||
-        view.generations.some(g => g.generation > anchors[0].generation)) refuse();
-    if (replace ? live.length !== 1 || live[0].uid !== uid || (old && old.revoked_at !== null)
-      : live.length || !Number.isFinite(Date.parse(old?.revoked_at ?? '')) ||
-        !Number.isFinite(Date.parse(anchors[0].invalidated_at ?? ''))) refuse();
+    if (!ready) refuse();
     const set = private_.generateKeySet();
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(pending, JSON.stringify({
@@ -62,24 +68,21 @@ export async function renewCustody(path: string, api: KeychainAPI, view: Keychai
       view: { members: [], p0_generation: 0 }, public: private_.keySetPublic(set),
       predecessor: uid, previous: original?.public.sig_kid ?? null, replace,
     }), { mode: 0o600, flag: 'wx', flush: true });
-    syncDirectory(path);
   }
   const raw = checked(pending);
   const intent = JSON.parse(raw);
   const fresh = readCustody(pending);
-  const anchors = view.generations.filter(g => g.uid === intent.predecessor);
   if (!Array.isArray(intent.view?.members) || intent.view.members.length ||
       intent.view.p0_generation !== 0 || intent.view.p0_kid != null ||
-      intent.replace !== replace || intent.previous !== (original?.public.sig_kid ?? null) ||
-      !FULL_UUID.test(intent.predecessor) || anchors.length !== 1 || anchors[0].generation < 1 ||
-      (old && old.generation_uid !== intent.predecessor) || fresh.public.sig_kid === intent.previous) refuse();
-  const [anchor] = anchors;
+      (intent.replace !== replace && !(intent.replace === true && !replace && old?.revoked_at)) ||
+      intent.previous !== (original?.public.sig_kid ?? null) ||
+      intent.predecessor !== uid || fresh.public.sig_kid === intent.previous) refuse();
   let expectedId;
-  if (!device(view, fresh.public)) {
-    if (view.generations.some(g => g.generation > anchor.generation) ||
-        (replace ? live.length !== 1 || live[0] !== anchor || (old && old.revoked_at !== null)
-          : live.length || !Number.isFinite(Date.parse(old?.revoked_at ?? '')) ||
-            !Number.isFinite(Date.parse(anchor.invalidated_at ?? '')))) refuse();
+  if (!cliDevice(view, fresh.public)) {
+    if (!ready) refuse();
+    const fd = openSync(pending, 'r');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    syncDirectory(path);
     const body = { ...fresh.public, label: `cli@${hostname()}`.slice(0, 128),
       admission_sig: private_.signProofOfPossession(fresh.keySet) };
     const receipt = replace ? await api.replace({ ...body, expected_generation_uid: anchor.uid })
@@ -89,7 +92,7 @@ export async function renewCustody(path: string, api: KeychainAPI, view: Keychai
     expectedId = receipt.key_set_id;
     view = await api.auditView({ pairing: true });
   }
-  const active = device(view, fresh.public);
+  const active = cliDevice(view, fresh.public);
   const current = view.generations.filter(g => g.invalidated_at === null);
   const prior = view.generations.filter(g => g.uid === anchor.uid);
   if (prior.length !== 1 || prior[0].generation !== anchor.generation ||
@@ -97,7 +100,7 @@ export async function renewCustody(path: string, api: KeychainAPI, view: Keychai
       current.length !== 1 || current[0].generation !== anchor.generation + 1 ||
       !FULL_UUID.test(current[0].uid) || !active || active.revoked_at !== null ||
       active.generation_uid !== current[0].uid || (expectedId !== undefined && expectedId !== active.key_set_id) ||
-      (original && !device(view, original.public)?.revoked_at) ||
+      (original && !cliDevice(view, original.public)?.revoked_at) ||
       checked(pending) !== raw || (original ? checked(path) !== previous : existsSync(path))) refuse();
   renameSync(pending, path);
   syncDirectory(path);

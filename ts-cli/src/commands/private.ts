@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { APIError, KeychainAPI, private_ } from '@hypercli.com/sdk';
 import { approvePairing, requestPairing } from '../core/private-pairing.js';
-import { renewCustody } from '../core/private-replacement.js';
+import { cliDevice, renewCustody } from '../core/private-replacement.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import type { CommandContext } from '../core/types.js';
@@ -138,14 +138,10 @@ async function createOwner(ctx: CommandContext, replace: boolean) {
   const { custody } = ensurePrivateCustody(path);
   const identity = custody.public;
   const lookup = (view: typeof before) => {
-    const matches = view.key_sets.filter(row =>
-      row.sig_kid === identity.sig_kid || row.wrap_kid === identity.wrap_kid ||
-      row.sig_pk === identity.sig_pk || row.wrap_pk === identity.wrap_pk);
-    if (!matches.length) return;
-    const [row] = matches;
+    const row = cliDevice(view, identity);
+    if (!row) return;
     const live = view.generations.filter(anchor => anchor.invalidated_at === null);
-    if (matches.length !== 1 || row.kind !== 'cli' || row.p0 || row.runner_id !== null ||
-        !FULL_UUID.test(row.key_set_id) || !registeredCustody(matches, identity) ||
+    if (row.revoked_at !== null || (row.generation_uid && row.generation_uid !== live[0]?.uid) ||
         live.length !== 1 || live[0].generation < 1) {
       throw new CliError('Cannot confirm an active CLI registration for this custody.');
     }

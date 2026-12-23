@@ -69,6 +69,11 @@ and repeat the same command with the same account. The CLI checks the staged
 identity before sending another request. Once installed, no backup remains.
 **Repeating the confirmed command after installation starts another replacement.**
 
+If replacement was refused and you then reset the account separately, run
+plain `hyper private create` to finish registration. On Windows, use the
+native Rust CLI for replacement and post-reset renewal. The TypeScript CLI
+cannot enforce owner-only permissions for staged keys on Windows.
+
 ## Reset the account keychain
 
 **This is irreversible.** `hyper private reset --yes` revokes the current
