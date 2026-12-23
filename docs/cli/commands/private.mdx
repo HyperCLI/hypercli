@@ -37,7 +37,10 @@ file or send it to `authorize`.
 | `rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes` | Create the next session key for the listed recipients. |
 | `open --bag JSON --session HEX [--key-file FILE]` | Open this device's copy of the key in a supplied bag. |
 
-## Register a device
+## Register the first CLI
+
+For an additional CLI joining an existing session, skip this step and
+[pair with the holder](#pair-a-new-cli-automatically) before registration.
 
 ```bash
 hyper private create --json
@@ -70,8 +73,9 @@ posts a pairing request and waits. Leave this command running:
 hyper private pair --label laptop
 ```
 
-On an already registered CLI, replace `PAIRING_ID` with the UUID shown
-on the new device. The same command also accepts a Runner's pairing ID.
+Choose the registered CLI that holds the current session key and will
+admit the new device. On that holder, replace `PAIRING_ID` with the UUID
+shown on the new device. The command also accepts a Runner's pairing ID.
 
 ```bash
 hyper private approve PAIRING_ID
@@ -82,8 +86,16 @@ at the registered CLI's private terminal prompt. Never put it in command
 arguments or logs. If the code doesn't match, the CLI won't sign approval.
 
 `approve` records permission for one registration. Wait for `pair` on the
-new CLI to consume that approval and confirm registration. Neither step
-grants access to a session. Use `admit` separately for each conversation.
+new CLI to consume that approval and confirm registration. After verifying
+consumption, the new CLI saves the approver's signing key ID as trusted.
+Neither step grants session access. Run `admit` on the same approving CLI
+for each conversation.
+
+**Trust is one-way.** Approval doesn't automatically add the new CLI's
+signing key ID to the approver's trusted keys. If the new CLI later rotates
+the session key, the approver's `hyper agents messages` may fail with
+`Private stanza signer is outside the pinned view` even when the approver
+was included in the rotation.
 
 With `--json`, these commands stream one event per line on stdout:
 
@@ -107,9 +119,11 @@ separately.
 
 On a device that can already open the current session key, run
 `admit --session UUID --key-set UUID`. This adds one encrypted copy (a stanza)
-without changing the key, epoch or existing copies. It grants access to content
-encrypted under that key. It doesn't supply previous epochs' keys or access to
-future sessions. For a session missing its first key, a registered creator
+without changing the key, epoch or existing copies. Registration and admission
+alone don't guarantee readable history: `hyper agents messages` checks that
+the recipient trusts the signer of its stanza. Admission doesn't supply
+previous epochs' keys or access to future sessions. For a session missing
+its first key, a registered creator
 can use `wrap-first` with the required runtime and device recipients.
 
 If an active device had a stanza in an earlier epoch and lacks one now, run

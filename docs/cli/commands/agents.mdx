@@ -185,16 +185,23 @@ each changed snapshot is one line. Run `messages` again to fetch new turns.
 ### Private agents
 
 For an agent created with `--private`, `chat` encrypts the prompt locally and
-decrypts the reply on this machine. Register this device first:
+decrypts the reply on this machine.
 
-```bash
-hyper private create
-```
+**First CLI:** Run `hyper private create` to register it.
 
-On a device that already holds the session key, run
-`hyper private admit --session UUID --key-set UUID` with the session ID
-and the new device's `key_set_id`. Then use
-`hyper agents chat AGENT_ID PROMPT --session UUID` on the new device.
+**New CLI joining an existing session:** Pair with the CLI that will grant
+access. It must already hold the current session key.
+
+1. On the new CLI, run `hyper private pair` before registering it. Skip
+   `create` and `register`: `pair` refuses an already registered identity.
+2. On the holder, run `hyper private approve PAIRING_ID` and type the code
+   shown on the new CLI. Wait for `pair` to confirm registration. Once it
+   verifies that registration consumed the approval, the new CLI records
+   the holder's signing key ID as trusted.
+3. On that same holder, run `hyper private admit --session UUID --key-set UUID`
+   with the session ID and the new CLI's `key_set_id`.
+
+To resume, use `hyper agents chat AGENT_ID PROMPT --session UUID`.
 `chat` reads the default custody file under `$HYPER_HOME`. Without a current
 key for this device, it refuses the prompt. Creating a private agent alone
 doesn't set up a session key.
@@ -213,7 +220,12 @@ hyper agents messages SESSION_ID --json
 
 The CLI opens private messages locally using the default custody file.
 This device needs an active registration and a current session key wrapped
-by itself or a signer it trusts. The original `acp` frame stays encrypted.
+by itself or a signer it trusts. Registration and session admission alone
+don't establish that trust. Automatic pairing records trust in one direction:
+if the new CLI rotates the session key, the original approver may be unable
+to read even current-epoch history because it doesn't trust the new signer.
+
+The original `acp` frame stays encrypted.
 Each decrypted item adds `privateContent`:
 
 - `privateContent.content` is an array of prompt blocks for a user message
