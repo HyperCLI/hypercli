@@ -9,6 +9,81 @@ use hypercli_sdk::private::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+#[test]
+fn session_grants_and_history_use_independent_authorization() {
+    use hypercli_sdk::private::{
+        history,
+        session::{Change, Keybag},
+        IdentityHalf, LEG_META_KEY,
+    };
+    let a = keys::generate_key_set().unwrap();
+    let b = keys::generate_key_set().unwrap();
+    let uid = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let mut snapshot = json!({"account":Uuid::new_v4(),"generations":[{"uid":uid,"generation":1,"invalidated_at":null}],
+        "key_sets":[device(&a,uid),device(&b,uid)],"pairing_admissions":[approval(&a,&b)]});
+    let audit: Audit = serde_json::from_value(snapshot.clone()).unwrap();
+    let pins = PinnedView::new();
+    let missing = Keybag::parse(
+        id,
+        &json!({"sessionId":id,"enc_v":2,"epoch":1,"state":"key_missing","stanzas":[]}),
+    )
+    .unwrap();
+    let first = missing
+        .prepare(&a, &pins, &audit, Change::First, &[a.public()], 0)
+        .unwrap();
+    let mut published = first.preview();
+    published["sessionId"] = json!(id);
+    let bag = Keybag::parse(id, &published).unwrap();
+    first.confirm(&bag).unwrap();
+    assert_eq!(bag.stanzas().len(), 1);
+    assert!(bag.unlock(&b, &pins, &audit).is_err());
+    let add = bag
+        .prepare(&a, &pins, &audit, Change::Admit, &[b.public()], 1)
+        .unwrap();
+    assert!(add.body().get("enc_pk").is_none());
+    assert!(add.confirm(&bag).is_err());
+    published["stanzas"]
+        .as_array_mut()
+        .unwrap()
+        .push(add.preview()["stanzas"][0].clone());
+    let both = Keybag::parse(id, &published).unwrap();
+    add.confirm(&both).unwrap();
+    let key = both.unlock(&b, &pins, &audit).unwrap();
+    snapshot["pairing_admissions"][0]["admission_sig"] = Value::Null;
+    let unsigned = serde_json::from_value(snapshot).unwrap();
+    assert!(both.unlock(&b, &pins, &unsigned).is_err());
+    let rotated = both
+        .prepare(&b, &pins, &audit, Change::Rotate, &[b.public()], 2)
+        .unwrap();
+    assert_eq!(rotated.epoch(), 2);
+    assert_ne!(rotated.preview()["enc_pk"], published["enc_pk"]);
+    let context = both.context();
+    let sealed = ops::encrypt_user_turn(
+        &key,
+        &context,
+        &a,
+        0,
+        IdentityHalf::default(),
+        br#"[{"type":"text","text":"example"}]"#,
+    )
+    .unwrap();
+    let mut frame = json!({"type":"user_message","_meta":{(LEG_META_KEY):sealed.leg},"params":{
+        "sessionId":id,"_meta":{(LEG_META_KEY):sealed.leg},"prompt":[{"type":"text","text":sealed.ciphertext}]}});
+    let mut reader = history::Reader::new(&key, &context, &audit);
+    assert_eq!(
+        reader.open(1, &frame).unwrap().unwrap()["signature"],
+        "verified"
+    );
+    assert!(reader.open(2, &frame).is_err());
+    frame["params"]["sessionId"] = json!(Uuid::new_v4());
+    assert!(history::Reader::new(&key, &context, &audit)
+        .open(1, &frame)
+        .is_err());
+    published["stanzas"][0]["sig"] = json!("AA");
+    assert!(Keybag::parse(id, &published).is_err());
+}
+
 fn device(set: &KeySetPrivate, generation: Uuid) -> Value {
     let mut row = json!(set.public());
     row.as_object_mut().unwrap().extend(
