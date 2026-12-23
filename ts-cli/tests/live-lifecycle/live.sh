@@ -628,7 +628,7 @@ case "${GROUP}/${SUB}" in
     step "voice clone -> transcribe (checked reference, required live round trip)"
     assert_fail 2 "usage: hyper voice clone" -- voice clone
     assert_fail 2 "usage: hyper voice clone" -- voice clone one two
-    assert_fail 2 "unknown command" -- voice bogus
+    assert_fail 2 "unknown voice command 'bogus'" -- voice bogus
     : "${HYPERCLI_VOICE_REFERENCE_PATH:?Set the checked reference speech fixture path}"
     test -s "${HYPERCLI_VOICE_REFERENCE_PATH}"
     VOICE_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/hypercli-voice-XXXXXXXX")"
