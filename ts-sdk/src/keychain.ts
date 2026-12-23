@@ -44,6 +44,7 @@ export interface KeychainStanzaWrite {
 /** One registered key-set row of the audit view. The public halves are
  * public-key material only; private halves never leave the holder. */
 export interface KeychainKeySetView {
+  generation_uid?: string;
   key_set_id: string;
   kind: 'recovery' | 'app' | 'cli' | 'runner' | (string & {});
   label: string;
@@ -340,6 +341,7 @@ function keySetFromWire(data: unknown): KeychainKeySetView {
   }
   return {
     key_set_id: stringField(row, 'key_set_id'),
+    ...(typeof row.generation_uid === 'string' ? { generation_uid: row.generation_uid } : {}),
     kind: stringField(row, 'kind'),
     label: stringField(row, 'label'),
     sig_kid: stringField(row, 'sig_kid'),
@@ -598,6 +600,23 @@ export class KeychainAPI {
       throw new Error('The keychain registry did not confirm the reset.');
     }
     return { reset: true, invalidated_generation: invalidated, next_generation: next };
+  }
+
+  /** Permanently invalidate the observed generation and register a fresh CLI atomically. */
+  async replace(input: KeySetPublic & { expected_generation_uid: string; label: string; admission_sig: string }) {
+    const { expected_generation_uid, label, admission_sig, sig_pk, sig_kid, wrap_pk, wrap_kid } = input;
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    if (!uuid.test(expected_generation_uid)) throw new Error('Invalid generation UID.');
+    const { key_set_id, invalidated_generation, generation } = asRecord(await this.http.post(
+      '/keys/replace', { expected_generation_uid, label, admission_sig, sig_pk, sig_kid, wrap_pk, wrap_kid },
+      pairingWrite));
+    if (typeof key_set_id !== 'string' || !uuid.test(key_set_id) ||
+        typeof invalidated_generation !== 'number' || !Number.isSafeInteger(invalidated_generation) ||
+        invalidated_generation < 1 || typeof generation !== 'number' ||
+        !Number.isSafeInteger(generation) || generation !== invalidated_generation + 1) {
+      throw new Error('Unconfirmed keychain replacement. Check the registry before retrying.');
+    }
+    return { key_set_id, invalidated_generation, generation };
   }
 
   /**
