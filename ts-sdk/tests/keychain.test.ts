@@ -69,6 +69,20 @@ describe('signed pairing discovery', () => {
     expect(await api.auditView({ pairing: true })).toMatchObject(view);
     expect(browser.verifyAdmission(approval, a)).toBe(true);
   });
+  it('preserves nullable historical evidence and refuses unsupported signer algorithms', async () => {
+    const historical = { ...approval, applicant_sig_pk: null, applicant_wrap_pk: null, admission_sig: null };
+    const get = vi.fn().mockResolvedValue({ ...view, pairing_admissions: [historical] });
+    const snapshot = await new KeychainAPI(httpMock({ get })).auditView({ pairing: true });
+    expect(snapshot.pairing_admissions).toEqual([historical]);
+    expect(p.resolvePairingTrust(snapshot, { local: a }).evidence[0].disposition).toBe('missing');
+    expect(p.verifyAdmission(approval, { ...a, sig_alg: 'unsupported' })).toBe(false);
+    expect(p.verifyAdmission(approval, { ...a, wrap_alg: 'unsupported' })).toBe(false);
+  });
+  it('rejects ambiguity across repeated consumed approvals for the same applicant', () => {
+    const second = { ...approval, pairing_id: crypto.randomUUID() };
+    const result = p.resolvePairingTrust({ ...view, pairing_admissions: [approval, second] }, { local: b });
+    expect(result.pins.members.size).toBe(0);
+  });
   it.each([[a, b], [b, a]])('recovers only the direct peer without changing saved pins', (local, peer) => {
     const pins = p.newView();
     const trust = p.resolvePairingTrust(view, { local, pins, account, generationUid: uid });

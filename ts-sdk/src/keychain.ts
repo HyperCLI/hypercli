@@ -72,8 +72,8 @@ export interface KeychainGenerationView {
 /** One recorded pairing admission (consumed at the applicant's register). */
 export interface KeychainPairingAdmissionView {
   /** Older registries omit these fields. Historical signatures cannot be recovered. */
-  applicant_sig_pk?: string;
-  applicant_wrap_pk?: string;
+  applicant_sig_pk?: string | null;
+  applicant_wrap_pk?: string | null;
   admission_sig?: string | null;
   pairing_id: string;
   admitter_sig_kid: string;
@@ -253,6 +253,11 @@ function asRecord(value: unknown): Record<string, unknown> {
 function stringField(row: Record<string, unknown>, key: string): string {
   const value = row[key];
   return typeof value === 'string' ? value : '';
+}
+
+function nullableString(value: unknown): string | null {
+  if (value === null || typeof value === 'string') return value;
+  throw new Error('Invalid pairing evidence.');
 }
 
 function auditRows(row: Record<string, unknown>, field: keyof KeychainAuditView): unknown[] | undefined {
@@ -467,9 +472,9 @@ export class KeychainAPI {
         throw new Error('Invalid pairing consumption status.');
       }
       return {
-        ...('applicant_sig_pk' in entry ? { applicant_sig_pk: stringField(entry, 'applicant_sig_pk') } : {}),
-        ...('applicant_wrap_pk' in entry ? { applicant_wrap_pk: stringField(entry, 'applicant_wrap_pk') } : {}),
-        ...('admission_sig' in entry ? { admission_sig: entry.admission_sig === null ? null : stringField(entry, 'admission_sig') } : {}),
+        ...('applicant_sig_pk' in entry ? { applicant_sig_pk: nullableString(entry.applicant_sig_pk) } : {}),
+        ...('applicant_wrap_pk' in entry ? { applicant_wrap_pk: nullableString(entry.applicant_wrap_pk) } : {}),
+        ...('admission_sig' in entry ? { admission_sig: nullableString(entry.admission_sig) } : {}),
         pairing_id: stringField(entry, 'pairing_id'),
         admitter_sig_kid: stringField(entry, 'admitter_sig_kid'),
         applicant_sig_kid: stringField(entry, 'applicant_sig_kid'),

@@ -1,7 +1,7 @@
 import type { KeychainKeybag } from '../keychain.js';
 import type { AcpSessionMessage, AcpSessionMessagePage } from '../sessions.js';
 import { b64decode, hexToBytes } from './b64.js';
-import { confirmEpochKey, unwrapSessionKey, verifyStanza } from './bag.js';
+import { confirmEpochKey, UnrecognizedWrapError, unwrapSessionKey, verifyStanza } from './bag.js';
 import { keySetPublic, validatePublicKeySet, type KeySetPrivate, type KeySetPublic } from './keys.js';
 import { LEG_META_KEY, RecordClass, type IdentityHalf, type LegRecord } from './leg.js';
 import { getCodec, type EpochKey } from './record.js';
@@ -75,7 +75,7 @@ export function openCurrentEpochKey({ sessionId, bag, holder, pins, roster }: Hi
   }
   const stanza = own[0];
   if (stanza.wrapped_by !== local.sig_kid && !accepts(pins, stanza.wrapped_by)) {
-    throw new Error('Private stanza signer is outside the pinned view');
+    throw new UnrecognizedWrapError('Private stanza signer is outside the pinned view');
   }
   const wrapper = signer(roster, stanza.wrapped_by);
   let sk: Uint8Array | undefined;
@@ -87,7 +87,7 @@ export function openCurrentEpochKey({ sessionId, bag, holder, pins, roster }: Hi
     return { sk, pk };
   } catch {
     sk?.fill(0);
-    throw new Error('Invalid private session stanza or epoch key');
+    throw new UnrecognizedWrapError('Invalid private session stanza or epoch public key');
   }
 }
 

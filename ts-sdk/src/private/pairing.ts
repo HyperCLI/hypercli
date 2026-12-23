@@ -8,10 +8,14 @@ import { newView, observeP0, type PinnedView } from './view.js';
 const uuid = (id: unknown): id is string => typeof id === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 
-function valid(key: KeySetPublic): boolean {
+type PairingIdentity = KeySetPublic & Pick<KeychainKeySetView, 'sig_alg' | 'wrap_alg'>;
+
+function valid(key: PairingIdentity): boolean {
   try {
     const [sig, wrap] = validatePublicKeySet(key.sig_pk, key.wrap_pk);
-    return sig === key.sig_kid && wrap === key.wrap_kid &&
+    return (key.sig_alg === undefined || key.sig_alg === 'ed25519') &&
+      (key.wrap_alg === undefined || key.wrap_alg === 'dhkem-x25519-hkdfsha256-chacha20poly1305') &&
+      sig === key.sig_kid && wrap === key.wrap_kid &&
       ed25519.utils.isValidPublicKey(b64decode(key.sig_pk), false) &&
       !ed25519.Point.fromHex(b64decode(key.sig_pk)).isSmallOrder();
   } catch {
@@ -21,7 +25,7 @@ function valid(key: KeySetPublic): boolean {
 
 /** Verify the exact pairing/v1 authorization. Account, generation and consumption
  * are authenticated registry facts, not part of this signature. */
-export function verifyAdmission(row: KeychainPairingAdmissionView, admitter: KeySetPublic): boolean {
+export function verifyAdmission(row: KeychainPairingAdmissionView, admitter: PairingIdentity): boolean {
   try {
     if (!uuid(row.pairing_id) || row.admitter_sig_kid !== admitter.sig_kid || !valid(admitter) ||
         !row.applicant_sig_pk || !row.applicant_wrap_pk || !row.admission_sig ||
@@ -73,8 +77,6 @@ export function resolvePairingTrust(view: KeychainAuditView, options: PairingTru
   const keys = view.key_sets;
   function active(row: KeychainKeySetView | undefined): row is KeychainKeySetView {
     return !!row && uuid(row.key_set_id) && row.revoked_at === null && row.generation_uid === anchor.uid &&
-      (row.sig_alg === undefined || row.sig_alg === 'ed25519') &&
-      (row.wrap_alg === undefined || row.wrap_alg === 'dhkem-x25519-hkdfsha256-chacha20poly1305') &&
       keys.filter(k => k.key_set_id === row.key_set_id || k.sig_kid === row.sig_kid || k.wrap_kid === row.wrap_kid ||
         k.sig_pk === row.sig_pk || k.wrap_pk === row.wrap_pk).length === 1 && valid(row);
   }
@@ -104,7 +106,11 @@ export function resolvePairingTrust(view: KeychainAuditView, options: PairingTru
     if (row.consumed_at === null) return { pairing_id, disposition: 'pending' };
     if (typeof row.consumed_at !== 'string' ||
         !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(row.consumed_at) ||
-        !Number.isFinite(Date.parse(row.consumed_at))) return { pairing_id, disposition: 'invalid' };
+        !Number.isFinite(Date.parse(row.consumed_at)) ||
+        admissions.some(a => a !== row && a.consumed_at != null &&
+          (a.applicant_sig_kid === row.applicant_sig_kid || a.applicant_wrap_kid === row.applicant_wrap_kid))) {
+      return { pairing_id, disposition: 'invalid' };
+    }
     const applicant = keys.find(k => k.sig_kid === row.applicant_sig_kid);
     if (!active(applicant)) return { pairing_id, disposition: 'inactive' };
     const tag = pairing_id.split('-')[2];
