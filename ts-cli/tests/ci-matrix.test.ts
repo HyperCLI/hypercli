@@ -111,6 +111,7 @@ describe('ci-matrix.json structure', () => {
     ['private', 'private'],
     ['private', 'private-keys'],
     ['private', 'private-keys-v2'],
+    ['private', 'private-approval-selection'],
   ])('selects the private-session suite for %s: %s', (group, suite) => {
     expect(manifest.groups[group].tests).toContain(suite);
   });

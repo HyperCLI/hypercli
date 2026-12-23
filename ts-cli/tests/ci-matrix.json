@@ -839,7 +839,8 @@
         "ci-matrix",
         "private",
         "private-keys",
-        "private-keys-v2"
+        "private-keys-v2",
+        "private-approval-selection"
       ],
       "windows": true,
       "smokes": [
@@ -878,6 +879,8 @@
             "--help"
           ]
         },
+        { "argv": ["requests", "--help"] },
+        { "argv": ["dismiss", "--help"] },
         { "argv": ["approve", "--help"] },
         { "argv": ["create", "--help"] },
         { "argv": ["reset", "--help"] },
