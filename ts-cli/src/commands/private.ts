@@ -52,7 +52,7 @@ function uuid(value: unknown, flag: string): string {
   return value.toLowerCase();
 }
 
-function signedPairing(file: unknown, ): Parameters<KeychainAPI['recordPairing']>[0] {
+function signedPairing(file: unknown): Parameters<KeychainAPI['recordPairing']>[0] {
   if (typeof file !== 'string') throw new UsageError('authorize requires --file');
   // Never send arbitrary file contents (particularly a custody record) to the registry.
   try {
@@ -164,14 +164,15 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   // Collect repeats so a second selector can never silently replace the first.
   const strings = { type: 'string', multiple: true } as const;
   const yes = { type: 'boolean' } as const;
-  const sessionOptions = { session: strings, 'key-file': strings, recipient: strings };
+  const sessionOptions = { session: strings, 'key-file': strings };
+  const rotating = verb === 'rotate';
+  const firstWrap = verb === 'wrap-first';
   const { values, positionals } = parseCommandArgs(args,
     verb === 'create' ? {} :
     verb === 'reset' ? { yes } :
     verb === 'authorize' ? { file: strings, yes } :
     verb === 'revoke' ? { 'key-set': strings, yes } :
-    verb === 'wrap-first' ? { ...sessionOptions, yes } :
-    verb === 'rotate' ? { ...sessionOptions, yes } :
+    firstWrap || rotating ? { ...sessionOptions, recipient: strings, yes } :
     verb === 'admit' ? { ...sessionOptions, 'key-set': strings, yes } : sessionOptions);
   if (positionals.length !== 1) throw new UsageError(`unexpected argument for ${verb}`);
   const one = (flag: string) => {
@@ -208,10 +209,8 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     return;
   }
   const sid = uuid(one('session'), 'session');
-  const rotating = verb === 'rotate';
-  const firstWrap = verb === 'wrap-first';
-  const ids = rotating ? ((values.recipient ?? []) as string[]).map(id => uuid(id, 'recipient'))
-    : verb === 'admit' ? [uuid(one('key-set'), 'key-set')] : [];
+  const ids = verb === 'admit' ? [uuid(one('key-set'), 'key-set')]
+    : ((values.recipient ?? []) as string[]).map(id => uuid(id, 'recipient'));
   if (rotating && !ids.length) throw new UsageError('rotate requires an explicit --recipient for every retained key set');
   if (new Set(ids).size !== ids.length) throw new UsageError('duplicate --recipient');
   const custody = readCustody(one('key-file') ?? cliPrivateKeysPath());
@@ -229,91 +228,66 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   } catch {
     throw new CliError('Invalid current session keybag.');
   }
-  const own = sessionBag.stanzas.find(s => s.recipient_kid === custody.public.wrap_kid);
   const registered = registeredCustody(roster, custody.public);
-  if (firstWrap) {
-    if (sessionBag.state !== 'key_missing') throw new CliError('wrap-first refuses a non-empty current keybag; use admit.');
-    if (!registered) throw new CliError('wrap-first requires an active registration for this custody.');
-    const explicit = (values.recipient ?? []) as string[];
-    const targets: RosterRow[] = [];
-    for (const id of explicit) {
-      const row = roster.find(key => key.key_set_id === id && key.revoked_at === null);
-      if (!row) throw new CliError(`No active key set ${id}`);
-      if (private_.kid(b64decode(row.sig_pk)) !== row.sig_kid ||
-          private_.kid(b64decode(row.wrap_pk)) !== row.wrap_kid) throw new CliError('Inconsistent device identity');
-      targets.push(row);
-    }
-    const epoch = sessionBag.epoch;
-    const uuidBytes = sessionUuidBytes(sid);
-    const epochKey = mintEpochKey();
-    const encPk = b64encode(epochKey.pk);
-    const selfAndTargets = [custody.public, ...targets.map(row => ({
-      sig_pk: row.sig_pk, wrap_pk: row.wrap_pk, sig_kid: row.sig_kid, wrap_kid: row.wrap_kid,
-    }))];
-    const stanzas = selfAndTargets.map(target => {
-      const { wrapped_at, ...write } = wrapSessionKey(
-        custody.keySet, custody.public.sig_kid, target, uuidBytes, epoch, epochKey.sk, 0);
-      return write;
-    });
-    const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, enc_pk: encPk, stanzas });
-    await confirmFirstWrap(keychain, sid, epoch, encPk, receipt, custody, roster);
-    ctx.output.result({ session_id: sid, epoch, enc_pk: encPk, key_set_ids: explicit, stored: true },
-      `First-wrapped session ${sid} at epoch ${epoch}: the epoch public key is ${encPk}`);
-    return;
-  }
-
-  if (sessionBag.state !== undefined || !own || !registered) {
-    throw new CliError('This device needs a current session stanza to admit or rotate.');
-  }
-  const targets = ids.map(id => {
+  const resolveTargets = () => ids.map(id => {
     const row = roster.find(key => key.key_set_id === id && key.revoked_at === null);
     if (!row) throw new CliError(`No active key set ${id}`);
     if (private_.kid(b64decode(row.sig_pk)) !== row.sig_kid ||
         private_.kid(b64decode(row.wrap_pk)) !== row.wrap_kid) throw new CliError('Inconsistent device identity');
     return row;
   });
-  if (rotating && !targets.some(row => row.wrap_kid === custody.public.wrap_kid)) {
-    throw new UsageError('include your own key set as a --recipient');
-  }
-  if (!rotating && sessionBag.stanzas.some(s => s.recipient_kid === targets[0].wrap_kid)) {
-    throw new CliError('This key set already holds a current stanza.');
-  }
+  const isSelf = (row: private_.KeySetPublic) => row.wrap_kid === custody.public.wrap_kid;
   const bytes = sessionUuidBytes(sid);
-  const wrapper = roster.find(row => row.sig_kid === own.wrapped_by);
-  if (!wrapper) throw new CliError('Unknown signer of the current stanza');
-  private_.verifyStanza(b64decode(wrapper.sig_pk), bytes, sessionBag.epoch, b64decode(own.recipient_kid), own);
-  const { sk } = openEpochKey(sessionBag, own, custody.keySet, bytes);
-  if (rotating) {
-    // The re-key: mint the NEXT epoch's keypair, upload its pk, re-wrap.
-    if (sessionBag.epoch === 0xffffffff) throw new CliError('The next keybag epoch exceeds the protocol limit.');
-    const epoch = sessionBag.epoch + 1;
-    const epochKey = mintEpochKey();
-    const encPk = b64encode(epochKey.pk);
-    const stanzas = targets.map(row => {
-      const { wrapped_at, ...write } = wrapSessionKey(
-        custody.keySet, custody.public.sig_kid, {
-          sig_pk: row.sig_pk, wrap_pk: row.wrap_pk, sig_kid: row.sig_kid, wrap_kid: row.wrap_kid,
-        }, bytes, epoch, epochKey.sk, 0);
-      return write;
-    });
-    const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, enc_pk: encPk, stanzas });
-    if (receipt.stored !== true || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
-    ctx.output.result({ session_id: sid, epoch, enc_pk: encPk, key_set_ids: ids, stored: true },
-      `Rotated session ${sid} at epoch ${epoch}: ${ids.join(', ')}`);
-    return;
+  let epoch = sessionBag.epoch;
+  let key: private_.EpochKey;
+  let recipients: private_.KeySetPublic[];
+  if (firstWrap) {
+    if (sessionBag.state !== 'key_missing') throw new CliError('wrap-first refuses a non-empty current keybag; use admit.');
+    if (!registered) throw new CliError('wrap-first requires an active registration for this custody.');
+    const targets = resolveTargets();
+    if (targets.some(isSelf)) {
+      throw new UsageError('wrap-first already includes your own key set; omit it from --recipient');
+    }
+    recipients = [custody.public, ...targets];
+    key = mintEpochKey();
+  } else {
+    const own = sessionBag.stanzas.find(s => s.recipient_kid === custody.public.wrap_kid);
+    if (sessionBag.state !== undefined || !own || !registered) {
+      throw new CliError('This device needs a current session stanza to admit or rotate.');
+    }
+    recipients = resolveTargets();
+    if (rotating && !recipients.some(isSelf)) {
+      throw new UsageError('include your own key set as a --recipient');
+    }
+    if (!rotating && sessionBag.stanzas.some(s => s.recipient_kid === recipients[0].wrap_kid)) {
+      throw new CliError('This key set already holds a current stanza.');
+    }
+    const wrapper = roster.find(row => row.sig_kid === own.wrapped_by);
+    if (!wrapper) throw new CliError('Unknown signer of the current stanza');
+    private_.verifyStanza(b64decode(wrapper.sig_pk), bytes, epoch, b64decode(own.recipient_kid), own);
+    key = openEpochKey(sessionBag, own, custody.keySet, bytes);
+    if (rotating) {
+      if (epoch === 0xffffffff) throw new CliError('The next keybag epoch exceeds the protocol limit.');
+      epoch++;
+      key = mintEpochKey();
+    }
   }
-  const epoch = sessionBag.epoch;
-  const stanzas = targets.map(row => {
+  const stanzas = recipients.map(target => {
     const { wrapped_at, ...write } = wrapSessionKey(
-      custody.keySet, custody.public.sig_kid, {
-        sig_pk: row.sig_pk, wrap_pk: row.wrap_pk, sig_kid: row.sig_kid, wrap_kid: row.wrap_kid,
-      }, bytes, epoch, sk, 0);
+      custody.keySet, custody.public.sig_kid, target, bytes, epoch, key.sk, 0);
     return write;
   });
-  const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, stanzas });
-  if (receipt.stored !== true || receipt.epoch !== epoch) throw new CliError('The registry did not confirm this session key write.');
-  ctx.output.result({ session_id: sid, epoch, key_set_ids: ids, stored: true },
-    `Admitted to session ${sid} at epoch ${epoch}: ${ids.join(', ')}`);
+  const encPk = b64encode(key.pk);
+  const published = firstWrap || rotating ? { enc_pk: encPk } : {};
+  const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, ...published, stanzas });
+  if (firstWrap) {
+    await confirmFirstWrap(keychain, sid, epoch, encPk, receipt, custody, roster);
+  } else if (receipt.stored !== true || receipt.epoch !== epoch) {
+    throw new CliError('The registry did not confirm this session key write.');
+  }
+  ctx.output.result({ session_id: sid, epoch, ...published, key_set_ids: ids, stored: true },
+    firstWrap ? `First-wrapped session ${sid} at epoch ${epoch}: the epoch public key is ${encPk}`
+      : `${rotating ? 'Rotated' : 'Admitted to'} session ${sid} at epoch ${epoch}: ${ids.join(', ')}`);
 }
 
 export async function run(ctx: CommandContext, args: string[]): Promise<void> {
