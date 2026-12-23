@@ -42,7 +42,7 @@ fn view_update_preserves_registration_and_access_to_existing_wraps() {
     let epoch_key = record::EpochKey::mint().unwrap();
     let sk = epoch_key.sk().unwrap();
     let rows =
-        ops::wrap_session_key_for_view(&wrapper, &session, &sk, std::slice::from_ref(&public), 1)
+        ops::wrap_session_key_for_view(&wrapper, &session, sk, std::slice::from_ref(&public), 1)
             .unwrap();
     let (loaded, mut view) = custody::load_key_set(&path).unwrap();
     assert_eq!(loaded.public(), public);

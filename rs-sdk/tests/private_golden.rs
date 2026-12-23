@@ -65,7 +65,7 @@ fn build() -> serde_json::Value {
         &recipient_public,
         &session_uuid,
         1,
-        &epoch_sk,
+        epoch_sk,
         1_700_000_000,
         Some([0x21; 32]),
     )
