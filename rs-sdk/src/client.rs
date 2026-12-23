@@ -8444,40 +8444,72 @@ mod tests {
 
     #[test]
     fn balance_purchase_is_not_replayed_after_response_timeout() {
+        use std::io::{BufRead, BufReader, ErrorKind, Read};
+
         let timeout = Duration::from_secs(2);
-        let mut server = Server::new();
-        let (arrived, request_seen) = std::sync::mpsc::channel();
-        let (release, hold_headers) = std::sync::mpsc::channel();
-        let hold_headers = Mutex::new(hold_headers);
-        let purchase = server
-            .mock("POST", "/agents/billing/balance/team")
-            .match_body(Matcher::Json(json!({"duration": 3600})))
-            .with_body_from_request(move |_| {
-                let _ = arrived.send(Instant::now());
-                let _ = hold_headers.lock().unwrap().recv_timeout(timeout * 3);
-                b"{}".to_vec()
-            })
-            .expect(1)
-            .create();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let client = HyperCliClient::new_with_product_api_base(
             ClientConfig {
-                api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+                api_base: base.join("agents").unwrap(),
                 api_key: SecretString::from("synthetic"),
                 trace_file: None,
                 timeout: Some(timeout),
             },
-            Url::parse(&server.url()).unwrap(),
+            base,
         )
         .unwrap();
-        let started = Instant::now();
-        let result = client.purchase_entitlement_from_balance("team", 3600, None, None);
-        let elapsed = started.elapsed();
-        let _ = release.send(());
-        let received = request_seen
-            .try_recv()
-            .expect("server must receive the purchase");
+        let purchase = std::thread::spawn(move || {
+            let started = Instant::now();
+            let result = client.purchase_entitlement_from_balance("team", 3600, None, None);
+            (result, started, started.elapsed())
+        });
+
+        // Keep every response pending without blocking acceptance of a replay.
+        // Check for queued connections once more after the client finishes.
+        let deadline = Instant::now() + timeout * 4;
+        let mut requests = Vec::new();
+        loop {
+            assert!(Instant::now() < deadline, "purchase did not time out");
+            let finished = purchase.is_finished();
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    if finished {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(e) => panic!("accept purchase: {e}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(timeout)).unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut lines = reader.by_ref().lines().map(Result::unwrap);
+            assert_eq!(
+                lines.next().unwrap(),
+                "POST /agents/billing/balance/team HTTP/1.1"
+            );
+            let mut length = None;
+            for header in lines.take_while(|line| !line.is_empty()) {
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    length = Some(value.parse::<usize>().unwrap());
+                }
+            }
+            let mut body = vec![0; length.expect("purchase content length")];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"duration": 3600})
+            );
+            requests.push((Instant::now(), reader));
+        }
+        let (result, started, elapsed) = purchase.join().unwrap();
+        assert_eq!(requests.len(), 1, "expected exactly one balance purchase");
         assert!(
-            received.duration_since(started) < timeout,
+            requests[0].0.duration_since(started) < timeout,
             "purchase arrived after the deadline"
         );
         // Transport stores only reqwest's display text, so check the deadline
@@ -8487,7 +8519,6 @@ mod tests {
             elapsed >= timeout,
             "purchase failed before the response timeout"
         );
-        purchase.assert();
     }
 
     #[test]
