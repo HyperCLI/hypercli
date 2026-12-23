@@ -1793,7 +1793,7 @@ def test_private_placement(agents_client, monkeypatch):
 ])
 def test_private_runner_placement(agents_client, monkeypatch, kind, executor):
     runner = {"tags": ["local"], "runner_id": "11111111-2222-4333-8444-555555555555"}
-    target = runner if kind else {"tags": ["local"]}
+    target = copy.deepcopy(runner) if kind else {"tags": ["local"]}
     options = {"private": True, "runner": target, "executor": executor}
     if kind:
         options["kind"] = kind
@@ -1826,6 +1826,45 @@ def test_private_runner_placement(agents_client, monkeypatch, kind, executor):
             agents_client.create(**options)
     with pytest.raises(ValueError):
         Agent.from_dict({**legacy, "kind": row["kind"]})
+
+
+@pytest.mark.parametrize("runtime", [None, "codex"], ids=["direct", "managed"])
+@pytest.mark.parametrize("mutation,matching", [
+    ("replace", False), ("remove", False), ("replace", True), ("add", True),
+])
+def test_private_create_matches_runner_sent_before_caller_mutation(
+    agents_client, monkeypatch, runtime, mutation, matching,
+):
+    original = "11111111-2222-4333-8444-555555555555"
+    other = "22222222-2222-4333-8444-555555555555"
+    target = {"tags": ["local"]}
+    if mutation != "add":
+        target["runner_id"] = original
+    executor = "docker" if runtime else "process"
+    resolved = {"tags": ["local"], "runner_id": original if matching else other}
+
+    def post(path, *, json):
+        assert json["runner"].get("runner_id") == (None if mutation == "add" else original)
+        if mutation == "remove":
+            del target["runner_id"]
+        else:
+            target["runner_id"] = other
+        return {"id": "a", "runtime": runtime or "generic", "private": True, "kind": "agent",
+                "runner": resolved, "launch_config": {"executor": executor}}
+
+    monkeypatch.setattr(agents_client, "_post", post)
+
+    def create():
+        options = {"private": True, "kind": "agent", "runner": target, "executor": executor}
+        if runtime:
+            return agents_client.create_agent(runtime, image="example:1", **options)
+        return agents_client.create(command=["test"], **options)
+
+    if matching:
+        assert create().runner == resolved
+    else:
+        with pytest.raises(ValueError, match="Deployment response does not match requested placement"):
+            create()
 
 
 def test_private_placement_rejected_before_post(agents_client, monkeypatch):

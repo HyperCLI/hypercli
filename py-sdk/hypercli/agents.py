@@ -3047,8 +3047,10 @@ class Deployments:
             body.setdefault("meta", {})["ui"] = copy.deepcopy(meta_ui)
         if tags:
             body["tags"] = list(tags)
+        expected_runner_id = None
         if runner is not None:
             body["runner"] = _build_runner_target(runner)
+            expected_runner_id = body["runner"].get("runner_id")
         expected = _placement_kind("host" if kind is _UNSET else kind, private)
         if kind is not _UNSET:
             body["kind"] = expected
@@ -3063,9 +3065,8 @@ class Deployments:
         if (agent.kind != expected or agent.private != private
                 or (private and ("kind" not in data or (runner is None) != (agent.runner is None)
                                  or (agent.launch_config or {}).get("executor") != executor))
-                or (private and runner is not None and agent.runner is not None
-                    and runner.get("runner_id") is not None
-                    and str(runner["runner_id"]) != agent.runner["runner_id"])):
+                or (private and expected_runner_id is not None and agent.runner is not None
+                    and expected_runner_id != agent.runner["runner_id"])):
             raise ValueError("Deployment response does not match requested placement")
         return agent
 
