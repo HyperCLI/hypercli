@@ -170,7 +170,7 @@ describe('automatic enrollment', () => {
 describe('private account and session operations', () => {
   const session = '11111111-1111-4111-8111-111111111111';
   const ownerId = REGISTER_OK.key_set_id;
-  const otherId = '22222222-2222-4222-8222-222222222222';
+  const otherId = 'abcd2222-2222-4222-8222-222222222222';
   const uuid = sessionUuidBytes(session);
 
   function fixture() {
@@ -264,7 +264,8 @@ describe('private account and session operations', () => {
 
   it.each([false, true])('adds only the selected wrap, preserving the epoch and key (explicit --yes: %s)', async explicit => {
     const { run, keychain, other, sk, custody, applicant } = fixture();
-    await run('admit', '--session', session, '--key-set', otherId, ...(explicit ? ['--yes'] : []));
+    await run('admit', '--session', session, '--key-set', otherId.toUpperCase(), ...(explicit ? ['--yes'] : []));
+    expect(JSON.parse(stdout())).toEqual({ session_id: session, epoch: 1, key_set_ids: [otherId], stored: true });
     expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
     const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
     expect([sid, epoch, body.stanzas.length]).toEqual([session, 1, 1]);
@@ -280,8 +281,10 @@ describe('private account and session operations', () => {
   it('rotates to a fresh epoch keypair for exactly the selected holders', async () => {
     const { run, keychain, custody, sk, bag, other, applicant } = fixture();
     bag.stanzas.push(private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, applicant, uuid, 1, sk, 1));
-    await run('rotate', '--session', session, '--recipient', ownerId, '--recipient', otherId, '--yes');
+    await run('rotate', '--session', session, '--recipient', ownerId, '--recipient', otherId.toUpperCase(), '--yes');
     const [sid, epoch, body] = keychain.putKeybag.mock.calls[0];
+    expect(JSON.parse(stdout())).toEqual({ session_id: session, epoch: 2, enc_pk: body.enc_pk,
+      key_set_ids: [ownerId, otherId], stored: true });
     expect([sid, epoch, body.stanzas.length]).toEqual([session, 2, 2]);
     expect(typeof body.enc_pk).toBe('string');
     const opened = body.stanzas.map((s: private_.Stanza, i: number) =>
@@ -307,6 +310,19 @@ describe('private account and session operations', () => {
     bag.stanzas = [];
     await expect(run('admit', '--session', session, '--key-set', ownerId)).rejects.toThrow('current');
     expect(keychain.putKeybag).not.toHaveBeenCalled();
+  });
+
+  it.each(['admit', 'rotate'])('%s requires a stored receipt for the exact epoch', async verb => {
+    const { run, keychain } = fixture();
+    const epoch = verb === 'rotate' ? 2 : 1;
+    const args = verb === 'rotate' ? ['--recipient', ownerId, '--yes'] : ['--key-set', otherId];
+    keychain.putKeybag.mockResolvedValueOnce({ stored: false, epoch })
+      .mockResolvedValueOnce({ stored: true, epoch: epoch + 1 });
+    for (const count of [1, 2]) {
+      await expect(run(verb, '--session', session, ...args)).rejects.toThrow('did not confirm');
+      expect(keychain.putKeybag).toHaveBeenCalledTimes(count);
+      expect(stdout() + stderr()).toBe('');
+    }
   });
 
   it('does not report success or print payloads when the registry refuses a write', async () => {

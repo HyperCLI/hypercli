@@ -48,10 +48,38 @@ function makeCtx(keychain: unknown): CommandContext {
   return { client: async () => client, output: createOutput('json'), format: 'json' as const };
 }
 
+const peerId = 'abcdefab-1234-4567-89ab-abcdefabcdef';
+
+describe('recipient selection before custody or client access', () => {
+  for (const verb of ['wrap-first', 'rotate']) {
+    it.each([
+      { ids: ['short'], error: '--recipient requires a full UUID' },
+      { ids: [peerId, peerId], error: 'duplicate --recipient' },
+      { ids: [peerId, peerId.toUpperCase()], error: 'duplicate --recipient' },
+    ])(`${verb} rejects $ids`, async ({ ids, error }) => {
+      const ctx = makeCtx({});
+      const client = vi.spyOn(ctx, 'client');
+      await expect(privateKeys.run(ctx, [verb, '--session', SESSION, '--yes',
+        ...ids.flatMap(id => ['--recipient', id])])).rejects.toThrow(error);
+      expect(client).not.toHaveBeenCalled();
+    });
+  }
+
+  it.each(['admit', 'heal'])('%s rejects an unused --recipient', async verb => {
+    const ctx = makeCtx({});
+    const client = vi.spyOn(ctx, 'client');
+    await expect(privateKeys.run(ctx, [verb, '--session', SESSION, '--recipient', peerId,
+      ...(verb === 'admit' ? ['--key-set', peerId] : [])])).rejects.toThrow("Unknown option '--recipient'");
+    expect(client).not.toHaveBeenCalled();
+  });
+});
+
 describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)', () => {
-  it('mints the epoch keypair, uploads the pk, and self-wraps in one flow', async () => {
+  it.each([false, true])('self-wraps and normalizes explicit targets (include peer: %s)', async includePeer => {
     const { custody } = ensurePrivateCustody(custodyPath());
-    const rows = [{ ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', revoked_at: null }];
+    const peer = private_.keySetPublic(private_.generateKeySet());
+    const rows = [{ ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', revoked_at: null },
+      { ...peer, key_set_id: peerId, revoked_at: null }];
     const keychain = keychainMock(missing, rows);
     keychain.putKeybag.mockImplementation(async (sessionId, epoch, body) => {
       const write = body as { stanzas: private_.Stanza[] };
@@ -60,9 +88,9 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
       return { stored: true, epoch };
     });
     const ctx = makeCtx(keychain);
-    const run = (...args: string[]) => privateKeys.run(ctx, args);
-
-    await expect(run('wrap-first', '--session', SESSION, '--yes')).resolves.not.toThrow();
+    const result = vi.spyOn(ctx.output, 'result').mockImplementation(() => {});
+    await privateKeys.run(ctx, ['wrap-first', '--session', SESSION, '--yes',
+      ...(includePeer ? ['--recipient', peerId.toUpperCase()] : [])]);
     expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
     expect(keychain.getKeybag).toHaveBeenCalledTimes(2);
     const [calledSession, epoch, body] = keychain.putKeybag.mock.calls[0] as [string, number, Record<string, unknown>];
@@ -72,7 +100,11 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
     expect(typeof body.enc_pk).toBe('string');
     // The self-wrap: a stanza addressed to this custody's wrap_kid.
     const stanzas = body.stanzas as Array<{ recipient_kid: string }>;
-    expect(stanzas.some(stanza => stanza.recipient_kid === custody.public.wrap_kid)).toBe(true);
+    expect(stanzas.map(s => s.recipient_kid)).toEqual(includePeer
+      ? [custody.public.wrap_kid, peer.wrap_kid] : [custody.public.wrap_kid]);
+    expect(result).toHaveBeenCalledWith({ session_id: SESSION, epoch, enc_pk: body.enc_pk,
+      key_set_ids: includePeer ? [peerId] : [], stored: true },
+      `First-wrapped session ${SESSION} at epoch ${epoch}: the epoch public key is ${body.enc_pk}`);
     // And the minted pk is the pair of the wrapped sk: the CLI confirms
     // the pk↔sk check before reporting success.
     const pk = private_.b64decode(body.enc_pk as string);
@@ -80,6 +112,26 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
     const uuid = sessionUuidBytes(SESSION);
     const sk = private_.unwrapSessionKey(stanza, custody.keySet, uuid, 1);
     expect(private_.epochPkOf(sk)).toEqual(pk);
+  });
+
+  it('rejects explicit self before writing the implicit self stanza', async () => {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const keychain = keychainMock(missing, [{ ...custody.public, key_set_id: peerId, revoked_at: null }]);
+    await expect(privateKeys.run(makeCtx(keychain), ['wrap-first', '--session', SESSION, '--yes',
+      '--recipient', peerId])).rejects.toThrow(/own key set/);
+    expect(keychain.putKeybag).not.toHaveBeenCalled();
+  });
+
+  it.each([{ stored: false, epoch: 1 }, { stored: true, epoch: 2 }])('rejects receipt %j before refetch', async receipt => {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const keychain = keychainMock(missing, [{ ...custody.public, revoked_at: null }]);
+    keychain.putKeybag.mockResolvedValueOnce(receipt);
+    const ctx = makeCtx(keychain);
+    const result = vi.spyOn(ctx.output, 'result');
+    await expect(privateKeys.run(ctx, ['wrap-first', '--session', SESSION, '--yes'])).rejects.toThrow('did not confirm');
+    expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
+    expect(keychain.getKeybag).toHaveBeenCalledTimes(1);
+    expect(result).not.toHaveBeenCalled();
   });
 
   it.each([
