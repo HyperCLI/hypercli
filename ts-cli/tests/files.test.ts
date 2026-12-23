@@ -339,6 +339,16 @@ function sessionStatFixture(overrides: Partial<SessionFileStat> = {}): SessionFi
   };
 }
 
+it('session delete uses the exact logical UUID and never falls through to account deletion', async () => {
+  const del = vi.fn(async () => ({ sessionId: SESSION, fileId: SESSION, deletedAt: '2026-12-01T00:00:00Z' }));
+  const account = vi.fn();
+  const ctx = makeCtx(fakeSessionClient({ delete: del }, { delete: account }), 'json');
+  await files.run(ctx, ['delete', SESSION, '--session-id', SESSION, '--yes', '--json']);
+  expect(del).toHaveBeenCalledWith(SESSION, SESSION);
+  await expect(files.run(ctx, ['delete', 'dir/name', '--id', SESSION, '--yes'])).rejects.toThrow();
+  expect(account).not.toHaveBeenCalled();
+});
+
 function fakeSessionClient(sessionFiles: Record<string, unknown>, handlers: FakeHandlers = {}): HyperCLI {
   return {
     files: {
@@ -349,7 +359,7 @@ function fakeSessionClient(sessionFiles: Record<string, unknown>, handlers: Fake
       isReady: (f: HyperFile) => f.state === 'done',
       waitReady: async (fileId: string) => fileFixture({ id: fileId }),
     },
-    sessionFiles,
+    sessionFiles: { metadata: sessionFiles.stat, ...sessionFiles },
   } as unknown as HyperCLI;
 }
 

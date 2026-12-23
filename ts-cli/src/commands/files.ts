@@ -43,7 +43,7 @@ export const usage = [
   'hyper files upload <path> [--account] [--json]',
   'hyper files get <id> [--account] [--json]',
   'hyper files download-url <id> [--json]',
-  'hyper files delete <id> [--yes] [--json]',
+  'hyper files delete <id> [--id SESSION_ID | --account] [--yes] [--json]',
   'hyper files ls [prefix] [--id SESSION_ID] [--summarized] [--modified-since 24h] [--sort modified] [--desc] [--limit N] [--json]',
   'hyper files stat <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--json]',
   'hyper files get <path-or-file-id> [--id SESSION_ID] [--revision REVISION_ID] [--markdown] [--part N] [--out PATH] [--json]',
@@ -300,6 +300,7 @@ async function confirm(question: string): Promise<boolean> {
 
 async function del(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, {
+    ...sessionOptions,
     yes: { type: 'boolean', short: 'y', default: false },
   });
   if (parsed.help) {
@@ -311,19 +312,33 @@ async function del(ctx: CommandContext, args: string[]): Promise<void> {
     throw new UsageError('usage: hyper files delete <id> [--yes] [--json]');
   }
 
-  accountId(id);
+  const { sessionId } = selectSession(parsed.values);
+  if (sessionId) {
+    if (!FULL_UUID.test(id)) throw new UsageError('Session deletion requires a file UUID');
+  } else {
+    accountId(id);
+  }
   const skipPrompt = parsed.values.yes === true || parsed.format === 'json';
   if (!skipPrompt) {
     if (!process.stdin.isTTY) {
       throw new CliError(`refusing to delete ${id} without confirmation: pass --yes (or --json)`);
     }
-    if (!(await confirm(`Delete file ${id}? [y/N] `))) {
+    if (!(await confirm(`Delete file ${id}${sessionId ? ` from session ${sessionId}` : ''}? [y/N] `))) {
       ctx.output.info(`aborted; file ${id} not deleted`);
       return;
     }
   }
 
   const client = await ctx.client();
+  if (sessionId) {
+    try {
+      const receipt = await client.sessionFiles.delete(sessionId, id.toLowerCase());
+      ctx.output.result(receipt, `Deleted ${receipt.fileId}`);
+    } catch (err) {
+      throw sessionError(`confirm deletion of ${id}; retry with the same UUID`, err);
+    }
+    return;
+  }
   try {
     await client.files.delete(id);
   } catch (err) {
@@ -415,9 +430,9 @@ async function statCommand(ctx: CommandContext, args: string[]): Promise<void> {
   const [target, ...rest] = parsed.positionals;
   if (!target || rest.length) throw new UsageError('usage: hyper files stat <path-or-file-id> [--id SESSION_ID] [--json]');
   const client = await ctx.client();
-  let stat: SessionFileStat;
+  let stat;
   try {
-    stat = await client.sessionFiles.stat(sessionId, fileSelector(target), revisionOption(parsed.values));
+    stat = await client.sessionFiles.metadata(sessionId, fileSelector(target), revisionOption(parsed.values));
   } catch (err) {
     throw sessionError('stat session file', err);
   }
@@ -427,7 +442,7 @@ async function statCommand(ctx: CommandContext, args: string[]): Promise<void> {
   }
   ctx.output.result({ ...stat }, {
     columns: ['FIELD', 'VALUE'],
-    rows: statRows(stat),
+    rows: 'revisionId' in stat ? statRows(stat) : [['PATH', stat.path], ['FILE_ID', stat.fileId], ['DELETED', stat.deletedAt]],
   });
 }
 
