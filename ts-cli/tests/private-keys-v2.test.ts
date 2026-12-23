@@ -122,3 +122,41 @@ describe('the creation-capable copy', () => {
     expect(message).toMatch(/create|creation|first/i);
   });
 });
+
+describe('the verify lane surfaces the resolved sender (the signature-resolution ruling)', () => {
+  it('resolves kid→row for signed rows and renders the reserved stream unsigned', async () => {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const rows = [{ ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', kind: 'cli', label: 'laptop', revoked_at: null }];
+    const uuid = sessionUuidBytes(SESSION);
+    const key = private_.mintEpochKey();
+    const stanza = private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, custody.public,
+      uuid, 1, key.sk, 1_700_000_000);
+    const bag = { sessionId: SESSION, epoch: 1, enc_v: 2, enc_pk: private_.b64encode(key.pk), stanzas: [stanza] };
+    const lane = new PrivateChatLane(SESSION, custody, bag, rows);
+    const codec = private_.getCodec(2);
+    const sealed = codec.seal({ sk: key.sk, pk: key.pk }, {
+      sessionUuid: uuid, wireSessionId: SESSION, epoch: 1,
+      senderKid: custody.public.sig_kid, idx: 0,
+      recordClass: private_.RecordClass.AgentUpdate,
+      identity: { kind: 'agent_message_chunk' },
+      signature: { kind: 'signed', sigSk: custody.keySet.sig_sk },
+    }, new TextEncoder().encode(JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: [] })));
+    const opened = lane.decryptUpdate(sealed.leg, { enc: sealed.ciphertext });
+    // The signed row surfaces the RESOLVED device (kid→row: kind, label),
+    // never a bare kid.
+    expect(opened.signed).toBe(true);
+    expect(opened.sender).toEqual({ kind: 'cli', label: 'laptop' });
+    // The Backend's reserved stream (a non-kid sender name) opens as an
+    // unsigned row — never rendered as a verified sender.
+    const reserved = codec.seal({ sk: key.sk, pk: key.pk }, {
+      sessionUuid: uuid, wireSessionId: SESSION, epoch: 1,
+      senderKid: 'backend0', idx: 1,
+      recordClass: private_.RecordClass.AgentUpdate,
+      identity: { kind: 'agent_message_chunk' },
+      signature: { kind: 'unsigned' },
+    }, new TextEncoder().encode(JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: [] })));
+    const backendRow = lane.decryptUpdate(reserved.leg, { enc: reserved.ciphertext });
+    expect(backendRow.signed).toBe(false);
+    expect(backendRow.sender).toBeUndefined();
+  });
+});
