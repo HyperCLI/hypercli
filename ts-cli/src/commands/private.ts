@@ -38,6 +38,7 @@ export const usage = [
   'hyper private show [FILE]',
   'hyper private pair [--label TEXT] [--json] (keep the streamed pairing code private)',
   'hyper private requests [--json]',
+  'hyper private dismiss PAIRING_ID [--json] (end a pending request account-wide)',
   'hyper private approve [PAIRING_ID] [--json] (omit ID for one pending CLI or Runner request; type the applicant code in this terminal)',
   'hyper private wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
   'hyper private pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
@@ -313,6 +314,22 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       'admission by a current holder, who uses admit — or fulfills a heal request — for one session.\n' +
       'Revoke removes a device account-wide. Rotate each affected session for future turns;\n' +
       'list every recipient explicitly, including your own key set and the runtime host.\n');
+    return;
+  }
+  if (verb === 'dismiss') {
+    const { positionals } = parseCommandArgs(args, {});
+    const id = positionals[1]?.toLowerCase();
+    if (positionals.length !== 2 || !id || !automaticPairingId(id)) {
+      throw new UsageError('Expected hyper private dismiss PAIRING_ID with an automatic CLI or Runner pairing ID.');
+    }
+    const { keychain } = await ctx.client();
+    try {
+      await keychain.dismissPairingIntent(id);
+    } catch (error) {
+      const status = error instanceof APIError ? ` (HTTP ${error.statusCode})` : '';
+      throw new CliError(`Pairing dismissal unconfirmed${status}. Check hyper private requests before retrying.`);
+    }
+    ctx.output.result({ event: 'pairing_dismissed', pairing_id: id }, `Dismissed pairing ${id} for this account.`);
     return;
   }
   if (verb === 'requests') {

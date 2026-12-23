@@ -74,6 +74,28 @@ describe('automatic enrollment', () => {
     ...makeCtx(vi.fn()).ctx, client: async () => ({ keychain } as unknown as HyperCLI),
   }, [...args, '--json']);
 
+  it.each(['8087', '8088'])('dismisses %s by ID once without local custody', async profile => {
+    const pairing_id = `aaaaaaaa-bbbb-${profile}-8ddd-eeeeeeeeeeee`;
+    const dismissPairingIntent = vi.fn().mockResolvedValue({ pairing_id });
+    await cli({ dismissPairingIntent }, 'dismiss', pairing_id.toUpperCase());
+    expect(dismissPairingIntent.mock.calls).toEqual([[pairing_id]]);
+    expect(events()).toEqual([{ event: 'pairing_dismissed', pairing_id }]);
+    expect(existsSync(custodyPath())).toBe(false);
+  });
+
+  it('refuses invalid dismissal selectors and reports an uncertain write without retrying', async () => {
+    const id = 'aaaaaaaa-bbbb-8087-8ddd-eeeeeeeeeeee';
+    const dismissPairingIntent = vi.fn().mockRejectedValue(new Error('sensitive body'));
+    for (const args of [[], [id, id], [id.replace('8087', '4087')], ['invalid']]) {
+      await expect(cli({ dismissPairingIntent }, 'dismiss', ...args)).rejects.toThrow();
+    }
+    expect(dismissPairingIntent).not.toHaveBeenCalled();
+    await expect(cli({ dismissPairingIntent }, 'dismiss', id)).rejects.toThrow(/unconfirmed/i);
+    expect(dismissPairingIntent).toHaveBeenCalledOnce();
+    expect(stdout()).toBe('');
+    expect(existsSync(custodyPath())).toBe(false);
+  });
+
   it.each(['cli', 'app', 'pristine', 'reset during pairing', 'unconsumed', 'account', 'unsigned', 'foreign', 'generation',
     'write failed', 'custody changed', 'recovery changed'])('pins only the verified approving identity: %s', async mode => {
     if (['write failed', 'custody changed', 'recovery changed'].includes(mode)) {
