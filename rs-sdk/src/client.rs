@@ -5921,64 +5921,118 @@ mod tests {
     fn confirmed_wait_final_observation_is_authoritative() {
         let rt = runtime::Builder::new_current_thread()
             .enable_all()
+            .start_paused(true)
             .build()
             .unwrap();
-        for state in ["RUNNING", "FAILED", "STARTING", "wrong", " "] {
+        for state in ["RUNNING", "FAILED", "STARTING", "wrong", " ", "stalled"] {
             let mut server = Server::new();
+            let token = server
+                .mock("POST", "/agents/deployments/events/token")
+                .with_status(503)
+                .expect(1)
+                .create();
             let first = server
                 .mock("GET", "/agents/deployments/a")
-                .with_body(r#"{"id":"a","state":"CREATING"}"#)
+                .with_body(if state == "stalled" {
+                    r#"{"id":"a","state":"STARTING"}"#
+                } else {
+                    r#"{"id":"a","state":"CREATING"}"#
+                })
                 .expect(1)
                 .create();
-            let last = server
-                .mock("GET", "/agents/deployments/a")
-                .with_body(
+            let (entered, observed) = std::sync::mpsc::channel();
+            let (release, stalled) = std::sync::mpsc::channel();
+            let last = server.mock("GET", "/agents/deployments/a");
+            let last = if state == "stalled" {
+                stalled_deployment_read(last, entered, stalled)
+            } else {
+                last.with_body(
                     json!({"id":if state=="wrong" {"b"} else {"a"}, "state":state}).to_string(),
                 )
-                .expect(1)
-                .create();
-            let result = rt.block_on(client(&server).wait_deployment_state_confirmed(
+            }
+            .expect(1)
+            .create();
+            let client = client(&server);
+            let wait = client.wait_deployment_state_confirmed(
                 "a",
                 "RUNNING",
                 &["FAILED"],
                 Duration::from_millis(100),
                 Duration::from_secs(1),
-            ));
+            );
+            let result = rt.block_on(async {
+                tokio::pin!(wait);
+                let start = Instant::now();
+                let mut polled = false;
+                loop {
+                    // Keep real loopback I/O from auto-advancing the paused clock.
+                    tokio::select! {
+                        result = &mut wait => {
+                            assert!(polled, "wait completed before the polling deadline");
+                            assert_ne!(state, "stalled", "final read did not stall");
+                            break result;
+                        }
+                        _ = tokio::task::yield_now() => {
+                            assert!(start.elapsed() < Duration::from_secs(10), "wait stalled");
+                            // The token request proves the first state was processed.
+                            if !polled && token.matched_async().await {
+                                polled = true;
+                                tokio::time::advance(Duration::from_millis(180)).await;
+                            }
+                            if observed.try_recv().is_ok() {
+                                assert!(polled);
+                                // Only now may Tokio advance to the final deadline.
+                                break wait.await;
+                            }
+                        }
+                    }
+                }
+            });
+            let _ = release.send(());
             match result {
                 Ok(DeploymentWaitOutcome::Matched(_)) => assert_eq!(state, "RUNNING"),
                 Ok(DeploymentWaitOutcome::Failed(s)) => assert_eq!(s, "FAILED"),
                 Ok(DeploymentWaitOutcome::Deadline { last_state }) => {
+                    assert!(matches!(state, "STARTING" | "stalled"));
                     assert_eq!(last_state.as_deref(), Some("STARTING"))
                 }
                 Err(HyperCliError::InvalidResponse(_)) => assert!(matches!(state, "wrong" | " ")),
                 other => panic!("unexpected outcome {other:?}"),
             }
             first.assert();
+            token.assert();
             last.assert();
         }
+    }
+
+    fn stalled_deployment_read(
+        mock: mockito::Mock,
+        entered: std::sync::mpsc::Sender<()>,
+        stalled: std::sync::mpsc::Receiver<()>,
+    ) -> mockito::Mock {
+        let stalled = Mutex::new(stalled);
+        mock.with_chunked_body(move |writer| {
+            entered.send(()).unwrap();
+            let _ = stalled
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10));
+            writer.write_all(br#"{"id":"a","state":"RUNNING"}"#)
+        })
     }
 
     #[test]
     fn confirmed_wait_caps_stalled_final_read() {
         let mut server = Server::new();
-        let first = server
-            .mock("GET", "/agents/deployments/a")
-            .with_body(r#"{"id":"a","state":"STARTING"}"#)
-            .expect(1)
-            .create();
-        let (release, stalled) = std::sync::mpsc::channel::<()>();
-        let stalled = Mutex::new(stalled);
-        let last = server
-            .mock("GET", "/agents/deployments/a")
-            .with_chunked_body(move |writer| {
-                let _ = stalled
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(Duration::from_secs(10));
-                writer.write_all(br#"{"id":"a","state":"RUNNING"}"#)
-            })
-            .expect(1)
-            .create();
+        let (entered, observed) = std::sync::mpsc::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let last = stalled_deployment_read(
+            server.mock("GET", "/agents/deployments/a"),
+            entered,
+            stalled,
+        )
+        .expect(1)
+        .create();
         let rt = runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -5989,16 +6043,17 @@ mod tests {
             "a",
             "RUNNING",
             &[],
-            Duration::from_millis(100),
+            Duration::ZERO,
             Duration::from_secs(1),
         ));
         let elapsed = start.elapsed();
-        let _ = release.send(());
+        observed.try_recv().expect("final read never stalled");
+        release.send(()).unwrap();
         assert!((Duration::from_secs(5)..Duration::from_secs(7)).contains(&elapsed));
-        assert!(
-            matches!(result, Ok(DeploymentWaitOutcome::Deadline { last_state: Some(s) }) if s=="STARTING")
-        );
-        first.assert();
+        assert!(matches!(
+            result,
+            Ok(DeploymentWaitOutcome::Deadline { last_state: None })
+        ));
         last.assert();
     }
 
