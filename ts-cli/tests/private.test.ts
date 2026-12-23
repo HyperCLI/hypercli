@@ -80,6 +80,16 @@ it('dispatches only private, retaining all membership commands', async () => {
   expect(requests).toEqual([]);
 });
 
+it('requires both replacement flags before touching custody or the registry', async () => {
+  for (const flag of ['--replace', '--yes']) {
+    const result = await cli('private', 'create', flag, '--json');
+    expect(result.code).toBe(2);
+    if (flag === '--replace') expect(result.stderr).toContain('--yes');
+  }
+  expect(requests).toEqual([]);
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+}, 15000);
+
 it('creates once, confirms the active CLI identity and reuses it without session access', async () => {
   const first = await cli('private', 'create', '--json');
   expect(first.code, first.stderr).toBe(0);
