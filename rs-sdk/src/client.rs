@@ -8444,13 +8444,17 @@ mod tests {
 
     #[test]
     fn balance_purchase_is_not_replayed_after_response_timeout() {
+        let timeout = Duration::from_secs(2);
         let mut server = Server::new();
+        let (arrived, request_seen) = std::sync::mpsc::channel();
+        let (release, hold_headers) = std::sync::mpsc::channel();
+        let hold_headers = Mutex::new(hold_headers);
         let purchase = server
             .mock("POST", "/agents/billing/balance/team")
             .match_body(Matcher::Json(json!({"duration": 3600})))
-            .with_body_from_request(|_| {
-                // Accept the complete request but withhold headers past the deadline.
-                std::thread::sleep(Duration::from_millis(500));
+            .with_body_from_request(move |_| {
+                let _ = arrived.send(Instant::now());
+                let _ = hold_headers.lock().unwrap().recv_timeout(timeout * 3);
                 b"{}".to_vec()
             })
             .expect(1)
@@ -8460,13 +8464,29 @@ mod tests {
                 api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
                 api_key: SecretString::from("synthetic"),
                 trace_file: None,
-                timeout: Some(Duration::from_millis(250)),
+                timeout: Some(timeout),
             },
             Url::parse(&server.url()).unwrap(),
         )
         .unwrap();
+        let started = Instant::now();
         let result = client.purchase_entitlement_from_balance("team", 3600, None, None);
+        let elapsed = started.elapsed();
+        let _ = release.send(());
+        let received = request_seen
+            .try_recv()
+            .expect("server must receive the purchase");
+        assert!(
+            received.duration_since(started) < timeout,
+            "purchase arrived after the deadline"
+        );
+        // Transport stores only reqwest's display text, so check the deadline
+        // while the server is withholding headers instead of matching error text.
         assert!(matches!(result, Err(HyperCliError::Transport(_))));
+        assert!(
+            elapsed >= timeout,
+            "purchase failed before the response timeout"
+        );
         purchase.assert();
     }
 
