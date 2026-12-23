@@ -87,6 +87,9 @@ export interface PairingIntent {
   pairing_id: string;
   label: string | null;
   exchange_line: PairingExchange & { key_set: KeySetPublic };
+  /** Older registries returned only the expiry. */
+  created_at?: string;
+  announced_at?: string;
   expires_at: string;
 }
 
@@ -105,12 +108,39 @@ function responsePath(id: string): string {
   return `/keys/pairing/${id}/response`;
 }
 
-/** `GET /keys` — the roster, the generations, the pairing admissions. */
+export interface KeychainSessionMemberView {
+  sig_kid: string;
+  wrap_kid: string;
+  kind: string;
+  label: string;
+  state: 'admitted' | 'stanza_missing' | 'revoked';
+  stanza_epochs: number[];
+}
+
+/** Stanza history reported by the registry, independent of local trust and key custody. */
+export interface KeychainSessionInventoryView {
+  session_id: string;
+  epoch: number;
+  members: KeychainSessionMemberView[];
+}
+
+/** An explicit request from a device missing its current stanza. */
+export interface KeychainHealIntentView {
+  session_id: string;
+  asker_sig_kid: string;
+  created_at: string;
+  announced_at: string;
+  expires_at: string;
+}
+
+/** `GET /keys` — older registries may omit session inventories and heal requests. */
 export interface KeychainAuditView {
   key_sets: KeychainKeySetView[];
   generations: KeychainGenerationView[];
   pairing_admissions: KeychainPairingAdmissionView[];
   pairing_intents?: PairingIntent[];
+  session_inventories?: KeychainSessionInventoryView[];
+  heal_intents?: KeychainHealIntentView[];
 }
 
 /** `POST /keys/register` body inputs. `admissionSig` is the Ed25519 proof of
@@ -220,6 +250,40 @@ function timestampField(row: Record<string, unknown>, key: string): string | nul
   return typeof value === 'string' ? value : null;
 }
 
+function auditRows(row: Record<string, unknown>, field: keyof KeychainAuditView): unknown[] | undefined {
+  if (!(field in row)) return undefined;
+  const rows = row[field];
+  if (!Array.isArray(rows)) throw new Error(`Invalid keychain collection: ${field}.`);
+  return rows;
+}
+
+function inventoryFromWire(data: unknown): KeychainSessionInventoryView {
+  const row = asRecord(data);
+  if (typeof row.epoch !== 'number' || !Number.isSafeInteger(row.epoch) || !Array.isArray(row.members)) {
+    throw new Error('Invalid session inventory.');
+  }
+  return {
+    session_id: stringField(row, 'session_id'),
+    epoch: row.epoch,
+    members: row.members.map((item): KeychainSessionMemberView => {
+      const member = asRecord(item);
+      const { state, stanza_epochs } = member;
+      if ((state !== 'admitted' && state !== 'stanza_missing' && state !== 'revoked') ||
+          !Array.isArray(stanza_epochs) || !stanza_epochs.every(Number.isSafeInteger)) {
+        throw new Error('Invalid session inventory member.');
+      }
+      return {
+        sig_kid: stringField(member, 'sig_kid'),
+        wrap_kid: stringField(member, 'wrap_kid'),
+        kind: stringField(member, 'kind'),
+        label: stringField(member, 'label'),
+        state,
+        stanza_epochs: [...stanza_epochs],
+      };
+    }),
+  };
+}
+
 function keySetFromWire(data: unknown): KeychainKeySetView {
   const row = asRecord(data);
   if (row.revoked_at !== null && typeof row.revoked_at !== 'string') {
@@ -316,7 +380,7 @@ export class KeychainAPI {
   /**
    * The audit view: who is registered (with the public halves, so a first
    * bag-writer can discover recipients in one read), the generation
-   * anchors, and the recorded pairing admissions.
+   * anchors, pairing admissions and requests, session inventories and heal requests.
    */
   async auditView(options?: { pairing: true }): Promise<KeychainAuditView> {
     const data = options?.pairing
@@ -326,48 +390,61 @@ export class KeychainAPI {
     if (options?.pairing && (!Array.isArray(row.key_sets) || !Array.isArray(row.generations))) {
       throw new Error('Invalid pairing registry.');
     }
-    const keySets = Array.isArray(row.key_sets) ? row.key_sets.map(keySetFromWire) : [];
-    const generations = Array.isArray(row.generations)
-      ? row.generations.map((item): KeychainGenerationView => {
-          const entry = asRecord(item);
-          if (entry.invalidated_at !== null && typeof entry.invalidated_at !== 'string') {
-            throw new Error('Invalid generation invalidation status.');
-          }
-          return {
-            generation: Number.isSafeInteger(entry.generation) ? entry.generation as number : 0,
-            uid: stringField(entry, 'uid'),
-            created_at: stringField(entry, 'created_at'),
-            invalidated_at: entry.invalidated_at,
-          };
-        })
-      : [];
-    const admissions = Array.isArray(row.pairing_admissions)
-      ? row.pairing_admissions.map((item): KeychainPairingAdmissionView => {
-          const entry = asRecord(item);
-          return {
-            pairing_id: stringField(entry, 'pairing_id'),
-            admitter_sig_kid: stringField(entry, 'admitter_sig_kid'),
-            applicant_sig_kid: stringField(entry, 'applicant_sig_kid'),
-            applicant_wrap_kid: stringField(entry, 'applicant_wrap_kid'),
-            sas_digits: stringField(entry, 'sas_digits'),
-            created_at: stringField(entry, 'created_at'),
-            consumed_at: timestampField(entry, 'consumed_at'),
-          };
-        })
-      : [];
-    const intents = Array.isArray(row.pairing_intents) ? row.pairing_intents.map((item): PairingIntent => {
+    const keySets = auditRows(row, 'key_sets')?.map(keySetFromWire) ?? [];
+    const generations = auditRows(row, 'generations')?.map((item): KeychainGenerationView => {
+      const entry = asRecord(item);
+      if (entry.invalidated_at !== null && typeof entry.invalidated_at !== 'string') {
+        throw new Error('Invalid generation invalidation status.');
+      }
+      return {
+        generation: Number.isSafeInteger(entry.generation) ? entry.generation as number : 0,
+        uid: stringField(entry, 'uid'),
+        created_at: stringField(entry, 'created_at'),
+        invalidated_at: entry.invalidated_at,
+      };
+    }) ?? [];
+    const admissions = auditRows(row, 'pairing_admissions')?.map((item): KeychainPairingAdmissionView => {
+      const entry = asRecord(item);
+      return {
+        pairing_id: stringField(entry, 'pairing_id'),
+        admitter_sig_kid: stringField(entry, 'admitter_sig_kid'),
+        applicant_sig_kid: stringField(entry, 'applicant_sig_kid'),
+        applicant_wrap_kid: stringField(entry, 'applicant_wrap_kid'),
+        sas_digits: stringField(entry, 'sas_digits'),
+        created_at: stringField(entry, 'created_at'),
+        consumed_at: timestampField(entry, 'consumed_at'),
+      };
+    }) ?? [];
+    const intents = auditRows(row, 'pairing_intents')?.map((item): PairingIntent => {
       const entry = asRecord(item);
       return {
         pairing_id: stringField(entry, 'pairing_id'),
         label: typeof entry.label === 'string' ? entry.label : null,
         exchange_line: entry.exchange_line as PairingIntent['exchange_line'],
+        ...('created_at' in entry ? { created_at: stringField(entry, 'created_at') } : {}),
+        ...('announced_at' in entry ? { announced_at: stringField(entry, 'announced_at') } : {}),
         expires_at: stringField(entry, 'expires_at'),
       };
-    }) : [];
-    return { key_sets: keySets, generations, pairing_admissions: admissions, pairing_intents: intents };
+    }) ?? [];
+    const inventories = auditRows(row, 'session_inventories')?.map(inventoryFromWire);
+    const heals = auditRows(row, 'heal_intents')?.map((item): KeychainHealIntentView => {
+      const entry = asRecord(item);
+      return {
+        session_id: stringField(entry, 'session_id'),
+        asker_sig_kid: stringField(entry, 'asker_sig_kid'),
+        created_at: stringField(entry, 'created_at'),
+        announced_at: stringField(entry, 'announced_at'),
+        expires_at: stringField(entry, 'expires_at'),
+      };
+    });
+    return {
+      key_sets: keySets, generations, pairing_admissions: admissions, pairing_intents: intents,
+      ...(inventories !== undefined ? { session_inventories: inventories } : {}),
+      ...(heals !== undefined ? { heal_intents: heals } : {}),
+    };
   }
 
-  async announcePairing({ pairing_id, label, exchange_line }: Omit<PairingIntent, 'expires_at'>):
+  async announcePairing({ pairing_id, label, exchange_line }: Pick<PairingIntent, 'pairing_id' | 'label' | 'exchange_line'>):
     Promise<{ pairing_id: string; refreshed: boolean; expires_at: string }> {
     return this.http.post('/keys/pairing/intent', { pairing_id, label, exchange_line }, pairingWrite);
   }
