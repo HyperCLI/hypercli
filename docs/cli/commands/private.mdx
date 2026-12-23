@@ -50,9 +50,24 @@ Success reports `registered: true`, `admitted: false` and a `key_set_id`.
 Use that full UUID for `--key-set` and `--recipient`. A label or the public
 key IDs printed by `show` won't work.
 
-Running `create` again confirms the same active registration. It never replaces
-existing custody, resets the account or grants access to a conversation.
+Running `create` again confirms the same active registration. After a separate
+reset, it generates fresh keys when the registry confirms this CLI's generation
+was invalidated and there is no newer generation. Revoking one device alone
+doesn't authorize this. Plain `create` never resets the account.
 Use `hyper private register --label laptop` for a named registration.
+
+## Replace the account keychain
+
+**Irreversible:** `hyper private create --replace --yes` invalidates the account's
+current device and Runner keys and private sessions, and registers fresh CLI
+keys in one transaction. Both flags are required, even with `--json`.
+Use plain `create` for first setup. Replacement grants no session access.
+
+The CLI keeps the original file until it verifies the new registration.
+If interrupted with `private-keys.json.pending` present, keep that file private
+and repeat the same command with the same account. The CLI checks the staged
+identity before sending another request. Once installed, no backup remains.
+**Repeating the confirmed command after installation starts another replacement.**
 
 ## Reset the account keychain
 

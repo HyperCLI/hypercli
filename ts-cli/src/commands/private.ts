@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { APIError, KeychainAPI, private_ } from '@hypercli.com/sdk';
 import { approvePairing, requestPairing } from '../core/private-pairing.js';
+import { renewCustody } from '../core/private-replacement.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import type { CommandContext } from '../core/types.js';
@@ -30,7 +31,7 @@ const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode,
 export const name = 'private';
 export const summary = 'Manage the account keychain, device pairing and private session access.';
 export const usage = [
-  'hyper private create',
+  'hyper private create [--replace --yes]',
   'hyper private reset --yes',
   'hyper private mint [--out FILE]',
   'hyper private register [--key-file FILE] [--label TEXT] [--pairing-id UUID]',
@@ -124,12 +125,19 @@ export async function confirmFirstWrap(
   return PrivateChatLane.open(sessionId, custody, served, roster);
 }
 
-async function createOwner(ctx: CommandContext) {
+async function createOwner(ctx: CommandContext, replace: boolean) {
   const { keychain } = await ctx.client();
-  const { custody } = ensurePrivateCustody(cliPrivateKeysPath());
+  const path = cliPrivateKeysPath();
+  const original = existsSync(path) ? readCustody(path) : undefined;
+  const before = await keychain.auditView({ pairing: true });
+  const renewed = await renewCustody(path, keychain, before, replace, original);
+  if (renewed) {
+    ctx.output.result(renewed, `${replace ? 'Previous account keys and private sessions permanently invalidated. ' : ''}Registered CLI ${renewed.key_set_id} in generation ${renewed.generation}. No session access granted.`);
+    return;
+  }
+  const { custody } = ensurePrivateCustody(path);
   const identity = custody.public;
-  const lookup = async () => {
-    const view = await keychain.auditView();
+  const lookup = (view: typeof before) => {
     const matches = view.key_sets.filter(row =>
       row.sig_kid === identity.sig_kid || row.wrap_kid === identity.wrap_kid ||
       row.sig_pk === identity.sig_pk || row.wrap_pk === identity.wrap_pk);
@@ -143,13 +151,13 @@ async function createOwner(ctx: CommandContext) {
     }
     return { key_set_id: row.key_set_id, generation: live[0].generation, label: row.label };
   };
-  let active = await lookup();
+  let active = lookup(before);
   if (!active) {
     const receipt = await keychain.register({
       kind: 'cli', label: `cli@${hostname()}`.slice(0, 128), ...identity,
       admission_sig: signProofOfPossession(custody.keySet),
     });
-    active = await lookup();
+    active = lookup(await keychain.auditView());
     if (!active || active.key_set_id !== receipt.key_set_id || active.generation !== receipt.generation ||
         receipt.p0 || receipt.superseded.length) {
       throw new CliError('The registry did not confirm this CLI registration.');
@@ -168,7 +176,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   const rotating = verb === 'rotate';
   const firstWrap = verb === 'wrap-first';
   const { values, positionals } = parseCommandArgs(args,
-    verb === 'create' ? {} :
+    verb === 'create' ? { replace: yes, yes } :
     verb === 'reset' ? { yes } :
     verb === 'authorize' ? { file: strings, yes } :
     verb === 'revoke' ? { 'key-set': strings, yes } :
@@ -183,7 +191,10 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   if (['reset', 'authorize', 'revoke', 'rotate', 'wrap-first'].includes(verb) && !values.yes) {
     throw new UsageError(`private ${verb} requires --yes`);
   }
-  if (verb === 'create') return createOwner(ctx);
+  if (verb === 'create') {
+    if (!!values.replace !== !!values.yes) throw new UsageError('private create requires --replace and --yes together');
+    return createOwner(ctx, !!values.replace);
+  }
   if (verb === 'reset') {
     const receipt = await (await ctx.client()).keychain.reset();
     if (!Number.isSafeInteger(receipt.invalidated_generation) || receipt.invalidated_generation < 1 ||
@@ -295,7 +306,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
   const [verb] = scan.positionals;
   if (scan.help || !verb) {
     process.stdout.write(`${renderGroupHelp({ name, summary, usage, run })}\n\n` +
-      'Create registers or reuses this CLI device. Reset permanently invalidates the account’s\n' +
+      'Create registers or reuses this CLI device. Create --replace --yes registers fresh keys and,\n' +
+      'like reset, permanently invalidates the account’s\n' +
       'current keys and encrypted sessions across devices. Only --yes confirms reset.\n' +
       'Authorize only after comparing both pairing codes. Registering a device gives it no session access.\n' +
       'A capable creator self-admits at creation (wrap-first); a keyless creator defers to a first\n' +

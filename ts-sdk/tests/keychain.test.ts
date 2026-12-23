@@ -129,7 +129,7 @@ describe('Keychain SDK', () => {
 
     it('propagates an in-flight abort without starting another operation', async () => {
       const controller = new AbortController();
-      const reason = new DOMException('Cancelled by caller', 'AbortError');
+      const reason = new globalThis.DOMException('Cancelled by caller', 'AbortError');
       const post = vi.fn(async (_path, _body, options) => {
         controller.abort(reason);
         options.signal.throwIfAborted();
