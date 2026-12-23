@@ -28,6 +28,28 @@ This uses the checked-out source, not a claim that its development version is
 already published to crates.io. Generated API documentation is available at
 `target/doc/hypercli_sdk/index.html` after the documentation build.
 
+## Encrypted sessions
+
+The default Rust client is keyless. To use
+[`hypercli_sdk::private`](https://github.com/HyperCLI/hypercli/tree/main/rs-sdk/src/private),
+replace the local dependency above with:
+
+```toml
+[dependencies]
+hypercli-sdk = { path = "../hypercli/rs-sdk", features = ["private-sessions"] }
+```
+
+Your application manages device custody. Keep custody files private and
+epoch secrets in memory. Pairing approves device registration. Reading an
+encrypted session also requires a stanza wrapped to the device's key for
+that epoch. Browser code cannot access the desktop's native custody store.
+
+Run the v2 interoperability tests from the public repository root:
+
+```bash
+cargo test --locked -p hypercli-sdk --features private-sessions --test private_golden
+```
+
 ## Read deployments
 
 ```rust

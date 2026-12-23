@@ -17,7 +17,7 @@ the full method surface.
 |---|---|---|---|
 | [`ts-sdk/`](ts-sdk) | `@hypercli.com/sdk` | TypeScript (Node.js >= 18) | Jobs, files, deployments, keys, host access |
 | [`py-sdk/`](py-sdk) | `hypercli-sdk` | Python | Jobs, instances, renders/ComfyUI, deployments |
-| [`rs-sdk/`](rs-sdk) | `hypercli-sdk` | Rust | Core product API |
+| [`rs-sdk/`](rs-sdk) | `hypercli-sdk` | Rust | Core product API, optional [encrypted sessions](rs-sdk/README.md#encrypted-sessions) |
 
 ### GPU workload credentials
 
