@@ -245,7 +245,8 @@ export class KeychainAPI {
     if (row.state === 'key_missing') {
       if (row.stanzas.length || 'enc_pk' in row) throw new Error('Inconsistent key_missing keybag.');
     } else {
-      if ('state' in row || !row.stanzas.length) throw new Error('Invalid current keybag state.');
+      // Revoking the last recipient removes its stanza but leaves the epoch key.
+      if ('state' in row) throw new Error('Invalid current keybag state.');
       if (!stringField(row, 'enc_pk')) throw new Error('The session keybag is missing its epoch public key.');
     }
   }
