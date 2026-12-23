@@ -60,7 +60,7 @@ it('rejects oversize pins without a stat, and never returns raw URL or credentia
 it('cancels the stream as soon as the pinned length is exceeded', async () => {
   const { api, fetch } = setup();
   const cancel = vi.fn();
-  fetch.mockResolvedValueOnce(new Response(new ReadableStream({
+  fetch.mockResolvedValueOnce(new Response(new globalThis.ReadableStream({
     start(controller) { controller.enqueue(new Uint8Array(3)); }, cancel,
   })));
   await expect(api.readMemberOriginal(session, pin)).rejects.toThrow();
@@ -74,8 +74,8 @@ it('does not disclose bytes after access expires during a production read', asyn
   expect(fetch).toHaveBeenCalledWith(url.replace('dev.', ''), expect.anything());
 });
 it.each([new Response('hi', { status: 206 }), new Response('hi', { status: 302 }),
-  new Response('hi', { headers: { 'Content-Length': '3' } }), new Response('h'), new Response('hit'), new Response('ho')])
-('rejects partial, oversized, redirected or corrupt bytes %#', async response => {
+  new Response('hi', { headers: { 'Content-Length': '3' } }), new Response('h'), new Response('hit'), new Response('ho')])(
+  'rejects partial, oversized, redirected or corrupt bytes %#', async response => {
   const { api, fetch } = setup();
   fetch.mockResolvedValueOnce(response);
   await expect(api.readMemberOriginal(session, pin)).rejects.toThrow();

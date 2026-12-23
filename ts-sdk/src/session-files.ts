@@ -128,7 +128,7 @@ const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 function memberLocation(origin: string, stat: SessionFileStat, value: unknown): string {
   const prefix = `${origin}/file-content/member/`;
   const object = typeof value === 'string' ? value.slice(prefix.length, prefix.length + 36) : '';
-  const basename = stat.filename.split(/[/\\]/).pop()!.replace(/^[ .]+|[ .]+$/g, '') || 'file';
+  const basename = stat.filename.split(/[/\\]/).pop()?.replace(/^[ .]+|[ .]+$/g, '') || 'file';
   const encoded = encodeURIComponent(basename).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   if (!UUID.test(object) || value !== `${prefix}${object}/${encoded}?session_id=${stat.sessionId}`) {
     throw new TypeError('Invalid session file location');
