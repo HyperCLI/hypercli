@@ -376,6 +376,7 @@ impl Drop for PendingGuard {
 
 struct ConnState {
     attachments: tokio::sync::broadcast::Sender<Value>,
+    chat_frames: AtomicBool,
     update_frames: AtomicBool,
     pending: Mutex<HashMap<u64, Pending>>,
     artifact_notices: Option<mpsc::Sender<String>>,
@@ -534,6 +535,7 @@ impl AcpClient {
     ) -> Self {
         let state = Arc::new(ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             pending: Mutex::new(HashMap::new()),
             artifact_notices,
@@ -657,6 +659,15 @@ impl AcpClient {
     pub fn take_update_frames(&self) -> Option<AcpUpdateReceiver> {
         let receiver = self.take_updates()?;
         self.state.update_frames.store(true, Ordering::Release);
+        Some(receiver)
+    }
+
+    /// Opt in before initialization to one ordered stream of update envelopes,
+    /// permission requests and product attachments. Verify private records
+    /// before presentation. No product frame is sent to the native peer.
+    pub fn take_chat_frames(&self) -> Option<AcpUpdateReceiver> {
+        let receiver = self.take_update_frames()?;
+        self.state.chat_frames.store(true, Ordering::Release);
         Some(receiver)
     }
 
@@ -1470,6 +1481,9 @@ fn dispatch_frame(
     config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
     if frame["type"] == "attachment" && frame.get("jsonrpc").is_none() {
+        if state.chat_frames.load(Ordering::Acquire) {
+            let _ = updates.send(frame.clone());
+        }
         let _ = state.attachments.send(frame.clone());
         return;
     }
@@ -2116,6 +2130,7 @@ mod tests {
     async fn permission_replies_preserve_upstream_request_id_types() {
         let state = ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
@@ -2146,6 +2161,7 @@ mod tests {
     fn decoder_routes_batch_members_independently_and_never_answers_notifications() {
         let state = ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
@@ -2201,6 +2217,33 @@ mod tests {
             .send(Message::Text(frame.to_string().into()))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn chat_frames_preserve_attachment_order_before_prompt_result() {
+        let (url, server) = start_server(move |mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(&mut socket, respond(init["id"].as_u64().unwrap(), initialize_result(true))).await;
+            let prompt = read_frame(&mut socket).await;
+            for idx in 0..40 {
+                let frame = if idx == 0 || idx == 39 {
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}},"idx":idx})
+                } else {
+                    json!({"type":"attachment","sessionId":"s","idx":idx})
+                };
+                send_frame(&mut socket, frame).await;
+            }
+            send_frame(&mut socket, respond(prompt["id"].as_u64().unwrap(), json!({"stopReason":"end_turn"}))).await;
+        }).await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        let mut frames = client.take_chat_frames().unwrap();
+        client.initialize().await.unwrap();
+        client.prompt("s", "hello").await.unwrap();
+        for idx in 0..40 {
+            assert_eq!(frames.try_recv().unwrap()["idx"], idx);
+        }
+        server.await.unwrap();
+        client.close();
     }
 
     #[tokio::test]
@@ -3739,6 +3782,7 @@ mod tests {
     fn dispatch_frame_folds_config_option_update_into_the_retained_catalog() {
         let state = ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
