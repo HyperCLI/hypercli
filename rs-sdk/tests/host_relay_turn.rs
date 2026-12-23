@@ -210,17 +210,10 @@ async fn turns(helper: bool) {
         client.shutdown().await.unwrap();
         service
     });
-    let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let explicit = reserved.local_addr().unwrap().port();
-    drop(reserved);
-    let forward = intended
-        .connect(ConnectRequest {
-            local_port: NonZeroU16::new(explicit),
-            ..req.clone()
-        })
-        .await
-        .unwrap();
-    assert_eq!(forward.address.port(), explicit);
+    // Let the forward bind atomically; a port released before the relay claim can be reused.
+    let forward = intended.connect(req.clone()).await.unwrap();
+    assert_eq!(forward.address.ip(), Ipv4Addr::LOCALHOST);
+    assert_ne!(forward.address.port(), 0);
     let mut local = TcpStream::connect(forward.address).await.unwrap();
     local.write_all(&[0, 255, 1]).await.unwrap();
     local.shutdown().await.unwrap();
@@ -317,12 +310,32 @@ sys.exit(7)"#;
         intended.connect(req.clone()).await,
         Err(HostError::Unavailable)
     ));
-    let idle_offer = owner.publish(agent, port_resource).await.unwrap();
-    let idle_listener = intended.connect(req).await.unwrap();
+    let idle_offer = owner.publish(agent, port_resource.clone()).await.unwrap();
+    let idle_listener = intended.connect(req.clone()).await.unwrap();
     let address = idle_listener.address;
     idle_offer.close().await.unwrap();
     let _ = idle_listener.closed().await;
     assert!(TcpStream::connect(address).await.is_err());
+
+    // A claim consumes its offer even if the requested local port is busy.
+    // Compare the platform's bind error: the SDK must never substitute another port.
+    let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let busy = reserved.local_addr().unwrap();
+    let expected = TcpListener::bind(busy).await.unwrap_err();
+    assert_eq!(expected.kind(), std::io::ErrorKind::AddrInUse);
+    let busy_offer = owner.publish(agent, port_resource).await.unwrap();
+    match intended
+        .connect(ConnectRequest {
+            local_port: NonZeroU16::new(busy.port()),
+            ..req
+        })
+        .await
+    {
+        Err(HostError::Transport(message)) => assert_eq!(message, expected.to_string()),
+        Err(error) => panic!("unexpected busy-port error: {error}"),
+        Ok(other) => panic!("requested {busy}, unexpectedly bound {}", other.address),
+    }
+    busy_offer.close().await.unwrap();
 
     audit_exec(&owner, &intended, agent, name, python.to_str().unwrap()).await;
 }
