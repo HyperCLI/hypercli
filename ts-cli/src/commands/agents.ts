@@ -54,6 +54,7 @@ import {
   PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes,
 } from '../core/private-sessions.js';
 import { KeychainAPI, private_ } from '@hypercli.com/sdk';
+import { privateHolder } from '../core/private-pairing.js';
 import { readHistoryPage } from '../core/private-history.js';
 import { confirmFirstWrap, registeredCustody } from './private.js';
 import { cmdAgentsLogin } from './agent-login.js';
@@ -1993,23 +1994,22 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       if (privateAgent) {
         // The private unlock (v2): the CLI's custody + the session's bag →
         // the epoch keypair for this invocation (never persisted), with the
-        // served roster the signed rows resolve against. The CAPABLE-CREATOR
-        // branch (the owner's CLI-membership ruling): a registered custody
-        // facing key_missing mints the per-(session,epoch) keypair, uploads
-        // the epoch public key, and self-wraps — all in the creation flow.
-        // A keyless creator keeps the honest deferral: the turn is never
-        // sent in plaintext.
+        // served roster the signed rows resolve against. Only session/new
+        // with a validated missing keybag may initialize a first holder.
         privateLane = await atStage('unlock', async () => {
           const custodyPath = cliPrivateKeysPath();
-          if (!existsSync(custodyPath)) {
-            throw new CliError(`no private custody at ${custodyPath}; run: hyper private create`);
-          }
-          const custody = pairingCustody(false);
-          const [bag, view] = await Promise.all([
+          const [bag, snapshot] = await Promise.all([
             api('fetch keybag', () => client.keychain.getKeybag(sessionId)),
             api('fetch registry', () => client.keychain.auditView({ pairing: true })),
           ]);
           KeychainAPI.validateKeybagEnvelope(sessionId, bag);
+          const fresh = !sessionResumed && bag.state === 'key_missing';
+          if (!fresh && !existsSync(custodyPath)) {
+            throw new CliError(`no private custody at ${custodyPath}; run: hyper private create`);
+          }
+          const { custody, view } = fresh && !snapshot.key_sets.length && !snapshot.pairing_admissions.length
+            ? await privateHolder(client.keychain, snapshot)
+            : { custody: pairingCustody(false), view: snapshot };
           custody.check();
           const roster = view.key_sets;
           if (bag.state === 'key_missing' && (sessionResumed || !registeredCustody(roster, custody.public))) {
@@ -2017,6 +2017,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
           }
           const { pins } = private_.resolvePairingTrust(view, { local: custody.public, pins: custody.pins });
           if (bag.state === 'key_missing') {
+            private_.firstUse(view, custody.public);
             // The creation-time self-admission (wrap-first inline): mint
             // the epoch keypair, upload the pk, self-wrap, confirm.
             const epochKey = private_.mintEpochKey();

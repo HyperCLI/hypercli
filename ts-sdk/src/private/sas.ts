@@ -46,7 +46,7 @@ export function pairingSide(seed?: Uint8Array): PairingSide {
 }
 
 /** Commit-then-reveal: verify the peer's revealed key against its commitment. */
-export function verifyPeer(side: PairingSide, peerPublic: Uint8Array, peerCommitment: Uint8Array): void {
+export function verifyPeer(_side: PairingSide, peerPublic: Uint8Array, peerCommitment: Uint8Array): void {
   const preimage = concat(SAS_LABEL, new TextEncoder().encode("commit"), peerPublic);
   const digest = new Uint8Array(sha256(preimage));
   if (!equalBytes(digest, peerCommitment)) throw new SasError("commitment mismatch");

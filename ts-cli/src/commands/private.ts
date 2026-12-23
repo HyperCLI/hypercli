@@ -37,6 +37,7 @@ export const usage = [
   'hyper private register [--key-file FILE] [--label TEXT] [--pairing-id UUID]',
   'hyper private show [FILE]',
   'hyper private pair [--label TEXT] [--json] (keep the streamed pairing code private)',
+  'hyper private requests [--json]',
   'hyper private approve PAIRING_ID [--json] (type the applicant code in this terminal)',
   'hyper private wrap-first --session UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes',
   'hyper private pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]',
@@ -312,6 +313,20 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       'admission by a current holder, who uses admit — or fulfills a heal request — for one session.\n' +
       'Revoke removes a device account-wide. Rotate each affected session for future turns;\n' +
       'list every recipient explicitly, including your own key set and the runtime host.\n');
+    return;
+  }
+  if (verb === 'requests') {
+    const { positionals } = parseCommandArgs(args, {});
+    if (positionals.length !== 1) throw new UsageError('Expected hyper private requests.');
+    const { keychain } = await ctx.client();
+    const audit = await keychain.auditView({ pairing: true });
+    const rows = (audit.pairing_intents ?? []).flatMap(({ pairing_id, label, expires_at }) => {
+      const tag = pairing_id.split('-')[2];
+      return FULL_UUID.test(pairing_id) && ['8087', '8088'].includes(tag)
+        ? [{ pairing_id, kind: tag === '8087' ? 'runner' : 'cli', label, expires_at }] : [];
+    });
+    ctx.output.result(rows, rows.map(r => `${r.pairing_id}  ${r.kind}  ${JSON.stringify(r.label)}  expires ${JSON.stringify(r.expires_at)}`).join('\n') ||
+      'No pending pairing requests.');
     return;
   }
   if (verb === 'approve' || (verb === 'pair' && !args.some(arg => arg === '--pairing-id' || arg.startsWith('--pairing-id=')))) {
