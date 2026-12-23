@@ -147,8 +147,16 @@ describe('automatic enrollment', () => {
     expect(stderr()).toBe('');
   }, 10000);
 
-  it.each(['8087', '8088', 'wrong', 'changed'])('approves only after terminal comparison: %s', async mode => {
-    const owner = ensurePrivateCustody(custodyPath()).custody;
+  it('lists only automatic requests without reading or minting custody', async () => {
+    const ids = ['8087','8088','4000'].map(tag => `aaaaaaaa-bbbb-${tag}-8ddd-eeeeeeeeeeee`);
+    const pairing_intents = ids.map(pairing_id => ({ pairing_id, label: 'device', expires_at }));
+    await cli({ auditView: async () => ({ ...audit([]), pairing_intents }) }, 'requests');
+    expect(JSON.parse(stdout()).map((r: any) => r.pairing_id)).toEqual(ids.slice(0, 2));
+    expect(existsSync(custodyPath())).toBe(false);
+  });
+
+  it.each(['8087', '8088', 'wrong', 'changed', 'first', 'app', 'missing', 'answered'])('approves only after terminal comparison: %s', async mode => {
+    let owner = ['first', 'missing', 'answered'].includes(mode) ? undefined : ensurePrivateCustody(custodyPath()).custody;
     const pairing_id = `aaaaaaaa-bbbb-${mode === '8087' ? '8087' : '8088'}-8ddd-eeeeeeeeeeee`;
     const applicant = private_.keySetPublic(private_.generateKeySet());
     const side = private_.pairingSide();
@@ -158,10 +166,18 @@ describe('automatic enrollment', () => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'stdin')!;
     let response: any = null, code = '';
     const keychain = {
-      auditView: async () => ({ ...audit([{ ...owner.public, key_set_id: account }]), pairing_intents: [intent] }),
+      auditView: async () => ({ ...audit(owner ? [{ ...owner.public, kind: mode === 'app' ? 'app' : 'cli', key_set_id: account }]
+        : mode === 'missing' ? [applicant] : []), pairing_intents: [intent] }),
+      register: vi.fn(async (options: any) => {
+        expect(mode).toBe('first');
+        owner = sessions.readCustody(custodyPath());
+        expect(options).toMatchObject({ first_use: true, kind: 'cli', ...owner.public });
+        return { ...REGISTER_OK, key_set_id: account };
+      }),
       pairingStatus: async () => ({ account: response && mode === 'changed' ? REGISTER_OK.key_set_id : account,
-        pairing_id, applicant, response }),
+        pairing_id, applicant, response: mode === 'answered' ? {} : response }),
       replyToPairing: async (id: string, body: any) => {
+        expect(owner).toBeDefined();
         expect(id).toBe(pairing_id);
         expect(body.applicant).toEqual(exchange_line);
         response = body.response;
@@ -174,6 +190,12 @@ describe('automatic enrollment', () => {
     Object.defineProperty(process, 'stdin', { configurable: true, value: input });
     try {
       const result = cli(keychain, 'approve', pairing_id);
+      if (mode === 'missing' || mode === 'answered') {
+        await expect(result).rejects.toThrow();
+        expect(existsSync(custodyPath())).toBe(false);
+        expect(response).toBeNull();
+        return;
+      }
       if (mode === 'wrong' || mode === 'changed') {
         await expect(result).rejects.toThrow();
         expect(keychain.recordPairing).not.toHaveBeenCalled();
@@ -184,7 +206,7 @@ describe('automatic enrollment', () => {
         const message = private_.admissionMessage(sessionUuidBytes(pairing_id), private_.sasDigits(code),
           private_.b64decode(applicant.sig_pk), private_.b64decode(applicant.wrap_pk));
         expect(keychain.recordPairing).toHaveBeenCalledWith({ pairing_id, applicant, sas_code: code,
-          admitter_sig_kid: owner.public.sig_kid, admission_sig: private_.b64encode(private_.sign(owner.keySet.sig_sk, message)) });
+          admitter_sig_kid: owner!.public.sig_kid, admission_sig: private_.b64encode(private_.sign(owner!.keySet.sig_sk, message)) });
       }
       expect(code).not.toBe('');
       expect(stdout() + stderr()).not.toContain(code);

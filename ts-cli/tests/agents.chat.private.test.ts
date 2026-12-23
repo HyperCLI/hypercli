@@ -71,7 +71,8 @@ interface Exercise {
 }
 
 async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted',
-                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration' | 'unsigned'): Promise<Exercise> {
+                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration' | 'unsigned' | 'pristine'): Promise<Exercise> {
+  let registered = false;
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
   const requests: string[] = [];
@@ -95,7 +96,21 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
       res.end(JSON.stringify({ session_id: SID, agent_id: ID, setup: { cwd: '/workspace', mcpServers: [] } }));
       return;
     }
+    if (req.url === '/agents/keys/register' && fault === 'pristine') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        expect(JSON.parse(body)).toMatchObject({ first_use: true, kind: 'cli', ...cliPublic });
+        registered = true;
+        res.end(JSON.stringify({ key_set_id: ID, generation: 1, p0: false, p0_generation: 0, superseded: [] }));
+      });
+      return;
+    }
     if (req.url === '/agents/keys') {
+      if (fault === 'pristine') {
+        res.end(JSON.stringify(audit(registered ? [{ ...cliPublic, key_set_id: ID }] : [])));
+        return;
+      }
       // The roster: the capable-creator question. A REGISTERED custody is
       // the creator that self-admits at creation; the key-missing refusal
       // mode serves a roster WITHOUT the CLI row (the keyless creator).
@@ -272,6 +287,15 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     expect(run.stderr).toContain('the session has no keybag yet');
     // Nothing was ever sent: no plaintext, no sealed prompt.
     expect(run.frames).toHaveLength(0);
+  });
+
+  it('registers before first wrap on deliberate creation only', async () => {
+    const attached = await exercise(['--session', SID], 'creation', 'pristine');
+    expect(attached.requests).not.toContain('/agents/keys/register');
+    const fresh = await exercise([], 'creation', 'pristine');
+    expect(fresh.code, fresh.stderr).toBe(0);
+    expect(fresh.requests).toContain('/agents/keys/register');
+    expect(fresh.requests.indexOf('/agents/keys/register')).toBeLessThan(fresh.requests.indexOf(`/agents/sessions/${SID}/keybag/1`));
   });
 
   it('self-admits at creation when the creator is capable (key_missing + registered)', async () => {
