@@ -502,7 +502,7 @@ export interface RoomCreateOptions {
   tokenLimit?: number | null;
   /** null (or omitted) leaves this field unconfigured. 0 disables automatic room turns. */
   agentTurnLimit?: number | null;
-  /** Optional verbatim per-session opening text; omitted/empty selects the configured default. */
+  /** Optional verbatim per-first message text; omitted/empty selects the configured default. */
   firstMessage?: string | null;
 }
 

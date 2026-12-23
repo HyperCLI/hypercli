@@ -21,7 +21,7 @@ from pydantic import TypeAdapter, ValidationError
 from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import WebSocketException
 
-from .session_opening import session_opening_meta
+from .first_message import first_message_meta, _resolve_metadata
 from .sessions import _parse_session_setup
 
 logger = logging.getLogger("hypercli.acp")
@@ -122,9 +122,9 @@ class _Transport:
         async with self.writing:
             if (isinstance(message, dict) and message.get("method") == "session/new"
                     and isinstance(message.get("params"), dict)):
-                opening = self.owner._pending_openings.pop(id(message["params"]), None)
-                if opening is not None:
-                    await self.transport.send({"type": "firstMessage", "text": opening})
+                first_message = self.owner._pending_first_messages.pop(id(message["params"]), None)
+                if first_message is not None:
+                    await self.transport.send({"type": "firstMessage", "text": first_message})
             await self.transport.send(message)
 
     async def receive(self):
@@ -216,7 +216,7 @@ class ACPClient:
         self._elicitation_handler = on_elicitation_request
         self._session_setups: dict[str, dict[str, Any]] = {}
         self._session_config_options: dict[str, list[dict[str, Any]]] = {}
-        self._pending_openings: dict[int, str] = {}
+        self._pending_first_messages: dict[int, str] = {}
         self._transport = _Transport(transport, self)
         self._connection = Connection(self._handle_message, self._transport)
 
@@ -420,10 +420,10 @@ class ACPClient:
         return await self._dispatch_request(method, params)
 
     async def new_session(self, *, cwd=_UNSET_CWD, mcp_servers=None,
-                           session_opening=None, first_message: str | None = None) -> str:
+                           first_message_metadata=None, session_opening=None, first_message: str | None = None) -> str:
         """Create using the runtime-owned launch default or a verbatim override.
 
-        ``session_opening`` optionally carries the approved
+        ``first_message_metadata`` optionally carries the approved
         ``com.hypercli/session-opening`` correlation record; it is sent on this
         request only and never retained into the stored setup, so a resume of
         the same session never repeats it.
@@ -442,14 +442,15 @@ class ACPClient:
                 cwd = await cwd
         setup = {"cwd": cwd, "mcpServers": deepcopy(mcp_servers or [])}
         params = dict(setup)
-        if session_opening is not None:
-            params.update(session_opening_meta(session_opening))
+        metadata = _resolve_metadata(first_message_metadata, session_opening)
+        if metadata is not None:
+            params.update(first_message_meta(metadata))
         if first_message is not None:
-            self._pending_openings[id(params)] = first_message
+            self._pending_first_messages[id(params)] = first_message
         try:
             result = await self.request("session/new", params)
         finally:
-            self._pending_openings.pop(id(params), None)
+            self._pending_first_messages.pop(id(params), None)
         session_id = schema.NewSessionResponse.model_validate(result).session_id
         self._session_setups[session_id] = setup
         if "configOptions" in result:
@@ -538,17 +539,19 @@ class ACPClient:
             self._session_config_options[session_id] = deepcopy(result["configOptions"] or [])
         return result
 
-    async def submit_prompt(self, session_id, prompt, *, timeout=None, session_opening=None) -> schema.PromptResponse:
+    async def submit_prompt(self, session_id, prompt, *, timeout=None, first_message_metadata=None, session_opening=None) -> schema.PromptResponse:
         """Submit once and await the native terminal stop reason."""
-        return await self._submit(session_id, prompt, timeout=timeout, session_opening=session_opening)
+        return await self._submit(session_id, prompt, timeout=timeout,
+            first_message_metadata=first_message_metadata, session_opening=session_opening)
 
     async def _submit(self, session_id, prompt, *, timeout=None,
-                      session_opening=None) -> schema.PromptResponse:
+                      first_message_metadata=None, session_opening=None) -> schema.PromptResponse:
         blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else prompt
         params = {"sessionId": session_id, "prompt": blocks}
-        if session_opening is not None:
-            # The approved correlation record, on this one opening prompt only.
-            params.update(session_opening_meta(session_opening))
+        metadata = _resolve_metadata(first_message_metadata, session_opening)
+        if metadata is not None:
+            # The approved correlation record, on this first message prompt only.
+            params.update(first_message_meta(metadata))
         operation = self.request("session/prompt", params)
         result = await asyncio.wait_for(operation, timeout) if timeout is not None else await operation
         try:
@@ -556,9 +559,10 @@ class ACPClient:
         except ValidationError as exc:
             raise ACPError("Invalid native terminal prompt response; input is not retried") from exc
 
-    async def prompt(self, session_id, prompt, *, timeout=None, session_opening=None) -> ACPPromptResult:
+    async def prompt(self, session_id, prompt, *, timeout=None, first_message_metadata=None, session_opening=None) -> ACPPromptResult:
         """Resolve on this request's terminal response, never activity or history."""
-        result = await self._submit(session_id, prompt, timeout=timeout, session_opening=session_opening)
+        result = await self._submit(session_id, prompt, timeout=timeout,
+            first_message_metadata=first_message_metadata, session_opening=session_opening)
         return ACPPromptResult(session_id, result.stop_reason,
             result.model_dump(mode="json", by_alias=True, exclude_unset=True))
 

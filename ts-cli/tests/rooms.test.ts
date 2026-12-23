@@ -402,7 +402,7 @@ describe('hyper rooms', () => {
 
   it('create and child-create pass verbatim --first-message and update rejects it', async () => {
     const { ctx, api } = setup();
-    const verbatim = '  \tRoom opening\r\n  ';
+    const verbatim = '  \tRoom first message\r\n  ';
     await rooms.run(ctx, ['create', AGENT_A, '--first-message', verbatim]);
     expect(api.createRoom).toHaveBeenCalledExactlyOnceWith([AGENT_A], {
       title: undefined, purpose: undefined, style: undefined, firstMessage: verbatim,

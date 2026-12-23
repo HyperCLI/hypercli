@@ -1797,12 +1797,12 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
   const resolved = await api('get agent', async () => d.get(await resolveAgentRef(d, ref)));
   requireChatRuntime(resolved.runtime ?? '');
   // Private sessions (087): the lane is sealed end to end. A private agent's
-  // prompts are never sent in plaintext, so the deferred-opening first
+  // prompts are never sent in plaintext, so the deferred first
   // message (which rides outside the sealed prompt path) is refused here
   // rather than silently downgraded.
   const privateAgent = resolved.private === true;
   if (privateAgent && firstMessage !== undefined) {
-    throw new UsageError('--first-message is not supported on a private agent: the CLI seals every prompt and cannot arm the deferred opening');
+    throw new UsageError('--first-message is not supported on a private agent: the CLI seals every prompt and cannot arm the deferred first message');
   }
 
   let stage: ChatStage = 'start';

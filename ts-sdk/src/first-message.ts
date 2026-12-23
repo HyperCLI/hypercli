@@ -2,20 +2,20 @@
 import { randomUUID } from 'node:crypto';
 import { APP_VERSION } from './version.js';
 
-export const SESSION_OPENING_META_KEY = 'com.hypercli/session-opening';
+export const FIRST_MESSAGE_META_KEY = 'com.hypercli/session-opening';
 
-export interface SessionOpeningMetadata {
+export interface FirstMessageMetadata {
   app: 'hypercli';
   /** App release version, not an extension-schema version. */
   version: string;
   requestId: string;
   agentId: string;
-  /** Placement observed for this opening: runner-backed or hosted. */
+  /** Placement observed for this first message: runner-backed or hosted. */
   runner: boolean;
 }
 
-export type SessionOpeningMeta = {
-  _meta: { [SESSION_OPENING_META_KEY]: SessionOpeningMetadata };
+export type FirstMessageMeta = {
+  _meta: { [FIRST_MESSAGE_META_KEY]: FirstMessageMetadata };
 };
 
 const FIELDS = new Set(['app', 'version', 'requestId', 'agentId', 'runner']);
@@ -26,7 +26,7 @@ function object(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
-function validMetadata(value: unknown): SessionOpeningMetadata | undefined {
+function validMetadata(value: unknown): FirstMessageMetadata | undefined {
   const record = object(value);
   if (!record || Object.keys(record).length !== FIELDS.size || !Object.keys(record).every(key => FIELDS.has(key))) return;
   if (record.app !== 'hypercli' || typeof record.version !== 'string' || !record.version.trim() || record.version.length > 128
@@ -35,13 +35,13 @@ function validMetadata(value: unknown): SessionOpeningMetadata | undefined {
   return { app: 'hypercli', version: record.version, requestId: record.requestId, agentId: record.agentId, runner: record.runner };
 }
 
-/** Allocate correlation for one deliberate fresh-DM opening; reuse it on new and its prompt. */
-export function createSessionOpeningMetadata(options: {
+/** Allocate correlation for one deliberate fresh-DM first message; reuse it on new and its prompt. */
+export function createFirstMessageMetadata(options: {
   agentId: string;
   runner: boolean;
   version?: string;
   requestId?: string;
-}): SessionOpeningMetadata {
+}): FirstMessageMetadata {
   const metadata = validMetadata({
     app: 'hypercli',
     version: options.version ?? APP_VERSION,
@@ -49,19 +49,19 @@ export function createSessionOpeningMetadata(options: {
     agentId: options.agentId,
     runner: options.runner,
   });
-  if (!metadata) throw new TypeError('Invalid session opening metadata');
+  if (!metadata) throw new TypeError('Invalid first message metadata');
   return metadata;
 }
 
 /** Construct the approved ACP metadata; arbitrary prompt content or extra fields are refused. */
-export function sessionOpeningMeta(opening: SessionOpeningMetadata): SessionOpeningMeta {
-  const metadata = validMetadata(opening);
-  if (!metadata) throw new TypeError('Invalid session opening metadata');
-  return { _meta: { [SESSION_OPENING_META_KEY]: metadata } };
+export function firstMessageMeta(value: FirstMessageMetadata): FirstMessageMeta {
+  const metadata = validMetadata(value);
+  if (!metadata) throw new TypeError('Invalid first message metadata');
+  return { _meta: { [FIRST_MESSAGE_META_KEY]: metadata } };
 }
 
 /** Read provenance from retained request params; invalid or unrelated metadata has no meaning. */
-export function sessionOpeningOf(params: unknown): SessionOpeningMetadata | undefined {
+export function firstMessageOf(params: unknown): FirstMessageMetadata | undefined {
   const meta = object(object(params)?._meta);
-  return validMetadata(meta?.[SESSION_OPENING_META_KEY]);
+  return validMetadata(meta?.[FIRST_MESSAGE_META_KEY]);
 }

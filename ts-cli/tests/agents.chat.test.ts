@@ -579,7 +579,7 @@ describe('hyper agents chat — lifecycle', () => {
     const { acpConnect, client } = fakeAcpClient(['reply']);
     const agent = chatAgentFixture({ runtime: 'openclaw_acp', acpConnect });
     const ctx = makeCtx(fakeClient(chatDeployments([agent])), 'table');
-    const verbatim = '  \tOpening text\n  ';
+    const verbatim = '  \tFirst message text\n  ';
 
     await agents.run(ctx, ['chat', ID_A, 'hi', '--first-message', verbatim]);
     expect(client.newSession).toHaveBeenCalledExactlyOnceWith({ firstMessage: verbatim });

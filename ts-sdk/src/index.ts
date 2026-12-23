@@ -535,6 +535,14 @@ export {
   type EncryptedSessionAttachment,
 } from './acp.js';
 export {
+  createFirstMessageMetadata,
+  FIRST_MESSAGE_META_KEY,
+  firstMessageMeta,
+  firstMessageOf,
+  type FirstMessageMeta,
+  type FirstMessageMetadata,
+  type FirstMessageChunk,
+  type FirstMessageClaim,
   createSessionOpeningMetadata,
   SESSION_OPENING_META_KEY,
   sessionOpeningMeta,

@@ -185,14 +185,14 @@ each changed snapshot is one line. Run `messages` again to fetch new turns.
 To preview deletion of one conversation for everyone, use
 [`hyper sessions delete SESSION_ID --dry-run`](/cli/commands/sessions).
 
-### Custom opening
+### Custom first message
 
-For a fresh public DM, `--first-message TEXT` replaces the default opening.
+For a fresh public DM, `--first-message TEXT` replaces the default first message.
 Use it without `--session`. The SDK option is `firstMessage` in TypeScript
 and `first_message` in Python and Rust. Omitted or empty text selects the
-default; whitespace alone counts as custom text. The opening runs separately
+default; whitespace alone counts as custom text. The first message runs separately
 when you send substantive input. Only the default can receive automatic
-session context. Keep credentials out of opening text.
+session context. Keep credentials out of first message text.
 
 ### Private agents
 
@@ -221,7 +221,7 @@ doesn't set up a session key.
 `--session` resumes a private session exactly as a public one, and the
 per-session message counter is persisted under `$HYPER_HOME` so a resumed turn
 never replays a position the runtime already saw. `--first-message` is refused
-on a private agent: the deferred opening cannot be sealed by this path. See
+on a private agent: the deferred first message cannot be sealed by this path. See
 [`hyper private`](/cli/commands/private).
 
 ### Read private history
@@ -451,7 +451,7 @@ with `hyper agents cp`, by a sync-root-relative path, and read them back.
 
 While the flag is exactly `1`, a nonblank regular UTF-8 file there overrides
 one plane: `USER.md`, `SOUL.md` or the selected `PERSONA.md` (256 KiB each).
-This does not configure a session opening or a Room brief.
+This does not configure a first message or a Room brief.
 The Backend value is still fetched first, so a Backend
 failure is never hidden. A file that is blank, oversized, unreadable or not a
 regular UTF-8 file falls back to the Backend with a diagnostic, as does a

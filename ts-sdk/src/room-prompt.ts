@@ -1,4 +1,4 @@
-/** User-authored Room settings, independent of session opening or routing. */
+/** User-authored Room settings, independent of first message or routing. */
 export interface RoomPromptDraft {
   purpose?: string;
   style?: string;

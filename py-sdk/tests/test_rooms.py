@@ -377,7 +377,7 @@ def test_create_room_and_child_send_verbatim_first_message_and_reject_nul(monkey
         ("POST", f"/agents/rooms/{OWNER_ID}/sessions"): {"id": ROOM_ID, "room_id": OWNER_ID},
     })
     api = make_api()
-    verbatim = "  \tOpening text\r\n  "
+    verbatim = "  \tFirst message text\r\n  "
     api.create_room([AGENT_A], first_message=verbatim)
     api.create_room_session(OWNER_ID, [AGENT_A], first_message="   ")
     assert json.loads(requests[0].content)["firstMessage"] == verbatim

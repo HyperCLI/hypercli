@@ -213,7 +213,7 @@ pub struct RoomCreateOptions {
     pub token_limit: Option<u64>,
     /// None leaves the knob unconfigured; `Some(0)` disables automatic turns.
     pub agent_turn_limit: Option<u64>,
-    /// Optional verbatim per-session opening text; omitted/empty selects the configured default.
+    /// Optional verbatim per-first message text; omitted/empty selects the configured default.
     pub first_message: Option<String>,
 }
 

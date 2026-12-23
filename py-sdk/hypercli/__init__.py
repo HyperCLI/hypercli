@@ -238,6 +238,13 @@ from .acp import (
     ELICITATION_NO_RESPONDER_MESSAGE,
     RetryableACPError,
 )
+from .first_message import (
+    FIRST_MESSAGE_META_KEY,
+    FirstMessageError,
+    create_first_message_metadata,
+    first_message_meta,
+    first_message_of,
+)
 from .session_opening import (
     SESSION_OPENING_META_KEY,
     SessionOpeningError,
@@ -549,7 +556,12 @@ __all__ = [
     "ELICITATION_NO_RESPONDER_ERROR_CODE",
     "ELICITATION_NO_RESPONDER_MESSAGE",
     "RetryableACPError",
-    # Session-opening correlation record (the sole approved _meta extension)
+    # First message correlation and legacy aliases
+    "FIRST_MESSAGE_META_KEY",
+    "FirstMessageError",
+    "create_first_message_metadata",
+    "first_message_meta",
+    "first_message_of",
     "SESSION_OPENING_META_KEY",
     "SessionOpeningError",
     "create_session_opening_metadata",

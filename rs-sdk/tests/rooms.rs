@@ -1093,7 +1093,7 @@ fn receipt_violations_fail_closed() {
 #[test]
 fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
     let mut server = mockito::Server::new();
-    let verbatim = "  \tOpening text\r\n  ";
+    let verbatim = "  \tFirst message text\r\n  ";
     let parent_with_session = json!({
         "id": "11111111-2222-3333-4444-555555555555",
         "session_id": "99999999-9999-9999-9999-999999999999",

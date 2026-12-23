@@ -3,7 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { Agent, Deployments } from '../src/agents.js';
 import type { HTTPClient } from '../src/http.js';
-import { CodingAgentAcpClient, CodingAgentAcpConnectionError, CodingAgentSessionStartupError, createSessionOpeningMetadata, sessionOpeningOf, type CodingAgentAcpConnectOptions, type CodingAgentAcpDiagnostic } from '../src/acp.js';
+import { CodingAgentAcpClient, CodingAgentAcpConnectionError, CodingAgentSessionStartupError, createFirstMessageMetadata, firstMessageOf, type CodingAgentAcpConnectOptions, type CodingAgentAcpDiagnostic } from '../src/acp.js';
 import { CodingAgentAcpPool } from '../src/acp-pool.js';
 import { buildAdditionalMcpEnv } from '../src/mcp.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
@@ -162,20 +162,21 @@ it('constructs exact v1 initialize/new/prompt/resume requests with no private wi
   expect(f.urls[0].searchParams.has('session_id')).toBe(false);
 });
 
-it('adds only approved opening metadata to new and its deliberate prompt, never resume or later turns', async () => {
+it('adds only approved first message metadata to new and its deliberate prompt, never resume or later turns', async () => {
   const f = await fixture(), client = await f.connect();
-  const sessionOpening = createSessionOpeningMetadata({ agentId: 'agent', runner: false, version: 'test-release' });
-  const { sessionId } = await client.newSession({ sessionOpening });
+  const sessionOpening = createFirstMessageMetadata({ agentId: 'agent', runner: false, version: 'test-release' });
+  await expect(client.newSession({ firstMessageMetadata: sessionOpening, sessionOpening })).rejects.toThrow(/both/);
+  const { sessionId } = await client.newSession({ firstMessageMetadata: sessionOpening });
   await client.prompt(sessionId, 'Initialize this session and introduce yourself.', { sessionOpening });
   await client.prompt(sessionId, 'A real later user turn');
   await client.resumeSession(sessionId);
 
   const created = f.calls('session/new')[0];
-  const opening = f.calls('session/prompt')[0];
-  expect(sessionOpeningOf(created.params)).toEqual(sessionOpening);
-  expect(sessionOpeningOf(opening.params)).toEqual(sessionOpening);
+  const firstMessage = f.calls('session/prompt')[0];
+  expect(firstMessageOf(created.params)).toEqual(sessionOpening);
+  expect(firstMessageOf(firstMessage.params)).toEqual(sessionOpening);
   expect(created.params).toMatchObject({ cwd: '/platform', mcpServers: [] });
-  expect(opening.params.prompt).toEqual([{ type: 'text', text: 'Initialize this session and introduce yourself.' }]);
+  expect(firstMessage.params.prompt).toEqual([{ type: 'text', text: 'Initialize this session and introduce yourself.' }]);
   expect(f.calls('session/prompt')[1].params).toEqual({ sessionId, prompt: [{ type: 'text', text: 'A real later user turn' }] });
   expect(f.calls('session/resume')[0].params).toEqual({ sessionId, cwd: '/platform', mcpServers: [] });
 });
@@ -322,17 +323,21 @@ it('dispatches sealed attachments separately and drops mixed frames', async () =
   expect(updates).not.toHaveBeenCalled();
 });
 
-it('binds a negotiated opening notice to exactly the following matching native chunk', async () => {
-  const f = await fixture(), client = await f.connect({ transport: 'proxy', openingChunks: true });
+it('binds a negotiated first message notice to exactly the following matching native chunk', async () => {
+  const f = await fixture(), client = await f.connect({ transport: 'proxy', firstMessageChunks: true });
   expect(f.urls[0].searchParams.get('opening_chunks')).toBe('1');
   const received = vi.fn();
-  client.addUpdateListener(value => received(value, client.openingChunkFor(value)));
+  client.addUpdateListener(value => received(value, client.firstMessageChunkFor(value), client.openingChunkFor(value)));
   const notice = { type: 'sessionOpeningChunk', sessionId: 's', seq: 5, createdAt: '2026-01-01T00:00:00Z', sessionOpening: { attemptId: 'claim', claimSeq: 2 } };
   const params = { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'identical' } } };
   const native = { jsonrpc: '2.0', method: 'session/update', params };
-  for (const frame of [notice, native, native, { ...notice, sessionId: 'another' }, native]) f.peers[0].send(JSON.stringify(frame));
-  await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(3));
-  expect(received.mock.calls).toEqual([[params, notice], [params, undefined], [params, undefined]]);
+  const { sessionOpening: firstMessageClaim, ...base } = notice;
+  const canonical = { ...base, type: 'firstMessageChunk', firstMessageClaim };
+  for (const frame of [notice, native, native, { ...notice, sessionId: 'another' }, native,
+    canonical, native, { ...canonical, sessionOpening: firstMessageClaim }, native]) f.peers[0].send(JSON.stringify(frame));
+  await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(5));
+  expect(received.mock.calls).toEqual([[params, canonical, notice], [params, undefined, undefined],
+    [params, undefined, undefined], [params, canonical, notice], [params, undefined, undefined]]);
 });
 
 it('routes DM artifact notifications to product history without emitting a native update', async () => {

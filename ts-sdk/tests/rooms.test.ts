@@ -354,7 +354,7 @@ describe('explicit room creation and readback', () => {
     const child = { id: ROOM_ID, room_id: OWNER_ID, title: null, token_limit: null, agent_turn_limit: null };
     const post = vi.fn().mockResolvedValueOnce(created).mockResolvedValueOnce(child);
     const api = new SessionsAPI({ get: vi.fn(), post });
-    const verbatim = '  \tOpening text\r\n  ';
+    const verbatim = '  \tFirst message text\r\n  ';
 
     await api.createRoom([AGENT_A], { firstMessage: verbatim });
     await api.createRoomSession(OWNER_ID, [AGENT_A], { firstMessage: '   ' });

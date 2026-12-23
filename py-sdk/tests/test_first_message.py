@@ -1,8 +1,8 @@
-"""Session-opening correlation record: the sole approved ACP ``_meta`` extension.
+"""First-message correlation record: the approved ACP ``_meta`` extension.
 
-Mirrors ts-sdk tests/session-opening.test.ts: construction, strict validation,
+Mirrors ts-sdk tests/first-message.test.ts: construction, strict validation,
 refusal of over-broad records, and attachment on ``session/new`` plus the
-single opening ``session/prompt`` — the same record on both, only there.
+single first message ``session/prompt`` — the same record on both, only there.
 """
 import asyncio
 import uuid
@@ -10,14 +10,14 @@ import uuid
 import pytest
 from acp import schema
 
-from hypercli import SESSION_OPENING_META_KEY, __version__
+from hypercli import FIRST_MESSAGE_META_KEY, __version__
 from hypercli import (
-    create_session_opening_metadata,
-    session_opening_meta,
-    session_opening_of,
+    create_first_message_metadata,
+    first_message_meta,
+    first_message_of,
 )
 from hypercli.acp import ACPClient
-from hypercli.session_opening import SessionOpeningError
+from hypercli.first_message import FirstMessageError
 
 from .test_acp import server
 
@@ -32,28 +32,28 @@ def record(**overrides):
     return base
 
 
-async def prompt_and_release(peer, client, sid, text, *, session_opening=None):
-    task = asyncio.create_task(client.prompt(sid, text, timeout=5, session_opening=session_opening))
+async def prompt_and_release(peer, client, sid, text, *, first_message_metadata=None):
+    task = asyncio.create_task(client.prompt(sid, text, timeout=5, first_message_metadata=first_message_metadata))
     await peer.entered.wait()
     peer.release.set()
     return await task
 
 
-def test_constructs_and_reads_only_the_approved_session_opening_record():
-    opening = create_session_opening_metadata(
+def test_constructs_and_reads_only_the_approved_first_message_record():
+    metadata = create_first_message_metadata(
         agent_id="agent-1", runner=True, version="1.2.3", request_id=REQUEST_ID
     )
-    assert opening == record()
-    params = session_opening_meta(opening)
-    assert params == {"_meta": {SESSION_OPENING_META_KEY: opening}}
-    assert session_opening_of(params) == opening
+    assert metadata == record()
+    params = first_message_meta(metadata)
+    assert params == {"_meta": {FIRST_MESSAGE_META_KEY: metadata}}
+    assert first_message_of(params) == metadata
 
 
 def test_uses_the_committed_app_release_and_a_fresh_uuid_by_default():
     import re
 
-    first = create_session_opening_metadata(agent_id="agent-1", runner=False)
-    second = create_session_opening_metadata(agent_id="agent-1", runner=False)
+    first = create_first_message_metadata(agent_id="agent-1", runner=False)
+    second = create_first_message_metadata(agent_id="agent-1", runner=False)
     assert first["version"] == __version__
     assert re.match(UUID_RE, first["requestId"])
     assert first["requestId"] != second["requestId"]
@@ -63,7 +63,7 @@ def test_uses_the_committed_app_release_and_a_fresh_uuid_by_default():
 
 @pytest.mark.parametrize("value", [
     None,
-    "opening",
+    "metadata",
     [],
     record(app="other"),
     record(version=""),
@@ -76,17 +76,17 @@ def test_uses_the_committed_app_release_and_a_fresh_uuid_by_default():
     record(extraField=True),
 ])
 def test_does_not_recognize_malformed_or_over_broad_metadata(value):
-    assert session_opening_of({"_meta": {SESSION_OPENING_META_KEY: value}}) is None
-    with pytest.raises(SessionOpeningError, match="Invalid session opening metadata"):
-        session_opening_meta(value)
+    assert first_message_of({"_meta": {FIRST_MESSAGE_META_KEY: value}}) is None
+    with pytest.raises(FirstMessageError, match="Invalid first message metadata"):
+        first_message_meta(value)
 
 
 def test_leaves_unrelated_acp_metadata_and_ordinary_request_params_untouched():
-    assert session_opening_of({"_meta": {"traceparent": "00-trace-01"}}) is None
-    assert session_opening_of({
+    assert first_message_of({"_meta": {"traceparent": "00-trace-01"}}) is None
+    assert first_message_of({
         "prompt": [{"type": "text", "text": "Session opened. There is no user request yet."}],
     }) is None
-    assert session_opening_of(None) is None
+    assert first_message_of(None) is None
 
 
 def test_create_refuses_malformed_inputs_instead_of_coercing():
@@ -97,32 +97,34 @@ def test_create_refuses_malformed_inputs_instead_of_coercing():
         {"agent_id": "a", "runner": True, "request_id": REQUEST_ID + "\n"},
         {"agent_id": "a", "runner": True, "version": "  "},
     ):
-        with pytest.raises(SessionOpeningError, match="Invalid session opening metadata"):
-            create_session_opening_metadata(**kwargs)
+        with pytest.raises(FirstMessageError, match="Invalid first message metadata"):
+            create_first_message_metadata(**kwargs)
 
 
 @pytest.mark.asyncio
-async def test_session_opening_record_attaches_on_new_and_the_opening_prompt():
-    opening = create_session_opening_metadata(agent_id="agent-1", runner=True)
+async def test_first_message_record_attaches_on_new_and_its_prompt():
+    metadata = create_first_message_metadata(agent_id="agent-1", runner=True)
     async with server() as (peer, url):
         async with await ACPClient.connect(url) as client:
-            sid = await client.new_session(cwd="/workspace", session_opening=opening)
-            await prompt_and_release(peer, client, sid, "Session opened.", session_opening=opening)
+            with pytest.raises(TypeError, match="both"):
+                await client.new_session(cwd="/workspace", first_message_metadata=metadata, session_opening=metadata)
+            sid = await client.new_session(cwd="/workspace", session_opening=metadata)
+            await prompt_and_release(peer, client, sid, "Session opened.", first_message_metadata=metadata)
         frames = [f for direction, f in peer.frames if direction == "in"
                   and f.get("method") in ("session/new", "session/prompt")]
-        metas = [f["params"]["_meta"][SESSION_OPENING_META_KEY] for f in frames]
-        # The same correlation record rides exactly the opening pair.
-        assert metas == [opening, opening]
+        metas = [f["params"]["_meta"][FIRST_MESSAGE_META_KEY] for f in frames]
+        # The same correlation record rides exactly the first message pair.
+        assert metas == [metadata, metadata]
         for frame, model in zip(frames, [schema.NewSessionRequest, schema.PromptRequest], strict=True):
             model.model_validate(frame["params"])
 
 
 @pytest.mark.asyncio
 async def test_resume_and_ordinary_prompts_never_carry_the_record():
-    opening = create_session_opening_metadata(agent_id="agent-1", runner=True)
+    metadata = create_first_message_metadata(agent_id="agent-1", runner=True)
     async with server() as (peer, url):
         async with await ACPClient.connect(url) as client:
-            sid = await client.new_session(cwd="/workspace", session_opening=opening)
+            sid = await client.new_session(cwd="/workspace", first_message_metadata=metadata)
             # The stored setup stays clean: resumes never repeat the record.
             await client.resume_session(sid, cwd="/workspace")
             await client.resume_session(sid, cwd="/workspace")

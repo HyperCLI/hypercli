@@ -56,7 +56,7 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
-use crate::session_opening::SessionOpeningMetadata;
+use crate::first_message::FirstMessageMetadata;
 use crate::{HyperCliClient, HyperCliError};
 
 // Host/backend envelope: 25,000,000 decoded image bytes need 33,333,336
@@ -689,20 +689,31 @@ impl AcpClient {
         self.new_session_inner(cwd, mcp_servers, None).await
     }
 
-    /// Create a session attached to the sole approved product correlation
-    /// record ([`SESSION_OPENING_META_KEY`]).
+    /// Create a session attached to the approved product correlation
+    /// record ([`FIRST_MESSAGE_META_KEY`]).
     ///
-    /// Restricted to a deliberate fresh-DM opening: the same record must be
-    /// reused for this session's single opening [`Self::prompt_with_opening`]
+    /// Restricted to a deliberate fresh-DM first message: the same record must be
+    /// reused for this session's single first message [`Self::prompt_with_first_message_metadata`]
     /// call, and the peer treats it as opaque metadata. Reuse of the record
     /// across sessions or prompts is caller misuse.
+    pub async fn new_session_with_first_message_metadata(
+        &self,
+        cwd: &str,
+        mcp_servers: &[Value],
+        metadata: &FirstMessageMetadata,
+    ) -> Result<String, AcpError> {
+        self.new_session_inner(cwd, mcp_servers, Some(metadata))
+            .await
+    }
+
+    #[deprecated(note = "Use new_session_with_first_message_metadata")]
     pub async fn new_session_with_opening(
         &self,
         cwd: &str,
         mcp_servers: &[Value],
-        opening: &SessionOpeningMetadata,
+        metadata: &FirstMessageMetadata,
     ) -> Result<String, AcpError> {
-        self.new_session_inner(cwd, mcp_servers, Some(opening))
+        self.new_session_with_first_message_metadata(cwd, mcp_servers, metadata)
             .await
     }
 
@@ -710,9 +721,9 @@ impl AcpClient {
         &self,
         cwd: &str,
         mcp_servers: &[Value],
-        opening: Option<&SessionOpeningMetadata>,
+        metadata: Option<&FirstMessageMetadata>,
     ) -> Result<String, AcpError> {
-        self.new_session_with_options(cwd, mcp_servers, opening, None)
+        self.new_session_with_options(cwd, mcp_servers, metadata, None)
             .await
     }
 
@@ -733,16 +744,16 @@ impl AcpClient {
         &self,
         cwd: &str,
         mcp_servers: &[Value],
-        opening: Option<&SessionOpeningMetadata>,
+        metadata: Option<&FirstMessageMetadata>,
         first_message: Option<&str>,
     ) -> Result<String, AcpError> {
         self.require_connection()?;
         let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
-        if let Some(opening) = opening {
+        if let Some(metadata) = metadata {
             let Value::Object(map) = &mut params else {
                 unreachable!("new_session params are always an object");
             };
-            crate::session_opening::merge_session_opening_meta(map, opening);
+            crate::first_message::merge_first_message_meta(map, metadata);
         }
         let preamble = first_message.map(|text| json!({"type": "firstMessage", "text": text}));
         let result = self
@@ -1131,22 +1142,33 @@ impl AcpClient {
         .await
     }
 
-    /// Submit the session's single opening text with the correlation record
-    /// attached (the same [`SessionOpeningMetadata`] used on
-    /// [`Self::new_session_with_opening`]); no other prompt of the session may
+    /// Submit the session's single first message text with the correlation record
+    /// attached (the same [`FirstMessageMetadata`] used on
+    /// [`Self::new_session_with_first_message_metadata`]); no other prompt of the session may
     /// carry it. Awaits the native terminal response.
+    pub async fn prompt_with_first_message_metadata(
+        &self,
+        session_id: &str,
+        text: &str,
+        metadata: &FirstMessageMetadata,
+    ) -> Result<AcpPromptResult, AcpError> {
+        self.submit_prompt_with_first_message_metadata(
+            session_id,
+            vec![json!({"type":"text", "text":text})],
+            metadata,
+        )
+        .await
+    }
+
+    #[deprecated(note = "Use prompt_with_first_message_metadata")]
     pub async fn prompt_with_opening(
         &self,
         session_id: &str,
         text: &str,
-        opening: &SessionOpeningMetadata,
+        metadata: &FirstMessageMetadata,
     ) -> Result<AcpPromptResult, AcpError> {
-        self.submit_prompt_with_opening(
-            session_id,
-            vec![json!({"type":"text", "text":text})],
-            opening,
-        )
-        .await
+        self.prompt_with_first_message_metadata(session_id, text, metadata)
+            .await
     }
 
     /// Submit original blocks once and await the native terminal response.
@@ -1160,25 +1182,36 @@ impl AcpClient {
             .map(|(result, _)| result)
     }
 
-    /// The opening-prompt form of [`Self::submit_prompt`]: original blocks with
-    /// the session-opening correlation record attached, mirroring the
+    /// The first message form of [`Self::submit_prompt`]: original blocks with
+    /// the first-message correlation record attached, mirroring the
     /// `session/new` attachment.
+    pub async fn submit_prompt_with_first_message_metadata(
+        &self,
+        session_id: &str,
+        blocks: Vec<Value>,
+        metadata: &FirstMessageMetadata,
+    ) -> Result<AcpPromptResult, AcpError> {
+        self.submit_prompt_inner(session_id, blocks, Some(metadata), false)
+            .await
+            .map(|(result, _)| result)
+    }
+
+    #[deprecated(note = "Use submit_prompt_with_first_message_metadata")]
     pub async fn submit_prompt_with_opening(
         &self,
         session_id: &str,
         blocks: Vec<Value>,
-        opening: &SessionOpeningMetadata,
+        metadata: &FirstMessageMetadata,
     ) -> Result<AcpPromptResult, AcpError> {
-        self.submit_prompt_inner(session_id, blocks, Some(opening), false)
+        self.submit_prompt_with_first_message_metadata(session_id, blocks, metadata)
             .await
-            .map(|(result, _)| result)
     }
 
     async fn submit_prompt_inner(
         &self,
         session_id: &str,
         blocks: Vec<Value>,
-        opening: Option<&SessionOpeningMetadata>,
+        metadata: Option<&FirstMessageMetadata>,
         collect: bool,
     ) -> Result<(AcpPromptResult, Vec<Value>), AcpError> {
         self.require_connection()?;
@@ -1186,11 +1219,11 @@ impl AcpClient {
             "sessionId": session_id,
             "prompt": blocks,
         });
-        if let Some(opening) = opening {
+        if let Some(metadata) = metadata {
             let Value::Object(map) = &mut params else {
                 unreachable!("prompt params are always an object");
             };
-            crate::session_opening::merge_session_opening_meta(map, opening);
+            crate::first_message::merge_first_message_meta(map, metadata);
         }
         let (result, chunks) = self
             .request_inner(
@@ -2907,7 +2940,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn session_new_and_its_single_opening_prompt_carry_the_correlation_record() {
+    async fn session_new_and_its_single_first_message_prompt_carry_the_correlation_record() {
         let (url, server) = start_server(|mut socket| async move {
             let init = read_frame(&mut socket).await;
             send_frame(
@@ -2931,7 +2964,7 @@ mod tests {
                 &mut socket,
                 respond(
                     new["id"].as_u64().unwrap(),
-                    json!({"sessionId": "opening-session"}),
+                    json!({"sessionId": "first-message-session"}),
                 ),
             )
             .await;
@@ -2943,7 +2976,7 @@ mod tests {
             );
             assert_eq!(
                 prompt["params"]["_meta"]["com.hypercli/session-opening"], *record,
-                "the opening prompt reuses the session/new record verbatim"
+                "the first message prompt reuses the session/new record verbatim"
             );
             send_frame(
                 &mut socket,
@@ -2969,7 +3002,7 @@ mod tests {
         .await;
         let client = AcpClient::connect(&url, "").await.unwrap();
         client.initialize().await.unwrap();
-        let opening = crate::SessionOpeningMetadata::new(
+        let metadata = crate::FirstMessageMetadata::new(
             "agent-7",
             true,
             Some("9.9.9-test"),
@@ -2977,22 +3010,24 @@ mod tests {
         )
         .unwrap();
         let session_id = client
-            .new_session_with_opening("/runtime/project", &[], &opening)
+            .new_session_with_first_message_metadata("/runtime/project", &[], &metadata)
             .await
             .unwrap();
-        assert_eq!(session_id, "opening-session");
+        assert_eq!(session_id, "first-message-session");
         client
-            .prompt_with_opening(&session_id, "Session opened.", &opening)
+            .prompt_with_first_message_metadata(&session_id, "Session opened.", &metadata)
             .await
             .unwrap();
         // Reader fn reconstructs the record from the retained params.
-        assert!(crate::session_opening::session_opening_of(&json!({
-            "_meta": {"com.hypercli/session-opening": {
-                "app": "hypercli", "version": "9.9.9-test",
-                "requestId": "123e4567-e89b-42d3-a456-426614174000",
-                "agentId": "agent-7", "runner": true }}
-        }))
-        .is_some());
+        assert!(
+            crate::first_message::first_message_of(&json!({
+                "_meta": {"com.hypercli/session-opening": {
+                    "app": "hypercli", "version": "9.9.9-test",
+                    "requestId": "123e4567-e89b-42d3-a456-426614174000",
+                    "agentId": "agent-7", "runner": true }}
+            }))
+            .is_some()
+        );
         let later = client.prompt(&session_id, "Follow-up turn").await.unwrap();
         assert_eq!(later.stop_reason.as_deref(), Some("end_turn"));
         client.close();
@@ -3384,8 +3419,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn new_session_with_first_message_sends_session_opening_immediately_before_new() {
-        let verbatim = "  \tVerbatim opening\r\n  ";
+    async fn new_session_with_first_message_sends_preamble_immediately_before_new() {
+        let verbatim = "  \tVerbatim first message\r\n  ";
         let (url, server) = start_server(move |mut socket| async move {
             let init = read_frame(&mut socket).await;
             send_frame(
@@ -3446,7 +3481,7 @@ mod tests {
     }
 
     #[test]
-    fn new_session_default_with_first_message_resolves_cwd_and_sends_opening() {
+    fn new_session_default_with_first_message_resolves_cwd_and_sends_first_message() {
         let mut http = mockito::Server::new();
         let paths = http
             .mock("GET", "/agents/deployments/agent-1/runtime-paths")
@@ -3466,7 +3501,7 @@ mod tests {
             reqwest::Client::builder().no_proxy(),
         )
         .unwrap();
-        let verbatim = "  default cwd opening\r\n";
+        let verbatim = "  default cwd first message\r\n";
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let (url, server) = start_server(move |mut socket| async move {
                 let init = read_frame(&mut socket).await;
@@ -3475,8 +3510,8 @@ mod tests {
                     respond(init["id"].as_u64().unwrap(), initialize_result(false)),
                 )
                 .await;
-                let opening = read_frame(&mut socket).await;
-                assert_eq!(opening, json!({"type": "firstMessage", "text": verbatim}));
+                let preamble = read_frame(&mut socket).await;
+                assert_eq!(preamble, json!({"type": "firstMessage", "text": verbatim}));
                 let new = read_frame(&mut socket).await;
                 assert_eq!(new["method"], "session/new");
                 assert_eq!(

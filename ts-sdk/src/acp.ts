@@ -2,10 +2,15 @@
 import NodeWebSocket from 'ws';
 import * as acp from '@agentclientprotocol/sdk';
 import { createWebSocketStream, MemoryAcpCookieStore, type WebSocketConstructor, type WebSocketLike } from '@agentclientprotocol/sdk/experimental/ws-client';
-import { sessionOpeningMeta, type SessionOpeningMetadata } from './session-opening.js';
+import { firstMessageMeta, type FirstMessageMetadata } from './first-message.js';
 
-export { createSessionOpeningMetadata, SESSION_OPENING_META_KEY, sessionOpeningMeta, sessionOpeningOf } from './session-opening.js';
-export type { SessionOpeningMeta, SessionOpeningMetadata } from './session-opening.js';
+export * from './first-message.js';
+// Compatibility exports for callers using the original correlation API.
+export {
+  createFirstMessageMetadata as createSessionOpeningMetadata, FIRST_MESSAGE_META_KEY as SESSION_OPENING_META_KEY,
+  firstMessageMeta as sessionOpeningMeta, firstMessageOf as sessionOpeningOf,
+  type FirstMessageMeta as SessionOpeningMeta, type FirstMessageMetadata as SessionOpeningMetadata,
+} from './first-message.js';
 export type { ContentBlock, SessionNotification, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 export type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk';
 export type CodingAgentAcpProtocolVersion = 1;
@@ -159,6 +164,8 @@ export interface CodingAgentAcpConnectOptions {
   /** Opt in to content-free product DM history notices on the proxy connection. */
   artifactNotices?: boolean;
   /** Receive product ordering evidence for fresh DM introductions. */
+  firstMessageChunks?: boolean;
+  /** @deprecated Use firstMessageChunks. */
   openingChunks?: boolean;
   source?: string | null;
   /**
@@ -176,9 +183,27 @@ export interface CodingAgentAcpConnectOptions {
   onReconnect?: () => void | Promise<void>;
 }
 export interface CodingAgentAcpTarget { url: string; token: string }
+interface FirstMessageOptions {
+  firstMessageMetadata?: FirstMessageMetadata;
+  /** @deprecated Use firstMessageMetadata. */
+  sessionOpening?: FirstMessageMetadata;
+}
+function correlation({ firstMessageMetadata, sessionOpening }: FirstMessageOptions) {
+  if (firstMessageMetadata !== undefined && sessionOpening !== undefined) {
+    throw new TypeError('Cannot supply both firstMessageMetadata and sessionOpening');
+  }
+  const metadata = firstMessageMetadata === undefined ? sessionOpening : firstMessageMetadata;
+  return metadata === undefined ? {} : firstMessageMeta(metadata);
+}
+export interface FirstMessageClaim { attemptId: string; claimSeq: number }
+export interface FirstMessageChunk {
+  type: 'firstMessageChunk'; sessionId: string; seq: number; createdAt: string;
+  firstMessageClaim: FirstMessageClaim;
+}
+/** @deprecated Use FirstMessageChunk. */
 export interface SessionOpeningChunk {
   type: 'sessionOpeningChunk'; sessionId: string; seq: number; createdAt: string;
-  sessionOpening: { attemptId: string; claimSeq: number };
+  sessionOpening: FirstMessageClaim;
 }
 /** Retained product publication, independent of native ACP. */
 export interface SessionSnapshot {
@@ -239,8 +264,8 @@ export class CodingAgentAcpClient {
   private readonly connectedWaiters = new Set<Deferred>();
   private readonly pendingPrompts = new Set<{ sessionId: string; controller: AbortController }>();
   private readonly updateListeners = new Set<(notification: acp.SessionNotification) => void>();
-  private readonly openings = new WeakMap<acp.SessionNotification, SessionOpeningChunk>();
-  private readonly pendingOpenings = new WeakMap<object, string>();
+  private readonly firstMessageChunks = new WeakMap<acp.SessionNotification, FirstMessageChunk>();
+  private readonly pendingFirstMessages = new WeakMap<object, string>();
   private readonly attachmentListeners = new Set<(attachment: SessionAttachment | SessionFilePublication) => void>();
   private readonly encryptedAttachmentListeners = new Set<(attachment: EncryptedSessionAttachment) => void>();
   private readonly artifactListeners = new Set<(sessionId: string) => void>();
@@ -261,7 +286,11 @@ export class CodingAgentAcpClient {
   private constructor(target: CodingAgentAcpTarget, private readonly options: CodingAgentAcpConnectOptions) {
     const url = new URL(target.url);
     if (options.transport === 'proxy' && options.artifactNotices) url.searchParams.set('artifact_notices', '1');
-    if (options.transport === 'proxy' && options.openingChunks) url.searchParams.set('opening_chunks', '1');
+    if (options.firstMessageChunks !== undefined && options.openingChunks !== undefined) {
+      throw new TypeError('Cannot supply both firstMessageChunks and openingChunks');
+    }
+    // Existing proxy opt-in; older servers only understand this spelling.
+    if (options.transport === 'proxy' && (options.firstMessageChunks ?? options.openingChunks)) url.searchParams.set('opening_chunks', '1');
     if (options.source !== undefined && options.source !== null) {
       if (options.transport === 'direct') throw new Error('source requires the ACP proxy transport');
       url.searchParams.set('source', options.source);
@@ -290,8 +319,15 @@ export class CodingAgentAcpClient {
     this.updateListeners.add(listener); return () => { this.updateListeners.delete(listener); };
   }
   /** Product evidence for this exact delivered notification, including buffered listeners. */
+  firstMessageChunkFor(notification: acp.SessionNotification): FirstMessageChunk | undefined {
+    return this.firstMessageChunks.get(notification);
+  }
+  /** @deprecated Use firstMessageChunkFor. */
   openingChunkFor(notification: acp.SessionNotification): SessionOpeningChunk | undefined {
-    return this.openings.get(notification);
+    const notice = this.firstMessageChunkFor(notification);
+    if (!notice) return;
+    const { sessionId, seq, createdAt, firstMessageClaim } = notice;
+    return { type: 'sessionOpeningChunk', sessionId, seq, createdAt, sessionOpening: firstMessageClaim };
   }
   addAttachmentListener(listener: (attachment: SessionAttachment | SessionFilePublication) => void): () => void {
     this.attachmentListeners.add(listener); return () => { this.attachmentListeners.delete(listener); };
@@ -344,7 +380,7 @@ export class CodingAgentAcpClient {
       throw error;
     }
   }
-  async newSession(options: { cwd?: string; mcpServers?: acp.McpServer[]; sessionOpening?: SessionOpeningMetadata; firstMessage?: string } = {}): Promise<acp.NewSessionResponse> {
+  async newSession(options: FirstMessageOptions & { cwd?: string; mcpServers?: acp.McpServer[]; firstMessage?: string } = {}): Promise<acp.NewSessionResponse> {
     if (options.firstMessage !== undefined) {
       if (typeof options.firstMessage !== 'string') throw new TypeError('firstMessage must be a string');
       if (this.options.transport === 'direct') throw new Error('firstMessage requires the ACP proxy transport');
@@ -359,9 +395,9 @@ export class CodingAgentAcpClient {
     // from pod launch env, so an unspecified list means "no client additions".
     const mcpServers = structuredClone(options.mcpServers ?? this.options.mcpServers ?? []);
     const params = {
-      cwd, mcpServers, ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
+      cwd, mcpServers, ...correlation(options),
     };
-    if (options.firstMessage !== undefined) this.pendingOpenings.set(params, options.firstMessage);
+    if (options.firstMessage !== undefined) this.pendingFirstMessages.set(params, options.firstMessage);
     const result = await this.observe('new', () => this.request<acp.NewSessionResponse>('session/new', params));
     this.sessions.set(result.sessionId, { cwd, mcpServers });
     if (result.configOptions) this.sessionConfig.set(result.sessionId, result.configOptions);
@@ -421,7 +457,7 @@ export class CodingAgentAcpClient {
     return result;
   }
   async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[],
-    options: { sessionOpening?: SessionOpeningMetadata; encryptedLeg?: unknown } = {}): Promise<acp.PromptResponse> {
+    options: FirstMessageOptions & { encryptedLeg?: unknown } = {}): Promise<acp.PromptResponse> {
     const pending = { sessionId, controller: new AbortController() };
     this.pendingPrompts.add(pending);
     try {
@@ -431,7 +467,7 @@ export class CodingAgentAcpClient {
     const blocks = typeof prompt === 'string' ? [{ type: 'text' as const, text: prompt }] : Array.isArray(prompt) ? prompt : [prompt];
     return this.observe('prompt', () => this.request<acp.PromptResponse>('session/prompt', {
       sessionId, prompt: blocks,
-      ...(options.sessionOpening ? sessionOpeningMeta(options.sessionOpening) : {}),
+      ...correlation(options),
       // The second ratified `_meta` exception (the encrypted-leg record),
       // passed through opaquely — the SDK places it under the wire key and
       // never inspects it, exactly as the backend and hyper-acp preserve it.
@@ -614,18 +650,18 @@ export class CodingAgentAcpClient {
         WebSocket: TrackedSocket, cookieStore: this.cookieStore,
         headers: this.target.token ? { Authorization: `Bearer ${this.target.token}` } : undefined,
       });
-      let nextOpening: SessionOpeningChunk | undefined;
-      const receiveOpenings = this.options.transport === 'proxy' && this.options.openingChunks;
-      const openings = this.openings;
-      const pendingOpenings = this.pendingOpenings;
+      let nextFirstMessage: FirstMessageChunk | undefined;
+      const receiveFirstMessages = this.options.transport === 'proxy' && (this.options.firstMessageChunks ?? this.options.openingChunks);
+      const firstMessageChunks = this.firstMessageChunks;
+      const pendingFirstMessages = this.pendingFirstMessages;
       const writer = stream.writable.getWriter();
       const writable = new globalThis.WritableStream({
         async write(frame) {
           if (frame && typeof frame === 'object' && 'method' in frame && frame.method === 'session/new'
               && 'params' in frame && frame.params && typeof frame.params === 'object') {
-            const text = pendingOpenings.get(frame.params);
+            const text = pendingFirstMessages.get(frame.params);
             if (text !== undefined) {
-              pendingOpenings.delete(frame.params);
+              pendingFirstMessages.delete(frame.params);
               await writer.write({ type: 'firstMessage', text } as unknown as acp.AnyMessage);
             }
           }
@@ -640,14 +676,19 @@ export class CodingAgentAcpClient {
         readable: stream.readable.pipeThrough(new globalThis.TransformStream({ transform(frame, controller) {
           if (heartbeatEnabled && frame && typeof frame === 'object'
               && Object.keys(frame).length === 1 && 'event' in frame && frame.event === 'pong') return;
-          const opening = nextOpening;
-          nextOpening = undefined;
-          if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'sessionOpeningChunk') {
-            const notice = frame as unknown as SessionOpeningChunk;
-            if (receiveOpenings && typeof notice.sessionId === 'string'
-                && typeof notice.createdAt === 'string' && typeof notice.sessionOpening?.attemptId === 'string'
-                && notice.sessionOpening.attemptId && Number.isSafeInteger(notice.sessionOpening.claimSeq)
-                && notice.sessionOpening.claimSeq > 0 && Number.isSafeInteger(notice.seq) && notice.seq > notice.sessionOpening.claimSeq) nextOpening = notice;
+          const firstMessage = nextFirstMessage;
+          nextFirstMessage = undefined;
+          if (frame && typeof frame === 'object' && 'type' in frame
+              && (frame.type === 'firstMessageChunk' || frame.type === 'sessionOpeningChunk')) {
+            const notice = frame as unknown as FirstMessageChunk | SessionOpeningChunk;
+            const claim = notice.type === 'firstMessageChunk' ? notice.firstMessageClaim : notice.sessionOpening;
+            if (receiveFirstMessages && !('firstMessageClaim' in notice && 'sessionOpening' in notice)
+                && typeof notice.sessionId === 'string' && typeof notice.createdAt === 'string'
+                && typeof claim?.attemptId === 'string' && claim.attemptId && Number.isSafeInteger(claim.claimSeq)
+                && claim.claimSeq > 0 && Number.isSafeInteger(notice.seq) && notice.seq > claim.claimSeq) {
+              const { sessionId, seq, createdAt } = notice;
+              nextFirstMessage = { type: 'firstMessageChunk', sessionId, seq, createdAt, firstMessageClaim: claim };
+            }
             return;
           }
           if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'sessionStartupError') {
@@ -683,8 +724,8 @@ export class CodingAgentAcpClient {
           }
           if (frame && typeof frame === 'object' && 'method' in frame && frame.method === 'session/update' && !('id' in frame)) {
             const notification = frame.params as acp.SessionNotification;
-            if (opening && notification.sessionId === opening.sessionId && notification.update?.sessionUpdate === 'agent_message_chunk'
-                && notification.update.content.type === 'text') openings.set(notification, opening);
+            if (firstMessage && notification.sessionId === firstMessage.sessionId && notification.update?.sessionUpdate === 'agent_message_chunk'
+                && notification.update.content.type === 'text') firstMessageChunks.set(notification, firstMessage);
             // The frame-level `_meta` leg record rides to the listener as an
             // optional second argument (the historical one-arg contract is
             // unchanged for listeners that ignore it).
