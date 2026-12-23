@@ -19,6 +19,7 @@
  */
 import type { HTTPClient } from './http.js';
 import type { KeySetPublic } from './private/keys.js';
+import { isKeychainTimestamp } from './private/timestamp.js';
 
 /** One bag stanza exactly as the Backend serves and stores it (all ciphertext). */
 export interface KeychainStanza {
@@ -272,12 +273,8 @@ function intentString(value: unknown): value is string {
 }
 
 function intentTimestamp(value: unknown): string {
-  // Check the calendar date separately: Date.parse rolls February 30 into March.
   // Keep the wire string, including its original offset and sub-millisecond digits.
-  if (typeof value !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.test(value) ||
-      !Number.isFinite(Date.parse(value)) ||
-      new Date(value.slice(0, 10)).getUTCDate() !== Number(value.slice(8, 10))) {
+  if (!isKeychainTimestamp(value, 'optional')) {
     throw new Error('Invalid keychain intent timestamp.');
   }
   return value;

@@ -3,6 +3,7 @@ import type { KeychainAuditView, KeychainKeySetView, KeychainPairingAdmissionVie
 import { b64decode, hexToBytes } from './b64.js';
 import { validatePublicKeySet, type KeySetPublic } from './keys.js';
 import { admissionMessage, sasDigits } from './sas.js';
+import { isKeychainTimestamp } from './timestamp.js';
 import { newView, observeP0, type PinnedView } from './view.js';
 
 const uuid = (id: unknown): id is string => typeof id === 'string' &&
@@ -104,9 +105,7 @@ export function resolvePairingTrust(view: KeychainAuditView, options: PairingTru
         !['app', 'cli'].includes(signer.kind) || signer.runner_id !== null || signer.p0 !== false ||
         !verifyAdmission(row, signer)) return { pairing_id, disposition: 'invalid' };
     if (row.consumed_at === null) return { pairing_id, disposition: 'pending' };
-    if (typeof row.consumed_at !== 'string' ||
-        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(row.consumed_at) ||
-        !Number.isFinite(Date.parse(row.consumed_at)) ||
+    if (!isKeychainTimestamp(row.consumed_at, 'required') ||
         admissions.some(a => a !== row && a.consumed_at != null &&
           (a.applicant_sig_kid === row.applicant_sig_kid || a.applicant_wrap_kid === row.applicant_wrap_kid))) {
       return { pairing_id, disposition: 'invalid' };
