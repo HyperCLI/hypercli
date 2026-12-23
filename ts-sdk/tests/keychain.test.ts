@@ -132,8 +132,21 @@ describe('Keychain SDK', () => {
     expect(view.key_sets[0].sig_pk).toBe('sig-pk-1');
     expect(view.key_sets[0].wrap_pk).toBe('wrap-pk-1');
     expect(view.key_sets[1].revoked_at).toBe('2026-12-03T00:00:00Z');
-    expect(view.generations[0].generation).toBe(1);
+    expect(view.generations).toEqual(AUDIT.generations);
     expect(view.pairing_admissions[0].consumed_at).toBe('2026-12-01T01:00:00Z');
+  });
+
+  it('preserves the invalidation timestamp of a past generation', async () => {
+    const invalidated_at = '2026-12-03T00:00:00Z';
+    const generations = [{ ...AUDIT.generations[0], invalidated_at }];
+    const get = vi.fn().mockResolvedValue({ ...AUDIT, generations });
+    expect((await new KeychainAPI(httpMock({ get })).auditView()).generations).toEqual(generations);
+  });
+
+  it.each([undefined, false, 0, {}, []])('rejects invalid generation status %j', async invalidated_at => {
+    const generations = [{ ...AUDIT.generations[0], invalidated_at }];
+    const get = vi.fn().mockResolvedValue(JSON.parse(JSON.stringify({ ...AUDIT, generations })));
+    await expect(new KeychainAPI(httpMock({ get })).auditView()).rejects.toThrow('Invalid generation invalidation status.');
   });
 
   it('derives pending admissions from the audit view (active rows only)', async () => {

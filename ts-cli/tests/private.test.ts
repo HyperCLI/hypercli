@@ -15,6 +15,7 @@ let server: ReturnType<typeof createServer>;
 let requests: string[];
 let roster: Record<string, unknown>[];
 let fault: string;
+let invalidatedAt: unknown;
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'hyper-private-'));
@@ -22,6 +23,7 @@ beforeEach(async () => {
   requests = [];
   roster = [];
   fault = '';
+  invalidatedAt = null;
   server = createServer(async (req, res) => {
     requests.push(`${req.method} ${req.url}`);
     res.setHeader('content-type', 'application/json');
@@ -29,7 +31,7 @@ beforeEach(async () => {
     for await (const chunk of req) text += chunk;
     if (req.method === 'GET' && req.url === '/agents/keys') {
       res.end(JSON.stringify({ key_sets: roster, generations: roster.length
-        ? [{ generation: 3, invalidated_at: fault === 'burned' ? '2026-01-01' : null }] : [] }));
+        ? [{ generation: 3, invalidated_at: invalidatedAt }] : [] }));
     } else if (req.method === 'POST' && req.url === '/agents/keys/register') {
       const { admission_sig, ...row } = JSON.parse(text);
       if (!admission_sig || row.kind !== 'cli' || row.pairing_id || row.sig_sk || row.wrap_sk) {
@@ -94,7 +96,19 @@ it('creates once, confirms the active CLI identity and reuses it without session
     'GET /agents/keys', 'GET /agents/keys']);
 }, 15000);
 
-it.each(['identity', 'generation', 'burned'])('refuses unconfirmed create: %s', async mode => {
+it.each([undefined, false, 0, {}, '2026-01-01T00:00:00Z'])(
+  'requires explicit live generation status on create and reuse: %j', async status => {
+    invalidatedAt = status;
+    expect.soft(await cli('private', 'create', '--json')).toMatchObject({ code: 1, stdout: '' });
+    expect(requests).toEqual(['GET /agents/keys', 'POST /agents/keys/register', 'GET /agents/keys']);
+    const original = await readFile(file, 'utf8');
+    requests = [];
+    expect(await cli('private', 'create', '--json')).toMatchObject({ code: 1, stdout: '' });
+    expect(requests).toEqual(['GET /agents/keys']);
+    expect(await readFile(file, 'utf8')).toBe(original);
+  }, 15000);
+
+it.each(['identity', 'generation'])('refuses unconfirmed create: %s', async mode => {
   fault = mode;
   expect(await cli('private', 'create', '--json')).toMatchObject({ code: 1, stdout: '' });
   expect(requests).toEqual(['GET /agents/keys', 'POST /agents/keys/register', 'GET /agents/keys']);
