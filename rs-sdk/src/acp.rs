@@ -375,6 +375,7 @@ impl Drop for PendingGuard {
 }
 
 struct ConnState {
+    attachments: tokio::sync::broadcast::Sender<Value>,
     update_frames: AtomicBool,
     pending: Mutex<HashMap<u64, Pending>>,
     artifact_notices: Option<mpsc::Sender<String>>,
@@ -532,6 +533,7 @@ impl AcpClient {
         artifact_notices: Option<mpsc::Sender<String>>,
     ) -> Self {
         let state = Arc::new(ConnState {
+            attachments: tokio::sync::broadcast::channel(32).0,
             update_frames: AtomicBool::new(false),
             pending: Mutex::new(HashMap::new()),
             artifact_notices,
@@ -634,6 +636,12 @@ impl AcpClient {
     /// made while down fail pre-send with [`AcpError::Retryable`].
     pub fn is_down(&self) -> bool {
         self.state.dead.load(Ordering::SeqCst)
+    }
+
+    /// Product frames only. Authenticate private attachments before use.
+    /// Read history for missed deliveries, including a lagged receiver.
+    pub fn subscribe_attachments(&self) -> tokio::sync::broadcast::Receiver<Value> {
+        self.state.attachments.subscribe()
     }
 
     /// Take the `session/update` notification sink. Each item is the raw
@@ -1461,6 +1469,10 @@ fn dispatch_frame(
     updates: &mpsc::UnboundedSender<Value>,
     config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
 ) {
+    if frame["type"] == "attachment" && frame.get("jsonrpc").is_none() {
+        let _ = state.attachments.send(frame.clone());
+        return;
+    }
     if frame.get("type").and_then(Value::as_str) == Some("artifactPublished")
         && frame.get("jsonrpc").is_none()
     {
@@ -2103,6 +2115,7 @@ mod tests {
     #[tokio::test]
     async fn permission_replies_preserve_upstream_request_id_types() {
         let state = ConnState {
+            attachments: tokio::sync::broadcast::channel(32).0,
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
@@ -2132,6 +2145,7 @@ mod tests {
     #[test]
     fn decoder_routes_batch_members_independently_and_never_answers_notifications() {
         let state = ConnState {
+            attachments: tokio::sync::broadcast::channel(32).0,
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),
@@ -3724,6 +3738,7 @@ mod tests {
     #[test]
     fn dispatch_frame_folds_config_option_update_into_the_retained_catalog() {
         let state = ConnState {
+            attachments: tokio::sync::broadcast::channel(32).0,
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
             pending: Mutex::new(HashMap::new()),

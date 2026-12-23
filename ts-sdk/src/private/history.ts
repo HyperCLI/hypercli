@@ -1,4 +1,5 @@
 import type { KeychainKeybag } from '../keychain.js';
+import type { EncryptedSessionAttachment, SessionAttachment } from '../acp.js';
 import type { AcpSessionMessage, AcpSessionMessagePage } from '../sessions.js';
 import { b64decode, hexToBytes } from './b64.js';
 import { confirmEpochKey, UnrecognizedWrapError, unwrapSessionKey, verifyStanza } from './bag.js';
@@ -33,7 +34,7 @@ function object(value: unknown): value is ObjectRow {
 /** A missing legacy session marker must not hide an encrypted frame. */
 export function hasPrivateCarriage(frame: ObjectRow): boolean {
   const params = object(frame.params) ? frame.params : {};
-  return (object(frame._meta) && LEG_META_KEY in frame._meta) ||
+  return 'enc' in frame || (object(frame._meta) && LEG_META_KEY in frame._meta) ||
     (object(params._meta) && LEG_META_KEY in params._meta) ||
     (object(params.update) && 'enc' in params.update);
 }
@@ -110,6 +111,66 @@ function identity(update: ObjectRow): IdentityHalf {
   return result;
 }
 
+export type AttachmentContent = Pick<SessionAttachment, 'id' | 'nativeSessionId' | 'file'>;
+
+function attachmentContent(content: unknown): asserts content is AttachmentContent {
+  const file = object(content) && content.file;
+  if (!object(content) || Object.keys(content).length !== 3 ||
+      typeof content.id !== 'string' || !content.id || content.id.length > 128 ||
+      typeof content.nativeSessionId !== 'string' || !content.nativeSessionId ||
+      !object(file) || Object.keys(file).length !== 6 || file.type !== 'resource_link' ||
+      typeof file.name !== 'string' || !file.name || [...file.name].length > 255 ||
+      /[/\\\0]/.test(file.name) || ['.', '..'].includes(file.name) ||
+      typeof file.uri !== 'string' || !file.uri.startsWith('file:///') ||
+      typeof file.mimeType !== 'string' || !['application/octet-stream', 'application/pdf', 'application/zip',
+        'image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mimeType) ||
+      typeof file.size !== 'number' || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 50 * 1024 * 1024 ||
+      typeof file.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(file.sha256)) {
+    throw new Error('Invalid private attachment');
+  }
+  const uri = new URL(file.uri);
+  if (uri.host || uri.search || uri.hash || !uri.pathname.includes('/.outbox/')) throw new Error('Invalid private attachment URI');
+}
+
+function attachmentIdentity(sessionId: string, agentId: unknown) {
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(sessionId) ||
+      typeof agentId !== 'string' || !agentId || new TextEncoder().encode(agentId).length > 65535) {
+    throw new Error('Invalid private attachment binding');
+  }
+  return { kind: 'attachment', agentId };
+}
+
+/** Use the producer's existing agent stream reservation. */
+export function sealAttachment(key: EpochKey, host: KeySetPrivate, sessionId: string, agentId: string,
+                               epoch: number, idx: number, content: AttachmentContent): EncryptedSessionAttachment {
+  attachmentContent(content);
+  const identity = attachmentIdentity(sessionId, agentId);
+  const { leg, ciphertext } = getCodec(2).seal(key, {
+    sessionUuid: hexToBytes(sessionId.replaceAll('-', '')), wireSessionId: sessionId, epoch, idx, identity,
+    senderKid: keySetPublic(host).sig_kid, recordClass: RecordClass.AgentUpdate, signature: { kind: 'signed', sigSk: host.sig_sk },
+  }, new TextEncoder().encode(JSON.stringify(content)));
+  return { type: 'attachment', id: content.id, nativeSessionId: content.nativeSessionId, sessionId, agentId,
+    enc: ciphertext, _meta: { [LEG_META_KEY]: leg } };
+}
+
+/** Standalone product event, with no unsigned or delta interpretation. */
+export function openAttachment(frame: EncryptedSessionAttachment, key: EpochKey,
+                               { sessionId, roster, bag }: HistoryContext) {
+  const leg = legRecord(frame._meta?.[LEG_META_KEY]);
+  if (frame.type !== 'attachment' || frame.sessionId !== sessionId || Object.keys(frame).length !== 7 ||
+      Object.keys(frame._meta).length !== 1 || typeof frame.enc !== 'string' || leg.epoch !== bag.epoch ||
+      leg.sender === 'backend0') throw new Error('Invalid private attachment frame');
+  const author = signer(roster, leg.sender);
+  const opened = getCodec(2).open(key, {
+    sessionUuid: hexToBytes(sessionId.replaceAll('-', '')), wireSessionId: sessionId, leg,
+    identity: attachmentIdentity(sessionId, frame.agentId), recordClass: RecordClass.AgentUpdate,
+  }, b64decode(frame.enc), b64decode(author.sig_pk));
+  const content: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(opened.plaintext));
+  attachmentContent(content);
+  if (content.id !== frame.id || content.nativeSessionId !== frame.nativeSessionId) throw new Error('Private attachment binding mismatch');
+  return { signature: author.revoked_at === null ? 'verified' as const : 'verified-revoked' as const, content };
+}
+
 function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid: Uint8Array,
                    { sessionId, roster }: HistoryContext): PrivateContent {
   const params = frame.params;
@@ -157,6 +218,7 @@ export function openHistoryPage(page: AcpSessionMessagePage, context: HistoryCon
   const sequences = new Set<number>();
   const positions = new Set<string>();
   const nonces = new Set<string>();
+  const publications = new Set<string>();
   try {
     const items = page.items.map(row => {
       if (row.sessionId !== context.sessionId || sequences.has(row.seq)) {
@@ -169,7 +231,7 @@ export function openHistoryPage(page: AcpSessionMessagePage, context: HistoryCon
         const bookkeeping = update.sessionUpdate === 'config_option_update' ||
           update.sessionUpdate === 'current_mode_update' ||
           (update.sessionUpdate === 'session_info_update' && update.title == null);
-        if (hasPrivateCarriage(frame) || frame.type === 'user_message' ||
+        if (hasPrivateCarriage(frame) || frame.type === 'user_message' || frame.type === 'attachment' ||
             (frame.type === 'session/update' && !bookkeeping)) throw new Error('Missing private message leg');
         return row;
       }
@@ -180,6 +242,12 @@ export function openHistoryPage(page: AcpSessionMessagePage, context: HistoryCon
       if (positions.has(position) || nonces.has(nonce)) throw new Error('Repeated private message position or nonce');
       positions.add(position);
       nonces.add(nonce);
+      if (frame.type === 'attachment') {
+        const event = frame as unknown as EncryptedSessionAttachment;
+        if (event.agentId !== row.participantId || publications.has(event.id)) throw new Error('Invalid private publication');
+        publications.add(event.id);
+        return { ...row, privateContent: openAttachment(event, key, context) };
+      }
       return { ...row, privateContent: openFrame(frame, leg, key, uuid, context) };
     });
     return { ...page, items };

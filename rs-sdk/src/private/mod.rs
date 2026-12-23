@@ -6,6 +6,7 @@
 //! Signed pairing evidence authenticates direct peers only; it does not
 //! authorize automatically granting them access to a session.
 pub mod aad;
+pub mod attachment;
 pub mod b64;
 pub mod bag;
 pub mod custody;

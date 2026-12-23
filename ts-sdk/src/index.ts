@@ -529,6 +529,8 @@ export {
   type CodingAgentAcpTransport,
   type CodingAgentAcpTarget,
   type SessionSnapshot,
+  type SessionAttachment,
+  type EncryptedSessionAttachment,
 } from './acp.js';
 export {
   createSessionOpeningMetadata,

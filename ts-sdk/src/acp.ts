@@ -191,6 +191,11 @@ export interface SessionAttachment {
   type: 'attachment'; id: string; sessionId: string; agentId: string; nativeSessionId: string;
   file: { type: 'resource_link'; uri: string; name: string; mimeType: string; size: number; sha256: string };
 }
+/** Opaque product event. Never expose a link until signed-final verification. */
+export interface EncryptedSessionAttachment extends Omit<SessionAttachment, 'file'> {
+  enc: string;
+  _meta: { [ENCRYPTED_LEG_META_KEY]: import('./private/leg.js').LegRecord };
+}
 interface Session { cwd: string; mcpServers: acp.McpServer[] }
 interface Deferred { resolve(): void; reject(error: Error): void }
 
@@ -209,6 +214,7 @@ export class CodingAgentAcpClient {
   private readonly openings = new WeakMap<acp.SessionNotification, SessionOpeningChunk>();
   private readonly pendingOpenings = new WeakMap<object, string>();
   private readonly attachmentListeners = new Set<(attachment: SessionAttachment) => void>();
+  private readonly encryptedAttachmentListeners = new Set<(attachment: EncryptedSessionAttachment) => void>();
   private readonly artifactListeners = new Set<(sessionId: string) => void>();
   private readonly snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
   private readonly errorListeners = new Set<(error: Error) => void>();
@@ -261,6 +267,10 @@ export class CodingAgentAcpClient {
   }
   addAttachmentListener(listener: (attachment: SessionAttachment) => void): () => void {
     this.attachmentListeners.add(listener); return () => { this.attachmentListeners.delete(listener); };
+  }
+  addEncryptedAttachmentListener(listener: (attachment: EncryptedSessionAttachment) => void): () => void {
+    this.encryptedAttachmentListeners.add(listener);
+    return () => { this.encryptedAttachmentListeners.delete(listener); };
   }
   addArtifactListener(listener: (sessionId: string) => void): () => void {
     this.artifactListeners.add(listener); return () => { this.artifactListeners.delete(listener); };
@@ -555,9 +565,13 @@ export class CodingAgentAcpClient {
         callObserver(listener, notification, legMeta);
       }
     };
-    const productAttachment = (attachment: SessionAttachment) => {
+    const productAttachment = (attachment: SessionAttachment | EncryptedSessionAttachment) => {
       if (this.closedFlag || generation !== this.generation) return;
-      for (const listener of this.attachmentListeners) callObserver(listener, attachment);
+      if ('enc' in attachment) {
+        for (const listener of this.encryptedAttachmentListeners) callObserver(listener, attachment);
+      } else {
+        for (const listener of this.attachmentListeners) callObserver(listener, attachment);
+      }
     };
     const artifactPublished = (sessionId: string) => {
       if (this.closedFlag || generation !== this.generation) return;
@@ -629,6 +643,12 @@ export class CodingAgentAcpClient {
             return;
           }
           if (frame && typeof frame === 'object' && 'type' in frame && frame.type === 'attachment') {
+            if ('enc' in frame || '_meta' in frame) {
+              const encrypted = frame as unknown as EncryptedSessionAttachment;
+              if (!('file' in frame) && typeof encrypted.enc === 'string' &&
+                  encrypted._meta?.[ENCRYPTED_LEG_META_KEY]) productAttachment(encrypted);
+              return;
+            }
             const attachment = frame as unknown as SessionAttachment;
             if (typeof attachment.sessionId === 'string' && typeof attachment.id === 'string'
                 && typeof attachment.agentId === 'string' && typeof attachment.file?.name === 'string'

@@ -16,6 +16,7 @@ pub struct Reader<'a> {
     sequences: HashSet<u64>,
     positions: HashSet<(String, u64)>,
     nonces: HashSet<(String, String)>,
+    publications: HashSet<String>,
 }
 
 fn invalid() -> Error {
@@ -31,12 +32,19 @@ impl<'a> Reader<'a> {
             sequences: HashSet::new(),
             positions: HashSet::new(),
             nonces: HashSet::new(),
+            publications: HashSet::new(),
         }
     }
 
     pub fn page(&mut self, page: &crate::SessionMessagePage) -> Result<BTreeMap<u64, Value>> {
         let mut result = BTreeMap::new();
         for row in &page.page.items {
+            if row.acp["type"] == "attachment"
+                && (row.session_id != self.context.wire_session_id
+                    || row.participant_id.as_deref() != row.acp["agentId"].as_str())
+            {
+                return Err(invalid());
+            }
             if let Some(content) = self.open(row.seq, &row.acp)? {
                 result.insert(row.seq, content);
             }
@@ -53,6 +61,7 @@ impl<'a> Reader<'a> {
         let params = &frame["params"];
         let update = &params["update"];
         let user = frame["type"] == "user_message";
+        let attachment = frame["type"] == "attachment";
         let Some(meta) = frame["_meta"].get(LEG_META_KEY) else {
             let bookkeeping = matches!(
                 update["sessionUpdate"].as_str(),
@@ -60,6 +69,8 @@ impl<'a> Reader<'a> {
             ) || (update["sessionUpdate"] == "session_info_update"
                 && update["title"].is_null());
             if user
+                || attachment
+                || frame.get("enc").is_some()
                 || (frame["type"] == "session/update" && !bookkeeping)
                 || update.get("enc").is_some()
                 || params["_meta"].get(LEG_META_KEY).is_some()
@@ -70,13 +81,28 @@ impl<'a> Reader<'a> {
             return Ok(None);
         };
         let leg: LegRecord = serde_json::from_value(meta.clone())?;
-        if params["sessionId"] != self.context.wire_session_id || leg.epoch != self.context.epoch {
+        if (!attachment && params["sessionId"] != self.context.wire_session_id)
+            || leg.epoch != self.context.epoch
+        {
             return Err(invalid());
         }
         let position = (leg.sender.clone(), leg.idx);
         let nonce = (leg.sender.clone(), leg.n.clone());
         if self.positions.contains(&position) || self.nonces.contains(&nonce) {
             return Err(Error::Replay);
+        }
+        if attachment {
+            let opened = super::attachment::open(self.key, self.context, self.audit, frame)?;
+            if !self
+                .publications
+                .insert(frame["id"].as_str().ok_or_else(invalid)?.to_owned())
+            {
+                return Err(Error::Replay);
+            }
+            self.sequences.insert(seq);
+            self.positions.insert(position);
+            self.nonces.insert(nonce);
+            return Ok(Some(opened));
         }
         let encoded = if user {
             let prompt = params["prompt"].as_array().ok_or_else(invalid)?;

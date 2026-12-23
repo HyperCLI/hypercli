@@ -39,6 +39,23 @@ function fixture() {
   return { page, context };
 }
 
+it('verifies standalone signed attachments without reusing native message identity', () => {
+  const { page, context } = fixture();
+  const content = { id: 'pub', nativeSessionId: 'native', file: { type: 'resource_link' as const,
+    uri: 'file:///workspace/.outbox/report.pdf', name: 'report.pdf', mimeType: 'application/pdf',
+    size: 33, sha256: 'a'.repeat(64) } };
+  const event = p.sealAttachment(key, host, sessionId, 'agent', 2, 4, content);
+  const read = (acp: object) => p.openHistoryPage({ ...page, items: [
+    { ...page.items[1], participantId: 'agent', acp: { type: 'attachment', ...acp } },
+  ] }, context);
+  expect(read(event).items[0].privateContent).toEqual({ signature: 'verified', content });
+  for (const field of ['id', 'type', 'nativeSessionId', 'agentId', 'sessionId', 'file', 'messageId', 'enc']) {
+    expect(() => read({ ...event, [field]: 'other' })).toThrow();
+  }
+  expect(() => read(content)).toThrow();
+  expect(() => read({ ...event, _meta: { [p.LEG_META_KEY]: { ...event._meta[p.LEG_META_KEY], sender: 'backend0' } } })).toThrow();
+});
+
 it('opens only the authenticated current stanza with the supplied effective pins', () => {
   const { context } = fixture();
   context.bag.stanzas = [p.wrapSessionKey(host, runner.sig_kid, owner, sessionUuid, 2, key.sk, 1)];
