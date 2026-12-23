@@ -67,6 +67,15 @@ impl Registry {
     }
 
     fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+        Self::decode(self.request(method, path, body)?)
+    }
+
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<reqwest::blocking::Response> {
         let mut req = self
             .http
             .request(method, format!("{}{path}", self.base))
@@ -75,9 +84,12 @@ impl Registry {
         if let Some(body) = body {
             req = req.json(&body);
         }
-        let res = req.send().map_err(|_| {
+        req.send().map_err(|_| {
             Error::Invalid("Registry request failed; check state before retrying".into())
-        })?;
+        })
+    }
+
+    fn decode(res: reqwest::blocking::Response) -> Result<Value> {
         if !res.status().is_success() {
             return Err(Error::Invalid(format!(
                 "Private registry request failed (HTTP {})",
@@ -152,6 +164,51 @@ impl Registry {
             body["runner_id"] = json!(id);
         }
         self.send(Method::POST, "/keys/register", Some(body))
+    }
+
+    /// Submit one conditional registration. A competing write is acceptable
+    /// only when the same holder won in the original account and generation.
+    pub fn register_initial(
+        &self,
+        before: &Audit,
+        set: &KeySetPrivate,
+        label: &str,
+        kind: &str,
+    ) -> Result<Audit> {
+        before.first_use(None)?;
+        if !matches!(kind, "app" | "cli") {
+            return Err(Error::RefusedKeySet);
+        }
+        let mut body = Self::proof(set, label)?;
+        body["kind"] = json!(kind);
+        body["first_use"] = json!(true);
+        let response = self.request(Method::POST, "/keys/register", Some(body))?;
+        let receipt = if response.status() == reqwest::StatusCode::CONFLICT {
+            None
+        } else {
+            Some(Self::decode(response)?)
+        };
+        let after = self.audit()?;
+        let holder = after.first_use(Some(&set.public()))?.ok_or_else(invalid)?;
+        if after.account != before.account
+            || holder.kind != kind
+            || after.generations.len() != 1
+            || after.generation()?.generation != 1
+            || before
+                .generations
+                .first()
+                .is_some_and(|g| g.uid != holder.generation_uid)
+            || receipt.is_some_and(|r| {
+                r["key_set_id"] != holder.key_set_id.to_string()
+                    || r["generation"] != 1
+                    || r["p0"] != false
+                    || r["p0_generation"] != 0
+                    || r["superseded"] != json!([])
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(after)
     }
 
     pub fn register_recovery(&self, set: &KeySetPrivate, label: &str) -> Result<Value> {

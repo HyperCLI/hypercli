@@ -1,5 +1,6 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
-import type { KeychainAuditView, KeychainKeySetView, KeychainPairingAdmissionView } from '../keychain.js';
+import type { KeychainAPI, KeychainAuditView, KeychainKeySetView, KeychainPairingAdmissionView } from '../keychain.js';
+import { APIError } from '../errors.js';
 import { b64decode, hexToBytes } from './b64.js';
 import { validatePublicKeySet, type KeySetPublic } from './keys.js';
 import { admissionMessage, sasDigits } from './sas.js';
@@ -22,6 +23,43 @@ function valid(key: PairingIdentity): boolean {
   } catch {
     return false;
   }
+}
+
+/** Only undefined permits initial registration on deliberate first use.
+ * A fresh private session may already have stamped generation one. */
+export function firstUse(view: KeychainAuditView, local?: KeySetPublic): KeychainKeySetView | undefined {
+  const [anchor] = view.generations;
+  if (uuid(view.account) && !view.key_sets.length && !view.pairing_admissions.length &&
+      (!view.generations.length || (view.generations.length === 1 && uuid(anchor.uid) &&
+        anchor.generation === 1 && anchor.invalidated_at === null))) return undefined;
+  if (!local) throw new Error('Existing keychain requires registered custody.');
+  const { holder } = activeHolder(view, { local });
+  if (holder.p0 !== false || holder.runner_id !== null || !['app', 'cli'].includes(holder.kind)) {
+    throw new Error('Expected an active app or CLI holder.');
+  }
+  return holder;
+}
+
+/** Reconcile a competing registration only against the same active identity. */
+export async function registerInitial(api: KeychainAPI, before: KeychainAuditView,
+  options: KeySetPublic & { kind: 'app' | 'cli'; label: string; admission_sig: string }): Promise<KeychainAuditView> {
+  firstUse(before);
+  if (!valid(options)) throw new Error('Invalid local identity.');
+  let receipt;
+  try {
+    receipt = await api.register({ ...options, first_use: true });
+  } catch (error) {
+    if (!(error instanceof APIError && error.statusCode === 409)) throw error;
+  }
+  const after = await api.auditView({ pairing: true });
+  const holder = firstUse(after, options);
+  if (!holder || holder.kind !== options.kind || after.account !== before.account ||
+      after.generations.length !== 1 || after.generations[0].generation !== 1 ||
+      (before.generations.length && before.generations[0].uid !== holder.generation_uid) ||
+      (receipt && receipt.key_set_id !== holder.key_set_id)) {
+    throw new Error('Cannot confirm initial registration.');
+  }
+  return after;
 }
 
 /** Verify the exact pairing/v1 authorization. Account, generation and consumption
@@ -62,11 +100,8 @@ export interface PairingTrust {
   evidence: PairingEvidence[];
 }
 
-/** Resolve only direct pairings of this exact holder from one authenticated /keys
- * snapshot. The returned copy is for checking signers, never selecting recipients.
- * A bad snapshot fails closed; individual unusable rows grant no new trust. */
-export function resolvePairingTrust(view: KeychainAuditView, options: PairingTrustOptions): PairingTrust {
-  const { local, pins: saved = newView(), account, generationUid } = options;
+function activeHolder(view: KeychainAuditView, options: PairingTrustOptions) {
+  const { local, account, generationUid } = options;
   const live = view.generations.filter(g => g.invalidated_at === null);
   const [anchor] = live;
   if (!uuid(view.account) || (account !== undefined && view.account !== account) ||
@@ -84,6 +119,16 @@ export function resolvePairingTrust(view: KeychainAuditView, options: PairingTru
   const holder = keys.find(k => k.sig_kid === local.sig_kid);
   if (!active(holder) || holder.sig_pk !== local.sig_pk || holder.wrap_pk !== local.wrap_pk ||
       holder.wrap_kid !== local.wrap_kid) throw new Error('Cannot confirm active local registration');
+  return { holder, active, anchor };
+}
+
+/** Resolve only direct pairings of this exact holder from one authenticated /keys
+ * snapshot. The returned copy is for checking signers, never selecting recipients.
+ * A bad snapshot fails closed; individual unusable rows grant no new trust. */
+export function resolvePairingTrust(view: KeychainAuditView, options: PairingTrustOptions): PairingTrust {
+  const { local, pins: saved = newView() } = options;
+  const { active, anchor } = activeHolder(view, options);
+  const keys = view.key_sets;
   const recovery = keys.filter(k => k.revoked_at === null && (k.p0 || k.kind === 'recovery'));
   const [root] = recovery;
   if (recovery.length > 1 || (root && (!active(root) || !root.p0 || root.kind !== 'recovery' ||

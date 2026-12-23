@@ -158,6 +158,7 @@ export interface KeychainAuditView {
  * possession over `"hypercli/pop/v1" ‖ sig_pk ‖ wrap_pk` (see
  * `private_`'s `proofOfPossession`). */
 export interface KeychainRegisterOptions {
+  first_use?: true;
   kind: 'app' | 'cli' | 'runner' | (string & {});
   label: string;
   sig_kid: string;
@@ -421,10 +422,15 @@ export class KeychainAPI {
     };
     if (options.runner_id !== undefined) payload.runner_id = options.runner_id;
     if (options.pairing_id !== undefined) payload.pairing_id = options.pairing_id;
-    const data = options.pairing_id === undefined
+    if (options.first_use) payload.first_use = true;
+    const data = options.pairing_id === undefined && !options.first_use
       ? await this.http.post('/keys/register', payload)
       : await this.http.post('/keys/register', payload, pairingWrite);
     const row = asRecord(data);
+    if (options.first_use && (row.generation !== 1 || row.p0 !== false || row.p0_generation !== 0 ||
+        !Array.isArray(row.superseded) || row.superseded.length !== 0)) {
+      throw new Error('Invalid initial registration receipt.');
+    }
     if (options.pairing_id && (typeof row.p0 !== 'boolean' || !Array.isArray(row.superseded))) {
       throw new Error('Invalid paired registration receipt.');
     }

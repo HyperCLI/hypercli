@@ -130,6 +130,25 @@ pub struct Audit {
 }
 
 impl Audit {
+    /// Only `Ok(None)` permits initial registration on deliberate first use.
+    /// A fresh private session may already have stamped generation one.
+    /// Missing custody on an established account must never mint a replacement.
+    pub fn first_use(&self, local: Option<&KeySetPublic>) -> Result<Option<&Device>> {
+        if self.key_sets.is_empty()
+            && self.pairing_admissions.is_empty()
+            && (self.generations.is_empty()
+                || (self.generations.len() == 1 && self.generation()?.generation == 1))
+        {
+            return Ok(None);
+        }
+        let local = local.ok_or(Error::RefusedKeySet)?;
+        let row = self.active(&local.sig_kid)?;
+        if !row.client() || row.public != *local {
+            return Err(Error::RefusedKeySet);
+        }
+        Ok(Some(row))
+    }
+
     /// Select a single pending request. Never silently choose between applicants.
     pub fn request(&self, id: Option<Uuid>) -> Result<&Value> {
         let mut rows = self
