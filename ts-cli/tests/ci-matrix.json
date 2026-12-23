@@ -878,6 +878,7 @@
             "--help"
           ]
         },
+        { "argv": ["approve", "--help"] },
         { "argv": ["create", "--help"] },
         { "argv": ["reset", "--help"] },
         { "argv": ["authorize", "--help"] },
