@@ -30,15 +30,21 @@ it('maps the authenticated session and parent contracts', async () => {
   for (const events of [[], f.events]) await check('GET', `/sessions/${s}/room/events`, events, () => api.getRoomEvents(s));
   for (const c of f.capabilities) await check('GET', `/sessions/${s}/capabilities?agent_id=${a}`, c, () => api.getSessionPromptCapabilities(s, a));
   await check('DELETE', `/rooms/${r}`, f.deleted, () => api.deleteRoom(r));
-  for (const room_id of [null, r]) {
-    const receipt = { id: s, room_id, status: 'deleted', deleted_at: '2026-12-01T10:00:00Z' };
+  for (const receipt of f.sessionDeleted) {
     await check('DELETE', `/sessions/${s}`, receipt, () => api.deleteSession(s));
-    for (const patch of [{ id: r }, { room_id: s }, { status: 'live' }, { deleted_at: 'bad' }, { extra: 1 }]) {
+    for (const patch of [{ id: r }, { room_id: s }, { status: 'live' }, { extra: 1 }]) {
       fetch.mockResolvedValueOnce(Response.json({ ...receipt, ...patch }));
       await expect(api.deleteSession(s)).rejects.toThrow();
     }
     fetch.mockClear();
   }
+});
+
+it.each(f.invalidDeletedAt)('rejects deletion timestamp %s', async (deleted_at) => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...f.sessionDeleted[0], deleted_at }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(api.deleteSession(s)).rejects.toThrow('Invalid session deletion receipt');
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('rejects malformed or mismatched successes and retains status and detail', async () => {

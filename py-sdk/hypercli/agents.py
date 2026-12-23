@@ -5036,8 +5036,13 @@ class Deployments:
         room = row["room_id"]
         if (len(data) != 4 or row["id"] != sid or room == sid
                 or (room is not None and _context_session_id(room) != room)
-                or datetime.fromisoformat(row["deleted_at"].replace("Z", "+00:00")).tzinfo is None):
+                or not re.fullmatch(
+                    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                    row["deleted_at"], re.ASCII,
+                )):
             raise ValueError("Invalid session deletion receipt")
+        # Check calendar and clock independently of Python 3.10's fractional precision limits.
+        datetime.fromisoformat(row["deleted_at"][:19])
         return row
 
     def request_session_import(self, session_id: str) -> None:

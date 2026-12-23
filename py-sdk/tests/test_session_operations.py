@@ -49,14 +49,22 @@ def test_contract(api):
         check("GET", f"/sessions/{S}/capabilities?agent_id={A}", caps,
               lambda: client.get_session_prompt_capabilities(S, A))
     check("DELETE", f"/rooms/{R}", F["deleted"], lambda: client.delete_room(R))
-    for room_id in (None, R):
-        receipt = dict(id=S, room_id=room_id, status="deleted", deleted_at="2026-12-01T10:00:00Z")
+    for receipt in F["sessionDeleted"]:
         check("DELETE", f"/sessions/{S}", receipt, lambda: client.delete_session(S))
-        for patch in (dict(id=R), dict(room_id=S), dict(status="live"), dict(deleted_at="bad"), dict(extra=1)):
+        for patch in (dict(id=R), dict(room_id=S), dict(status="live"), dict(extra=1)):
             replies.append(httpx.Response(200, json={**receipt, **patch}))
             with pytest.raises(ValueError):
                 client.delete_session(S)
         calls.clear()
+
+
+@pytest.mark.parametrize("deleted_at", F["invalidDeletedAt"])
+def test_invalid_deletion_timestamp(api, deleted_at):
+    client, replies, calls = api
+    replies.append(httpx.Response(200, json={**F["sessionDeleted"][0], "deleted_at": deleted_at}))
+    with pytest.raises(ValueError):
+        client.delete_session(S)
+    assert len(calls) == 1
 
 
 def test_errors_and_single_transmission(api):

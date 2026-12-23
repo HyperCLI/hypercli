@@ -1184,6 +1184,15 @@ export interface SessionDeleted {
   deleted_at: string;
 }
 
+function validDeletionTimestamp(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+  if (!match) return false;
+  // Round-trip the wall clock without the offset to detect Date's calendar and 24:00 rollover.
+  const clock = new Date(`${match[1]}Z`);
+  return Number.isFinite(clock.getTime()) && clock.toISOString().startsWith(match[1]);
+}
+
 export class SessionsAPI {
   constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'postAccepted' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
 
@@ -1196,8 +1205,7 @@ export class SessionsAPI {
     if (row?.id !== id || Object.keys(row).length !== 4 || row.status !== 'deleted' ||
         (row.room_id !== null && (typeof row.room_id !== 'string' || row.room_id === id ||
           canonicalUuid(row.room_id) !== row.room_id)) ||
-        typeof row.deleted_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(row.deleted_at) ||
-        !Number.isFinite(Date.parse(row.deleted_at))) throw new TypeError('Invalid session deletion receipt');
+        !validDeletionTimestamp(row.deleted_at)) throw new TypeError('Invalid session deletion receipt');
     return row;
   }
 
