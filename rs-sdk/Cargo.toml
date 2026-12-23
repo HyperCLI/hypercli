@@ -4,15 +4,37 @@ description = "Typed Rust client for HyperCLI agent deployments"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MIT AND Apache-2.0"
 repository.workspace = true
 keywords = ["hypercli", "agents", "sdk"]
 categories = ["api-bindings"]
 
 [features]
-private-sessions = []
+private-sessions = [
+    "dep:x25519-dalek",
+    "dep:curve25519-dalek",
+    "dep:chacha20poly1305",
+    "dep:ed25519-dalek",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:rand_core",
+    "dep:chrono",
+    "windows-sys/Wdk_Foundation",
+    "windows-sys/Wdk_Storage_FileSystem",
+    "windows-sys/Win32_Storage_FileSystem",
+    "windows-sys/Win32_System_IO",
+    "windows-sys/Win32_System_SystemServices",
+]
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
+hmac = { version = "0.12", optional = true }
+hkdf = { version = "0.12", optional = true }
+ed25519-dalek = { version = "2", optional = true }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
+curve25519-dalek = { version = "4", optional = true }
+x25519-dalek = { version = "2", features = ["static_secrets"], optional = true }
 base64 = "0.22"
 dirs.workspace = true
 futures-util.workspace = true

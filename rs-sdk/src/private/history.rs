@@ -1,0 +1,149 @@
+//! Durable history authentication. Preserve one reader across pages of
+//! the same epoch to reject duplicated messages, positions and nonces.
+use super::{
+    b64,
+    ops::{self, SessionContext},
+    registry::Audit,
+    EpochKey, Error, IdentityHalf, LegRecord, Result, LEG_META_KEY,
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+
+pub struct Reader<'a> {
+    key: &'a EpochKey,
+    context: &'a SessionContext,
+    audit: &'a Audit,
+    sequences: HashSet<u64>,
+    positions: HashSet<(String, u64)>,
+    nonces: HashSet<(String, String)>,
+}
+
+fn invalid() -> Error {
+    Error::Invalid("Private message could not be authenticated".into())
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(key: &'a EpochKey, context: &'a SessionContext, audit: &'a Audit) -> Self {
+        Self {
+            key,
+            context,
+            audit,
+            sequences: HashSet::new(),
+            positions: HashSet::new(),
+            nonces: HashSet::new(),
+        }
+    }
+
+    pub fn page(&mut self, page: &crate::SessionMessagePage) -> Result<BTreeMap<u64, Value>> {
+        let mut result = BTreeMap::new();
+        for row in &page.page.items {
+            if let Some(content) = self.open(row.seq, &row.acp)? {
+                result.insert(row.seq, content);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Bookkeeping has no encrypted content. Content without its required
+    /// leg, or a signed class without its signature, is an error.
+    pub fn open(&mut self, seq: u64, frame: &Value) -> Result<Option<Value>> {
+        if self.sequences.contains(&seq) {
+            return Err(Error::Replay);
+        }
+        let params = &frame["params"];
+        let update = &params["update"];
+        let user = frame["type"] == "user_message";
+        let Some(meta) = frame["_meta"].get(LEG_META_KEY) else {
+            let bookkeeping = matches!(
+                update["sessionUpdate"].as_str(),
+                Some("config_option_update" | "current_mode_update")
+            ) || (update["sessionUpdate"] == "session_info_update"
+                && update["title"].is_null());
+            if user
+                || (frame["type"] == "session/update" && !bookkeeping)
+                || update.get("enc").is_some()
+                || params["_meta"].get(LEG_META_KEY).is_some()
+            {
+                return Err(invalid());
+            }
+            self.sequences.insert(seq);
+            return Ok(None);
+        };
+        let leg: LegRecord = serde_json::from_value(meta.clone())?;
+        if params["sessionId"] != self.context.wire_session_id || leg.epoch != self.context.epoch {
+            return Err(invalid());
+        }
+        let position = (leg.sender.clone(), leg.idx);
+        let nonce = (leg.sender.clone(), leg.n.clone());
+        if self.positions.contains(&position) || self.nonces.contains(&nonce) {
+            return Err(Error::Replay);
+        }
+        let encoded = if user {
+            let prompt = params["prompt"].as_array().ok_or_else(invalid)?;
+            if prompt.len() != 1
+                || prompt[0]["type"] != "text"
+                || &params["_meta"][LEG_META_KEY] != meta
+                || frame.get("blocks").is_some()
+                || frame.get("text").is_some()
+            {
+                return Err(invalid());
+            }
+            &prompt[0]["text"]
+        } else if frame["type"] == "session/update" {
+            &update["enc"]
+        } else {
+            return Err(invalid());
+        };
+        let content = open_content(
+            self.key,
+            self.context,
+            self.audit,
+            &leg,
+            encoded.as_str().ok_or_else(invalid)?,
+            (!user).then_some(update),
+        )?;
+        self.sequences.insert(seq);
+        self.positions.insert(position);
+        self.nonces.insert(nonce);
+        Ok(Some(content))
+    }
+}
+
+/// Open a durable prompt (`None`) or final (`Some(visible_update)`).
+/// Only reserved backend records use the unsigned class here.
+pub fn open_content(
+    key: &EpochKey,
+    context: &SessionContext,
+    audit: &Audit,
+    leg: &LegRecord,
+    encoded: &str,
+    update: Option<&Value>,
+) -> Result<Value> {
+    if leg.epoch != context.epoch {
+        return Err(Error::Fenced);
+    }
+    let cipher = b64::decode(encoded)?;
+    let identity = update.map(IdentityHalf::from_update).unwrap_or_default();
+    let (bytes, status) = if update.is_some() && leg.sender == "backend0" {
+        (
+            ops::decrypt_delta(key, context, leg, identity.clone(), &cipher)?,
+            "unsigned",
+        )
+    } else {
+        let (pk, status) = audit.signer(&leg.sender)?;
+        let bytes = if update.is_none() {
+            ops::decrypt_user_turn(key, context, leg, identity.clone(), &cipher, &pk)?
+        } else {
+            ops::decrypt_item_final(key, context, leg, identity.clone(), &cipher, &pk)?
+        };
+        (bytes, status)
+    };
+    let content: Value = serde_json::from_slice(&bytes)?;
+    if (update.is_none() && !content.is_array())
+        || (update.is_some()
+            && (!content.is_object() || IdentityHalf::from_update(&content) != identity))
+    {
+        return Err(invalid());
+    }
+    Ok(json!({"signature":status,"content":content}))
+}

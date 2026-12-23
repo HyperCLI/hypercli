@@ -318,11 +318,14 @@ fn attach_signature(
 
 #[test]
 fn the_canonical_fixture_conforms() {
-    let built = build();
+    let mut built = build();
     let canonical = fixture();
     // Compare every field and array position, then verify the standalone
     // crate's deterministic serialization of the same bags and frames.
     assert_eq!(built, canonical, "the canonical fixture values drifted");
+    // The SDK enables serde_json's preserve_order. The shared vectors
+    // serialize object keys in sorted order, including nested objects.
+    built.sort_all_objects();
     assert_eq!(
         serde_json::to_string(&built).expect("serializes"),
         serde_json::to_string(&canonical).expect("serializes"),

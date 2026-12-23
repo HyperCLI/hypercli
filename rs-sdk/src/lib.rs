@@ -6,6 +6,9 @@
 /// App release identity, projected into the Cargo package metadata.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(feature = "private-sessions")]
+pub mod private;
+
 mod acp;
 mod artifacts;
 mod billing;

@@ -25,6 +25,20 @@ mode-`0600` JSONL request traces. Trace payloads recursively redact
 secret-looking fields, omit authorization headers, and never record response
 bodies.
 
+## Encrypted sessions
+
+Enable the optional `private-sessions` feature for `hypercli_sdk::private`.
+`registry::Registry` uses the Agents API base and a secret bearer credential.
+Run its blocking methods outside an async runtime. `Audit::resolve` verifies
+direct, consumed pairing approvals against local custody. Use the resulting
+view for signer checks only. Pass explicit recipients to `Keybag::prepare`;
+`Registry::publish` checks the stored epoch and stanzas. `history::Reader`
+authenticates durable messages within one epoch.
+
+The SDK uses MIT terms except for the Apache-2.0 files identified by SPDX
+headers in `src/private/` and `tests/`. The Apache license is included in
+`LICENSE-APACHE`.
+
 ## File downloads and render waits
 
 `client.files().download_url(file_id)?` returns a `secrecy::SecretString`.
