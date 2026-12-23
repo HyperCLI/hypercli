@@ -101,11 +101,13 @@ export type PairingStatus = { pairing_id: string; account: string; applicant: Ke
 const pairingWrite = { singleTransmission: true, trace: false } as const;
 const pairingRead = { trace: false, redirect: 'error', retries: 1, cache: 'no-store' } as const;
 
-function responsePath(id: string): string {
+type PairingReply = { applicant: PairingIntent['exchange_line']; response: PairingExchange };
+
+function pairingPath(id: string, action: 'response' | 'cancel'): string {
   if (!/^[\da-f]{8}-[\da-f]{4}-808[78]-[\da-f]{4}-[\da-f]{12}$/i.test(id)) {
     throw new Error('Invalid automatic pairing ID.');
   }
-  return `/keys/pairing/${id}/response`;
+  return `/keys/pairing/${id}/${action}`;
 }
 
 export interface KeychainSessionMemberView {
@@ -449,13 +451,25 @@ export class KeychainAPI {
     return this.http.post('/keys/pairing/intent', { pairing_id, label, exchange_line }, pairingWrite);
   }
 
-  async replyToPairing(id: string, reply: { applicant: PairingIntent['exchange_line']; response: PairingExchange }):
+  async replyToPairing(id: string, reply: PairingReply):
     Promise<{ pairing_id: string }> {
-    return this.http.post(responsePath(id), reply, pairingWrite);
+    return this.http.post(pairingPath(id, 'response'), reply, pairingWrite);
+  }
+
+  /** Cancel only the answered exchange. A lost receipt leaves the outcome unknown. */
+  async cancelPairingResponse(id: string, { applicant, response }: PairingReply, options: { signal?: AbortSignal } = {}):
+    Promise<{ pairing_id: string }> {
+    const data = await this.http.post<unknown>(pairingPath(id, 'cancel'), { applicant, response },
+      { ...pairingWrite, signal: options.signal });
+    const pairingId = stringField(asRecord(data), 'pairing_id');
+    if (pairingId !== id.toLowerCase()) {
+      throw new Error('The registry did not confirm the pairing cancellation.');
+    }
+    return { pairing_id: pairingId };
   }
 
   async pairingStatus(id: string): Promise<PairingStatus> {
-    return this.http.get(responsePath(id), undefined, pairingRead);
+    return this.http.get(pairingPath(id, 'response'), undefined, pairingRead);
   }
 
   /**
