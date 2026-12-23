@@ -70,7 +70,7 @@ interface Exercise {
 }
 
 async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted',
-                        fault?: 'missing' | 'mismatch'): Promise<Exercise> {
+                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration'): Promise<Exercise> {
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
   const requests: string[] = [];
@@ -99,7 +99,8 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
       // the creator that self-admits at creation; the key-missing refusal
       // mode serves a roster WITHOUT the CLI row (the keyless creator).
       const roster = mode === 'key-missing' ? [] : [
-        { ...cliPublic, key_set_id: ID, kind: 'cli', label: 'seeded', revoked_at: null },
+        { ...cliPublic, key_set_id: ID, kind: 'cli', label: 'seeded', revoked_at: null,
+          ...(fault === 'wrong-registration' ? { wrap_pk: wrapperPublic.wrap_pk } : {}) },
         { ...wrapperPublic, key_set_id: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb', kind: 'cli', label: 'wrapper', revoked_at: null },
       ];
       res.end(JSON.stringify({ key_sets: roster }));
@@ -113,7 +114,7 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
       req.on('end', () => {
         const parsed = JSON.parse(body);
         firstWrap = { enc_pk: parsed.enc_pk, stanzas: parsed.stanzas.map((s: private_.Stanza) => ({ ...s, wrapped_at: 1 })) };
-        res.end(JSON.stringify({ stored: true, epoch: 1 }));
+        res.end(JSON.stringify({ stored: fault !== 'unstored', epoch: 1 }));
       });
       return;
     }
@@ -123,19 +124,26 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
         res.end(JSON.stringify({ sessionId: SID, epoch: 1, state: 'key_missing', enc_v: 2, stanzas: [] }));
         return;
       }
+      if (firstWrap && (fault === 'changed-key' || fault === 'changed-epoch')) {
+        const epoch = fault === 'changed-epoch' ? 2 : 1;
+        const key = epoch === 2 ? private_.unwrapSessionKey(firstWrap.stanzas[0], cliKeys, SESSION_UUID, 1) : EPOCH_KEY.sk;
+        const stanza = wrapSessionKey(cliKeys, cliPublic.sig_kid, cliPublic, SESSION_UUID, epoch, key, 1);
+        res.end(JSON.stringify({ sessionId: SID, epoch, enc_v: 2, enc_pk: b64encode(private_.epochPkOf(key)), stanzas: [stanza] }));
+        return;
+      }
       if (firstWrap) {
         // The refetch after the self-admission: the stored first wrap.
-        res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, enc_pk: servedPk(firstWrap.enc_pk),
+        res.end(JSON.stringify({ sessionId: fault === 'foreign' ? ID : SID, epoch: 1, enc_v: 2, enc_pk: servedPk(firstWrap.enc_pk),
                                  stanzas: firstWrap.stanzas }));
         return;
       }
       if (mode === 'stanza-missing') {
         const stanza = wrapSessionKey(wrapperKeys, wrapperPublic.sig_kid, wrapperPublic, SESSION_UUID, 2, EPOCH_KEY.sk, 1_700_000_000);
-        res.end(JSON.stringify({ sessionId: SID, epoch: 2, enc_v: 2, stanzas: [stanza] }));
+        res.end(JSON.stringify({ sessionId: SID, epoch: 2, enc_v: 2, enc_pk: b64encode(EPOCH_KEY.pk), stanzas: [stanza] }));
         return;
       }
       const stanza = stanzaForCli();
-      res.end(JSON.stringify({ sessionId: SID, epoch: 1, enc_v: 2, enc_pk: servedPk(b64encode(EPOCH_KEY.pk)), stanzas: [stanza] }));
+      res.end(JSON.stringify({ sessionId: fault === 'foreign' ? ID : SID, epoch: 1, enc_v: 2, enc_pk: servedPk(b64encode(EPOCH_KEY.pk)), stanzas: [stanza] }));
       return;
     }
     res.end(JSON.stringify({ id: ID, name: 'test', runtime: 'opencode', state: 'RUNNING', private: true }));
@@ -279,6 +287,26 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     const prompt = run.frames[0];
     const leg = prompt.params._meta[LEG_META_KEY];
     expect(leg.v).toBe(2);
+  });
+
+  it.each(['resume', 'wrong-registration', 'foreign'] as const)('never bootstraps or prompts for %s', async fault => {
+    const run = fault === 'resume' ? await exercise(['--session', SID], 'creation')
+      : await exercise([], fault === 'foreign' ? 'admitted' : 'creation', fault);
+    expect(run.requests.filter(path => path.endsWith('/keybag/1'))).toHaveLength(0);
+    expect(run.keybagRequests).toBe(1);
+    expect(run.frames).toHaveLength(0);
+    expect(run.savedSenderState).toBe(false);
+    expect(run.code).toBe(1);
+  });
+
+  it.each(['unstored', 'foreign', 'changed-key', 'changed-epoch'] as const)('requires first wrap confirmation: %s', async fault => {
+    const run = await exercise([], 'creation', fault);
+    expect(run.keybagRequests).toBe(fault === 'unstored' ? 1 : 2);
+    expect(run.requests.filter(path => path.endsWith('/keybag/1'))).toHaveLength(1);
+    expect(run.frames).toHaveLength(0);
+    expect(run.savedSenderState).toBe(false);
+    expect(run.stderr).not.toContain('created session key');
+    expect(run.code).toBe(1);
   });
 
   describe.each(['admitted', 'creation'] as const)('%s bag', mode => {

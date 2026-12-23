@@ -134,7 +134,8 @@ describe('Keychain SDK', () => {
     const get = vi.fn()
       .mockResolvedValueOnce(structuredClone(AUDIT))
       .mockResolvedValueOnce({
-        sessionId: '66666666-6666-4666-8666-666666666666', epoch: 1, enc_v: 1,
+        sessionId: '66666666-6666-4666-8666-666666666666', epoch: 1, enc_v: 2,
+        enc_pk: 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc',
         stanzas: [{
           recipient_kid: 'wrap-kid-1', kem: 'x25519', enc: 'e', ct: 'c',
           wrapped_by: 'sig-kid-0', wrapped_at: 1700000000, sig: 's',
@@ -149,6 +150,24 @@ describe('Keychain SDK', () => {
     expect(pending).toEqual([]);
     expect(get).toHaveBeenCalledTimes(2);
     expect(get).toHaveBeenNthCalledWith(2, '/sessions/66666666-6666-4666-8666-666666666666/keybag');
+  });
+
+  it.each([
+    { sessionId: 'other' }, { sessionId: undefined }, { epoch: 0 }, { epoch: -1 },
+    { epoch: 1.5 }, { epoch: '1' }, { epoch: 2 ** 32 }, { enc_v: 1 }, { enc_v: undefined },
+    { state: 'unknown' }, { state: null }, { state: undefined }, { stanzas: {} },
+    { stanzas: undefined }, { stanzas: [null] }, { enc_pk: null }, { enc_pk: 'unexpected' },
+  ])('rejects invalid keybag evidence before normalization: %j', async patch => {
+    const sessionId = '66666666-6666-4666-8666-666666666666';
+    const get = vi.fn().mockResolvedValue({
+      sessionId, epoch: 1, state: 'key_missing', enc_v: 2, stanzas: [], ...patch,
+    });
+    await expect(new KeychainAPI(httpMock({ get })).getKeybag(sessionId)).rejects.toThrow(/keybag/i);
+  });
+
+  it.each([undefined, false, 0])('does not normalize invalid revocation evidence %s into active registration', async revoked_at => {
+    const get = vi.fn().mockResolvedValue({ key_sets: [{ ...AUDIT.key_sets[0], revoked_at }] });
+    await expect(new KeychainAPI(httpMock({ get })).auditView()).rejects.toThrow(/revocation/i);
   });
 
   it('serves the honest key_missing bag without raising', async () => {

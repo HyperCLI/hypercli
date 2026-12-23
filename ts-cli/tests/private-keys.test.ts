@@ -146,6 +146,18 @@ describe('private-keys account and session operations', () => {
     });
   });
 
+  describe.each(['admit', 'rotate'])('%s current bag', verb => {
+    it.each([{ sessionId: otherId }, { epoch: '1' }, { epoch: 2 ** 32 + 1 },
+      { state: 'key_missing' }, { state: 'unknown' }, { enc_v: undefined }])('refuses %j before writing', async patch => {
+      const { run, bag, keychain } = fixture();
+      Object.assign(bag, patch);
+      const args = verb === 'admit' ? ['--key-set', otherId] : ['--recipient', ownerId, '--yes'];
+      await expect(run(verb, '--session', session, ...args)).rejects.toThrow();
+      expect(keychain.putKeybag).not.toHaveBeenCalled();
+      expect(stdout()).toBe('');
+    });
+  });
+
   it.each([false, true])('adds only the selected wrap, preserving the epoch and key (explicit --yes: %s)', async explicit => {
     const { run, keychain, other, sk, custody, applicant } = fixture();
     await run('admit', '--session', session, '--key-set', otherId, ...(explicit ? ['--yes'] : []));

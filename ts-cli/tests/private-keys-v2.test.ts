@@ -31,6 +31,7 @@ afterEach(() => {
 });
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
+const missing = { sessionId: SESSION, state: 'key_missing', epoch: 1, enc_v: 2, stanzas: [] };
 
 function keychainMock(bag: unknown, rows: unknown[]) {
   return {
@@ -51,12 +52,19 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
   it('mints the epoch keypair, uploads the pk, and self-wraps in one flow', async () => {
     const { custody } = ensurePrivateCustody(custodyPath());
     const rows = [{ ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', revoked_at: null }];
-    const keychain = keychainMock({ sessionId: SESSION, state: 'key_missing', epoch: 1 }, rows);
+    const keychain = keychainMock(missing, rows);
+    keychain.putKeybag.mockImplementation(async (sessionId, epoch, body) => {
+      const write = body as { stanzas: private_.Stanza[] };
+      keychain.getKeybag.mockResolvedValue({ sessionId, epoch, ...write,
+        stanzas: write.stanzas.map(s => ({ ...s, wrapped_at: 1 })) });
+      return { stored: true, epoch };
+    });
     const ctx = makeCtx(keychain);
     const run = (...args: string[]) => privateKeys.run(ctx, args);
 
     await expect(run('wrap-first', '--session', SESSION, '--yes')).resolves.not.toThrow();
     expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
+    expect(keychain.getKeybag).toHaveBeenCalledTimes(2);
     const [calledSession, epoch, body] = keychain.putKeybag.mock.calls[0] as [string, number, Record<string, unknown>];
     expect(calledSession).toBe(SESSION);
     expect(epoch).toBe(1);
@@ -74,6 +82,34 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
     expect(private_.epochPkOf(sk)).toEqual(pk);
   });
 
+  it.each([
+    { sessionId: 'other' }, { epoch: 0 }, { epoch: 2 ** 32 }, { epoch: '1' },
+    { enc_v: undefined }, { state: undefined }, { state: 'unknown' },
+    { stanzas: undefined }, { enc_pk: 'unexpected' },
+  ])('does not bootstrap from %j', async patch => {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const keychain = keychainMock({ ...missing, ...patch }, [{ ...custody.public, revoked_at: null }]);
+    await expect(privateKeys.run(makeCtx(keychain), ['wrap-first', '--session', SESSION, '--yes'])).rejects.toThrow();
+    expect(keychain.putKeybag).not.toHaveBeenCalled();
+  });
+
+  it.each(['absent', 'revoked', 'sig_pk', 'wrap_pk'])('requires matching active custody: %s', async fault => {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const row = { ...custody.public, revoked_at: fault === 'revoked' ? '2026-01-01' : null };
+    if (fault === 'sig_pk' || fault === 'wrap_pk') row[fault] = 'different';
+    const keychain = keychainMock(missing, fault === 'absent' ? [] : [row]);
+    await expect(privateKeys.run(makeCtx(keychain), ['wrap-first', '--session', SESSION, '--yes'])).rejects.toThrow();
+    expect(keychain.putKeybag).not.toHaveBeenCalled();
+  });
+
+  it('does not claim success when the refetch is still missing', async () => {
+    const { custody } = ensurePrivateCustody(custodyPath());
+    const keychain = keychainMock(missing, [{ ...custody.public, revoked_at: null }]);
+    await expect(privateKeys.run(makeCtx(keychain), ['wrap-first', '--session', SESSION, '--yes'])).rejects.toThrow();
+    expect(keychain.putKeybag).toHaveBeenCalledTimes(1);
+    expect(keychain.getKeybag).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses loudly over a non-empty current-epoch bag', async () => {
     const { custody } = ensurePrivateCustody(custodyPath());
     const other = private_.generateKeySet();
@@ -85,7 +121,8 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
       { ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', revoked_at: null },
       { ...otherPublic, key_set_id: '88888888-8888-4888-8888-888888888888', revoked_at: null },
     ];
-    const keychain = keychainMock({ sessionId: SESSION, epoch: 1, enc_v: 2, stanzas: [own] }, rows);
+    const keychain = keychainMock({ sessionId: SESSION, epoch: 1, enc_v: 2,
+      enc_pk: private_.b64encode(private_.epochPkOf(sk)), stanzas: [own] }, rows);
     const ctx = makeCtx(keychain);
     await expect(privateKeys.run(ctx, ['wrap-first', '--session', SESSION, '--yes']))
       .rejects.toThrow(/current stanza|non-empty|refuses/i);
