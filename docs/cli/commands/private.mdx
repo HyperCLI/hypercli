@@ -1,7 +1,11 @@
 ---
 title: hyper private
-description: Initialize or reset the account keychain, register devices and manage private session access.
+description: Register devices, manage pairing requests and grant private session access with the Rust CLI.
 ---
+
+This guide covers the **Rust CLI**. The [npm package](/cli/index) installs
+the TypeScript CLI, whose custody and preview behavior can differ. Check
+`hyper private --help` before working with keys.
 
 `hyper private` manages devices on your account and access to individual
 private sessions. Register a device once, then grant access separately for
@@ -13,9 +17,16 @@ The default custody file is `$HYPER_HOME/private-keys.json`
 (`~/.hypercli/private-keys.json` when `HYPER_HOME` is unset), written with mode
 0600. `hyper private create` creates it when absent and reuses it when
 present. The CLI keeps session encryption keys in memory during each command.
-Use `mint --out FILE` with a **new** path: it overwrites an existing file.
-Omitting `--out` prints private key material to stdout. Never share a custody
-file or send it to `authorize`.
+
+`hyper private mint` creates a new local key set at the default path. Use
+`--out FILE` to choose another path in a secure directory. Both forms refuse
+to overwrite an existing file. The Rust CLI prints a confirmation or, with
+`--json`, the path in `out`. It never prints private keys. Never share a
+custody file or send it to `authorize`.
+
+**TypeScript CLI warning:** The npm CLI's `mint` prints private key material
+to stdout when `--out` is omitted and can overwrite an existing `--out` file.
+Check which `hyper` you are running before minting keys.
 
 ## Commands
 
@@ -26,10 +37,13 @@ file or send it to `authorize`.
 | `mint [--out FILE]` | Generate a local key set. |
 | `show [FILE]` | Print only the public keys and their IDs. |
 | `pair [--label TEXT] [--json]` | Request approval on this account and register this CLI once approved. |
-| `approve PAIRING_ID [--json]` | Answer a CLI or Runner request and type the applicant's code to authorize registration. |
+| `requests [--json]` | List pending CLI and Runner requests on this account. |
+| `dismiss PAIRING_ID [--json]` | End one pending request account-wide. |
+| `approve [PAIRING_ID] [--json]` | Answer a CLI or Runner request. Omit the ID only when exactly one request is pending. |
 | `pair --pairing-id UUID [--key-file FILE] [--admit-file FILE]` | Exchange pairing lines locally and compare codes. |
 | `authorize --file SIGNED_PAIRING_JSON --yes` | Record a signed pairing for one registration. |
 | `register [--key-file FILE] [--label TEXT] [--pairing-id UUID]` | Register this device's public keys with proof of possession. |
+| `agent-recipients --session UUID` | Inspect live agent key sets for this session without granting access. |
 | `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
 | `admit --session UUID --key-set KEY_SET_UUID [--key-file FILE] --yes` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
@@ -93,9 +107,14 @@ posts a pairing request and waits. Leave this command running:
 hyper private pair --label laptop
 ```
 
-Choose the registered CLI that holds the current session key and will
-admit the new device. On that holder, replace `PAIRING_ID` with the UUID
-shown on the new device. The command also accepts a Runner's pairing ID.
+On the registered CLI that holds the current session key, run
+`hyper private requests` to check the applicant's pairing ID, kind, label
+and expiry. Use `hyper private dismiss PAIRING_ID` to end an unwanted
+request across the account. Listing and dismissing requests require account
+access and leave the local custody file unopened.
+
+For approval, match `PAIRING_ID` to the UUID shown on the new CLI or Runner.
+If exactly one request is pending, you can omit the ID.
 
 ```bash
 hyper private approve PAIRING_ID
@@ -149,9 +168,10 @@ For a session missing its first key, `hyper private wrap-first --session UUID`
 selects this device and all live pinned members by default. Use `--self-only`
 to select just this device, or repeat `--recipient KEY_SET_UUID` to include
 only this device and the named key sets. These two options are mutually
-exclusive. Agent keys require an explicit selection and a matching
-`--agent-recipient AGENT_UUID:WRAP_KID`. Review them with
-`hyper private agent-recipients --session UUID`.
+exclusive. To include an agent, review `hyper private agent-recipients
+--session UUID`. For `wrap-first`, supply both `--recipient KEY_SET_UUID`
+and the matching `--agent-recipient AGENT_UUID:WRAP_KID`. The agent flag
+cannot be used with `--self-only` or with the default recipient selection.
 
 For both `wrap-first` and `admit`, use `--dry-run` to preview the selection
 locally without looking up key sets. Replace `--dry-run` with `--yes` to

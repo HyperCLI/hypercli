@@ -3,13 +3,21 @@ title: CLI Quickstart
 description: Install the CLI, configure credentials, launch jobs, and create and connect to an agent.
 ---
 
-## Install
+## Choose your CLI
+
+The native Rust CLI and the TypeScript CLI both run as `hyper`. If you already
+use the Rust CLI, skip the npm step and run `hyper --help` to check your
+available commands. The [private access](/cli/commands/private) and
+[session deletion](/cli/commands/sessions) guides cover the Rust CLI.
+
+### Install the TypeScript CLI with npm
 
 ```bash
 npm install -g @hypercli.com/cli
 ```
 
-Requires Node.js 22+. See [CLI](/cli/index) for every command group.
+This installs the TypeScript CLI and requires Node.js 22+. The Rust CLI and
+`hyper-proxy` are separate executables. See [CLI](/cli/index) for command groups.
 
 ## Configure Platform Access
 
@@ -41,7 +49,9 @@ command rather than from memory or from an example.
 
 ## Launch A GPU Job
 
-Preview the request first. A dry run prints the request and launches nothing:
+Preview the job first. A dry run launches nothing. The Rust CLI shows counts
+and switches. The TypeScript CLI can print the full request, including
+environment values, so use dummy values for previews.
 
 ```bash
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> --dry-run -- nvidia-smi

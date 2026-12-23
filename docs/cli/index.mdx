@@ -1,20 +1,21 @@
 ---
 title: CLI
-description: Install the supported TypeScript CLI and explore its command groups.
+description: Identify your hyper CLI, install the TypeScript package and explore command groups.
 ---
 
-The `hyper` command line runs GPU jobs, managed agents, media flows, voice,
-files, scheduled routines, and provider connections from one binary. This page
-covers installing it, signing in, the flags every command accepts, and where
-each command group is documented.
+Both the native Rust CLI and the TypeScript CLI use the command name `hyper`.
+Run `hyper --help` to check the commands available in your installation.
+The [private access](/cli/commands/private) and
+[session deletion](/cli/commands/sessions) guides describe the Rust CLI.
 
-## Install
+## Install the TypeScript CLI with npm
 
 ```bash
 npm install -g @hypercli.com/cli
 ```
 
-Requires Node.js 22+. The package installs one binary, `hyper`. It reads your
+This package requires Node.js 22+ and installs the TypeScript `hyper` command.
+It does not install the Rust CLI or `hyper-proxy`. It reads your
 key from the environment or from the config file (`$HYPER_HOME/config`, or
 `~/.hypercli/config` when `HYPER_HOME` is unset). Confirm the version with
 `hyper --version`.
@@ -35,7 +36,7 @@ identifiers, so keep it out of public logs. See
 
 ## Universal Flags
 
-Every command accepts these flags. Put them after the group name, for example
+For the TypeScript CLI, put flags after the command, for example
 `hyper agents ls --json`.
 
 | Flag | Effect |
@@ -45,10 +46,11 @@ Every command accepts these flags. Put them after the group name, for example
 | `--help`, `-h` | Print the usage for that group and exit. Makes no request. |
 | `--version` | Print the installed CLI version and exit. `-v` does the same when it is the first token; help does not list it. |
 
-`hyper` with no arguments prints the same help as `hyper --help`. `--dev` and
+`hyper` with no arguments prints the same help as `hyper --help`. In the TypeScript CLI, `--dev` and
 `--prod` are rejected: select another environment with the `HYPER_API_BASE`
 and `HYPER_AGENTS_API_BASE` settings instead. Errors print as
-`error: <message>` on stderr.
+`error: <message>` on stderr. The Rust CLI also provides structured help
+and errors with `--json`. Streaming commands can emit multiple JSON records.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -59,8 +61,7 @@ and `HYPER_AGENTS_API_BASE` settings instead. Errors print as
 
 ## Command Groups
 
-The table lists every group in the order `hyper --help` prints it. Each
-reference page has the command table for its group.
+Use the reference pages below alongside the help for your installed CLI.
 
 | Group | Use it to | Reference |
 | --- | --- | --- |
@@ -74,14 +75,15 @@ reference page has the command table for its group.
 | `hyper configure` | Save your API key and API URL on this machine | [Configuration](/cli/configuration) |
 | `hyper skills` | List and inspect live skills and fetch verified artifacts | [skills](/cli/skills) |
 | `hyper agents` | Manage hosted agents: lifecycle, chat, shells, logs, files, routines | [agents](/cli/commands/agents) |
-| `hyper-proxy` | Publish one of your ports or commands to one hosted agent | [host](/cli/commands/host) |
+| `hyper-proxy` (separate executable) | Publish one of your ports or commands to one hosted agent | [host](/cli/commands/host) |
 | `hyper agent` | Read or update an agent's SOUL, persona selection, and role by ID | [agent](/cli/commands/agent) |
 | `hyper routines` | Schedule agent prompts and run them on demand | [routines](/cli/commands/routines) |
 | `hyper webhooks` | Register agent webhooks, read trigger results, and revoke them | [webhooks](/cli/commands/webhooks) |
 | `hyper rooms` | Create and read multiparty agent rooms, edit the brief or policy, and post owner messages | [rooms](/cli/commands/rooms) |
+| `hyper sessions` (Rust CLI) | Preview or delete an individual conversation | [sessions](/cli/commands/sessions) |
 | `hyper jobs` | Browse the GPU catalog and run GPU jobs | [jobs](/cli/commands/jobs) |
 | `hyper flow` | Run managed media flows | [flow](/cli/commands/flow) |
-| `hyper files` | Upload, inspect, download, and delete private account files | [files](/cli/commands/files) |
+| `hyper files` | Manage account files and published session files | [files](/cli/commands/files) |
 | `hyper integrations` | Connect third-party providers and decide what each agent may use | [integrations](/cli/commands/integrations) |
 | `hyper credentials` | List, search, inspect, read and set stored passwords by name | [credentials](/cli/commands/credentials) |
 | `hyper private` | Manage the account keychain, pair devices and control private session access | [private](/cli/commands/private) |
