@@ -5037,7 +5037,8 @@ class Deployments:
         if (len(data) != 4 or row["id"] != sid or room == sid
                 or (room is not None and _context_session_id(room) != room)
                 or not re.fullmatch(
-                    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                    r"\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?"
+                    r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
                     row["deleted_at"], re.ASCII,
                 )):
             raise ValueError("Invalid session deletion receipt")

@@ -58,7 +58,11 @@ def test_contract(api):
         calls.clear()
 
 
-@pytest.mark.parametrize("deleted_at", F["invalidDeletedAt"])
+@pytest.mark.parametrize("deleted_at", [
+    *F["invalidDeletedAt"],
+    "2026-12-01T24:00:00.123456Z",
+    "2026-12-01T24:00:00+05:45",
+])
 def test_invalid_deletion_timestamp(api, deleted_at):
     client, replies, calls = api
     replies.append(httpx.Response(200, json={**F["sessionDeleted"][0], "deleted_at": deleted_at}))

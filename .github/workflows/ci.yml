@@ -85,7 +85,11 @@ jobs:
         run: exec python3 ../tools/run_unit_tests.py -- ./node_modules/.bin/vitest run tests/integration/plans.test.ts
 
   py-sdk-test:
-    name: Python SDK
+    name: ${{ matrix.python == '3.13' && 'Python SDK' || format('Python SDK ({0})', matrix.python) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.13', '3.12', '3.14']
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -95,7 +99,7 @@ jobs:
           ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - name: Install py-sdk (editable, dev extras)
         run: |
           python -m pip install --upgrade pip
