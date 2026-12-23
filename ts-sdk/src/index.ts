@@ -530,6 +530,8 @@ export {
   type CodingAgentAcpTarget,
   type SessionSnapshot,
   type SessionAttachment,
+  type SessionFilePublication,
+  sessionAttachment,
   type EncryptedSessionAttachment,
 } from './acp.js';
 export {

@@ -291,6 +291,22 @@ it.each([
   expect(await client.newSession()).toMatchObject({ sessionId: 'session-1' });
 });
 
+it('delivers attributed Files publications without accepting ambiguous identities', async () => {
+  const f = await fixture(), client = await f.connect();
+  const plain = vi.fn();
+  client.addAttachmentListener(plain);
+  const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+  const publication = { type: 'attachment', sessionId, id, revisionId: id, fileId: crypto.randomUUID(),
+    senderKind: 'user', authorId: crypto.randomUUID(), file: { type: 'resource_link',
+      uri: `https://files.hypercli.com/file-content/member/${crypto.randomUUID()}/a?session_id=${sessionId}`,
+      name: 'a', mimeType: 'text/plain', size: 3, sha256: 'a'.repeat(64) } };
+  for (const change of [{ id: crypto.randomUUID() }, { agentId: 'mixed' }, { senderKind: 'other' },
+    { file: { ...publication.file, size: -1 } }, { _meta: {} }, {}]) {
+    f.peers[0].send(JSON.stringify({ ...publication, ...change }));
+  }
+  await vi.waitFor(() => expect(plain.mock.calls).toEqual([[publication]]));
+});
+
 it('dispatches sealed attachments separately and drops mixed frames', async () => {
   const f = await fixture(), client = await f.connect();
   const plain = vi.fn(), sealed = vi.fn(), updates = vi.fn();

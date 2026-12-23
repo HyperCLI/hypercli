@@ -191,6 +191,34 @@ export interface SessionAttachment {
   type: 'attachment'; id: string; sessionId: string; agentId: string; nativeSessionId: string;
   file: { type: 'resource_link'; uri: string; name: string; mimeType: string; size: number; sha256: string };
 }
+/** A Backend-authored publication has no native session or host identity. */
+export interface SessionFilePublication extends Omit<SessionAttachment, 'agentId' | 'nativeSessionId'> {
+  fileId: string;
+  revisionId: string;
+  senderKind: 'user' | 'agent';
+  authorId: string;
+}
+
+/** Shared by live and retained product readers. A URI is never read authority. */
+export function sessionAttachment(value: unknown): SessionAttachment | SessionFilePublication | undefined {
+  if (!value || typeof value !== 'object' || 'enc' in value || '_meta' in value || 'jsonrpc' in value) return;
+  const row = value as SessionAttachment | SessionFilePublication;
+  if (row.type !== 'attachment' || typeof row.sessionId !== 'string' || !row.sessionId ||
+      typeof row.id !== 'string' || !row.id || row.file?.type !== 'resource_link' ||
+      typeof row.file.name !== 'string' || !row.file.name || typeof row.file.mimeType !== 'string' ||
+      typeof row.file.uri !== 'string' || typeof row.file.sha256 !== 'string' ||
+      !Number.isSafeInteger(row.file.size) || row.file.size < 0) return;
+  if ('agentId' in row || 'nativeSessionId' in row) {
+    if ('fileId' in row || 'revisionId' in row || 'senderKind' in row || 'authorId' in row) return;
+    if (typeof row.agentId === 'string' && row.agentId && typeof row.nativeSessionId === 'string' &&
+        row.nativeSessionId && row.file.uri.startsWith('file:///')) return row;
+    return;
+  }
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  if ((row.senderKind === 'agent' || row.senderKind === 'user') && row.revisionId === row.id &&
+      [row.id, row.sessionId, row.fileId, row.authorId].every(id => typeof id === 'string' && uuid.test(id)) &&
+      /^[0-9a-f]{64}$/.test(row.file.sha256) && row.file.uri.startsWith('https://')) return row;
+}
 /** Opaque product event. Never expose a link until signed-final verification. */
 export interface EncryptedSessionAttachment extends Omit<SessionAttachment, 'file'> {
   enc: string;
@@ -213,7 +241,7 @@ export class CodingAgentAcpClient {
   private readonly updateListeners = new Set<(notification: acp.SessionNotification) => void>();
   private readonly openings = new WeakMap<acp.SessionNotification, SessionOpeningChunk>();
   private readonly pendingOpenings = new WeakMap<object, string>();
-  private readonly attachmentListeners = new Set<(attachment: SessionAttachment) => void>();
+  private readonly attachmentListeners = new Set<(attachment: SessionAttachment | SessionFilePublication) => void>();
   private readonly encryptedAttachmentListeners = new Set<(attachment: EncryptedSessionAttachment) => void>();
   private readonly artifactListeners = new Set<(sessionId: string) => void>();
   private readonly snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
@@ -265,7 +293,7 @@ export class CodingAgentAcpClient {
   openingChunkFor(notification: acp.SessionNotification): SessionOpeningChunk | undefined {
     return this.openings.get(notification);
   }
-  addAttachmentListener(listener: (attachment: SessionAttachment) => void): () => void {
+  addAttachmentListener(listener: (attachment: SessionAttachment | SessionFilePublication) => void): () => void {
     this.attachmentListeners.add(listener); return () => { this.attachmentListeners.delete(listener); };
   }
   addEncryptedAttachmentListener(listener: (attachment: EncryptedSessionAttachment) => void): () => void {
@@ -565,7 +593,7 @@ export class CodingAgentAcpClient {
         callObserver(listener, notification, legMeta);
       }
     };
-    const productAttachment = (attachment: SessionAttachment | EncryptedSessionAttachment) => {
+    const productAttachment = (attachment: SessionAttachment | SessionFilePublication | EncryptedSessionAttachment) => {
       if (this.closedFlag || generation !== this.generation) return;
       if ('enc' in attachment) {
         for (const listener of this.encryptedAttachmentListeners) callObserver(listener, attachment);
@@ -649,13 +677,8 @@ export class CodingAgentAcpClient {
                   encrypted._meta?.[ENCRYPTED_LEG_META_KEY]) productAttachment(encrypted);
               return;
             }
-            const attachment = frame as unknown as SessionAttachment;
-            if (typeof attachment.sessionId === 'string' && typeof attachment.id === 'string'
-                && typeof attachment.agentId === 'string' && typeof attachment.file?.name === 'string'
-                && typeof attachment.file.mimeType === 'string'
-                && typeof attachment.file.uri === 'string' && typeof attachment.file.sha256 === 'string') {
-              productAttachment(attachment);
-            }
+            const attachment = sessionAttachment(frame);
+            if (attachment) productAttachment(attachment);
             return;
           }
           if (frame && typeof frame === 'object' && 'method' in frame && frame.method === 'session/update' && !('id' in frame)) {
