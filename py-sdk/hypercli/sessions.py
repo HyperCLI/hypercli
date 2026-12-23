@@ -577,6 +577,7 @@ class SessionRecord:
     external_url: str | None = None  # opaque external reference, independent of source
     meta: dict[str, Any] = field(default_factory=dict)
     mode: str | None = None
+    private: bool | None = None  # Unknown on older servers.
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SessionRecord":
@@ -598,6 +599,7 @@ class SessionRecord:
             head_seq=data.get("head_seq"),
             receipts=list(data.get("receipts") or []),
             agent_state=agent_state if isinstance(agent_state, str) else None,
+            private=data.get("private") if isinstance(data.get("private"), bool) else None,
         )
 
 

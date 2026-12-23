@@ -443,6 +443,10 @@ def test_catalog_decodes_source_and_keeps_pagination(source):
 
 def test_old_server_missing_source_is_null():
     assert SessionRecord.from_dict({"id": "old-session"}).source is None
+    for marker in (True, False, None, "false"):
+        row = SessionRecord.from_dict({"id": "session", "private": marker})
+        assert row.private is (marker if isinstance(marker, bool) else None)
+    assert SessionRecord.from_dict({"id": "old-session"}).private is None
     assert SessionRecord.from_dict({"id": "old-session"}).meta == {}
 
 

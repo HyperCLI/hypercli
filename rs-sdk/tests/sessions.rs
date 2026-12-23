@@ -288,7 +288,7 @@ fn detail_preserves_platform_metadata_and_uses_injected_authenticated_transport(
         .match_header("x-caller-transport", "injected")
         .with_status(200)
         .with_body(json!({"id":"platform/odd id?#%", "source":"future-source",
-            "summary_text":"Title", "summary_keywords":null,
+            "summary_text":"Title", "summary_keywords":null, "private":true,
             "participants":[{"kind":"agent","participant_id":"agent","internal_session_id":"native", "cursor_pos":9}],
             "last_message_id":"accepted", "message_count":2, "head_seq":9,
             "agentState":"archived", "receipts":[{"message_id":"accepted", "role":"user", "completed_at":null}]
@@ -299,6 +299,7 @@ fn detail_preserves_platform_metadata_and_uses_injected_authenticated_transport(
         .block_on(client.sessions().get_session("platform/odd id?#%"))
         .unwrap();
     assert_eq!(state.source.as_deref(), Some("future-source"));
+    assert_eq!(state.private, Some(true));
     assert_eq!(state.agent_state.as_deref(), Some("archived"));
     assert_eq!(state.head_seq, Some(9));
     assert_eq!(
@@ -311,6 +312,7 @@ fn detail_preserves_platform_metadata_and_uses_injected_authenticated_transport(
 
     let old: SessionRecord = serde_json::from_value(json!({"id":"old"})).unwrap();
     assert_eq!(old.agent_state, None);
+    assert_eq!(old.private, None);
     assert_eq!(old.message_count, None);
     assert!(old.receipts.is_empty());
     let future: SessionRecord =

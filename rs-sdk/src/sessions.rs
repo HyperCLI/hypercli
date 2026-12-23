@@ -195,6 +195,8 @@ pub struct SessionImportOutcome {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SessionRecord {
     pub id: String,
+    /// Unknown on older servers. Only Some(false) confirms a public session.
+    pub private: Option<bool>,
     /// Client JSON object, separate from message metadata; empty on older servers.
     #[serde(default)]
     pub meta: serde_json::Map<String, Value>,

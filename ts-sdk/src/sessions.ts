@@ -107,6 +107,8 @@ export interface AcpSessionRecord {
    * a silent absence.
    */
   private: boolean;
+  /** Only a boolean wire marker is authoritative for plaintext submissions. */
+  privacyKnown?: boolean;
 }
 
 /**
@@ -582,6 +584,7 @@ function sessionFromWire(row: Record<string, unknown>): AcpSessionRecord {
       : [],
     // Absent on an older Backend: only an explicit true is private.
     private: row.private === true,
+    privacyKnown: typeof row.private === 'boolean',
   };
 }
 

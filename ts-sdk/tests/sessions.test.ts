@@ -1210,6 +1210,7 @@ describe('session detail HTTP contract', () => {
         { kind: 'user', participantId: USER_ID, internalSessionId: null, cursorPos: 14, nativeConfig: null },
       ],
       private: false,
+      privacyKnown: false,
     };
     // sessionRow carries no state fields, like a pre-state backend: absent means empty.
     expect(detail).toEqual({ ...record, lastMessageId: null, messageCount: 0, headSeq: 0, receipts: [], agentState: null });
@@ -1251,6 +1252,7 @@ describe('session detail HTTP contract', () => {
       createdAt: sessionRow.created_at, updatedAt: sessionRow.updated_at, participants: [],
       lastMessageId: null, messageCount: 0, headSeq: 0, receipts: [], agentState: null,
       private: false,
+      privacyKnown: false,
     });
   });
 
@@ -1448,6 +1450,7 @@ describe('SessionsAPI (§15)', () => {
         },
       ],
       private: false,
+      privacyKnown: false,
     });
   });
 
@@ -1458,6 +1461,8 @@ describe('SessionsAPI (§15)', () => {
     const page = await api.listSessions();
 
     expect(page.items[0].private).toBe(true);
+    expect(page.items[0].privacyKnown).toBe(true);
+    expect(page.items[1].privacyKnown).toBe(false);
     // An older Backend without the field hydrates as false, never undefined.
     expect(page.items[1].private).toBe(false);
     const detailApi = new SessionsAPI({ get: vi.fn().mockResolvedValue({ ...sessionRow, private: true }) });
