@@ -198,5 +198,5 @@ a reply, and a sign-in is claimed only after the vendor's status command
 reports it.
 
 If installed versions disagree with this matrix, stop and inspect their
-current `--help` output and `hyper skills list`. Do not improvise a
+current `--help` output and discover current guides with MCP `hyper_skills`. Do not improvise a
 login bridge.

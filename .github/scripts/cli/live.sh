@@ -118,22 +118,6 @@ case "${GROUP}/${SUB}" in
     '
     ;;
 
-  skills/export)
-    step "skills export (positional <dir>)"
-    OUT="$(mktemp -d)"
-    "${CLI[@]}" skills export "${OUT}"
-    count="$(find "${OUT}" -name SKILL.md | wc -l)"
-    [ "${count}" -ge 1 ] || { echo "skills export wrote no SKILL.md files" >&2; exit 1; }
-    grep -q '^name: hypercli$' "${OUT}/hypercli/SKILL.md"
-    echo "exported ${count} skills to ${OUT}"
-    ;;
-
-  skills/install)
-    step "skills install (help + read-only negative path only; real install mutates an agent)"
-    "${CLI[@]}" skills install --help > /dev/null
-    assert_fail 1 "no agent matches 'hypercli-ci-no-such-agent-zzz'" -- skills install hypercli-ci-no-such-agent-zzz
-    ;;
-
   skills/get)
     step "skills get (live verified artifact fetch: exec bit, direct run; unknown artifact writes nothing)"
     # The CLI takes every endpoint from HYPER_API_BASE

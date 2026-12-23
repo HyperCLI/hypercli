@@ -7,14 +7,14 @@
  * prepack rebuild path is covered by the CI pack dry-run smoke step.
  *
  * Asserts:
- *   - every skills/*.json on disk is present in the tarball
+ *   - no offline skill catalog or reader ships
  *   - dist/index.js (the bin) is present
  *   - dist/index.js has UNIX line endings with first line exactly
  *     '#!/usr/bin/env node' — CRLF breaks the POSIX shebang
  */
 
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -43,15 +43,10 @@ describe('npm pack --dry-run (pack gate)', () => {
     expect(existsSync(join(PKG_DIR, 'dist', 'index.js'))).toBe(true);
   });
 
-  it('ships every skills/*.json and the bin entrypoint', { timeout: 120_000 }, () => {
+  it('ships the bin entrypoint without offline skills', { timeout: 120_000 }, () => {
     const paths = packedPaths();
 
-    const skillsDir = join(PKG_DIR, 'skills');
-    const skillFiles = readdirSync(skillsDir).filter((f) => f.endsWith('.json'));
-    expect(skillFiles.length).toBeGreaterThan(0);
-    for (const file of skillFiles) {
-      expect(paths.has(`skills/${file}`), `missing skills/${file} from tarball`).toBe(true);
-    }
+    expect([...paths].filter(path => path.startsWith('skills/') || path.includes('skills-runtime'))).toEqual([]);
 
     expect(paths.has('dist/index.js'), 'missing dist/index.js from tarball').toBe(true);
   });

@@ -7,8 +7,7 @@
     "hyper": "./dist/index.js"
   },
   "files": [
-    "dist",
-    "skills"
+    "dist"
   ],
   "scripts": {
     "prepack": "npm run clean && npm run build",

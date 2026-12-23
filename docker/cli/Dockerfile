@@ -5,7 +5,6 @@
 #   /opt/hypercli/bin/hyper   — ts-cli bundled+minified into a single file
 #                               (esbuild; ts-sdk inlined)
 #   /opt/hypercli/bin/worker.js — forked Linux host publisher exec worker
-#   /opt/hypercli/lib/cli-skills — JSON used only for explicit export/install
 #   /opt/hypercli/sdk         — importable @hypercli.com/sdk + production deps
 
 ARG NODE_IMAGE=docker.io/library/node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
@@ -33,13 +32,10 @@ RUN --mount=type=cache,target=/root/.npm \
     npx -y esbuild /opt/hypercli/ts-cli/dist/index.js \
       --bundle --minify --platform=node --target=node24 --format=esm \
       '--banner:js=import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' \
-      '--define:HYPERCLI_SKILLS_RELATIVE_PATH="../lib/cli-skills/"' \
       --outfile=/bundle/opt/hypercli/bin/hyper && \
     chmod 0755 /bundle/opt/hypercli/bin/hyper && \
     cp /opt/hypercli/ts-sdk/dist/hosts/worker.js /bundle/opt/hypercli/bin/worker.js && \
     cp /opt/hypercli/ts-cli/package.json /bundle/opt/hypercli/package.json && \
-    mkdir -p /bundle/opt/hypercli/lib/cli-skills && \
-    cp /opt/hypercli/ts-cli/skills/*.json /bundle/opt/hypercli/lib/cli-skills/ && \
     node /bundle/opt/hypercli/bin/hyper --help >/dev/null
 
 # Ship the real package entry points and only their production dependencies.
@@ -49,27 +45,9 @@ RUN npm --prefix /opt/hypercli/ts-sdk prune --omit=dev && \
     cp /opt/hypercli/ts-sdk/package.json /opt/hypercli/ts-sdk/package-lock.json /opt/hypercli/ts-sdk/README.md /bundle/opt/hypercli/sdk/ && \
     cp -a /opt/hypercli/ts-sdk/dist /opt/hypercli/ts-sdk/runtime /opt/hypercli/ts-sdk/generated /opt/hypercli/ts-sdk/node_modules /bundle/opt/hypercli/sdk/
 
-# Exercise the shipped single-file layout, not the unbundled builder CLI.
-RUN --network=none node --input-type=module -e '\
-    import assert from "node:assert/strict"; \
-    import { execFileSync } from "node:child_process"; \
-    import { readFileSync } from "node:fs"; \
-    const root = "/bundle/opt/hypercli"; \
-    const cli = (...args) => execFileSync(process.execPath, [`${root}/bin/hyper`, ...args], { encoding: "utf8" }); \
-    const expected = JSON.parse(readFileSync(`${root}/lib/cli-skills/index.json`)).skills.map(s => s.name); \
-    assert.ok(expected.length > 0); \
-    cli("skills", "export", "/verify-skills"); \
-    for (const name of expected) { \
-      const record = JSON.parse(readFileSync(`${root}/lib/cli-skills/${name}.json`, "utf8")); \
-      const body = record.markdown; \
-      const exported = readFileSync(`/verify-skills/${name}/SKILL.md`, "utf8"); \
-      const stripFrontmatter = (text) => text.replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\n+/, "").replace(/\s+$/, ""); \
-      assert.equal(stripFrontmatter(exported), stripFrontmatter(body), `${name}: exported body must match the bundled markdown`); \
-      assert.match(exported, /^---\nname: [a-z0-9][a-z0-9-]*\n/, `${name}: exported SKILL.md must open with YAML frontmatter`); \
-      assert.ok(exported.includes("\nname: " + name + "\n"), `${name}: exported frontmatter must name the skill`); \
-      assert.doesNotMatch(stripFrontmatter(exported), /^---\n/, `${name}: exported SKILL.md must not carry doubled frontmatter`); \
-      assert.doesNotMatch(body.replace(/\\\r?\n/g, " "), /\bhyper[^`\n]*[ \t]--(?:dev|prod)\b/, `${name}: public commands must use HYPER_API_BASE or HyperCLI config`); \
-    }'
+# Verify the shipped executable without access to the API or source tree.
+RUN --network=none test ! -e /bundle/opt/hypercli/lib/cli-skills && \
+    node /bundle/opt/hypercli/bin/hyper skills --help | grep -q 'hyper skills get'
 
 # Resolve the package by name from a clean offline workspace and construct a
 # semantic preview without changing the exact publication envelope.

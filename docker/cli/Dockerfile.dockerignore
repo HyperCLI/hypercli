@@ -3,8 +3,6 @@
 !ts-sdk/**
 !ts-cli/
 !ts-cli/**
-!skills/
-!skills/**
 !py-sdk/
 !py-sdk/pyproject.toml
 !py-sdk/README.md

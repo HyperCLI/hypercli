@@ -111,8 +111,9 @@ The base image carries the bundled HyperCLI toolchain:
 | --- | --- | --- |
 | `hyper` | TypeScript `@hypercli.com/cli`, built from `ts-sdk` + `ts-cli` and bundled into one executable | `/opt/hypercli/bin/hyper` |
 
-The toolchain image builds from the checked-out public source and packages
-CLI JSON for explicit skill export/install in `/opt/hypercli/lib/cli-skills`.
+The toolchain image builds from the checked-out public source. The CLI
+fetches skills through the authenticated API. Agents discover and read
+them through MCP `hyper_skills`. No skill catalog ships in the toolchain.
 It also ships the importable TypeScript SDK and its production dependencies in
 `/opt/hypercli/sdk`. Agent code running in `/home/node` resolves
 `@hypercli.com/sdk` through `/node_modules/@hypercli.com/sdk`, a symlink to that

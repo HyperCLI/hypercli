@@ -1,33 +1,14 @@
 import { HyperCLI } from '@hypercli.com/sdk';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseUniversal } from '../src/core/argv';
 import { CliError, UsageError } from '../src/core/errors';
 import { createOutput } from '../src/core/output';
 import { assertNoSymlinkedAncestors, run } from '../src/commands/skills';
 import type { CommandContext } from '../src/core/types';
-
-const ALL_NAMES = [
-  'hypercli',
-  'generate-artifact',
-  'hyper-proxy-browser-use',
-  'hyper-proxy-host-exec',
-  'hyper-proxy-port-forward',
-  'hypercli-account',
-  'hypercli-agents',
-  'hypercli-auth',
-  'hypercli-compute',
-  'hypercli-flows',
-  'hypercli-host',
-  'hypercli-host-connect',
-  'hypercli-host-exec',
-  'hypercli-knowledge',
-  'hypercli-voice',
-];
 
 interface Captured {
   stdout: string;
@@ -50,7 +31,6 @@ async function invoke(args: string[], options: { destRoot?: string } = {}): Prom
 
   const ctx: CommandContext = {
     client: async () => {
-      if (args[0] === 'export') throw new Error('export should stay offline');
       return new HyperCLI({ apiKey: 'fixture', agentsApiBaseUrl: 'https://skills.test/agents' });
     },
     output: createOutput(format),
@@ -83,6 +63,28 @@ const installFetch = (response: () => Response) => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('live skill reads', () => {
+  it('only advertises live skill commands', async () => {
+    const { stdout } = await invoke(['--help']);
+    expect(stdout).toContain('hyper skills get');
+    expect(stdout).not.toMatch(/\b(export|install)\b/);
+  });
+
+  it.each(['export', 'install'])('rejects retired %s before lookup or writes', async (verb) => {
+    const fetch = installFetch(() => Response.json({ ...live, markdown: 'wrong lookup' }));
+    const tmp = mkdtempSync(join(tmpdir(), 'retired-skills-'));
+    try {
+      const target = join(tmp, 'target');
+      await expect(invoke([verb, target])).rejects.toBeInstanceOf(UsageError);
+      await expect(invoke([verb, 'alpha'])).rejects.toBeInstanceOf(UsageError);
+      await expect(invoke(['--json', verb, 'alpha'])).rejects.toBeInstanceOf(UsageError);
+      await expect(invoke([verb])).rejects.toBeInstanceOf(UsageError);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it.each(['', 'list', 'ls'])('lists the Backend catalog for %j', async (alias) => {
     const fetch = installFetch(() => Response.json({ skills: [live] }));
     const { stdout } = await invoke(alias ? [alias, '--json'] : ['--json']);
@@ -139,7 +141,7 @@ describe('live skill reads', () => {
     expect('persona' in parsed).toBe(false);
   });
 
-  it('propagates Backend rejection even for an installed name', async () => {
+  it('propagates Backend rejection even for a known public name', async () => {
     installFetch(() => Response.json({ detail: 'Product API key required' }, { status: 401 }));
     await expect(invoke(['hypercli'])).rejects.toThrow('Product API key required');
     await expect(invoke(['list'])).rejects.toThrow('Product API key required');
@@ -178,79 +180,6 @@ describe('live skill reads', () => {
       'https://skills.test/agents/skills/atlas-ops',
       'https://skills.test/agents/skills/live-only',
     ]);
-  });
-});
-
-describe('hyper skills export', () => {
-  let tmp: string;
-
-  beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'hyper-skills-test-'));
-  });
-
-  afterEach(() => {
-    rmSync(tmp, { recursive: true, force: true });
-  });
-
-  it('writes every bundled skill as <dir>/<name>/SKILL.md with valid YAML frontmatter and body', async () => {
-    const dir = join(tmp, 'nested', 'export');
-    const { stdout, stderr } = await invoke(['export', dir]);
-    for (const skillName of ALL_NAMES) {
-      const file = join(dir, skillName, 'SKILL.md');
-      expect(existsSync(file)).toBe(true);
-      const compiled = JSON.parse(
-        readFileSync(
-          fileURLToPath(new URL(`../skills/${skillName}.json`, import.meta.url)),
-          'utf8',
-        ),
-      ) as { name: string; description: string; commands: string[]; markdown: string };
-      const exported = readFileSync(file, 'utf8');
-      expect(exported.startsWith(`---\nname: ${skillName}\n`)).toBe(true);
-      expect(exported).toContain('\nversion: 1\nfirstrun: false\n');
-      const fmEnd = exported.indexOf('\n---\n\n', 4);
-      expect(fmEnd).toBeGreaterThan(0);
-      const exportedBody = exported.slice(fmEnd + '\n---\n\n'.length);
-      expect(exportedBody.startsWith('---\n')).toBe(false);
-      const rawBody = compiled.markdown.replace(/\r\n/g, '\n');
-      const expectedBody = rawBody.startsWith('---\n')
-        ? rawBody.slice(rawBody.indexOf('\n---', 4) + '\n---'.length).replace(/^\n+/, '')
-        : rawBody;
-      expect(exportedBody).toBe(expectedBody.trimEnd() + '\n');
-      expect(stderr).toContain(`wrote ${join(dir, skillName, 'SKILL.md')}`);
-    }
-    expect(stdout).toContain(dir);
-    expect(stdout).toContain(ALL_NAMES.join(', '));
-  });
-
-  it('--json emits exactly {dir, skills}', async () => {
-    const dir = join(tmp, 'json-export');
-    const { stdout } = await invoke(['export', dir, '--json']);
-    expect(JSON.parse(stdout)).toEqual({ dir, skills: ALL_NAMES });
-  });
-
-  it('overwrites exported files but leaves unrelated files in place', async () => {
-    const dir = join(tmp, 'existing');
-    mkdirSync(join(dir, 'hypercli'), { recursive: true });
-    writeFileSync(join(dir, 'hypercli', 'SKILL.md'), 'stale', 'utf8');
-    writeFileSync(join(dir, 'keep-me.txt'), 'unrelated', 'utf8');
-    await invoke(['export', dir]);
-    expect(readFileSync(join(dir, 'keep-me.txt'), 'utf8')).toBe('unrelated');
-    expect(readFileSync(join(dir, 'hypercli', 'SKILL.md'), 'utf8')).not.toBe('stale');
-  });
-
-  it('refuses a target that exists as a non-directory', async () => {
-    const file = join(tmp, 'not-a-dir');
-    writeFileSync(file, 'x', 'utf8');
-    const err = await invoke(['export', file]).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CliError);
-    expect((err as Error).message).toContain('not a directory');
-    expect((err as CliError).exitCode).toBe(1);
-  });
-
-  it('missing target directory is a usage error (exit 2)', async () => {
-    const err = await invoke(['export']).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(UsageError);
-    expect((err as UsageError).exitCode).toBe(2);
   });
 });
 

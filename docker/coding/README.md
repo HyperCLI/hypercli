@@ -5,7 +5,7 @@ runtimes. The same images can also be launched by the Buzz provider when the
 agent is intentionally a Buzz/Nostr agent.
 
 This is the canonical human architecture document for these images. `AGENTS.md`
-contains maintainer guardrails. Use `hyper skills` for current skill guidance.
+contains maintainer guardrails. Agents read current guidance through MCP `hyper_skills`.
 The images seed no instruction file. Forward user turns unchanged.
 
 Image integration tests take parent-owned inputs explicitly. From the private
@@ -328,8 +328,8 @@ out of message text.
 Hosted Buzz sessions send `mcpServers: []`; the connector publishes completed
 replies locally. Retired context-injection assets are not part of this path.
 
-Use `hyper skills` on the CLI for authenticated skill reads — the leg every
-hosted runtime has; `hyper skills get <skill> <artifact>` fetches a skill's
+Agents discover and read skills through product MCP `hyper_skills`.
+The CLI always uses the authenticated API. `hyper skills get <skill> <artifact>` fetches a skill's
 artifact files from the same live catalog, sha256-verified into an
 ephemeral `/tmp/hypercli-skills/<skill>/` copy. The `hyper_skills` and
 `hyper_skill_artifacts` product tools ride an attached product MCP server,

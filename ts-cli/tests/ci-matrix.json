@@ -1093,9 +1093,7 @@
     },
     "skills": {
       "tests": [
-        "skills",
-        "skills-runtime",
-        "skills.install"
+        "skills"
       ],
       "windows": true,
       "smokes": [
@@ -1113,18 +1111,6 @@
         {
           "argv": [
             "list",
-            "--help"
-          ]
-        },
-        {
-          "argv": [
-            "export",
-            "--help"
-          ]
-        },
-        {
-          "argv": [
-            "install",
             "--help"
           ]
         },

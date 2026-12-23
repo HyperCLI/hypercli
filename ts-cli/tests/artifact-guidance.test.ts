@@ -8,20 +8,8 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 const skill = read('skills/generate-artifact/SKILL.md');
 const readme = read('ts-sdk/README.md');
-const generated = JSON.parse(read('ts-cli/skills/generate-artifact.json')) as { markdown: string };
 const agentsSkill = read('skills/hypercli-agents/SKILL.md');
-const generatedAgents = JSON.parse(read('ts-cli/skills/hypercli-agents.json')) as { markdown: string };
 const source = read('ts-sdk/src/artifacts.ts');
-
-/** The Markdown body of a SKILL.md source, without its YAML frontmatter block.
- * The bundled projection publishes exactly this body: the frontmatter's
- * metadata travels as structured fields instead (services/hypercli-skills). */
-function bodyOf(skillMd: string): string {
-  const lines = skillMd.replace(/\r\n/g, '\n').split('\n');
-  if (lines[0] !== '---') return skillMd;
-  const closing = lines.indexOf('---', 1);
-  return lines.slice(closing + 1).join('\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd() + '\n';
-}
 
 const registeredTypes = [...source.matchAll(/static readonly dataType = '([^']+)'/g)].map(match => match[1]);
 const artifactModels = [...source.matchAll(/export class (\w+Artifact) extends/g)].map(match => match[1]);
@@ -32,18 +20,13 @@ describe('public artifact guidance', () => {
     expect(new Set(registeredTypes).size).toBe(51);
     expect(artifactModels).toHaveLength(52); // IntegrationRequest shares connection-request.
 
-    for (const [name, document] of Object.entries({ skill, readme, generated: generated.markdown })) {
+    for (const [name, document] of Object.entries({ skill, readme })) {
       for (const type of registeredTypes) expect(document, `${name} missing ${type}`).toContain(type);
       for (const model of artifactModels) expect(document, `${name} missing ${model}`).toContain(model);
     }
-    // The bundle carries the frontmatter-free body; the source keeps its frontmatter.
-    expect(generated.markdown).toBe(bodyOf(skill));
-    expect(generated.markdown.startsWith('---')).toBe(false);
     expect(readme).toContain('Complete 51-type constructor registry');
-    for (const document of [agentsSkill, generatedAgents.markdown]) {
-      expect(document).toContain('complete 52-class SDK inventory');
-      expect(document).not.toContain('48-class SDK inventory');
-    }
+    expect(agentsSkill).toContain('complete 52-class SDK inventory');
+    expect(agentsSkill).not.toContain('48-class SDK inventory');
   });
 
   it('retains the three interaction models and exact resolution/wait contracts', () => {
@@ -133,8 +116,8 @@ describe('public artifact guidance', () => {
         'Signed file-download URLs prove only',
       ]) expect(normalized, `${name} missing ${contract}`).toContain(contract);
     }
-    for (const name of ['skill', 'readme', 'generated'] as const) {
-      const document = { skill, readme, generated: generated.markdown }[name];
+    for (const name of ['skill', 'readme'] as const) {
+      const document = { skill, readme }[name];
       expect(document, `${name} must not leak internal QA identifiers`).not.toMatch(/\b(C05|R05|B05|R08|C07)\b/);
       expect(document, `${name} must not name a private individual`).not.toContain('Damian');
     }

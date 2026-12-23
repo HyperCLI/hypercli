@@ -15,7 +15,8 @@ this repository or its build contexts.
   images.
 - Forward user and Buzz turns as ordinary ACP content, preserving their order.
   Keep routing and attribution out of message text. Images seed no instruction files.
-- Use product MCP `hyper_skills` or `hyper skills` to read current platform skills.
+- Agents read current platform skills through product MCP `hyper_skills`.
+  The CLI fetches skills through the authenticated API.
 - Read current bootstrap context through product MCP (`hyper_persona`,
   `hyper_user`, `hyper_soul`) or CLI (`hyper persona`, `hyper user`,
   `hyper soul`), where SOUL is the user's optional override and a selected

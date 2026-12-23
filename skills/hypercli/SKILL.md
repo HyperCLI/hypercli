@@ -44,8 +44,8 @@ The v1 command tree is deliberately small:
 - `hyper me`: identity, capabilities, and entitlements for the active key.
 - `hyper configure`: write the local product API key to
   `~/.hypercli/config`.
-- `hyper skills`: the catalog reader, in six forms. Confirm the current
-  one with `hyper skills --help`.
+- `hyper skills`: the authenticated API client for skills. Confirm usage
+  with `hyper skills --help`.
 
 | Need | Command | Reads |
 | --- | --- | --- |
@@ -53,15 +53,10 @@ The v1 command tree is deliberately small:
 | Read one skill | `hyper skills <name-or-prefix> [--json]` | Live served catalog |
 | Read several skills in one command | `hyper skills <name-or-prefix> [<name-or-prefix>…] [--json]` | Live served catalog |
 | Fetch a skill's artifact file | `hyper skills get <name-or-prefix> <artifact-path> [--dest PATH] [--json]` | Live served catalog; a sha256-verified file, by default under `/tmp/hypercli-skills/` |
-| Write every bundled skill to a directory | `hyper skills export <dir> [--json]` | Offline: the CLI's bundled snapshot |
-| Copy the bundled skills into an agent | `hyper skills install <agent-id> [--dir PATH] [--json]` | Offline snapshot, pushed into the agent |
 
-The list, the read, and `get` answer at call time and show only what the
-active key may see. `export` and `install` never consult the catalog: they
-carry the snapshot bundled with the installed CLI, which can be older than
-the catalog. `install` writes into an agent and overwrites a same-named
-`SKILL.md`, so obtain approval for the agent and the directory first;
-`hypercli-agents` owns the agent side.
+As an agent, use MCP `hyper_skills` to discover and read current skills.
+Use `hyper_skill_artifacts` for the artifact manifest and `hyper skills get`
+to fetch verified bytes. The CLI always reads the authenticated API.
 
 The other groups, in the order `hyper --help` prints them: `hyper acp`,
 `hyper soul`, `hyper user`, `hyper persona`, `hyper memory`,
@@ -69,7 +64,7 @@ The other groups, in the order `hyper --help` prints them: `hyper acp`,
 `hyper webhooks`, `hyper rooms`, `hyper jobs`, `hyper flow`, `hyper files`,
 `hyper integrations`, `hyper credentials`, `hyper voice`, and
 `hyper websearch`. A group with a skill in this catalog is owned by the
-skill named in the paragraph above; run `hyper skills list` (or `hyper_skills()`)
+skill named in the paragraph above; use `hyper_skills()`
 to discover additional skills visible to the active key. For any other group,
 `hyper <group> --help` is the reference, with a docs-site page below where
 one exists. `hyper --help` is the authority for the full list the installed

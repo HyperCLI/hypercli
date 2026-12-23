@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -6,15 +6,22 @@ import { describe, expect, it } from 'vitest';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
-describe('TS CLI documentation and generated skill contract', () => {
-  it('maps soul/role/user in active docs and generated account skills', () => {
+describe('TS CLI documentation and skill contract', () => {
+  it('keeps admin environment flags out of public skill examples', () => {
+    for (const entry of readdirSync(join(ROOT, 'skills'), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const source = read(`skills/${entry.name}/SKILL.md`).replace(/\\\r?\n/g, ' ');
+      expect(source, entry.name).not.toMatch(/\bhyper[^`\n]*[ \t]--(?:dev|prod)\b/);
+    }
+  });
+
+  it('maps soul/role/user in active docs and the account skill', () => {
     for (const [path, command] of [
       ['docs/cli/index.mdx', 'hyper soul'],
       ['docs/cli/commands/soul.mdx', 'hyper soul'],
       ['docs/cli/commands/role.mdx', 'hyper role'],
       ['docs/cli/commands/user.mdx', 'hyper user'],
       ['skills/hypercli-account/SKILL.md', 'hyper soul'],
-      ['ts-cli/skills/hypercli-account.json', 'hyper soul'],
     ] as const) {
       const text = read(path);
       expect(text, path).toContain(command);
@@ -24,30 +31,21 @@ describe('TS CLI documentation and generated skill contract', () => {
     const index = read('docs/cli/index.mdx');
     expect(index).toContain('hyper role');
     expect(index).toContain('hyper user');
-    for (const path of ['skills/hypercli-account/SKILL.md', 'ts-cli/skills/hypercli-account.json']) {
-      expect(read(path), path).not.toContain('hyper role');
-      expect(read(path), path).toContain('hyper_persona_resolve');
-      expect(read(path), path).toContain('hyper user');
-    }
+    const account = read('skills/hypercli-account/SKILL.md');
+    expect(account).not.toContain('hyper role');
+    expect(account).toContain('hyper_persona_resolve');
+    expect(account).toContain('hyper user');
     const canonical = read('docs/cli/commands/agent.mdx');
     expect(canonical).toContain('hyper agent <id> soul');
     expect(canonical).toContain('hyper agent <id> role');
     expect(canonical).not.toContain('hyper agent onboard');
     expect(canonical).not.toContain('hyper agent subscribe');
-    const generated = JSON.parse(read('ts-cli/skills/hypercli-account.json'));
-    expect(generated.commands).toEqual(expect.arrayContaining([
-      'hyper agent <id> soul',
-      'hyper configure',
-      'hyper user',
-    ]));
-    // `hyper billing`, `hyper keys` and `hyper wallet` are not groups of this
-    // CLI; the account bundle must not index a command under a retired group.
-    expect(generated.commands.filter((command: string) => /^hyper (billing|keys|wallet)\b/.test(command))).toEqual([]);
-    // Grant-code redemption moved to the agents family skill; the account
-    // bundle must not carry it.
-    expect(generated.commands).not.toContain('hyper agents activate <code>');
-    const agentsGenerated = JSON.parse(read('ts-cli/skills/hypercli-agents.json'));
-    expect(agentsGenerated.commands).toContain('hyper agents activate <code>');
+    for (const command of ['hyper agent <id> soul', 'hyper configure', 'hyper user']) {
+      expect(account).toContain(`  - ${command}\n`);
+    }
+    expect(account).not.toMatch(/^  - hyper (billing|keys|wallet)\b/m);
+    expect(account).not.toContain('  - hyper agents activate <code>');
+    expect(read('skills/hypercli-agents/SKILL.md')).toContain('  - hyper agents activate <code>');
   });
 
   it('documents dynamic-only persona discovery and resolution', () => {
@@ -67,13 +65,10 @@ describe('TS CLI documentation and generated skill contract', () => {
     const navigation = JSON.stringify(JSON.parse(read('docs/docs.json')));
     expect(navigation).toContain('cli/commands/persona');
     expect(navigation).toContain('ts-sdk/personas');
-    expect(read('skills/hypercli-account/SKILL.md')).toContain('hyper persona resolve');
-    const account = JSON.parse(read('ts-cli/skills/hypercli-account.json'));
-    expect(account.commands).toEqual(expect.arrayContaining([
-      'hyper persona resolve',
-      'hyper persona list',
-    ]));
-    expect(account.markdown).toContain('no generated persona catalog is installed with the CLI');
+    const account = read('skills/hypercli-account/SKILL.md');
+    expect(account).toContain('  - hyper persona resolve');
+    expect(account).toContain('  - hyper persona list');
+    expect(account).toContain('no generated persona catalog is installed with the CLI');
   });
 
   it('routes retired commands to supported interfaces without obsolete installs', () => {
@@ -192,17 +187,13 @@ describe('TS CLI documentation and generated skill contract', () => {
       'exact UTC',
       'changes is a no-op',
     ]) expect(page, `files page missing ${contract}`).toContain(contract);
-    expect(read('skills/hypercli-knowledge/SKILL.md')).toContain('hyper files sync --session-id <session-id>');
-    const knowledge = JSON.parse(read('ts-cli/skills/hypercli-knowledge.json'));
-    expect(knowledge.commands).toEqual(expect.arrayContaining([
+    const knowledge = read('skills/hypercli-knowledge/SKILL.md');
+    for (const command of [
       'hyper files ls research/ --session-id <session-id> --json',
       'hyper files stat research/report.pdf --session-id <session-id> --json',
       'hyper files sync --session-id <session-id> --dest files --json',
-    ]));
-    expect(knowledge.markdown).toContain('Session selection is flags-only');
-    const index = JSON.parse(read('ts-cli/skills/index.json'));
-    const entry = index.skills.find((skill: { name: string }) => skill.name === 'hypercli-knowledge');
-    expect(entry.commands).toContain('hyper files ls research/ --session-id <session-id> --json');
+    ]) expect(knowledge).toContain(`  - ${command}`);
+    expect(knowledge).toContain('Session selection is flags-only');
   });
 
   it('pins the session files stat contract against the shared cross-language fixture', () => {
