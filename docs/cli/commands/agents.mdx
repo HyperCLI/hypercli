@@ -185,6 +185,15 @@ each changed snapshot is one line. Run `messages` again to fetch new turns.
 To preview deletion of one conversation for everyone, use
 [`hyper sessions delete SESSION_ID --dry-run`](/cli/commands/sessions).
 
+### Custom opening
+
+For a fresh public DM, `--first-message TEXT` replaces the default opening.
+Use it without `--session`. The SDK option is `firstMessage` in TypeScript
+and `first_message` in Python and Rust. Omitted or empty text selects the
+default; whitespace alone counts as custom text. The opening runs separately
+when you send substantive input. Only the default can receive automatic
+session context. Keep credentials out of opening text.
+
 ### Private agents
 
 For an agent created with `--private`, `chat` encrypts the prompt locally and

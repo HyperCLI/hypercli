@@ -124,7 +124,7 @@ class _Transport:
                     and isinstance(message.get("params"), dict)):
                 opening = self.owner._pending_openings.pop(id(message["params"]), None)
                 if opening is not None:
-                    await self.transport.send({"type": "sessionOpening", "text": opening})
+                    await self.transport.send({"type": "firstMessage", "text": opening})
             await self.transport.send(message)
 
     async def receive(self):
@@ -428,7 +428,7 @@ class ACPClient:
         request only and never retained into the stored setup, so a resume of
         the same session never repeats it.
 
-        ``first_message`` optionally sends the product ``sessionOpening`` frame
+        ``first_message`` optionally sends the product ``firstMessage`` frame
         immediately before ``session/new`` on the same socket without adding
         ACP params.
         """

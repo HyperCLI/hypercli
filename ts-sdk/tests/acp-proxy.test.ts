@@ -285,7 +285,7 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
     expect(url.searchParams.get('token')).toBe('override-credential');
   });
 
-  it('newSession({ firstMessage }) sends product sessionOpening immediately before session/new without altering ACP params', async () => {
+  it('newSession({ firstMessage }) sends product firstMessage immediately before session/new without altering ACP params', async () => {
     const proxy = await startProxy();
     const client = track(await acpAgent(proxy).acpConnect());
     const verbatim = '  \tOpen verbatim\r\n  ';
@@ -296,15 +296,15 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
 
     const afterInit = proxy.frames.filter((f) => f.method !== 'initialize');
     expect(afterInit).toEqual([
-      { type: 'sessionOpening', text: verbatim },
+      { type: 'firstMessage', text: verbatim },
       expect.objectContaining({ jsonrpc: '2.0', method: 'session/new', params: { cwd: '/a', mcpServers: [] } }),
       expect.objectContaining({ jsonrpc: '2.0', method: 'session/new', params: { cwd: '/b', mcpServers: [] } }),
-      { type: 'sessionOpening', text: '' },
+      { type: 'firstMessage', text: '' },
       expect.objectContaining({ jsonrpc: '2.0', method: 'session/new', params: { cwd: '/c', mcpServers: [] } }),
     ]);
   });
 
-  it('concurrent newSession calls on one connection keep each sessionOpening paired with its exact session/new', async () => {
+  it('concurrent newSession calls on one connection keep each firstMessage paired with its exact session/new', async () => {
     const proxy = await startProxy();
     const client = track(await acpAgent(proxy).acpConnect());
 
@@ -316,12 +316,12 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
 
     const afterInit = proxy.frames.filter((f) => f.method !== 'initialize');
     expect(afterInit).toHaveLength(5);
-    expect(afterInit[0]).toEqual({ type: 'sessionOpening', text: '  first\n' });
+    expect(afterInit[0]).toEqual({ type: 'firstMessage', text: '  first\n' });
     expect(afterInit[1].method).toBe('session/new');
     expect(afterInit[1].params).toEqual({ cwd: '/one', mcpServers: [] });
     expect(afterInit[2].method).toBe('session/new');
     expect(afterInit[2].params).toEqual({ cwd: '/two', mcpServers: [] });
-    expect(afterInit[3]).toEqual({ type: 'sessionOpening', text: '   ' });
+    expect(afterInit[3]).toEqual({ type: 'firstMessage', text: '   ' });
     expect(afterInit[4].method).toBe('session/new');
     expect(afterInit[4].params).toEqual({ cwd: '/three', mcpServers: [] });
   });

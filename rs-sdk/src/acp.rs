@@ -717,7 +717,7 @@ impl AcpClient {
     }
 
     /// Create a session with an optional verbatim creation-bound `firstMessage`.
-    /// When `Some`, sends the product `sessionOpening` frame immediately before
+    /// When `Some`, sends the product `firstMessage` frame immediately before
     /// `session/new` on the same socket without adding ACP params.
     pub async fn new_session_with_first_message(
         &self,
@@ -744,7 +744,7 @@ impl AcpClient {
             };
             crate::session_opening::merge_session_opening_meta(map, opening);
         }
-        let preamble = first_message.map(|text| json!({"type": "sessionOpening", "text": text}));
+        let preamble = first_message.map(|text| json!({"type": "firstMessage", "text": text}));
         let result = self
             .request_with_preamble("session/new", params, preamble)
             .await?;
@@ -3413,7 +3413,7 @@ mod tests {
             let mut paired = std::collections::HashMap::new();
             let mut idx = 0;
             while idx < frames.len() {
-                if frames[idx].get("type").and_then(Value::as_str) == Some("sessionOpening") {
+                if frames[idx].get("type").and_then(Value::as_str) == Some("firstMessage") {
                     let next = &frames[idx + 1];
                     assert_eq!(next["method"], "session/new");
                     let cwd = next["params"]["cwd"].as_str().unwrap().to_owned();
@@ -3476,7 +3476,7 @@ mod tests {
                 )
                 .await;
                 let opening = read_frame(&mut socket).await;
-                assert_eq!(opening, json!({"type": "sessionOpening", "text": verbatim}));
+                assert_eq!(opening, json!({"type": "firstMessage", "text": verbatim}));
                 let new = read_frame(&mut socket).await;
                 assert_eq!(new["method"], "session/new");
                 assert_eq!(

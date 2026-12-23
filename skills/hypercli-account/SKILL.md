@@ -77,6 +77,11 @@ one with `hyper persona get <id>`. Both fetch live content; no generated persona
 These commands accept `--json` and `--source live`; there is no offline persona
 fallback. Catalog failures are errors, not an empty catalog.
 
+Product MCP `hyper_whoami(session_id: "<uuid>")` reads authorized public
+session context as Markdown, including the current brief for a Room child.
+Use the platform session UUID. Tool names describe context reads when
+attached; check live discovery before relying on any integration.
+
 For session guidance use `hyper persona` or product MCP
 `hyper_persona(session_id: "<uuid>")`. The CLI reads `HYPER_SESSION_ID`
 unless you supply `--id SESSION_ID`. Read the owner's profile with `hyper user`

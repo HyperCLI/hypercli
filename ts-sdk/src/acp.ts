@@ -626,7 +626,7 @@ export class CodingAgentAcpClient {
             const text = pendingOpenings.get(frame.params);
             if (text !== undefined) {
               pendingOpenings.delete(frame.params);
-              await writer.write({ type: 'sessionOpening', text } as unknown as acp.AnyMessage);
+              await writer.write({ type: 'firstMessage', text } as unknown as acp.AnyMessage);
             }
           }
           await writer.write(frame);

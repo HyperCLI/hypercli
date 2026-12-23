@@ -1230,12 +1230,12 @@ async def test_new_session_first_message_sends_product_frame_immediately_before_
 
     after_init = [f for f in received if f.get("method") != "initialize"]
     assert len(after_init) == 5
-    # Each sessionOpening frame is immediately followed by its paired session/new, with no ACP param mutation.
+    # Each firstMessage frame is immediately followed by its paired session/new, with no ACP param mutation.
     paired = {}
     i = 0
     while i < len(after_init):
         frame = after_init[i]
-        if frame.get("type") == "sessionOpening":
+        if frame.get("type") == "firstMessage":
             nxt = after_init[i + 1]
             assert nxt.get("method") == "session/new"
             assert nxt["params"] == {"cwd": nxt["params"]["cwd"], "mcpServers": []}
