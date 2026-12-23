@@ -274,11 +274,16 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const params = resolveParams(type, row, parsed.values);
   if (parsed.values['dry-run'] === true) {
-    const preview = Object.entries(params)
-      .filter(([key]) => /^[A-Za-z0-9._~-]+$/.test(key))
-      .map(([key, value]) => [key, Array.isArray(value) ? value.map(() => '[redacted]')
-        : typeof value === 'string' ? '[redacted]' : value]);
-    const resolved = { type, params: Object.fromEntries(preview) };
+    const preview: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (!/^[A-Za-z0-9._~-]+$/.test(key)) continue;
+      if (typeof value === 'boolean' || (typeof value === 'number' && ['width', 'height', 'length'].includes(key))) {
+        preview[key] = value;
+      } else {
+        preview[key] = Array.isArray(value) ? value.map(() => '[redacted]') : '[redacted]';
+      }
+    }
+    const resolved = { type, params: preview };
     ctx.output.result(resolved, JSON.stringify(resolved, null, 2));
     return;
   }

@@ -190,12 +190,12 @@ describe('hyper flow', () => {
     const ctx = makeCtx(fakeClient(renders));
 
     await flow.run(ctx, ['create', 'text-to-image', '--prompt', 'a cat', '--dry-run',
-      '--notify-url', 'https://private.test/link?token=SECRET', '--param', 'secret=SECRET']);
+      '--notify-url', 'https://private.test/link?token=SECRET', '--param', 'secret=123456', '--width', '512']);
 
     expect(ctx.client).not.toHaveBeenCalled();
     expect(renders.flow).not.toHaveBeenCalled();
     expect(JSON.parse(stdout())).toEqual({ type: 'text-to-image',
-      params: { prompt: '[redacted]', notify_url: '[redacted]', secret: '[redacted]' } });
+      params: { prompt: '[redacted]', notify_url: '[redacted]', secret: '[redacted]', width: 512 } });
     expect(stderr()).toBe('');
   });
 
