@@ -23,10 +23,11 @@ import uuid as uuid_module
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
-from .http import HTTPClient, _handle_bytes_response, _handle_response, request_with_retry
+from .http import APIError, HTTPClient, request_with_retry
 
 PROCESSING_STATES = ("notrun", "queued", "running", "errored", "done")
 _RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
@@ -77,6 +78,28 @@ class SessionFileUploader:
         return cls(**{key: identity})
 
 
+@dataclass(frozen=True)
+class SessionFileTombstone:
+    session_id: str
+    file_id: str
+    path: str
+    created_at: str
+    modified_at: str
+    deleted_at: str
+
+    @classmethod
+    def from_dict(cls, data, session_id, file_id=None, path=None):
+        if (not isinstance(data, dict) or set(data) != set(cls.__annotations__)
+                or data["session_id"] != session_id or (file_id is not None and data["file_id"] != file_id)
+                or (path is not None and data["path"] != path)
+                or str(uuid_module.UUID(_require_text(data["file_id"], "file_id"))) != data["file_id"]):
+            raise TypeError("Invalid session file tombstone")
+        _checked_relative_path(_require_text(data["path"], "path"))
+        for key in ("created_at", "modified_at", "deleted_at"):
+            _require_text(_nullable_timestamp(data[key], key), key)
+        return cls(**data)
+
+
 @dataclass
 class SessionFileStat:
     """Metadata for one immutable revision of a session file."""
@@ -103,11 +126,20 @@ class SessionFileStat:
     summarized_at: str | None = None
     tomd_status: str = "notrun"
     part_count: int | None = None
+    member_url: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_dict(cls, data: dict) -> "SessionFileStat":
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or data.get("deleted_at") is not None:
             raise TypeError("Invalid session file stat")
+        member = data.get("member_url")
+        if member is not None:
+            name = quote(_require_text(data.get("filename"), "filename").strip(" .") or "file", safe="")
+            if not isinstance(member, str) or not re.fullmatch(
+                    r"https://files(?:\.dev)?\.hypercli\.com/file-content/member/"
+                    r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/" + re.escape(name)
+                    + r"\?session_id=" + re.escape(_require_text(data.get("session_id"), "session_id")), member):
+                raise TypeError("Invalid session file member URL")
         keywords = data.get("keywords")
         if keywords is None:
             keywords = []
@@ -145,6 +177,7 @@ class SessionFileStat:
             summarized_at=_nullable_timestamp(data.get("summarized_at"), "summarized_at"),
             tomd_status=_processing_state(data.get("tomd_status"), "tomd_status"),
             part_count=part_count,
+            member_url=member,
         )
 
     @property
@@ -166,7 +199,7 @@ class SessionFilePage:
             raise TypeError("Invalid session file page")
         cursor = data.get("next_cursor")
         more = data.get("has_more")
-        if type(more) is not bool or not (cursor is None or isinstance(cursor, str) and cursor):
+        if "next_cursor" not in data or type(more) is not bool or not (cursor is None or isinstance(cursor, str) and cursor):
             raise TypeError("Invalid session file page")
         if more != bool(cursor) or (more and not data["items"]):
             raise TypeError("Invalid session file page")
@@ -306,6 +339,26 @@ class SessionFiles:
     def __init__(self, http: HTTPClient):
         self._http = http
 
+    def _response(self, method, path, expected, **kwargs):
+        try:
+            response = request_with_retry(method, self._http.base_url + path, headers=self._http.headers,
+                                          timeout=self._http.timeout, **kwargs)
+        except httpx.HTTPError:
+            raise RuntimeError("Session file request failed") from None
+        if response.status_code != expected or "content-range" in response.headers:
+            if response.is_error:
+                raise APIError(response.status_code, "Session file request failed")
+            raise TypeError("Incomplete session file response")
+        return response
+
+    def _json(self, method, path, expected, **kwargs):
+        return self._response(method, path, expected, **kwargs).json()
+
+    def delete(self, session_id: str, file_id: str) -> SessionFileTombstone:
+        """Tombstone this UUID only. Retry the same UUID after uncertain cleanup."""
+        sid, fid = str(uuid_module.UUID(session_id)), str(uuid_module.UUID(file_id))
+        return SessionFileTombstone.from_dict(self._json("delete", f"/sessions/{sid}/files/{fid}", 200), sid, fid)
+
     # ---------- metadata ----------
 
     def stat(
@@ -317,10 +370,19 @@ class SessionFiles:
         revision_id: str | None = None,
     ) -> SessionFileStat:
         """Resolve one file's committed metadata by current path or file id."""
-        data = self._http.get(
-            f"/sessions/{session_id}/files/stat",
+        result = self.metadata(session_id, path=path, file_id=file_id, revision_id=revision_id)
+        if isinstance(result, SessionFileTombstone):
+            raise LookupError("Session file deleted")
+        return result
+
+    def metadata(self, session_id: str, *, path: str | None = None, file_id: str | None = None,
+                 revision_id: str | None = None) -> SessionFileStat | SessionFileTombstone:
+        data = self._json(
+            "get", f"/sessions/{session_id}/files/stat", 200,
             params=_selector_params(path, file_id, revision_id),
         )
+        if isinstance(data, dict) and data.get("deleted_at") is not None and revision_id is None:
+            return SessionFileTombstone.from_dict(data, session_id, file_id, path)
         stat = SessionFileStat.from_dict(data)
         if (stat.session_id != session_id or (path is not None and stat.path != path)
                 or (file_id is not None and stat.file_id != file_id)
@@ -365,7 +427,7 @@ class SessionFiles:
             params["limit"] = limit
         if cursor:
             params["cursor"] = cursor
-        page = SessionFilePage.from_dict(self._http.get(f"/sessions/{session_id}/files", params=params))
+        page = SessionFilePage.from_dict(self._json("get", f"/sessions/{session_id}/files", 200, params=params))
         if any(item.session_id != session_id or not _within_prefix(item.path, prefix) for item in page.items):
             raise TypeError("Invalid session file listing: foreign session or prefix")
         return page
@@ -408,13 +470,18 @@ class SessionFiles:
         content_type = content_type or "application/octet-stream"
         params = dict(path=dest_path, request_id=request_id, filename=filename, content_type=content_type)
         digest = _sha256_hex(content)
-        with httpx.Client(timeout=self._http.timeout) as client:
-            response = client.post(
-                f"{self._http.base_url}/sessions/{session_id}/files/upload",
-                headers={**self._http.headers, "Content-Type": "application/octet-stream"},
-                params=params, content=content,
-            )
-            draft = _handle_response(response, log_details=False)
+        try:
+            with httpx.Client(timeout=self._http.timeout) as client:
+                response = client.post(
+                    f"{self._http.base_url}/sessions/{session_id}/files/upload",
+                    headers={**self._http.headers, "Content-Type": "application/octet-stream"},
+                    params=params, content=content,
+                )
+        except httpx.HTTPError:
+            raise RuntimeError("Session file upload failed") from None
+        if response.is_error:
+            raise APIError(response.status_code, "Session file upload failed")
+        draft = response.json()
         _check_receipt(draft, session_id, request_id)
         if (response.status_code != 202 or type(draft.get("published")) is not bool
                 or (draft["published"] and draft["replay"] is not True)
@@ -431,7 +498,7 @@ class SessionFiles:
     def publish(self, session_id: str, request_id: str, *, expected_path: str | None = None) -> SessionFileStat:
         """Publish or retry a staged request without uploading its bytes again."""
         request_id = _request_id(_require_text(request_id, "request_id"))
-        row = self._http.post(f"/sessions/{session_id}/files/publish", json={"request_id": request_id})
+        row = self._json("post", f"/sessions/{session_id}/files/publish", 201, json={"request_id": request_id})
         _check_receipt(row, session_id, request_id)
         path = _require_text(row.get("path"), "path")
         if (row.get("published") is not True or (expected_path is not None and path != expected_path)
@@ -439,7 +506,7 @@ class SessionFiles:
             raise TypeError("Invalid session file publication")
         stat = self.stat(session_id, file_id=_require_text(row.get("file_id"), "file_id"),
                          revision_id=_require_text(row.get("revision_id"), "revision_id"))
-        if stat.path != path or stat.published_at != row["published_at"]:
+        if stat.path != path or stat.published_at != row["published_at"] or row.get("member_url") != stat.member_url:
             raise TypeError("Mismatched session file publication")
         return stat
 
@@ -486,7 +553,7 @@ class SessionFiles:
     def _task(self, session_id: str, kind: str, selector: dict, request_id: str | None) -> SessionFileTask:
         request_id = _request_id(request_id)
         action = "summarize" if kind == "summary" else "tomd"
-        row = self._http.post(f"/sessions/{session_id}/files/{action}", json={**selector, "request_id": request_id})
+        row = self._json("post", f"/sessions/{session_id}/files/{action}", 202, json={**selector, "request_id": request_id})
         _check_receipt(row, session_id, request_id)
         revision = _require_text(row.get("revision_id"), "revision_id")
         if (row.get("kind") != kind or row.get("status") not in PROCESSING_STATES[1:]
@@ -514,14 +581,14 @@ class SessionFiles:
             if type(part_number) is not int or part_number < 1:
                 raise TypeError("Invalid share part_number")
             body["part_number"] = part_number
-        share = SessionFileShare.from_dict(self._http.post(f"/sessions/{session_id}/files/share", json=body))
+        share = SessionFileShare.from_dict(self._json("post", f"/sessions/{session_id}/files/share", 201, json=body))
         if share.part_number != part_number or (revision_id is not None and share.revision_id != revision_id):
             raise TypeError("Mismatched session file share")
         return share
 
     def withdraw_share(self, session_id: str, share_id: str) -> SessionFileWithdrawal:
         share_id = str(uuid_module.UUID(share_id))
-        row = self._http.delete(f"/sessions/{session_id}/files/shares/{share_id}")
+        row = self._json("delete", f"/sessions/{session_id}/files/shares/{share_id}", 200)
         if not isinstance(row, dict) or row.get("share_id") != share_id or row.get("withdrawn") is not True:
             raise TypeError("Invalid session file withdrawal")
         stamp = _nullable_timestamp(row.get("withdrawn_at"), "withdrawn_at")
@@ -563,14 +630,7 @@ class SessionFiles:
     # ---------- internals ----------
 
     def _get_bytes(self, path: str, params: dict) -> bytes:
-        resp = request_with_retry(
-            "get", f"{self._http.base_url}{path}",
-            headers=self._http.headers, timeout=self._http.timeout, params=params,
-        )
-        body = _handle_bytes_response(resp, log_errors=False)
-        if resp.status_code != 200:
-            raise TypeError("Incomplete session file download")
-        return body
+        return self._response("get", path, 200, params=params).content
 
     def _state_paths(self, session_id: str, root: Path) -> dict:
         state_dir = _hyper_home() / "session-file-sync"
@@ -667,6 +727,8 @@ class SessionFiles:
                     f"session file listing changed during sync (generation {generation} -> {page.generation}); "
                     "nothing was written or pruned"
                 )
+            if cursor and not page.items:
+                raise TypeError("Empty session file continuation")
             listing.extend(page.items)
             cursor = page.next_cursor
             if not cursor:
@@ -701,8 +763,8 @@ class SessionFiles:
                     continue
                 self._atomic_write(root, target, body)
                 report.written.append(stat.path)
-            except Exception as error:  # noqa: BLE001 - one file never aborts the run
-                report.failed.append({"path": stat.path, "reason": str(error)})
+            except Exception:  # noqa: BLE001 - one file never aborts the run
+                report.failed.append({"path": stat.path, "reason": "session file transfer failed"})
                 transfer_failure = True
         if transfer_failure and report.prune_blocked_reason is None:
             report.prune_blocked_reason = "a transfer failed during this run"

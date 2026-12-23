@@ -38,7 +38,29 @@ function page(items: unknown[], generation = 'gen-1', cursor: string | null = nu
   return { items, next_cursor: cursor, has_more: cursor !== null, generation };
 }
 
+function listingApi(get: ReturnType<typeof vi.fn>) {
+  const getStream = async (path: string, consume: (response: Response) => Promise<unknown>) => {
+    const url = new URL(path, 'https://example.test');
+    const result = await get(url.pathname, Object.fromEntries(url.searchParams));
+    return consume(result instanceof Response ? result : Response.json(result));
+  };
+  return new SessionFilesAPI({ get, getStream } as never);
+}
+
 describe('SessionFilesAPI', () => {
+  it('deletes only an exact UUID and rejects content in tombstone receipts', async () => {
+    const tomb = { session_id: id, file_id: fileId, path: statWire.path, created_at: statWire.created_at,
+      modified_at: statWire.modified_at, deleted_at: statWire.modified_at };
+    const del = vi.fn().mockResolvedValue(tomb);
+    const api = new SessionFilesAPI({ delete: del, get: vi.fn().mockResolvedValue(tomb) });
+    const receipt = await api.delete(id, fileId);
+    expect(del).toHaveBeenCalledWith(`/sessions/${id}/files/${fileId}`, undefined,
+      { singleTransmission: true, expectedStatus: 200 });
+    expect(await api.metadata(id, { fileId })).toEqual(receipt);
+    await expect(api.delete(id, 'dir/path')).rejects.toThrow();
+    del.mockResolvedValue({ ...tomb, summary: 'private' });
+    await expect(api.delete(id, fileId)).rejects.toThrow();
+  });
   it('parses the committed stat DTO with null and empty-list conventions', async () => {
     const get = vi.fn().mockResolvedValueOnce({ ...statWire, uploaded_by: { agent_id: 'agent-7' }, summary_status: 'done' });
     const api = new SessionFilesAPI({ get });
@@ -81,7 +103,7 @@ describe('SessionFilesAPI', () => {
 
   it('resolves modifiedSince once client-side and sends server-ordering params', async () => {
     const get = vi.fn().mockResolvedValueOnce(page([]));
-    const api = new SessionFilesAPI({ get });
+    const api = listingApi(get);
     const fixed = new Date('2026-12-22T00:00:00Z');
     expect(resolveSessionFileModifiedSince('24h', () => fixed)).toBe('2026-12-21T00:00:00.000Z');
     expect(resolveSessionFileModifiedSince('2026-12-20T12:00:00Z', () => fixed)).toBe('2026-12-20T12:00:00Z');
@@ -90,18 +112,23 @@ describe('SessionFilesAPI', () => {
     await api.list(id, { prefix: 'research/', summarized: true, modifiedSince: '24h', sort: 'modified', desc: true, limit: 1 });
     expect(get).toHaveBeenCalledExactlyOnceWith(`/sessions/${id}/files`, expect.objectContaining({
       prefix: 'research', summarized: 'true', modified_since: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-      sort: 'modified', descending: 'true', limit: 1,
-    }), expect.anything());
+      sort: 'modified', descending: 'true', limit: '1',
+    }));
   });
 
   it('parses a listing page with its generation cursor contract', async () => {
     const get = vi.fn().mockResolvedValueOnce(page([statWire], 'gen-9', 'cursor-2'));
-    const api = new SessionFilesAPI({ get });
+    const api = listingApi(get);
     const first = await api.list(id, { cursor: 'cursor-1' });
     expect(first).toMatchObject({ generation: 'gen-9', nextCursor: 'cursor-2', hasMore: true });
     expect(first.items).toHaveLength(1);
-    (get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ items: [], has_more: false, generation: 'gen-9' });
+    get.mockResolvedValueOnce(page([], 'gen-9'));
     expect(await api.list(id, { cursor: 'cursor-2' })).toMatchObject({ hasMore: false, nextCursor: null });
+    for (const bad of [Response.json(page([]), { status: 206 }), Response.json(page([]), { headers: { 'Content-Range': 'items 0-1/*' } }),
+      { items: [], has_more: false, generation: 'gen-9' }]) {
+      get.mockResolvedValueOnce(bad);
+      await expect(api.list(id)).rejects.toThrow(TypeError);
+    }
     (get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ items: [] });
     await expect(api.list(id)).rejects.toThrow(TypeError);
     (get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ items: [], has_more: true, next_cursor: null, generation: 'g' });

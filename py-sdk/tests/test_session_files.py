@@ -67,10 +67,53 @@ def fake_http(get=None, post=None):
     return http
 
 
+def fake_api(http):
+    api = SessionFiles(http)
+    api._json = lambda method, path, expected, **kwargs: getattr(http, method)(path, **kwargs)
+    return api
+
+
+def test_member_url_and_failure_privacy(monkeypatch, caplog):
+    import httpx
+    import hypercli.session_files as sf
+    url = f"https://files.dev.hypercli.com/file-content/member/{SESSION}/report.pdf?session_id={SESSION}"
+    wire = stat_wire("one/two/report.pdf", b"x", member_url=url)
+    stat = SessionFileStat.from_dict(wire)
+    assert stat.member_url == url and url not in repr(stat)
+    with pytest.raises(TypeError):
+        SessionFileStat.from_dict(dict(wire, member_url=url + "&sig=private"))
+    monkeypatch.setattr(sf, "request_with_retry", lambda *a, **kw: httpx.Response(403, json={"detail": url}))
+    with pytest.raises(sf.APIError) as error:
+        SessionFiles(fake_http()).list(SESSION, prefix="sensitive")
+    assert url not in str(error.value) + caplog.text and "sensitive" not in caplog.text
+
+
+def test_delete_and_tombstone_are_exact(monkeypatch):
+    import httpx
+    import hypercli.session_files as sf
+    stamp = "2026-12-01T00:00:00Z"
+    row = dict(session_id=SESSION, file_id=SESSION, path="dir/x", created_at=stamp, modified_at=stamp, deleted_at=stamp)
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append((method, url))
+        return httpx.Response(200, json=row)
+
+    monkeypatch.setattr(sf, "request_with_retry", request)
+    api = SessionFiles(fake_http())
+    receipt = api.delete(SESSION, SESSION)
+    assert calls == [("delete", f"https://example.test/agents/sessions/{SESSION}/files/{SESSION}")]
+    assert api.metadata(SESSION, file_id=SESSION) == receipt
+    assert vars(receipt) == row
+    row["summary"] = "private"
+    with pytest.raises(TypeError):
+        api.delete(SESSION, SESSION)
+
+
 class TestContractFixture:
     def setup_method(self):
         self.fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        self.api = SessionFiles(fake_http(get=MagicMock(side_effect=lambda path, params=None: self.fixture["stat_example_user"])))
+        self.api = fake_api(fake_http(get=MagicMock(side_effect=lambda path, params=None: self.fixture["stat_example_user"])))
 
     def test_parses_both_fixture_stat_examples(self):
         for example, uploader in (
@@ -94,7 +137,7 @@ class TestContractFixture:
     def test_listing_uses_backend_parameter_names_and_empty_generation(self):
         http = fake_http()
         http.get.return_value = self.fixture["page_example"]
-        page = SessionFiles(http).list(SESSION, prefix="research/", summarized=True, sort="modified",
+        page = fake_api(http).list(SESSION, prefix="research/", summarized=True, sort="modified",
                                        desc=True, modified_since="2026-12-21T00:00:00Z",
                                        limit=1, cursor="opaque-cursor")
         assert page.items == [] and page.generation == "0" and not page.has_more
@@ -138,7 +181,7 @@ class TestContractFixture:
 class TestApiSurface:
     def test_stat_and_list_wire_params(self):
         get = MagicMock(side_effect=lambda path, params=None: page([stat_wire("docs/a.txt", b"alpha")]))
-        api = SessionFiles(fake_http(get=get))
+        api = fake_api(fake_http(get=get))
         result = api.list(SESSION, prefix="docs/", summarized=True, modified_since="24h", sort="modified", desc=True, limit=1)
         assert result.generation == "gen-1"
         path, kwargs = get.call_args
@@ -162,7 +205,7 @@ class TestApiSurface:
 
     def test_tomd_summarize_share_wire(self):
         http = fake_http()
-        api = SessionFiles(http)
+        api = fake_api(http)
         for kind, method in (("tomd", api.request_tomd), ("summary", api.request_summarize)):
             http.post.return_value = dict(session_id=SESSION, request_id="req", kind=kind,
                                           revision_id="rev", status="queued", replay=False)
@@ -195,7 +238,7 @@ class TestApiSurface:
         http.post.return_value = dict(common, published=True, published_at=wire["published_at"],
                                       file_id=wire["file_id"], revision_id=wire["revision_id"])
         http.get.return_value = wire
-        api = SessionFiles(http)
+        api = fake_api(http)
         assert api.upload_bytes(SESSION, b"x", wire["path"], request_id="req").sha256 == sha(b"x")
         assert raw.call_args.args[0].endswith("/files/upload")
         assert raw.call_args.kwargs["content"] == b"x"
@@ -249,7 +292,7 @@ class TestSyncEngine:
         def get_original_via_request(method, url, **kwargs):
             raise AssertionError
 
-        api = SessionFiles(fake_http(get=MagicMock(side_effect=get)))
+        api = fake_api(fake_http(get=MagicMock(side_effect=get)))
         # get_original goes through request_with_retry; patch it for bytes.
         import hypercli.session_files as sf
 
@@ -268,6 +311,20 @@ class TestSyncEngine:
                       [dict(page([]), has_more=False, next_cursor="c")]):
             with pytest.raises(TypeError):
                 self._http(pages, {}).sync_to_dir(SESSION, str(self.dest), remove=True)
+            assert (self.dest / "docs/a.txt").read_bytes() == b"x"
+
+    def test_partial_http_page_cannot_prune(self, monkeypatch):
+        import httpx
+        import hypercli.session_files as sf
+        listing = page([stat_wire("docs/a.txt", b"x")])
+        self._http([listing], {"file-docs-a-txt": b"x"}).sync_to_dir(SESSION, str(self.dest))
+        api = SessionFiles(sf.HTTPClient("https://example.test/agents", "test-key"))
+        for status, headers in [(206, {}), (200, {"content-range": "items 0-0/2"})]:
+            response = httpx.Response(status, headers=headers, json=page([]))
+            monkeypatch.setattr(sf, "request_with_retry", lambda *a, **kw: response)
+            monkeypatch.setattr("hypercli.http.request_with_retry", lambda *a, **kw: response)
+            with pytest.raises(TypeError):
+                api.sync_to_dir(SESSION, str(self.dest), remove=True)
             assert (self.dest / "docs/a.txt").read_bytes() == b"x"
 
     def test_writes_and_repeat_noop(self):

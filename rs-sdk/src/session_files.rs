@@ -57,6 +57,18 @@ impl SessionFileUploader {
     }
 }
 
+/// Metadata retained after deletion. Reject mixed live/deleted responses.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFileTombstone {
+    pub session_id: String,
+    pub file_id: String,
+    pub path: String,
+    pub created_at: String,
+    pub modified_at: String,
+    pub deleted_at: String,
+}
+
 /// Metadata for one immutable revision of a session file (backend `stat`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct SessionFileStat {
@@ -65,6 +77,8 @@ pub struct SessionFileStat {
     pub revision_id: String,
     pub path: String,
     pub filename: String,
+    #[serde(default)]
+    pub member_url: Option<String>,
     #[serde(default)]
     pub content_type: Option<String>,
     pub size_bytes: u64,
@@ -107,6 +121,23 @@ impl SessionFileStat {
     /// RFC 3339 timestamps, non-empty keywords. A violation is a contract
     /// change and fails loudly.
     pub fn validate(&self) -> Result<(), HyperCliError> {
+        if self.deleted_at.is_some() {
+            return Err(invalid("deleted file"));
+        }
+        if let Some(location) = &self.member_url {
+            let name = self.filename.trim_matches([' ', '.']);
+            let encoded = urlenc(if name.is_empty() { "file" } else { name });
+            let valid = ["https://files.hypercli.com", "https://files.dev.hypercli.com"]
+                .iter()
+                .any(|origin| {
+                    location.strip_prefix(&format!("{origin}/file-content/member/"))
+                        .and_then(|tail| tail.strip_suffix(&format!("/{encoded}?session_id={}", self.session_id)))
+                        .is_some_and(|id| canonical_uuid(id).as_deref() == Some(id))
+                });
+            if !valid {
+                return Err(invalid("member_url"));
+            }
+        }
         for (field, value) in [
             ("session_id", &self.session_id),
             ("file_id", &self.file_id),
@@ -488,6 +519,9 @@ impl SessionFilesClient<'_> {
             params.push(("cursor", cursor.clone()));
         }
         let row = self.get_json("files", &params)?;
+        if row.get("next_cursor").is_none() {
+            return Err(invalid("missing listing cursor"));
+        }
         let page: SessionFilePage = serde_json::from_value(row)
             .map_err(|_| invalid("page"))?;
         page.validate()?;
@@ -532,7 +566,7 @@ impl SessionFilesClient<'_> {
         let query = [("path", dest_path.to_owned()), ("filename", filename.to_owned()),
                      ("content_type", content_type.to_owned()), ("request_id", request_id.clone())];
         let url = self.url("files/upload", &query);
-        let row = self.mutate(self.client.http.post(url)
+        let row = self.request_json(self.client.http.post(url)
             .header("Content-Type", "application/octet-stream").body(content.to_vec()), 202)?;
         let digest = sha256_hex(content);
         if row["session_id"] != self.session_id || query.iter().any(|(key, value)| row[*key].as_str() != Some(value))
@@ -565,7 +599,8 @@ impl SessionFilesClient<'_> {
         let file = row["file_id"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| invalid("file_id"))?;
         let rev = row["revision_id"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| invalid("revision_id"))?;
         let stat = self.stat(SessionFileSelector::FileId(file), Some(rev))?;
-        if row["path"] != stat.path || stat.published_at.as_deref() != row["published_at"].as_str() {
+        if row["path"] != stat.path || stat.published_at.as_deref() != row["published_at"].as_str()
+            || stat.member_url.as_deref() != row["member_url"].as_str() {
             return Err(invalid("mismatched publication"));
         }
         Ok(stat)
@@ -656,10 +691,32 @@ impl SessionFilesClient<'_> {
         Ok(share)
     }
 
+    pub fn delete(&self, file_id: &str) -> Result<SessionFileTombstone, HyperCliError> {
+        let id = canonical_uuid(file_id).ok_or_else(|| invalid("file_id"))?;
+        let url = self.url(&format!("files/{id}"), &[]);
+        self.parse_tombstone(self.request_json(self.client.http.delete(url), 200)?, &id)
+    }
+
+    pub fn tombstone(&self, file_id: &str) -> Result<SessionFileTombstone, HyperCliError> {
+        let id = canonical_uuid(file_id).ok_or_else(|| invalid("file_id"))?;
+        self.parse_tombstone(self.get_json(&format!("files/metadata/{id}"), &[])?, &id)
+    }
+
+    fn parse_tombstone(&self, value: Value, id: &str) -> Result<SessionFileTombstone, HyperCliError> {
+        let row: SessionFileTombstone = serde_json::from_value(value).map_err(|_| invalid("tombstone"))?;
+        if row.session_id != self.session_id || row.file_id != id
+            || ![&row.created_at, &row.modified_at, &row.deleted_at].iter().all(|v| rfc3339(v)
+                && chrono::DateTime::parse_from_rfc3339(v).is_ok()) {
+            return Err(invalid("tombstone"));
+        }
+        checked_relative_path(&row.path)?;
+        Ok(row)
+    }
+
     pub fn withdraw_share(&self, share_id: &str) -> Result<SessionFileWithdrawal, HyperCliError> {
         let id = canonical_uuid(share_id).ok_or_else(|| invalid("share_id"))?;
         let url = self.url(&format!("files/shares/{id}"), &[]);
-        let receipt: SessionFileWithdrawal = serde_json::from_value(self.mutate(self.client.http.delete(url), 200)?)
+        let receipt: SessionFileWithdrawal = serde_json::from_value(self.request_json(self.client.http.delete(url), 200)?)
             .map_err(|_| invalid("withdrawal receipt"))?;
         if !receipt.withdrawn || receipt.share_id != id || !rfc3339(&receipt.withdrawn_at) {
             return Err(invalid("withdrawal receipt"));
@@ -737,17 +794,7 @@ impl SessionFilesClient<'_> {
 
     fn get_json(&self, leaf: &str, params: &[(&str, String)]) -> Result<Value, HyperCliError> {
         let url = self.url(leaf, params);
-        let operation = format!("session_files.{leaf}");
-        self.client.send_json(
-            &operation,
-            "GET",
-            &url,
-            None,
-            self.client
-                .http
-                .get(&url)
-                .bearer_auth(self.client.api_key.expose_secret()),
-        )
+        self.request_json(self.client.http.get(url), 200)
     }
 
     fn get_bytes(&self, leaf: &str, params: &[(&str, String)]) -> Result<Vec<u8>, HyperCliError> {
@@ -758,26 +805,26 @@ impl SessionFilesClient<'_> {
             .get(&url)
             .bearer_auth(self.client.api_key.expose_secret())
             .send()
-            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+            .map_err(|_| HyperCliError::Transport("Session file download failed".into()))?;
         let status = response.status();
-        if status.as_u16() != 200 {
+        if status.as_u16() != 200 || response.headers().contains_key("content-range") {
             return Err(HyperCliError::Status(status));
         }
         let body = response
             .bytes()
-            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+            .map_err(|_| HyperCliError::Transport("Session file download failed".into()))?;
         Ok(body.to_vec())
     }
 
     fn post(&self, leaf: &str, body: Value, status: u16) -> Result<Value, HyperCliError> {
-        self.mutate(self.client.http.post(self.url(leaf, &[])).json(&body), status)
+        self.request_json(self.client.http.post(self.url(leaf, &[])).json(&body), status)
     }
 
-    // Keep signed share links and upload bytes out of traces. Never retry a mutation.
-    fn mutate(&self, request: reqwest::blocking::RequestBuilder, expected: u16) -> Result<Value, HyperCliError> {
+    // Keep signed share links, paths and upload bytes out of traces.
+    fn request_json(&self, request: reqwest::blocking::RequestBuilder, expected: u16) -> Result<Value, HyperCliError> {
         let response = request.bearer_auth(self.client.api_key.expose_secret()).send()
             .map_err(|_| HyperCliError::Transport("Session file request failed".into()))?;
-        if response.status().as_u16() != expected {
+        if response.status().as_u16() != expected || response.headers().contains_key("content-range") {
             return Err(HyperCliError::Status(response.status()));
         }
         response.json().map_err(|_| invalid("receipt"))
@@ -923,6 +970,9 @@ impl SessionFilesClient<'_> {
                     "session file listing changed during sync (generation {generation} -> {}); nothing was written or pruned",
                     page.generation
                 )));
+            }
+            if cursor.is_some() && page.items.is_empty() {
+                return Err(invalid("empty listing continuation"));
             }
             listing.extend(page.items);
             cursor = page.next_cursor;

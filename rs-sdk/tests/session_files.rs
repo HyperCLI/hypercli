@@ -105,6 +105,39 @@ const SESSION: &str = "0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92";
 // ---------- contract fixture ----------
 
 #[test]
+fn member_location_must_be_bound_to_the_file_and_session() {
+    let mut row = stat_wire("a/b/report.pdf", b"alpha");
+    let url = format!("https://files.dev.hypercli.com/file-content/member/{SESSION}/report.pdf?session_id={SESSION}");
+    row["member_url"] = json!(url);
+    let stat: SessionFileStat = serde_json::from_value(row.clone()).unwrap();
+    stat.validate().unwrap();
+    assert_eq!(stat.member_url.as_ref(), Some(&url));
+    row["member_url"] = json!(format!("{url}&sig=private"));
+    let bad: SessionFileStat = serde_json::from_value(row).unwrap();
+    assert!(bad.validate().is_err());
+}
+
+#[test]
+fn tombstones_are_uuid_bound_and_partial_pages_are_rejected() {
+    let mut server = Server::new();
+    let sdk = client(&server);
+    let files = sdk.session_files(SESSION).unwrap();
+    let base = format!("/agents/sessions/{SESSION}/files");
+    let stamp = "2026-12-01T00:00:00Z";
+    let tomb = json!({"file_id":SESSION, "session_id":SESSION, "path":"dir/name",
+                      "created_at":stamp, "modified_at":stamp, "deleted_at":stamp});
+    let _delete = server.mock("DELETE", format!("{base}/{SESSION}").as_str())
+        .with_body(tomb.to_string()).create();
+    let _metadata = server.mock("GET", format!("{base}/metadata/{SESSION}").as_str())
+        .with_body(tomb.to_string()).create();
+    let _list = server.mock("GET", base.as_str()).with_status(206)
+        .with_body(page(&[], "2", None).to_string()).create();
+    assert!(files.list(&Default::default()).is_err());
+    assert_eq!(files.delete(SESSION).unwrap(), files.tombstone(SESSION).unwrap());
+    assert!(files.delete("dir/name").is_err());
+}
+
+#[test]
 fn parses_both_fixture_stat_examples() {
     let fixture = fixture();
     let user: SessionFileStat =

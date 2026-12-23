@@ -55,6 +55,7 @@ function pagedHttp(pages: unknown[], bodies: Map<string, Uint8Array>): HttpSeam 
     return next;
   });
   const getStream = vi.fn(async (path: string, consume: (response: Response) => Promise<Uint8Array>) => {
+    if (!path.includes('/files/original')) return consume(Response.json(await get()));
     const match = /file_id=([^&]+)/.exec(path);
     const body = bodies.get(decodeURIComponent(match?.[1] ?? ''));
     if (!body) throw new Error('no body for file');
@@ -114,7 +115,7 @@ describe('SessionFilesAPI.syncToDir', () => {
     const run = await api.syncToDir(id, dest);
     expect(run.written).toEqual(['docs/a.txt', 'docs/b.txt']);
     expect(http.get).toHaveBeenCalledTimes(2);
-    expect(http.getStream).toHaveBeenCalledTimes(2);
+    expect(http.getStream).toHaveBeenCalledTimes(4);
   });
 
   it('reports conflicts without touching the local edit, overwrites only with the option', async () => {

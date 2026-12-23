@@ -24,6 +24,7 @@ export type SessionFileUploader = { userId: string; agentId?: never } | { agentI
 
 /** File metadata for one immutable revision of a session file (backend `stat`). */
 export interface SessionFileStat {
+  memberUrl?: string;
   sessionId: string;
   fileId: string;
   revisionId: string;
@@ -51,6 +52,16 @@ export interface SessionFileStat {
   tomdStatus: SessionFileProcessingState;
   /** Committed ordered Markdown part count; null until a manifest commits. */
   partCount: number | null;
+}
+
+/** Metadata retained after deletion. */
+export interface SessionFileTombstone {
+  sessionId: string;
+  fileId: string;
+  path: string;
+  createdAt: string;
+  modifiedAt: string;
+  deletedAt: string;
 }
 
 /** One page of the session file listing; the generation pins the listing snapshot. */
@@ -200,7 +211,19 @@ function uploaderFromWire(value: unknown): SessionFileUploader {
   throw new TypeError('Invalid session file uploaded_by');
 }
 
+function tombstone(row: Record<string, unknown>, sessionId: string, selector: SessionFileSelector): SessionFileTombstone {
+  const fileId = requireText(row.file_id, 'file_id');
+  const path = requireText(row.path, 'path');
+  checkedRelativePath(path);
+  if (!UUID.test(fileId) || row.session_id !== sessionId || Object.keys(row).length !== 6 ||
+      (selector.fileId !== undefined && fileId !== selector.fileId) ||
+      (selector.path !== undefined && path !== selector.path)) throw new TypeError('Invalid session file tombstone');
+  const stamp = (key: string) => requireText(nullableTimestamp(row[key], key), key);
+  return { sessionId, fileId, path, createdAt: stamp('created_at'), modifiedAt: stamp('modified_at'), deletedAt: stamp('deleted_at') };
+}
+
 function statFromWire(row: Record<string, unknown>): SessionFileStat {
+  if (row.deleted_at != null || row.deletedAt != null) throw new TypeError('Session file deleted');
   const keywords = pick<unknown>(row, 'keywords', 'keywords');
   const sizeBytes = pick<unknown>(row, 'size_bytes', 'sizeBytes');
   const partCount = pick<unknown>(row, 'part_count', 'partCount');
@@ -211,7 +234,7 @@ function statFromWire(row: Record<string, unknown>): SessionFileStat {
       (typeof partCount === 'number' && Number.isSafeInteger(partCount) && partCount >= 0))) {
     throw new TypeError('Invalid session file part_count');
   }
-  return {
+  const stat: SessionFileStat = {
     sessionId: requireText(pick<unknown>(row, 'session_id', 'sessionId'), 'session_id'),
     fileId: requireText(pick<unknown>(row, 'file_id', 'fileId'), 'file_id'),
     revisionId: requireText(pick<unknown>(row, 'revision_id', 'revisionId'), 'revision_id'),
@@ -243,6 +266,12 @@ function statFromWire(row: Record<string, unknown>): SessionFileStat {
     tomdStatus: processingState(pick<unknown>(row, 'tomd_status', 'tomdStatus'), 'tomd_status'),
     partCount: typeof partCount === 'number' ? partCount : null,
   };
+  if (row.member_url !== undefined) {
+    const origin = String(row.member_url).startsWith('https://files.dev.hypercli.com/')
+      ? 'https://files.dev.hypercli.com' : 'https://files.hypercli.com';
+    stat.memberUrl = memberLocation(origin, stat, row.member_url);
+  }
+  return stat;
 }
 
 function pageFromWire(payload: unknown): SessionFilePage {
@@ -252,7 +281,7 @@ function pageFromWire(payload: unknown): SessionFilePage {
   const row = payload as Record<string, unknown>;
   const cursor = pick<unknown>(row, 'next_cursor', 'nextCursor');
   const more = pick<unknown>(row, 'has_more', 'hasMore');
-  if (!(more === true || more === false) ||
+  if (!('next_cursor' in row || 'nextCursor' in row) || !(more === true || more === false) ||
       !(cursor === undefined || cursor === null || (typeof cursor === 'string' && cursor.length > 0)) ||
       more !== Boolean(cursor) || (more && !(row.items as unknown[]).length)) {
     throw new TypeError('Invalid session file page');
@@ -326,20 +355,32 @@ export class SessionFilesAPI {
    * link, or starts conversion or summarization.
    */
   async stat(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string } = {}): Promise<SessionFileStat> {
-    return (await this.fetchStat(sessionId, selector, options.revisionId)).stat;
+    const stat = await this.metadata(sessionId, selector, options);
+    if (!('revisionId' in stat)) throw new TypeError('Session file deleted');
+    return stat;
   }
 
-  private async fetchStat(sessionId: string, selector: SessionFileSelector, revisionId?: string, signal?: AbortSignal) {
+  async delete(sessionId: string, fileId: string): Promise<SessionFileTombstone> {
+    if (!this.http.delete || !UUID.test(sessionId) || !UUID.test(fileId)) throw new TypeError('Invalid session file deletion');
+    const row = await this.http.delete<Record<string, unknown>>(`/sessions/${sessionId}/files/${fileId}`,
+      undefined, { singleTransmission: true, expectedStatus: 200 });
+    return tombstone(row, sessionId, { fileId });
+  }
+
+  async metadata(sessionId: string, selector: SessionFileSelector, options: { revisionId?: string; signal?: AbortSignal } = {}):
+    Promise<SessionFileStat | SessionFileTombstone> {
+    const { revisionId, signal } = options;
     const row = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files/stat`, selectorParams(selector, revisionId),
       { retries: 1, expectedStatus: 200, redirect: 'error', cache: 'no-store', signal });
     if (typeof row !== 'object' || row === null || Array.isArray(row)) throw new TypeError('Invalid session file stat');
+    if (row.deleted_at != null && revisionId === undefined) return tombstone(row, sessionId, selector);
     const stat = statFromWire(row as Record<string, unknown>);
     if (stat.sessionId !== sessionId || (selector.path !== undefined && stat.path !== selector.path) ||
         (selector.fileId !== undefined && stat.fileId !== selector.fileId) ||
         (revisionId !== undefined && stat.revisionId !== revisionId)) {
       throw new TypeError('Mismatched session file stat');
     }
-    return { stat, location: row.member_url };
+    return stat;
   }
 
   /** Reauthorize and verify a listing's immutable original. The member URL
@@ -365,12 +406,12 @@ export class SessionFilesAPI {
     };
     current();
     try {
-      const { stat, location } = await this.fetchStat(sessionId, { fileId }, revisionId, signal);
+      const stat = await this.metadata(sessionId, { fileId }, { revisionId, signal });
       current();
-      if (stat.deletedAt || stat.filename !== filename || stat.sizeBytes !== sizeBytes || stat.sha256 !== sha256) {
+      if (!('revisionId' in stat) || stat.filename !== filename || stat.sizeBytes !== sizeBytes || stat.sha256 !== sha256) {
         throw new Error('Session file changed');
       }
-      const url = memberLocation(origin, stat, location);
+      const url = memberLocation(origin, stat, stat.memberUrl);
       const request = {
         headers: { Authorization: `Bearer ${credential}` }, redirect: 'error', credentials: 'omit',
         referrerPolicy: 'no-referrer', cache: 'no-store', signal,
@@ -402,8 +443,14 @@ export class SessionFilesAPI {
     if (options.desc === true) params.descending = 'true';
     if (options.limit !== undefined) params.limit = options.limit;
     if (options.cursor) params.cursor = options.cursor;
-    const payload = await this.http.get(`/sessions/${encodeURIComponent(sessionId)}/files`, params,
-      { retries: 1, expectedStatus: 200, redirect: 'error' });
+    const query = new URLSearchParams(Object.entries(params).map(([key, value]): [string, string] => [key, String(value)]));
+    const path = `/sessions/${encodeURIComponent(sessionId)}/files`;
+    const payload = await this.http.getStream(query.size ? `${path}?${query}` : path, async response => {
+      if (response.status !== 200 || response.redirected || response.headers.has('content-range')) {
+        throw new TypeError('Incomplete session file listing');
+      }
+      return response.json();
+    });
     const page = pageFromWire(payload);
     if (page.items.some(item => item.sessionId !== sessionId || !withinPrefix(item.path, options.prefix))) {
       throw new TypeError('Invalid session file listing: foreign session or prefix');
@@ -500,7 +547,9 @@ export class SessionFilesAPI {
     if (isCurrent && !isCurrent()) throw new Error('Session file selection changed');
     const stat = await this.stat(sessionId, { fileId: requireText(row.file_id, 'file_id') }, { revisionId: requireText(row.revision_id, 'revision_id') });
     if (isCurrent && !isCurrent()) throw new Error('Session file selection changed');
-    if (stat.path !== path || stat.publishedAt !== row.published_at) throw new TypeError('Mismatched session file publication');
+    if (stat.path !== path || stat.publishedAt !== row.published_at || stat.memberUrl !== row.member_url) {
+      throw new TypeError('Mismatched session file publication');
+    }
     return stat;
   }
 
@@ -583,7 +632,9 @@ export class SessionFilesAPI {
   private async getBytes(path: string, params: Record<string, string | number>): Promise<Uint8Array> {
     const query = new URLSearchParams(Object.entries(params).map(([key, value]): [string, string] => [key, String(value)]));
     return this.http.getStream(`${path}?${query}`, async response => {
-      if (response.status !== 200) throw new TypeError('Incomplete session file download');
+      if (response.status !== 200 || response.redirected || response.headers.has('content-range')) {
+        throw new TypeError('Incomplete session file download');
+      }
       return new Uint8Array(await response.arrayBuffer());
     });
   }
@@ -666,6 +717,7 @@ export class SessionFilesAPI {
       if (page.generation !== generation) {
         throw new Error(`session file listing changed during sync (generation ${generation} → ${page.generation}); nothing was written or pruned`);
       }
+      if (cursor && !page.items.length) throw new TypeError('Empty session file continuation');
       for (const stat of page.items) listing.push(stat);
       cursor = page.nextCursor;
       if (cursor && seen.has(cursor)) throw new TypeError('Repeated session file cursor');
@@ -714,8 +766,8 @@ export class SessionFilesAPI {
         }
         SessionFilesAPI.atomicWrite(fs, path, root, target, body);
         report.written.push(stat.path);
-      } catch (error) {
-        report.failed.push({ path: stat.path, reason: error instanceof Error ? error.message : String(error) });
+      } catch {
+        report.failed.push({ path: stat.path, reason: 'session file transfer failed' });
         transferFailure = true;
       }
     }
