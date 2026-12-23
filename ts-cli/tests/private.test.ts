@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const id = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+const uid = 'bbbbbbbb-1111-4111-8111-aaaaaaaaaaaa';
+const next = 'cccccccc-1111-4111-8111-aaaaaaaaaaaa';
 const receipt = { reset: true, invalidated_generation: 3, next_generation: 4 };
 let home: string, file: string, base: string;
 let server: ReturnType<typeof createServer>;
@@ -30,15 +32,29 @@ beforeEach(async () => {
     let text = '';
     for await (const chunk of req) text += chunk;
     if (req.method === 'GET' && req.url === '/agents/keys') {
-      res.end(JSON.stringify({ key_sets: roster, generations: roster.length
-        ? [{ generation: 3, invalidated_at: invalidatedAt }] : [] }));
+      const generations = roster.length ? [{ uid, generation: 3, invalidated_at: invalidatedAt }] : [];
+      if (roster.length === 2) generations.push({ uid: next, generation: 4, invalidated_at: null });
+      res.end(JSON.stringify({ key_sets: roster, generations }));
+    } else if (req.method === 'POST' && (req.url === '/agents/keys/replace' ||
+        (req.url === '/agents/keys/register' && fault === 'after-reset'))) {
+      const { expected_generation_uid, admission_sig, ...row } = JSON.parse(text);
+      if (!admission_sig || row.sig_sk || row.wrap_sk ||
+          (req.url.endsWith('replace') && expected_generation_uid !== uid)) {
+        res.writeHead(400).end('{}');
+        return;
+      }
+      roster[0].revoked_at = invalidatedAt = '2026-01-01T00:00:00Z';
+      roster.push({ ...row, key_set_id: next, kind: 'cli', generation_uid: next, revoked_at: null, p0: false });
+      if (fault === 'lost') return res.destroy();
+      res.end(JSON.stringify({ key_set_id: next, generation: 4, invalidated_generation: 3,
+        p0: false, superseded: [] }));
     } else if (req.method === 'POST' && req.url === '/agents/keys/register') {
       const { admission_sig, ...row } = JSON.parse(text);
       if (!admission_sig || row.kind !== 'cli' || row.pairing_id || row.sig_sk || row.wrap_sk) {
         res.writeHead(400).end('{}');
         return;
       }
-      roster = [{ ...row, key_set_id: id, revoked_at: null }];
+      roster = [{ ...row, key_set_id: id, generation_uid: uid, revoked_at: null }];
       if (fault === 'identity') roster[0].wrap_pk = 'different';
       res.end(JSON.stringify({ key_set_id: id, generation: fault === 'generation' ? 4 : 3,
         p0: false, superseded: [] }));
@@ -88,6 +104,27 @@ it('requires both replacement flags before touching custody or the registry', as
   }
   expect(requests).toEqual([]);
   await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+}, 15000);
+
+it.each(['replace', 'lost', 'after-reset'])('installs only confirmed fresh custody: %s', async mode => {
+  expect((await cli('private', 'create')).code).toBe(0);
+  const original = await readFile(file, 'utf8');
+  fault = mode;
+  requests = [];
+  const args = ['private', 'create', '--json'];
+  if (mode === 'after-reset') roster[0].revoked_at = invalidatedAt = '2026-01-01T00:00:00Z';
+  else args.push('--replace', '--yes');
+  if (mode === 'lost') {
+    expect((await cli(...args)).code).toBe(1);
+    expect(await readFile(file, 'utf8')).toBe(original);
+  }
+  const result = await cli(...args);
+  expect(result.code, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ generation: 4, admitted: false, sig_kid: roster[1].sig_kid });
+  expect(JSON.parse(await readFile(file, 'utf8')).sig_sk).not.toBe(JSON.parse(original).sig_sk);
+  expect(requests.filter(r => r.startsWith('POST'))).toEqual([
+    mode === 'after-reset' ? 'POST /agents/keys/register' : 'POST /agents/keys/replace']);
+  await expect(stat(`${file}.pending`)).rejects.toMatchObject({ code: 'ENOENT' });
 }, 15000);
 
 it('creates once, confirms the active CLI identity and reuses it without session access', async () => {
