@@ -15,8 +15,11 @@ import { APIError, private_, type HyperCLI, type KeychainRegisterOptions, type K
 import * as privateKeys from '../src/commands/private.js';
 import { CliError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
-import { ensurePrivateCustody, sessionUuidBytes } from '../src/core/private-sessions.js';
+import * as sessions from '../src/core/private-sessions.js';
 import type { CommandContext } from '../src/core/types.js';
+import { account, approval, audit } from './private-audit.js';
+
+const { ensurePrivateCustody, sessionUuidBytes } = sessions;
 
 let stdoutChunks: string[];
 let stderrChunks: string[];
@@ -65,26 +68,43 @@ const REGISTER_OK: KeychainRegisterResult = {
 };
 
 describe('automatic enrollment', () => {
-  const account = '11111111-1111-4111-8111-111111111111';
-  const generations = [{ generation: 1, invalidated_at: null }];
   const expires_at = new Date(Date.now() + 600000).toISOString();
   const events = () => stdout().trim().split('\n').map(line => JSON.parse(line));
   const cli = (keychain: object, ...args: string[]) => privateKeys.run({
     ...makeCtx(vi.fn()).ctx, client: async () => ({ keychain } as unknown as HyperCLI),
   }, [...args, '--json']);
 
-  it.each(['cli', 'app', 'unconsumed', 'account'])('pins only the verified approving identity: %s', async mode => {
+  it.each(['cli', 'app', 'unconsumed', 'account', 'unsigned', 'foreign', 'generation',
+    'write failed', 'custody changed', 'recovery changed'])('pins only the verified approving identity: %s', async mode => {
+    if (['write failed', 'custody changed', 'recovery changed'].includes(mode)) {
+      const local = sessions.pairingCustody(true);
+      vi.spyOn(sessions, 'pairingCustody').mockImplementationOnce(() => ({ ...local, pin() {
+        if (mode === 'custody changed') writeFileSync(local.path, '{}');
+        throw new Error('simulated private write error');
+      } }));
+    }
     const side = private_.pairingSide();
-    const signer = { ...private_.keySetPublic(private_.generateKeySet()), kind: mode === 'app' ? 'app' : 'cli',
+    const signingKey = private_.generateKeySet();
+    const signer = { ...private_.keySetPublic(signingKey), kind: mode === 'app' ? 'app' : 'cli',
       revoked_at: null, key_set_id: account, runner_id: null, p0: false };
     let pairing_id: string, code: string, applicant: private_.KeySetPublic, label: string;
     let polls = 0, registered = false;
     const keychain = {
-      auditView: async () => ({ generations, key_sets: registered ? [signer, {
-        ...applicant, key_set_id: REGISTER_OK.key_set_id, label, kind: 'cli', revoked_at: null, runner_id: null, p0: false,
-      }] : [signer], pairing_admissions: registered ? [{ pairing_id, applicant_sig_kid: applicant.sig_kid,
-        applicant_wrap_kid: applicant.wrap_kid, admitter_sig_kid: signer.sig_kid, sas_digits: private_.sasDigits(code),
-        consumed_at: mode === 'unconsumed' ? null : new Date().toISOString() }] : [] }),
+      auditView: async () => {
+        if (!registered) return audit([signer]);
+        const row = approval(signingKey, applicant, pairing_id, private_.sasDigits(code));
+        if (mode === 'unsigned') Object.assign(row, { admission_sig: null });
+        if (mode === 'unconsumed') Object.assign(row, { consumed_at: null });
+        const keys = [signer, { ...applicant, key_set_id: REGISTER_OK.key_set_id, label }];
+        const view = audit(mode === 'recovery changed' ? [...keys,
+          { ...private_.keySetPublic(private_.generateKeySet()), kind: 'recovery', p0: true, p0_generation: 1 }] : keys, [row]);
+        if (mode === 'foreign') view.account = crypto.randomUUID();
+        if (mode === 'generation') {
+          view.generations[0].uid = crypto.randomUUID();
+          for (const key of view.key_sets) key.generation_uid = view.generations[0].uid;
+        }
+        return view;
+      },
       announcePairing: async (body: any) => {
         expect(Object.keys(body).sort()).toEqual(['exchange_line', 'label', 'pairing_id']);
         ({ pairing_id, label } = body);
@@ -105,11 +125,19 @@ describe('automatic enrollment', () => {
       }),
     };
     const result = cli(keychain, 'pair');
-    if (mode === 'account' || mode === 'unconsumed') {
-      await expect(result).rejects.toThrow();
-      expect(registered).toBe(mode === 'unconsumed');
-      expect(stdout()).not.toContain('cli_paired');
+    if (mode === 'write failed') {
+      await result;
+      expect(events().at(-1)).toEqual({ event: 'cli_paired', key_set_id: REGISTER_OK.key_set_id });
       expect(JSON.parse(readFileSync(custodyPath(), 'utf8')).view.members).toEqual([]);
+      expect(stderr()).toContain('could not save');
+      expect(stderr()).not.toContain('simulated');
+      return;
+    }
+    if (!['cli', 'app'].includes(mode)) {
+      await expect(result).rejects.toThrow();
+      expect(registered).toBe(mode !== 'account');
+      expect(stdout()).not.toContain('cli_paired');
+      if (mode !== 'custody changed') expect(JSON.parse(readFileSync(custodyPath(), 'utf8')).view.members).toEqual([]);
     } else {
       await result;
       expect(events()).toEqual([{ event: 'pairing_pending', pairing_id: pairing_id! },
@@ -130,8 +158,7 @@ describe('automatic enrollment', () => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'stdin')!;
     let response: any = null, code = '';
     const keychain = {
-      auditView: async () => ({ generations, key_sets: [{ ...owner.public, key_set_id: account,
-        revoked_at: null, kind: 'cli', runner_id: null, p0: false }], pairing_intents: [intent] }),
+      auditView: async () => ({ ...audit([{ ...owner.public, key_set_id: account }]), pairing_intents: [intent] }),
       pairingStatus: async () => ({ account: response && mode === 'changed' ? REGISTER_OK.key_set_id : account,
         pairing_id, applicant, response }),
       replyToPairing: async (id: string, body: any) => {
@@ -187,7 +214,7 @@ describe('private account and session operations', () => {
     const bag = { sessionId: session, epoch: 1, enc_v: 2,
                   enc_pk: private_.b64encode(epochKey.pk), stanzas: [own] };
     const keychain = {
-      auditView: vi.fn(async () => ({ key_sets: rows })),
+      auditView: vi.fn(async () => audit(rows)),
       getKeybag: vi.fn(async () => bag),
       putKeybag: vi.fn(async (_id: string, epoch: number, _body: { stanzas: Omit<private_.Stanza, 'wrapped_at'>[] }) => ({ stored: true, epoch })),
       recordPairing: vi.fn(async () => ({ pairing_id: session, consumed: false })),
@@ -199,6 +226,27 @@ describe('private account and session operations', () => {
     const run = (...args: string[]) => privateKeys.run(ctx, args);
     return { ctx, run, custody, other, applicant, sk, bag, keychain, rows };
   }
+
+  it.each(['incoming', 'outgoing', 'missing', 'changed', 'pending', 'revoked'])(
+    'checks the current foreign wrapper before rotation with empty pins: %s', async mode => {
+      const { run, custody, other, applicant, sk, bag, keychain, rows } = fixture();
+      bag.stanzas = [private_.wrapSessionKey(other, applicant.sig_kid, custody.public, uuid, 1, sk, 1)];
+      const row = mode === 'incoming' ? approval(other, custody.public) : approval(custody.keySet, applicant);
+      if (mode === 'changed') row.admission_sig = private_.signProofOfPossession(other);
+      if (mode === 'pending') Object.assign(row, { consumed_at: null });
+      if (mode === 'revoked') Object.assign(rows[1], { revoked_at: '2026-01-03T00:00:00Z' });
+      keychain.auditView.mockResolvedValue(audit(rows, mode === 'missing' ? [] : [row]));
+      const result = run('rotate', '--session', session, '--recipient', ownerId, '--yes');
+      if (mode === 'incoming' || mode === 'outgoing') {
+        await result;
+        expect(keychain.putKeybag.mock.calls[0][2].stanzas.map(s => s.recipient_kid)).toEqual([custody.public.wrap_kid]);
+      } else {
+        await expect(result).rejects.toThrow('outside the pinned view');
+        expect(keychain.putKeybag).not.toHaveBeenCalled();
+      }
+      expect(keychain.requestHeal).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(custodyPath(), 'utf8')).view.members).toEqual([]);
+    });
 
   it('records only the confirmed signed pairing file and keeps the ceremony out of output', async () => {
     const { run, applicant, custody, keychain } = fixture();

@@ -104,8 +104,7 @@ export function ensurePrivateCustody(path: string): { custody: PrivateCustody; m
 }
 
 /** Automatic enrollment may update only the pinned view of this exact custody. */
-export function pairingCustody(create: boolean) {
-  const path = cliPrivateKeysPath();
+export function pairingCustody(create: boolean, path = cliPrivateKeysPath()) {
   const custody = create ? ensurePrivateCustody(path).custody : readCustody(path);
   const original = readFileSync(path, 'utf8');
   const record: CustodyRecord = JSON.parse(original);
@@ -284,7 +283,8 @@ export class PrivateChatLane {
     sessionId: string,
     custody: PrivateCustody,
     bag: KeychainKeybag,
-    roster: RosterRow[] = [],
+    roster: private_.HistoryContext['roster'],
+    pins: private_.PinnedView = private_.newView(),
   ): PrivateChatLane {
     if (bag.state === 'key_missing') {
       throw new PrivateNotAdmittedError('the session has no keybag yet');
@@ -294,9 +294,9 @@ export class PrivateChatLane {
       throw new PrivateNotAdmittedError('the session keybag holds no stanza for this key');
     }
     const sessionUuid = sessionUuidBytes(sessionId);
-    const key = openEpochKey(bag, own, custody.keySet, sessionUuid);
+    const key = private_.openCurrentEpochKey({ sessionId, bag, holder: custody.keySet, roster, pins });
     return new PrivateChatLane(sessionId, bag.epoch, custody.public.sig_kid,
-      key, custody.keySet.sig_sk, sessionUuid, roster);
+      key, custody.keySet.sig_sk, sessionUuid, [...roster]);
   }
 
   /** Seal one user turn — SIGNED by this custody's Ed25519 half (the

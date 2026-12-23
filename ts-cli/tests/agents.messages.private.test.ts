@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { private_ as p } from '@hypercli.com/sdk';
+import { approval, audit } from './private-audit.js';
 
 const id = '11111111-2222-3333-4444-555555555555';
 const sessionUuid = p.hexToBytes(id.replaceAll('-', ''));
@@ -43,7 +44,7 @@ async function exercise(mode: string) {
   const home = await mkdtemp(join(tmpdir(), 'hyper-history-'));
   const file = join(home, 'private-keys.json');
   const custody = JSON.stringify({ version: 1, sig_sk: p.b64encode(holder.sig_sk), wrap_sk: p.b64encode(holder.wrap_sk),
-    view: { members: mode === 'untrusted' ? [] : [writer.sig_kid], p0_generation: 0 }, public: owner });
+    view: { members: ['untrusted', 'incoming', 'outgoing'].includes(mode) ? [] : [writer.sig_kid], p0_generation: 0 }, public: owner });
   const items = [message('backend', 3), message(mode === 'delta' ? 'delta' : 'host', 2, mode === 'mixed' ? 1 : 2),
     message('user', 1)];
   if (mode === 'stripped') Reflect.deleteProperty(items[1].acp, '_meta');
@@ -61,12 +62,13 @@ async function exercise(mode: string) {
     if (url.pathname === `${path}/keybag`) return res.end(JSON.stringify({
       sessionId: id, epoch: 2, enc_v: 2, enc_pk: p.b64encode(key.pk), stanzas: mode === 'missing' ? [] : [stanza],
     }));
-    if (url.pathname === '/agents/keys') return res.end(JSON.stringify({
-      key_sets: (mode === 'unknown' ? [owner, writer] : [owner, writer, runner]).map((k, i) => ({
-        ...k, kind: i === 2 ? 'runner' : 'cli', label: 'device', key_set_id: String(i),
+    if (url.pathname === '/agents/keys') return res.end(JSON.stringify(audit(
+      (mode === 'unknown' ? [owner, writer] : [owner, writer, runner]).map((k, i) => ({
+        ...k, kind: i === 2 ? 'runner' : 'cli', label: 'device',
         revoked_at: mode === 'revoked' && i === 2 ? '2026-01-01T00:00:00Z' : null,
       })),
-    }));
+      mode === 'incoming' ? [approval(wrapper, owner)] : mode === 'outgoing' ? [approval(holder, writer)] : [],
+    )));
     res.writeHead(404).end('{}');
   });
   try {
@@ -93,7 +95,7 @@ async function exercise(mode: string) {
   }
 }
 
-it.each(['signed', 'revoked', 'legacy'])('agents messages opens %s history through the SDK', async mode => {
+it.each(['signed', 'revoked', 'legacy', 'incoming', 'outgoing'])('agents messages opens %s history through the SDK', async mode => {
   const out = await exercise(mode);
   expect(out.code, out.stderr).toBe(0);
   const page = JSON.parse(out.stdout);

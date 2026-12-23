@@ -20,7 +20,7 @@ import { FULL_UUID, parseCommandArgs, parseUniversal } from '../core/argv.js';
 import type { CommandContext } from '../core/types.js';
 import { renderGroupHelp } from '../core/help.js';
 import {
-  cliPrivateKeysPath, ensurePrivateCustody, readCustody, sessionUuidBytes,
+  cliPrivateKeysPath, ensurePrivateCustody, pairingCustody, readCustody, sessionUuidBytes,
   openEpochKey, PrivateChatLane, type PrivateCustody, type RosterRow,
 } from '../core/private-sessions.js';
 const { generateKeySet, keySetPublic, checkGeneratedPair, b64decode, b64encode,
@@ -112,7 +112,7 @@ export function registeredCustody(roster: RosterRow[], identity: private_.KeySet
  * before reporting success or allowing a prompt. */
 export async function confirmFirstWrap(
   keychain: KeychainAPI, sessionId: string, epoch: number, encPk: string,
-  receipt: { stored: boolean; epoch: number }, custody: PrivateCustody, roster: RosterRow[],
+  receipt: { stored: boolean; epoch: number }, custody: PrivateCustody, roster: private_.HistoryContext['roster'],
 ): Promise<PrivateChatLane> {
   if (receipt.stored !== true || receipt.epoch !== epoch) {
     throw new CliError('The registry did not confirm this session key write.');
@@ -220,7 +220,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     : ((values.recipient ?? []) as string[]).map(id => uuid(id, 'recipient'));
   if (rotating && !ids.length) throw new UsageError('rotate requires an explicit --recipient for every retained key set');
   if (new Set(ids).size !== ids.length) throw new UsageError('duplicate --recipient');
-  const custody = readCustody(one('key-file') ?? cliPrivateKeysPath());
+  const custody = pairingCustody(false, one('key-file'));
   const { keychain } = await ctx.client();
   if (verb === 'heal') {
     const receipt = await keychain.requestHeal(sid, custody.public.sig_kid);
@@ -228,19 +228,24 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     return;
   }
 
-  const [sessionBag, view] = await Promise.all([keychain.getKeybag(sid), keychain.auditView()]);
+  const [sessionBag, view] = await Promise.all([keychain.getKeybag(sid), keychain.auditView({ pairing: true })]);
+  custody.check();
   const roster = view.key_sets;
   try {
     KeychainAPI.validateKeybagEnvelope(sid, sessionBag);
   } catch {
     throw new CliError('Invalid current session keybag.');
   }
-  const registered = registeredCustody(roster, custody.public);
+  const { pins } = private_.resolvePairingTrust(view, { local: custody.public, pins: custody.pins });
+  const generation = view.generations.find(g => g.invalidated_at === null)!;
   const resolveTargets = () => ids.map(id => {
-    const row = roster.find(key => key.key_set_id === id && key.revoked_at === null);
-    if (!row) throw new CliError(`No active key set ${id}`);
-    if (private_.kid(b64decode(row.sig_pk)) !== row.sig_kid ||
-        private_.kid(b64decode(row.wrap_pk)) !== row.wrap_kid) throw new CliError('Inconsistent device identity');
+    const matches = roster.filter(key => key.key_set_id === id);
+    const [row] = matches;
+    if (matches.length !== 1 || row.revoked_at !== null || row.generation_uid !== generation.uid) {
+      throw new CliError(`No active key set ${id}`);
+    }
+    const [sig, wrap] = private_.validatePublicKeySet(row.sig_pk, row.wrap_pk);
+    if (sig !== row.sig_kid || wrap !== row.wrap_kid) throw new CliError('Inconsistent device identity');
     return row;
   });
   const isSelf = (row: private_.KeySetPublic) => row.wrap_kid === custody.public.wrap_kid;
@@ -250,7 +255,6 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   let recipients: private_.KeySetPublic[];
   if (firstWrap) {
     if (sessionBag.state !== 'key_missing') throw new CliError('wrap-first refuses a non-empty current keybag; use admit.');
-    if (!registered) throw new CliError('wrap-first requires an active registration for this custody.');
     const targets = resolveTargets();
     if (targets.some(isSelf)) {
       throw new UsageError('wrap-first already includes your own key set; omit it from --recipient');
@@ -259,7 +263,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     key = mintEpochKey();
   } else {
     const own = sessionBag.stanzas.find(s => s.recipient_kid === custody.public.wrap_kid);
-    if (sessionBag.state !== undefined || !own || !registered) {
+    if (sessionBag.state !== undefined || !own) {
       throw new CliError('This device needs a current session stanza to admit or rotate.');
     }
     recipients = resolveTargets();
@@ -269,10 +273,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
     if (!rotating && sessionBag.stanzas.some(s => s.recipient_kid === recipients[0].wrap_kid)) {
       throw new CliError('This key set already holds a current stanza.');
     }
-    const wrapper = roster.find(row => row.sig_kid === own.wrapped_by);
-    if (!wrapper) throw new CliError('Unknown signer of the current stanza');
-    private_.verifyStanza(b64decode(wrapper.sig_pk), bytes, epoch, b64decode(own.recipient_kid), own);
-    key = openEpochKey(sessionBag, own, custody.keySet, bytes);
+    key = private_.openCurrentEpochKey({ sessionId: sid, bag: sessionBag, holder: custody.keySet, pins, roster });
     if (rotating) {
       if (epoch === 0xffffffff) throw new CliError('The next keybag epoch exceeds the protocol limit.');
       epoch++;
@@ -286,6 +287,7 @@ async function manage(ctx: CommandContext, args: string[], verb: string) {
   });
   const encPk = b64encode(key.pk);
   const published = firstWrap || rotating ? { enc_pk: encPk } : {};
+  custody.check();
   const receipt = await keychain.putKeybag(sid, epoch, { enc_v: 2, ...published, stanzas });
   if (firstWrap) {
     await confirmFirstWrap(keychain, sid, epoch, encPk, receipt, custody, roster);
@@ -336,6 +338,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
       return await manage(ctx, args, verb);
     } catch (error) {
       if (error instanceof CliError) throw error;
+      if (error instanceof private_.UnrecognizedWrapError && error.message) throw new CliError(error.message);
       const status = error instanceof APIError ? ` (HTTP ${error.statusCode})` : '';
       throw new CliError(`private ${verb} failed${status}`);
     }

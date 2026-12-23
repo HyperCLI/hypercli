@@ -42,6 +42,7 @@ function observe(view: KeychainAuditView, pins: private_.PinnedView) {
   const [root] = recovery;
   if (root) {
     requireMatch(root.p0 && root.kind === 'recovery' && root.p0_generation === live[0]?.generation);
+    requireMatch(!pins.p0_kid || root.p0_generation !== pins.p0_generation || pins.p0_kid === root.sig_kid);
     checked(root);
   }
   private_.observeP0(pins, root?.p0_generation ?? 0, root?.sig_kid);
@@ -74,7 +75,12 @@ export async function requestPairing(ctx: CommandContext, label: string) {
   const applicant = custody.public;
   const before = await keychain.auditView({ pairing: true });
   if (identity(before, applicant)) throw new CliError('Already registered. Use separate custody for each device.');
-  observe(before, custody.pins);
+  requireMatch(before.account && FULL_UUID.test(before.account));
+  const generationUid = before.generations.find(g => g.invalidated_at === null)?.uid;
+  const savedGeneration = custody.pins.p0_generation;
+  const savedRecovery = custody.pins.p0_kid;
+  const generation = observe(before, custody.pins);
+  requireMatch(!generation || (generationUid && FULL_UUID.test(generationUid)));
   const parts = crypto.randomUUID().split('-');
   parts[2] = '8088';
   const pairing_id = parts.join('-');
@@ -84,13 +90,12 @@ export async function requestPairing(ctx: CommandContext, label: string) {
   const remaining = deadline(ask.expires_at);
   remaining();
   emit(ctx, { event: 'pairing_pending', pairing_id }, `On your registered CLI run hyper private approve ${pairing_id}.`);
-  let account: string | undefined, peer: PairingExchange | undefined, digits: string | undefined;
+  let peer: PairingExchange | undefined, digits: string | undefined;
   for (;;) {
     remaining();
     const status = await keychain.pairingStatus(pairing_id);
     remaining();
-    checkStatus(status, pairing_id, applicant, account);
-    account = status.account;
+    checkStatus(status, pairing_id, applicant, before.account);
     if (!('response' in status)) {
       requireMatch(digits && status.sas_digits === digits && status.consumed === false && status.runner_id === null);
       break;
@@ -110,17 +115,24 @@ export async function requestPairing(ctx: CommandContext, label: string) {
   const after = await keychain.auditView({ pairing: true });
   const row = identity(after, applicant);
   requireMatch(row?.kind === 'cli' && row.label === label && row.key_set_id === receipt.key_set_id && receipt.generation > 0 &&
+    (generation === undefined || generation === receipt.generation) &&
     receipt.p0 === false && receipt.superseded.length === 0 && observe(after, custody.pins) === receipt.generation);
-  const admissions = after.pairing_admissions.filter(a => a.pairing_id === pairing_id);
-  const [admission] = admissions;
-  requireMatch(admissions.length === 1 && admission.applicant_sig_kid === applicant.sig_kid &&
-    admission.applicant_wrap_kid === applicant.wrap_kid && admission.sas_digits === digits &&
-    admission.consumed_at && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(admission.consumed_at) &&
-    Number.isFinite(Date.parse(admission.consumed_at)));
-  const signer = after.key_sets.find(k => k.sig_kid === admission.admitter_sig_kid);
-  requireMatch(signer && signer.sig_kid !== applicant.sig_kid && ['app', 'cli'].includes(signer.kind) &&
-    identity(after, checked(signer)) === signer);
-  custody.pin(signer.sig_kid);
+  const { evidence } = private_.resolvePairingTrust(after, {
+    local: applicant, pins: custody.pins, account: before.account, generationUid,
+  });
+  const index = after.pairing_admissions.findIndex(a => a.pairing_id === pairing_id);
+  const verified = evidence[index];
+  requireMatch(verified?.disposition === 'verified' && after.pairing_admissions[index].applicant_sig_kid === applicant.sig_kid &&
+    after.pairing_admissions[index].sas_digits === digits);
+  try {
+    custody.pin(verified.peer.sig_kid);
+  } catch (error) {
+    // The verified peer can be rediscovered. A custody change or a missed
+    // monotonic recovery fence cannot be treated as a cache miss.
+    custody.check();
+    if (custody.pins.p0_generation !== savedGeneration || custody.pins.p0_kid !== savedRecovery) throw error;
+    process.stderr.write('Paired, but could not save the local signer pin. It will be verified again from the registry.\n');
+  }
   emit(ctx, { event: 'cli_paired', key_set_id: row.key_set_id }, 'CLI registered. No session access was granted.');
 }
 
@@ -150,7 +162,8 @@ export async function approvePairing(ctx: CommandContext, pairing_id: string) {
     const generation = observe(view, custody.pins);
     const asks = view.pairing_intents?.filter(row => row.pairing_id === pairing_id);
     requireMatch(owner?.kind === 'cli' && generation && asks?.length === 1);
-    return { id: owner.key_set_id, generation, intent: asks[0] };
+    private_.resolvePairingTrust(view, { local: custody.public, pins: custody.pins });
+    return { id: owner.key_set_id, generation, uid: owner.generation_uid, account: view.account, intent: asks[0] };
   };
   const before = await inspect();
   const { exchange_line, expires_at } = before.intent;
@@ -161,7 +174,7 @@ export async function approvePairing(ctx: CommandContext, pairing_id: string) {
   const side = pairingSide();
   const code = ceremonySas(side, true, id, JSON.stringify(exchange_line));
   const initial = await keychain.pairingStatus(pairing_id);
-  checkStatus(initial, pairing_id, applicant);
+  checkStatus(initial, pairing_id, applicant, before.account);
   requireMatch('response' in initial && initial.response === null);
   const response = JSON.parse(exchangeLine(side));
   const receipt = await keychain.replyToPairing(pairing_id, { applicant: exchange_line, response });

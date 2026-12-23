@@ -16,6 +16,7 @@ import {
 } from '../src/core/private-sessions.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
+import { audit } from './private-audit.js';
 
 let home: string;
 const custodyPath = () => join(home, 'private-keys.json');
@@ -33,9 +34,9 @@ afterEach(() => {
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const missing = { sessionId: SESSION, state: 'key_missing', epoch: 1, enc_v: 2, stanzas: [] };
 
-function keychainMock(bag: unknown, rows: unknown[]) {
+function keychainMock(bag: unknown, rows: object[]) {
   return {
-    auditView: vi.fn(async () => ({ key_sets: rows })),
+    auditView: vi.fn(async () => audit(rows)),
     getKeybag: vi.fn(async () => bag),
     putKeybag: vi.fn(async (_id: string, epoch: number, _body: unknown) => ({ stored: true, epoch })),
     register: vi.fn(async () => ({ key_set_id: '77777777-7777-4777-8777-777777777777', generation: 1, p0: false, p0_generation: 0, superseded: [] })),
@@ -253,6 +254,9 @@ describe('sender verification against the served roster', () => {
     // stanzas, so at-the-time admission is not reconstructible for
     // since-revoked senders by construction).
     const { custody } = ensurePrivateCustody(custodyPath());
+    const holder = { ...custody.public, revoked_at: null };
+    const sender = private_.generateKeySet();
+    const senderPublic = private_.keySetPublic(sender);
     const uuid = sessionUuidBytes(SESSION);
     const key = private_.mintEpochKey();
     const stanza = private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, custody.public,
@@ -261,19 +265,19 @@ describe('sender verification against the served roster', () => {
     const codec = private_.getCodec(2);
     const sealed = codec.seal({ sk: key.sk, pk: key.pk }, {
       sessionUuid: uuid, wireSessionId: SESSION, epoch: 1,
-      senderKid: custody.public.sig_kid, idx: 0,
+      senderKid: senderPublic.sig_kid, idx: 0,
       recordClass: private_.RecordClass.AgentUpdate,
       identity: { kind: 'agent_message_chunk' },
-      signature: { kind: 'signed', sigSk: custody.keySet.sig_sk },
+      signature: { kind: 'signed', sigSk: sender.sig_sk },
     }, new TextEncoder().encode(JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: [] })));
 
     // A since-REVOKED signer: the row serves (revoked rows retain their
     // public halves read-only), the kid recheck holds, the signature
     // VERIFIES (never gated on current admission), and the rendering
     // says "signed by a since-revoked key".
-    const revokedRow = { ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777',
+    const revokedRow = { ...senderPublic, key_set_id: '77777777-7777-4777-8777-777777777777',
       kind: 'cli', label: 'old laptop', revoked_at: '2026-12-01T00:00:00Z' };
-    const revokedLane = PrivateChatLane.open(SESSION, custody, bag, [revokedRow]);
+    const revokedLane = PrivateChatLane.open(SESSION, custody, bag, [holder, revokedRow]);
     const verified = revokedLane.decryptUpdate(sealed.leg, { enc: sealed.ciphertext, sessionUpdate: 'agent_message_chunk' });
     expect(verified.signed).toBe(true);
     expect(verified.sender).toEqual({ kind: 'cli', label: 'old laptop', revoked: true });
@@ -281,7 +285,7 @@ describe('sender verification against the served roster', () => {
     // An UNRESOLVABLE kid fails LOUD — "unverified, unknown signer" —
     // never a silent skip (it is the forgery signal the feature exists
     // to surface).
-    const strangerLane = PrivateChatLane.open(SESSION, custody, bag, []);
+    const strangerLane = PrivateChatLane.open(SESSION, custody, bag, [holder]);
     const stranger = strangerLane.decryptUpdate(sealed.leg, { enc: sealed.ciphertext, sessionUpdate: 'agent_message_chunk' });
     expect(stranger.signed).toBe(false);
     expect(stranger.unresolved).toBe(true);
@@ -289,9 +293,9 @@ describe('sender verification against the served roster', () => {
     // A kid whose declared row does not recompute from the served pk
     // (the valid() discipline: never trust a row's declared kid) is
     // untrusted, never rendered as the named device.
-    const mismatchedRow = { ...custody.public, key_set_id: '88888888-8888-4888-8888-888888888888',
+    const mismatchedRow = { ...senderPublic, key_set_id: '88888888-8888-4888-8888-888888888888',
       kind: 'cli', label: 'impostor', revoked_at: null, sig_pk: private_.b64encode(crypto.getRandomValues(new Uint8Array(32))) };
-    const mismatchLane = PrivateChatLane.open(SESSION, custody, bag, [mismatchedRow]);
+    const mismatchLane = PrivateChatLane.open(SESSION, custody, bag, [holder, mismatchedRow]);
     const mismatched = mismatchLane.decryptUpdate(sealed.leg, { enc: sealed.ciphertext, sessionUpdate: 'agent_message_chunk' });
     expect(mismatched.signed).toBe(false);
     expect(mismatched.unresolved).toBe(true);

@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { describe, expect, it } from 'vitest';
 import { private_ } from '@hypercli.com/sdk';
+import { approval, audit } from './private-audit.js';
 
 const { b64decode, b64encode, getCodec, keySetPublic, RecordClass, wrapSessionKey, hexToBytes, mintEpochKey } = private_;
 
@@ -70,7 +71,7 @@ interface Exercise {
 }
 
 async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted',
-                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration'): Promise<Exercise> {
+                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration' | 'unsigned'): Promise<Exercise> {
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
   const requests: string[] = [];
@@ -103,7 +104,7 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
           ...(fault === 'wrong-registration' ? { wrap_pk: wrapperPublic.wrap_pk } : {}) },
         { ...wrapperPublic, key_set_id: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb', kind: 'cli', label: 'wrapper', revoked_at: null },
       ];
-      res.end(JSON.stringify({ key_sets: roster }));
+      res.end(JSON.stringify(audit(roster, fault === 'unsigned' ? [] : [approval(cliKeys, wrapperPublic)])));
       return;
     }
     if (req.method === 'PUT' && req.url === `/agents/sessions/${SID}/keybag/1`) {
@@ -287,6 +288,14 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     const prompt = run.frames[0];
     const leg = prompt.params._meta[LEG_META_KEY];
     expect(leg.v).toBe(2);
+  });
+
+  it('refuses a roster-only wrapper before sending a prompt', async () => {
+    const run = await exercise([], 'admitted', 'unsigned');
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('outside the pinned view');
+    expect(run.savedSenderState).toBe(false);
+    expect(run.frames).toHaveLength(0);
   });
 
   it.each(['resume', 'wrong-registration', 'foreign'] as const)('never bootstraps or prompts for %s', async fault => {

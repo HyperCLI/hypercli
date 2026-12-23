@@ -50,7 +50,7 @@ import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js
 import { parseAction, preview, previewExec } from '../core/dry-run.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import {
-  cliPrivateKeysPath, ensurePrivateCustody, loadNextSenderIdx, PrivateChatLane,
+  cliPrivateKeysPath, pairingCustody, loadNextSenderIdx, PrivateChatLane,
   PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes,
 } from '../core/private-sessions.js';
 import { KeychainAPI, private_ } from '@hypercli.com/sdk';
@@ -2004,14 +2004,19 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
           if (!existsSync(custodyPath)) {
             throw new CliError(`no private custody at ${custodyPath}; run: hyper private create`);
           }
-          const { custody } = ensurePrivateCustody(custodyPath);
+          const custody = pairingCustody(false);
           const [bag, view] = await Promise.all([
             api('fetch keybag', () => client.keychain.getKeybag(sessionId)),
-            api('fetch registry', () => client.keychain.auditView()),
+            api('fetch registry', () => client.keychain.auditView({ pairing: true })),
           ]);
           KeychainAPI.validateKeybagEnvelope(sessionId, bag);
+          custody.check();
           const roster = view.key_sets;
-          if (!sessionResumed && bag.state === 'key_missing' && registeredCustody(roster, custody.public)) {
+          if (bag.state === 'key_missing' && (sessionResumed || !registeredCustody(roster, custody.public))) {
+            throw new CliError(new PrivateNotAdmittedError('the session has no keybag yet').message);
+          }
+          const { pins } = private_.resolvePairingTrust(view, { local: custody.public, pins: custody.pins });
+          if (bag.state === 'key_missing') {
             // The creation-time self-admission (wrap-first inline): mint
             // the epoch keypair, upload the pk, self-wrap, confirm.
             const epochKey = private_.mintEpochKey();
@@ -2028,7 +2033,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
             return lane;
           }
           try {
-            return PrivateChatLane.open(sessionId, custody, bag, roster);
+            return PrivateChatLane.open(sessionId, custody, bag, roster, pins);
           } catch (error) {
             if (error instanceof PrivateNotAdmittedError) {
               throw new CliError(`chat: private session ${sessionId}: ${error.message}`);
