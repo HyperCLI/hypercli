@@ -55,10 +55,11 @@ export async function renewCustody(path: string, api: KeychainAPI, view: Keychai
   if (typeof uid !== 'string' || !FULL_UUID.test(uid) || anchors.length !== 1 ||
       anchors[0].generation < 1 || (old && old.generation_uid !== uid) || (!original && existsSync(path))) refuse();
   const [anchor] = anchors;
+  const resetConfirmed = Number.isFinite(Date.parse(anchor.invalidated_at ?? '')) &&
+    (old ? Number.isFinite(Date.parse(old.revoked_at ?? '')) : staged && existing?.previous === null);
   const ready = !view.generations.some(g => g.generation > anchor.generation) &&
     (replace ? live.length === 1 && live[0] === anchor && (!old || old.revoked_at === null)
-      : !live.length && Number.isFinite(Date.parse(old?.revoked_at ?? '')) &&
-        Number.isFinite(Date.parse(anchor.invalidated_at ?? '')));
+      : !live.length && resetConfirmed);
   if (!staged) {
     if (!ready) refuse();
     const set = private_.generateKeySet();
@@ -74,7 +75,7 @@ export async function renewCustody(path: string, api: KeychainAPI, view: Keychai
   const fresh = readCustody(pending);
   if (!Array.isArray(intent.view?.members) || intent.view.members.length ||
       intent.view.p0_generation !== 0 || intent.view.p0_kid != null ||
-      (intent.replace !== replace && !(intent.replace === true && !replace && old?.revoked_at)) ||
+      (intent.replace !== replace && !(intent.replace === true && !replace && resetConfirmed)) ||
       intent.previous !== (original?.public.sig_kid ?? null) ||
       intent.predecessor !== uid || fresh.public.sig_kid === intent.previous) refuse();
   let expectedId;
