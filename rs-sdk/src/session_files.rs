@@ -58,8 +58,8 @@ impl SessionFileUploader {
 }
 
 /// Metadata retained after deletion. Reject mixed live/deleted responses.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all(serialize = "camelCase"))]
 pub struct SessionFileTombstone {
     pub session_id: String,
     pub file_id: String,
@@ -67,6 +67,28 @@ pub struct SessionFileTombstone {
     pub created_at: String,
     pub modified_at: String,
     pub deleted_at: String,
+}
+
+/// One stat response. Deleted files have no revision or content fields.
+pub enum SessionFileMetadata {
+    Live(Box<SessionFileStat>),
+    Deleted(SessionFileTombstone),
+}
+
+impl SessionFileMetadata {
+    pub fn live(&self) -> Option<&SessionFileStat> {
+        match self {
+            Self::Live(stat) => Some(stat),
+            Self::Deleted(_) => None,
+        }
+    }
+
+    pub fn tombstone(&self) -> Option<&SessionFileTombstone> {
+        match self {
+            Self::Deleted(row) => Some(row),
+            Self::Live(_) => None,
+        }
+    }
 }
 
 /// Metadata for one immutable revision of a session file (backend `stat`).
@@ -478,7 +500,33 @@ impl SessionFilesClient<'_> {
         selector: SessionFileSelector<'_>,
         revision_id: Option<&str>,
     ) -> Result<SessionFileStat, HyperCliError> {
+        match self.metadata(selector, revision_id)? {
+            SessionFileMetadata::Live(stat) => Ok(*stat),
+            SessionFileMetadata::Deleted(_) => Err(invalid("deleted file")),
+        }
+    }
+
+    /// Resolve metadata in a single request; a revision pin always requires a live file.
+    pub fn metadata(
+        &self,
+        selector: SessionFileSelector<'_>,
+        revision_id: Option<&str>,
+    ) -> Result<SessionFileMetadata, HyperCliError> {
         let row = self.get_json("files/stat", &selector.params(revision_id)?)?;
+        if !row["deleted_at"].is_null() {
+            if revision_id.is_some() {
+                return Err(invalid("deleted revision"));
+            }
+            let id = row["file_id"].as_str().and_then(canonical_uuid)
+                .ok_or_else(|| invalid("file_id"))?;
+            let deleted = self.parse_tombstone(row, &id)?;
+            match selector {
+                SessionFileSelector::FileId(file) if file == deleted.file_id => {}
+                SessionFileSelector::Path(path) if path == deleted.path => {}
+                _ => return Err(invalid("mismatched tombstone")),
+            }
+            return Ok(SessionFileMetadata::Deleted(deleted));
+        }
         let stat = Self::parse_stat(row)?;
         let matches = match selector {
             SessionFileSelector::FileId(id) => id == stat.file_id,
@@ -487,7 +535,7 @@ impl SessionFilesClient<'_> {
         if !matches || stat.session_id != self.session_id || revision_id.is_some_and(|id| id != stat.revision_id) {
             return Err(invalid("mismatched stat"));
         }
-        Ok(stat)
+        Ok(SessionFileMetadata::Live(Box::new(stat)))
     }
 
     /// One authorized listing page. Filters and ordering apply across the

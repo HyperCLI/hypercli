@@ -118,6 +118,41 @@ fn member_location_must_be_bound_to_the_file_and_session() {
 }
 
 #[test]
+fn metadata_rejects_mixed_foreign_or_revision_pinned_tombstones() {
+    let stamp = "2026-12-01T00:00:00Z";
+    let tomb = json!({"file_id":SESSION, "session_id":SESSION, "path":"dir/name",
+                      "created_at":stamp, "modified_at":stamp, "deleted_at":stamp});
+    for (field, value) in [
+        ("summary", "private"),
+        ("session_id", "11111111-1111-4111-8111-111111111111"),
+        ("file_id", "11111111-1111-4111-8111-111111111111"),
+        ("path", "../name"),
+        ("deleted_at", "invalid"),
+    ] {
+        let mut row = tomb.clone();
+        row[field] = json!(value);
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let stat = server.mock("GET", format!("/agents/sessions/{SESSION}/files/stat").as_str())
+            .match_query(Matcher::UrlEncoded("file_id".into(), SESSION.into()))
+            .with_body(row.to_string()).create();
+        assert!(sdk.session_files(SESSION).unwrap()
+            .metadata(SessionFileSelector::FileId(SESSION), None).is_err());
+        stat.assert();
+    }
+    let mut server = Server::new();
+    let sdk = client(&server);
+    let stat = server.mock("GET", format!("/agents/sessions/{SESSION}/files/stat").as_str())
+        .match_query(Matcher::Any).with_body(tomb.to_string()).expect(2).create();
+    let files = sdk.session_files(SESSION).unwrap();
+    let selector = SessionFileSelector::Path("dir/name");
+    let metadata = files.metadata(selector, None).unwrap();
+    assert_eq!(metadata.tombstone().unwrap().file_id, SESSION);
+    assert!(files.metadata(selector, Some(SESSION)).is_err());
+    stat.assert();
+}
+
+#[test]
 fn tombstones_are_uuid_bound_and_partial_pages_are_rejected() {
     let mut server = Server::new();
     let sdk = client(&server);
