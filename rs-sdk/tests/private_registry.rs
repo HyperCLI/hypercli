@@ -163,6 +163,13 @@ fn direct_consumed_pairings_are_bidirectional_and_never_transitive() {
             .is_empty());
     }
     let mut duplicate = snapshot.clone();
+    duplicate["pairing_admissions"][1] = approval(&c, &b);
+    assert!(
+        resolve(&serde_json::from_value(duplicate.clone()).unwrap(), &a)
+            .unwrap()
+            .members
+            .is_empty()
+    );
     duplicate["pairing_admissions"][1] = snapshot["pairing_admissions"][0].clone();
     assert!(resolve(&serde_json::from_value(duplicate).unwrap(), &a)
         .unwrap()
