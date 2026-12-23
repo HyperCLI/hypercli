@@ -225,6 +225,61 @@ describe('Keychain SDK', () => {
       await expect(new KeychainAPI(httpMock({ get })).auditView({ pairing: true })).rejects.toThrow();
     });
 
+    describe.each([undefined, { pairing: true } as const])('intent discovery with options %j', options => {
+      const times = {
+        created_at: '2026-12-04T10:00:00.123456+05:30',
+        announced_at: '2026-12-04T04:31:00Z',
+        expires_at: '2026-12-04T04:41:00.654321+00:00',
+      };
+      const heal = {
+        session_id: '66666666-6666-4666-8666-666666666666', asker_sig_kid: 'sig-kid-1', ...times,
+      };
+      const exchange_line = { public: 'public', commitment: 'commitment', key_set: keySetPublic(generateKeySet()) };
+      const legacy = { pairing_id: 'aaaaaaaa-bbbb-8088-8ddd-eeeeeeeeeeee', label: null,
+        exchange_line, expires_at: times.expires_at };
+      const pairing = { ...legacy, ...times };
+      const read = (body: unknown) => new KeychainAPI(httpMock({
+        get: vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(body))),
+      })).auditView(options);
+
+      it('preserves both requests verbatim and accepts older registries with only pairing expiry', async () => {
+        const current = { ...empty, heal_intents: [heal], pairing_intents: [pairing] };
+        await expect(read(current)).resolves.toStrictEqual(current);
+        const older = { ...AUDIT, pairing_intents: [legacy] };
+        await expect(read(older)).resolves.toStrictEqual(older);
+      });
+
+      for (const [collection, valid] of [['heal_intents', heal], ['pairing_intents', pairing]] as const) {
+        it.each([[null], [false], ['ask'], [[]]])(`rejects ${collection} containing %j`, async bad => {
+          await expect(read({ ...empty, [collection]: [bad] })).rejects.toThrow();
+        });
+
+        it(`rejects the whole ${collection} list when a later row is malformed`, async () => {
+          await expect(read({ ...empty, [collection]: [valid, null] })).rejects.toThrow();
+        });
+
+        const required = collection === 'heal_intents' ? Object.keys(heal) : ['pairing_id', 'exchange_line', 'expires_at'];
+        it.each(required)(`rejects missing or mistyped ${collection}.%s`, async field => {
+          for (const value of [undefined, 42, ' ']) {
+            await expect(read({ ...empty, [collection]: [{ ...valid, [field]: value }] })).rejects.toThrow();
+          }
+        });
+
+        it.each(Object.keys(times))(`rejects malformed present ${collection}.%s`, async field => {
+          for (const value of [null, false, {}, [], '', 'yesterday', '2026-02-30T12:00:00Z', '2026-12-04']) {
+            await expect(read({ ...empty, [collection]: [{ ...valid, [field]: value }] })).rejects.toThrow();
+          }
+        });
+      }
+
+      it('rejects invalid pairing labels and incomplete exchange fields', async () => {
+        for (const patch of [{ label: false }, { exchange_line: {} }, { exchange_line: { ...exchange_line, public: 1 } },
+          { exchange_line: { ...exchange_line, key_set: { ...exchange_line.key_set, sig_kid: null } } }]) {
+          await expect(read({ ...empty, pairing_intents: [{ ...pairing, ...patch }] })).rejects.toThrow();
+        }
+      });
+    });
+
     it('keeps the original creation, latest announcement and expiry of CLI and Runner requests', async () => {
       const pairing_intents = [
         {
