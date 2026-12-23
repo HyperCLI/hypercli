@@ -43,6 +43,7 @@ beforeEach(async () => {
         res.writeHead(400).end('{}');
         return;
       }
+      if (fault === 'conflict') return res.writeHead(409).end('{}');
       roster[0].revoked_at = invalidatedAt = '2026-01-01T00:00:00Z';
       roster.push({ ...row, key_set_id: next, kind: 'cli', generation_uid: next, revoked_at: null, p0: false });
       if (fault === 'lost') return res.destroy();
@@ -104,6 +105,17 @@ it('requires both replacement flags before touching custody or the registry', as
   }
   expect(requests).toEqual([]);
   await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+}, 15000);
+
+it('can create after a rejected replacement followed by a separate reset', async () => {
+  expect((await cli('private', 'create')).code).toBe(0);
+  fault = 'conflict';
+  expect((await cli('private', 'create', '--replace', '--yes')).code).toBe(1);
+  roster[0].revoked_at = invalidatedAt = '2026-01-01T00:00:00Z';
+  fault = 'after-reset';
+  requests = [];
+  expect((await cli('private', 'create')).code).toBe(0);
+  expect(requests.filter(r => r.startsWith('POST'))).toEqual(['POST /agents/keys/register']);
 }, 15000);
 
 it.each(['replace', 'lost', 'after-reset'])('installs only confirmed fresh custody: %s', async mode => {
