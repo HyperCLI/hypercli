@@ -5829,10 +5829,10 @@ mod tests {
             (&["FAILED", " "], "invalid"),
         ] {
             let mut server = Server::new();
-            let token = server
+            // Reconciliation can win before the event token request reaches the server.
+            let _token = server
                 .mock("POST", "/agents/deployments/events/token")
                 .with_status(503)
-                .expect_at_least(1)
                 .create();
             let reads: Vec<_> = states
                 .iter()
@@ -5862,7 +5862,6 @@ mod tests {
                 Err(HyperCliError::InvalidResponse(_)) => assert_eq!(expected, "invalid"),
                 other => panic!("unexpected outcome {other:?}"),
             }
-            token.assert();
             for read in reads {
                 read.assert();
             }
