@@ -18,7 +18,6 @@ private-sessions = [
     "dep:hkdf",
     "dep:hmac",
     "dep:rand_core",
-    "dep:chrono",
     "windows-sys/Wdk_Foundation",
     "windows-sys/Wdk_Storage_FileSystem",
     "windows-sys/Win32_Storage_FileSystem",
@@ -27,7 +26,7 @@ private-sessions = [
 ]
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"], optional = true }
 hmac = { version = "0.12", optional = true }
 hkdf = { version = "0.12", optional = true }

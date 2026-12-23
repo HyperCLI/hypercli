@@ -3740,7 +3740,8 @@ impl HyperCliClient {
     /// Permanently remove a stopped deployment. The API enforces the stopped
     /// precondition; callers should still reflect it in their UI. When
     /// `options.dry_run` is set the API returns the current agent dict
-    /// without mutating any state.
+    /// without mutating any state. Only a matching, non-preview receipt
+    /// can confirm deletion (`ok`).
     pub fn delete_deployment(
         &self,
         deployment_id: &str,
@@ -3757,7 +3758,10 @@ impl HyperCliClient {
         if let Some(body) = request.as_ref() {
             builder = builder.json(body);
         }
-        self.send_json("delete_deployment", "DELETE", &url, request, builder)
+        let mut receipt: DeleteDeploymentResponse =
+            self.send_json("delete_deployment", "DELETE", &url, request, builder)?;
+        receipt.ok &= !options.dry_run && receipt.id.eq_ignore_ascii_case(deployment_id);
+        Ok(receipt)
     }
 
     pub fn get_deployment_routes(
@@ -6704,6 +6708,54 @@ mod tests {
         assert_eq!(restored.id, "deployment-1");
         assert_eq!(restored.state, "RESTORING");
         mock.assert();
+    }
+
+    #[test]
+    fn delete_confirms_only_matching_non_preview_receipts() {
+        use serde_json::json;
+        let timestamp = "2026-12-23T15:57:54.492742+00:00";
+        for (body, dry_run, confirmed) in [
+            (
+                json!({"id":"a","state":"STOPPED","dry_run":false,"deleted_at":timestamp}),
+                false,
+                true,
+            ),
+            (json!({"id":"a","ok":true}), false, true),
+            (
+                json!({"id":"a","ok":false,"deleted_at":timestamp}),
+                false,
+                false,
+            ),
+            (
+                json!({"id":"a","dry_run":true,"ok":true,"deleted_at":timestamp}),
+                false,
+                false,
+            ),
+            (json!({"id":"a","deleted_at":timestamp}), true, false),
+            (json!({"id":"b","ok":true}), false, false),
+            (json!({"id":"b","deleted_at":timestamp}), false, false),
+            (
+                json!({"id":"a","deleted_at":"2026-02-30T12:00:00Z"}),
+                false,
+                false,
+            ),
+            (json!({"id":"a","deleted_at":null}), false, false),
+            (json!({"id":"a"}), false, false),
+        ] {
+            let mut server = Server::new();
+            let mock = server
+                .mock("DELETE", "/agents/deployments/a")
+                .with_body(body.to_string())
+                .expect(1)
+                .create();
+            let mut options = LifecycleActionRequest::new();
+            options.dry_run = dry_run;
+            let receipt = client(&server).delete_deployment("a", &options).unwrap();
+            assert_eq!(receipt.ok, confirmed, "{body}, dry_run={dry_run}");
+            assert_eq!(receipt.id, body["id"]);
+            assert_eq!(receipt.deleted_at.as_deref(), body["deleted_at"].as_str());
+            mock.assert();
+        }
     }
 
     #[test]

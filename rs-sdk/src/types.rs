@@ -2840,16 +2840,45 @@ pub struct UpdateDeploymentRequest {
     pub launch_config: Option<DeploymentLaunchConfig>,
 }
 
-/// Real deletes return `{ok, id, deleted_at}`. A dry-run delete returns the
-/// current agent dict instead, which decodes here with `ok: false` and
-/// `deleted_at: None`; `id` still carries the deployment id.
-#[derive(Clone, Debug, Deserialize)]
+/// DELETE can return an acknowledgement or a retained deployment with a
+/// deletion timestamp. `ok` reports confirmation; previews never confirm.
+#[derive(Clone, Debug)]
 pub struct DeleteDeploymentResponse {
-    #[serde(default)]
     pub ok: bool,
     pub id: String,
-    #[serde(default)]
     pub deleted_at: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for DeleteDeploymentResponse {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Only an absent `ok` permits timestamp fallback. Reject explicit null.
+        fn present_ok<'de, D: Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+            bool::deserialize(de).map(Some)
+        }
+
+        #[derive(Deserialize)]
+        struct Receipt {
+            id: String,
+            #[serde(default, deserialize_with = "present_ok")]
+            ok: Option<bool>,
+            #[serde(default)]
+            dry_run: bool,
+            deleted_at: Option<String>,
+        }
+
+        let receipt = Receipt::deserialize(deserializer)?;
+        let ok = !receipt.dry_run
+            && receipt.ok.unwrap_or_else(|| {
+                receipt.deleted_at.as_deref().is_some_and(|timestamp| {
+                    chrono::DateTime::parse_from_rfc3339(timestamp).is_ok()
+                })
+            });
+        Ok(Self {
+            ok,
+            id: receipt.id,
+            deleted_at: receipt.deleted_at,
+        })
+    }
 }
 
 /// Runtime identity attached to a credential, when the key speaks for one
