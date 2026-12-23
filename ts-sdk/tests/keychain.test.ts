@@ -152,6 +152,31 @@ describe('Keychain SDK', () => {
     expect(get).toHaveBeenNthCalledWith(2, '/sessions/66666666-6666-4666-8666-666666666666/keybag');
   });
 
+  describe('after revocation of the last session recipient', () => {
+    const sessionId = '66666666-6666-4666-8666-666666666666';
+    const epoch = { sessionId, epoch: 3, enc_v: 2, stanzas: [] };
+    const bag = { ...epoch, enc_pk: 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc' };
+
+    it('preserves the existing epoch and public key without a key_missing marker', async () => {
+      const get = vi.fn().mockResolvedValue({ ...bag, signers: [] });
+      await expect(new KeychainAPI(httpMock({ get })).getKeybag(sessionId)).resolves.toStrictEqual(bag);
+    });
+
+    it('lists every active registration without a stanza as pending', async () => {
+      const get = vi.fn().mockResolvedValueOnce(structuredClone(AUDIT)).mockResolvedValueOnce(bag);
+      const api = new KeychainAPI(httpMock({ get }));
+      const pending = await api.pendingAdmissions({ sessionId });
+      expect(pending.map(key => key.key_set_id)).toEqual([AUDIT.key_sets[0].key_set_id]);
+    });
+
+    it.each([epoch, { ...epoch, enc_pk: '' }, { ...epoch, enc_pk: null }, { ...bag, state: 'unknown' }])(
+      'rejects an empty bag with invalid epoch evidence: %j', async data => {
+        const get = vi.fn().mockResolvedValue(data);
+        await expect(new KeychainAPI(httpMock({ get })).getKeybag(sessionId)).rejects.toThrow(/keybag/i);
+      },
+    );
+  });
+
   it.each([
     { sessionId: 'other' }, { sessionId: undefined }, { epoch: 0 }, { epoch: -1 },
     { epoch: 1.5 }, { epoch: '1' }, { epoch: 2 ** 32 }, { enc_v: 1 }, { enc_v: undefined },
