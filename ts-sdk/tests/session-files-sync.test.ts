@@ -52,6 +52,7 @@ function pagedHttp(pages: unknown[], bodies: Map<string, Uint8Array>): HttpSeam 
   const get = vi.fn(async () => {
     const next = queue.shift();
     if (next === undefined) throw new Error('listing exhausted');
+    if (next instanceof Error) throw next;
     return next;
   });
   const getStream = vi.fn(async (path: string, consume: (response: Response) => Promise<Uint8Array>) => {
@@ -162,6 +163,18 @@ describe('SessionFilesAPI.syncToDir', () => {
     expect(existsSync(join(dest, 'docs'))).toBe(false);
   });
 
+  it.each(['older', 'revoked', 'changed', 'different'])('rechecks access and generation before prune: %s', async mode => {
+    const bytes = new TextEncoder().encode('abc');
+    const bodies = new Map([['file-old', bytes], ['file-new', bytes]]);
+    const sync = (pages: unknown[]) => new SessionFilesAPI(pagedHttp(pages, bodies)).syncToDir(id, dest, { remove: true });
+    await sync([page([statWire('old', bytes)], '10')]);
+    const current = statWire('new', bytes);
+    const final = mode === 'revoked' ? new Error('HTTP 403') : mode === 'changed' ? page([current], '12') : page([], '11');
+    await expect(sync(mode === 'older' ? [page([], '9'), page([], '9')] : [page([current], '11'), final])).rejects.toThrow();
+    expect(readFileSync(join(dest, 'old'), 'utf8')).toBe('abc');
+    if (mode !== 'older') expect(readFileSync(join(dest, 'new'), 'utf8')).toBe('abc');
+  });
+
   it('prunes only unchanged previously synced paths absent from the complete listing', async () => {
     const a = new TextEncoder().encode('alpha');
     const b = new TextEncoder().encode('beta');
@@ -170,7 +183,7 @@ describe('SessionFilesAPI.syncToDir', () => {
     await new SessionFilesAPI(http).syncToDir(id, dest);
 
     const pruned = await new SessionFilesAPI(pagedHttp(
-      [page([statWire('docs/keep/b.txt', b)])], bodies,
+      [page([statWire('docs/keep/b.txt', b)]), page([statWire('docs/keep/b.txt', b)])], bodies,
     )).syncToDir(id, dest, { remove: true });
     expect(pruned.removed).toEqual(['docs/a.txt']);
     expect(pruned.unchanged).toEqual(['docs/keep/b.txt']);
@@ -180,7 +193,7 @@ describe('SessionFilesAPI.syncToDir', () => {
     // An edited local file is never pruned; it is reported as conflicting.
     await writeFile(join(dest, 'docs/keep/b.txt'), new TextEncoder().encode('edited'));
     const preserved = await new SessionFilesAPI(pagedHttp(
-      [page([])], bodies,
+      [page([]), page([])], bodies,
     )).syncToDir(id, dest, { remove: true });
     expect(preserved.removed).toEqual([]);
     expect(preserved.conflicting).toEqual(['docs/keep/b.txt']);

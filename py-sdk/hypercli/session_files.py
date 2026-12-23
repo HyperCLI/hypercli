@@ -608,8 +608,8 @@ class SessionFiles:
     ) -> SessionFileSyncReport:
         """One explicit run pulling the session's published originals into ``dest_dir``.
 
-        The listing resolves once, generation-locked, before any write;
-        every page must echo the first page's generation. Writes are
+        Each complete listing is generation-locked. Pruning requires a
+        matching authorized listing after transfers. Writes are
         temp-plus-atomic-rename, never through symlinks, and every fetched
         body is verified against the stat digest. Pruning touches only
         unchanged, previously synced paths absent from the complete listing
@@ -700,6 +700,30 @@ class SessionFiles:
         except OSError:
             return None
 
+    def _snapshot(self, session_id: str, prefix: str | None) -> tuple[str, list[SessionFileStat]]:
+        listing: list[SessionFileStat] = []
+        generation = ""
+        cursor: str | None = None
+        seen: set[str] = set()
+        while True:
+            page = self.list(session_id, prefix=prefix, **({"cursor": cursor} if cursor else {}))
+            if not generation:
+                generation = page.generation
+            if page.generation != generation:
+                raise RuntimeError("session file listing changed during sync; nothing was pruned")
+            if cursor and not page.items:
+                raise TypeError("Empty session file continuation")
+            listing.extend(page.items)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+            if cursor in seen:
+                raise TypeError("Repeated session file cursor")
+            seen.add(cursor)
+        if len({item.path for item in listing}) != len(listing):
+            raise TypeError("Duplicate session file path")
+        return generation, listing
+
     def _sync_locked(
         self,
         session_id: str,
@@ -714,31 +738,13 @@ class SessionFiles:
         if manifest is None:
             report.prune_blocked_reason = "missing or invalid local sync manifest"
 
-        listing: list[SessionFileStat] = []
-        generation = ""
-        cursor: str | None = None
-        seen: set[str] = set()
-        while True:
-            page = self.list(session_id, prefix=prefix, **({"cursor": cursor} if cursor else {}))
-            if not generation:
-                generation = page.generation
-            if page.generation != generation:
-                raise RuntimeError(
-                    f"session file listing changed during sync (generation {generation} -> {page.generation}); "
-                    "nothing was written or pruned"
-                )
-            if cursor and not page.items:
-                raise TypeError("Empty session file continuation")
-            listing.extend(page.items)
-            cursor = page.next_cursor
-            if not cursor:
-                break
-            if cursor in seen:
-                raise TypeError("Repeated session file cursor")
-            seen.add(cursor)
+        generation, listing = self._snapshot(session_id, prefix)
+        if manifest is not None and generation != manifest["generation"]:
+            previous = manifest["generation"]
+            if (not all(re.fullmatch(r"0|[1-9][0-9]{0,19}", g) for g in (generation, previous))
+                    or int(generation) < int(previous)):
+                raise RuntimeError("Session file generation regressed or cannot be compared")
         listed_paths = {item.path for item in listing}
-        if len(listed_paths) != len(listing):
-            raise TypeError("Duplicate session file path")
 
         transfer_failure = False
         for stat in listing:
@@ -778,9 +784,10 @@ class SessionFiles:
                 entries.setdefault(entry_path, entry)
 
         if remove and manifest is not None and report.prune_blocked_reason is None:
-            for entry_path in list(manifest["entries"]):
-                if not _within_prefix(entry_path, prefix) or entry_path in listed_paths:
-                    continue
+            absent = [p for p in manifest["entries"] if _within_prefix(p, prefix) and p not in listed_paths]
+            if absent and self._snapshot(session_id, prefix) != (generation, listing):
+                raise RuntimeError("Session file listing changed before prune")
+            for entry_path in absent:
                 try:
                     segments = _checked_relative_path(entry_path)
                     target = root.joinpath(*segments)

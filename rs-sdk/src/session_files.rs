@@ -773,8 +773,8 @@ impl SessionFilesClient<'_> {
     }
 
     /// One explicit run pulling the session's published originals into
-    /// `dest_dir`. The listing resolves once, generation-locked, before any
-    /// write; every page must echo the first page's generation. Writes are
+    /// `dest_dir`. Resolve all pages before writing and confirm the same
+    /// authorized listing after transfers before pruning. Writes are
     /// temp-plus-atomic-rename, never through symlinks, and every fetched
     /// body is verified against the stat digest. Pruning touches only
     /// unchanged, previously synced paths absent from the complete listing
@@ -987,19 +987,7 @@ impl SessionFilesClient<'_> {
         Ok(())
     }
 
-    fn sync_locked(
-        &self,
-        root: &Path,
-        options: &SessionFileSyncOptions,
-        manifest_path: &Path,
-    ) -> Result<SessionFileSyncReport, HyperCliError> {
-        let mut report = SessionFileSyncReport::default();
-        let manifest = self.read_manifest(manifest_path);
-        if manifest.is_none() {
-            report.prune_blocked_reason = Some("missing or invalid local sync manifest".into());
-        }
-
-        // Resolve the complete listing once, generation-locked, before any write.
+    fn snapshot(&self, options: &SessionFileSyncOptions) -> Result<(String, Vec<SessionFileStat>), HyperCliError> {
         let mut listing: Vec<SessionFileStat> = Vec::new();
         let mut generation = String::new();
         let mut cursor: Option<String> = None;
@@ -1014,10 +1002,7 @@ impl SessionFilesClient<'_> {
                 generation = page.generation.clone();
             }
             if page.generation != generation {
-                return Err(HyperCliError::InvalidResponse(format!(
-                    "session file listing changed during sync (generation {generation} -> {}); nothing was written or pruned",
-                    page.generation
-                )));
+                return Err(invalid("session file listing changed during sync; nothing was pruned"));
             }
             if cursor.is_some() && page.items.is_empty() {
                 return Err(invalid("empty listing continuation"));
@@ -1026,6 +1011,30 @@ impl SessionFilesClient<'_> {
             cursor = page.next_cursor;
             let Some(token) = &cursor else { break; };
             if !seen.insert(token.clone()) { return Err(invalid("repeated listing cursor")); }
+        }
+        Ok((generation, listing))
+    }
+
+    fn sync_locked(
+        &self,
+        root: &Path,
+        options: &SessionFileSyncOptions,
+        manifest_path: &Path,
+    ) -> Result<SessionFileSyncReport, HyperCliError> {
+        let mut report = SessionFileSyncReport::default();
+        let manifest = self.read_manifest(manifest_path);
+        if manifest.is_none() {
+            report.prune_blocked_reason = Some("missing or invalid local sync manifest".into());
+        }
+        let (generation, listing) = self.snapshot(options)?;
+        if let Some(previous) = &manifest {
+            if previous.generation != generation {
+                let number = |g: &str| g.parse::<u64>().ok().filter(|n| n.to_string() == g)
+                    .ok_or_else(|| invalid("incomparable listing generation"));
+                if number(&generation)? < number(&previous.generation)? {
+                    return Err(invalid("regressed listing generation"));
+                }
+            }
         }
         let listed_paths: std::collections::BTreeSet<String> =
             listing.iter().map(|stat| stat.path.clone()).collect();
@@ -1121,10 +1130,16 @@ impl SessionFilesClient<'_> {
         if options.remove {
             if let Some(manifest) = &manifest {
                 if report.prune_blocked_reason.is_none() {
-                    for path in manifest.entries.keys() {
-                        if !within_prefix(path, options.prefix.as_deref()) || listed_paths.contains(path) {
-                            continue;
+                    let absent: Vec<_> = manifest.entries.keys().filter(|path| {
+                        within_prefix(path, options.prefix.as_deref()) && !listed_paths.contains(*path)
+                    }).collect();
+                    if !absent.is_empty() {
+                        let (confirmed, current) = self.snapshot(options)?;
+                        if confirmed != generation || current != listing {
+                            return Err(invalid("listing changed before prune"));
                         }
+                    }
+                    for path in absent {
                         let Ok(segments) = checked_relative_path(path) else {
                             continue;
                         };

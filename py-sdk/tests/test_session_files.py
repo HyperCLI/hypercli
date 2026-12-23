@@ -287,7 +287,10 @@ class TestSyncEngine:
         def get(path, params=None):
             if not queue:
                 raise AssertionError("listing exhausted")
-            return queue.pop(0)
+            result = queue.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
 
         def get_original_via_request(method, url, **kwargs):
             raise AssertionError
@@ -362,6 +365,22 @@ class TestSyncEngine:
             api.sync_to_dir(SESSION, str(self.dest))
         assert not (self.dest / "docs").exists()
 
+    @pytest.mark.parametrize("case", ["older", "revoked", "changed", "different"])
+    def test_prune_rechecks_access_and_generation(self, case):
+        from hypercli.http import APIError
+        bodies = {"file-old": b"a", "file-new": b"b"}
+        seed = page([stat_wire("old", b"a")], "10")
+        self._http([seed], bodies).sync_to_dir(SESSION, str(self.dest))
+        current = stat_wire("new", b"b")
+        final = {"revoked": APIError(403, "denied"), "changed": page([current], "12"),
+                 "different": page([], "11")}.get(case)
+        pages = [page([], "9"), page([], "9")] if case == "older" else [page([current], "11"), final]
+        with pytest.raises((RuntimeError, APIError)):
+            self._http(pages, bodies).sync_to_dir(SESSION, str(self.dest), remove=True)
+        assert (self.dest / "old").read_bytes() == b"a"
+        if case != "older":
+            assert (self.dest / "new").read_bytes() == b"b"
+
     def test_prune_only_unchanged_absent_paths_and_edits_survive(self):
         alpha, beta = b"alpha", b"beta"
         bodies = {"file-docs-a-txt": alpha, "file-docs-keep-b-txt": beta}
@@ -369,13 +388,13 @@ class TestSyncEngine:
         self._http([seed], bodies).sync_to_dir(SESSION, str(self.dest))
 
         after_removal = page([stat_wire("docs/keep/b.txt", beta)])
-        pruned = self._http([after_removal], bodies).sync_to_dir(SESSION, str(self.dest), remove=True)
+        pruned = self._http([after_removal, after_removal], bodies).sync_to_dir(SESSION, str(self.dest), remove=True)
         assert pruned.removed == ["docs/a.txt"]
         assert (self.dest / "docs/keep/b.txt").exists()
 
         (self.dest / "docs/keep/b.txt").write_bytes(b"edited")
         empty = page([])
-        preserved = self._http([empty], bodies).sync_to_dir(SESSION, str(self.dest), remove=True)
+        preserved = self._http([empty, empty], bodies).sync_to_dir(SESSION, str(self.dest), remove=True)
         assert preserved.removed == []
         assert preserved.conflicting == ["docs/keep/b.txt"]
         assert (self.dest / "docs/keep/b.txt").read_bytes() == b"edited"

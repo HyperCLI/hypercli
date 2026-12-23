@@ -663,8 +663,8 @@ export class SessionFilesAPI {
   /**
    * One explicit run pulling the selected session's published originals into
    * `destDir`. No watcher, no scheduled refresh, no upload, no remote
-   * deletion. The listing resolves once before any write; every page must
-   * echo the first page's generation or the run aborts. Writes are
+   * deletion. Resolve all pages before writing, then confirm the same
+   * authorized listing after transfers before pruning. Writes are
    * temp-plus-atomic-rename, never through symlinks, and every fetched body
    * is verified against the stat digest. `remove` prunes only unchanged,
    * previously synced paths absent from that complete listing; an invalid or
@@ -691,6 +691,29 @@ export class SessionFilesAPI {
     }
   }
 
+  private async snapshot(sessionId: string, prefix?: string) {
+    const listing: SessionFileStat[] = [];
+    let generation = '';
+    let cursor: string | null = null;
+    const seen = new Set<string>();
+    do {
+      const page = await this.list(sessionId, { prefix, ...(cursor ? { cursor } : {}) });
+      if (!generation) generation = page.generation;
+      if (page.generation !== generation) {
+        throw new Error('session file listing changed during sync; nothing was pruned');
+      }
+      if (cursor && !page.items.length) throw new TypeError('Empty session file continuation');
+      for (const stat of page.items) listing.push(stat);
+      cursor = page.nextCursor;
+      if (cursor && seen.has(cursor)) throw new TypeError('Repeated session file cursor');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    const listedPaths = new Set(listing.map(stat => stat.path));
+
+    if (listedPaths.size !== listing.length) throw new TypeError('Duplicate session file path');
+    return { generation, listing, listedPaths };
+  }
+
   private async syncToDirLocked(
     sessionId: string,
     root: string,
@@ -706,26 +729,12 @@ export class SessionFilesAPI {
       report.pruneBlockedReason = 'missing or invalid local sync manifest';
     }
 
-    // Resolve the complete listing once, generation-locked, before any write.
-    const listing: SessionFileStat[] = [];
-    let generation = '';
-    let cursor: string | null = null;
-    const seen = new Set<string>();
-    do {
-      const page = await this.list(sessionId, { prefix: options.prefix, ...(cursor ? { cursor } : {}) });
-      if (!generation) generation = page.generation;
-      if (page.generation !== generation) {
-        throw new Error(`session file listing changed during sync (generation ${generation} → ${page.generation}); nothing was written or pruned`);
-      }
-      if (cursor && !page.items.length) throw new TypeError('Empty session file continuation');
-      for (const stat of page.items) listing.push(stat);
-      cursor = page.nextCursor;
-      if (cursor && seen.has(cursor)) throw new TypeError('Repeated session file cursor');
-      if (cursor) seen.add(cursor);
-    } while (cursor);
-    const listedPaths = new Set(listing.map(stat => stat.path));
-
-    if (listedPaths.size !== listing.length) throw new TypeError('Duplicate session file path');
+    const { generation, listing, listedPaths } = await this.snapshot(sessionId, options.prefix);
+    if (manifest && generation !== manifest.generation &&
+        (![generation, manifest.generation].every(g => /^(0|[1-9][0-9]{0,19})$/.test(g)) ||
+         BigInt(generation) < BigInt(manifest.generation))) {
+      throw new Error('Session file generation regressed or cannot be compared');
+    }
     let transferFailure = false;
     for (const stat of listing) {
       let segments: string[];
@@ -786,8 +795,14 @@ export class SessionFilesAPI {
     }
 
     if (options.remove && manifest && !report.pruneBlockedReason) {
-      for (const entryPath of Object.keys(manifest.entries)) {
-        if (!withinPrefix(entryPath, options.prefix) || listedPaths.has(entryPath)) continue;
+      const absent = Object.keys(manifest.entries).filter(p => withinPrefix(p, options.prefix) && !listedPaths.has(p));
+      if (absent.length) {
+        const final = await this.snapshot(sessionId, options.prefix);
+        if (generation !== final.generation || JSON.stringify(listing) !== JSON.stringify(final.listing)) {
+          throw new Error('Session file listing changed before prune');
+        }
+      }
+      for (const entryPath of absent) {
         try {
           const target = path.resolve(root, ...checkedRelativePath(entryPath));
           if (SessionFilesAPI.symlinkOnPath(fs, root, target)) {

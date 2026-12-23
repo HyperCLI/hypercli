@@ -480,6 +480,52 @@ fn sync_generation_drift_aborts_before_any_write() {
 }
 
 #[test]
+fn sync_rechecks_older() { check_prune("older"); }
+
+#[test]
+fn sync_rechecks_revoked() { check_prune("revoked"); }
+
+#[test]
+fn sync_rechecks_changed() { check_prune("changed"); }
+
+#[test]
+fn sync_rechecks_different() { check_prune("different"); }
+
+fn check_prune(mode: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let _env = EnvLock::set_home(home.path());
+    {
+        let mut server = Server::new();
+        let sdk = client(&server);
+        let files = sdk.session_files(SESSION).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let seed = page(&[stat_wire("old", b"a")], "10", None);
+        sync_fixture(&mut server, vec![seed], vec![("file-old", b"a".to_vec())]);
+        files.sync_to_dir(dest.path(), &Default::default()).unwrap();
+        let current = stat_wire("new", b"b");
+        let first = if mode == "older" { page(&[], "9", None) }
+            else { page(std::slice::from_ref(&current), "11", None) };
+        sync_fixture(&mut server, vec![first], vec![("file-new", b"b".to_vec())]);
+        let final_page = match mode {
+            "older" => page(&[], "9", None),
+            "changed" => page(&[current], "12", None),
+            _ => page(&[], "11", None),
+        };
+        let confirmation = server.mock("GET", format!("/agents/sessions/{SESSION}/files").as_str())
+            .with_status(if mode == "revoked" { 403 } else { 200 })
+            .with_body(final_page.to_string()).expect(usize::from(mode != "older")).create();
+        let result = files.sync_to_dir(dest.path(), &SessionFileSyncOptions { remove: true, ..Default::default() });
+        drop(_env);
+        assert!(result.is_err(), "{mode}: {result:?}");
+        assert_eq!(fs::read(dest.path().join("old")).unwrap(), b"a");
+        if mode != "older" {
+            assert_eq!(fs::read(dest.path().join("new")).unwrap(), b"b");
+        }
+        confirmation.assert();
+    }
+}
+
+#[test]
 fn sync_prunes_only_unchanged_absent_paths() {
     let mut server = Server::new();
     let sdk = client(&server);
@@ -506,6 +552,7 @@ fn sync_prunes_only_unchanged_absent_paths() {
         .mock("GET", format!("/agents/sessions/{SESSION}/files").as_str())
         .match_query(Matcher::Any)
         .with_body(serde_json::to_string(&after).unwrap())
+        .expect(2)
         .create();
     let pruned = files
         .sync_to_dir(dest.path(), &SessionFileSyncOptions { remove: true, ..Default::default() })
@@ -521,6 +568,7 @@ fn sync_prunes_only_unchanged_absent_paths() {
         .mock("GET", format!("/agents/sessions/{SESSION}/files").as_str())
         .match_query(Matcher::Any)
         .with_body(serde_json::to_string(&empty).unwrap())
+        .expect(2)
         .create();
     let preserved = files
         .sync_to_dir(dest.path(), &SessionFileSyncOptions { remove: true, ..Default::default() })
