@@ -64,6 +64,30 @@ describe('Keychain SDK', () => {
     ]);
     expect(get.mock.calls[1][0]).toBe(`/keys/pairing/${pairing_id}/response`);
   });
+  describe('account keychain replacement', () => {
+    const uid = 'aaaaaaaa-bbbb-4087-8ddd-eeeeeeeeeeee';
+    const set = generateKeySet();
+    const body = { expected_generation_uid: uid, label: 'laptop',
+      ...keySetPublic(set), admission_sig: signProofOfPossession(set) };
+    const receipt = { key_set_id: 'bbbbbbbb-cccc-4088-8ddd-eeeeeeeeeeee',
+      invalidated_generation: 3, generation: 4 };
+
+    it('sends only public registration material and the expected generation once', async () => {
+      const post = vi.fn().mockResolvedValue(receipt);
+      const input = { ...body, sig_sk: 'never transmit', wrap_sk: 'never transmit' };
+      expect(await new KeychainAPI(httpMock({ post })).replace(input)).toEqual(receipt);
+      expect(post.mock.calls).toEqual([['/keys/replace', body,
+        expect.objectContaining({ singleTransmission: true, trace: false })]]);
+    });
+
+    it.each([null, {}, { ...receipt, generation: 3 }, { ...receipt, key_set_id: '' },
+      { ...receipt, invalidated_generation: 0 }])('refuses an invalid replacement receipt %j', async value => {
+      const post = vi.fn().mockResolvedValue(value);
+      await expect(new KeychainAPI(httpMock({ post })).replace(body)).rejects.toThrow();
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('cancelling an automatic pairing response', () => {
     const runner = 'aaaaaaaa-bbbb-8087-8ddd-eeeeeeeeeeee';
     const cli = 'bbbbbbbb-cccc-8088-8ddd-eeeeeeeeeeee';
