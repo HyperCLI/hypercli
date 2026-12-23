@@ -9,6 +9,9 @@ repository.workspace = true
 keywords = ["hypercli", "agents", "sdk"]
 categories = ["api-bindings"]
 
+[features]
+private-sessions = []
+
 [dependencies]
 base64 = "0.22"
 dirs.workspace = true

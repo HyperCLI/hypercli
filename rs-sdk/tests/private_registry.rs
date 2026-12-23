@@ -1,0 +1,129 @@
+#![cfg(feature = "private-sessions")]
+
+use hypercli_sdk::private::{
+    keys::{self, KeySetPrivate},
+    ops,
+    registry::{Audit, Registry},
+    PinnedView,
+};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+fn device(set: &KeySetPrivate, generation: Uuid) -> Value {
+    let mut row = json!(set.public());
+    row.as_object_mut().unwrap().extend(
+        json!({
+            "key_set_id": Uuid::new_v4(), "kind":"cli", "runner_id":null,
+            "p0":false,"p0_generation":0,"revoked_at":null,"generation_uid":generation
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    row
+}
+
+fn approval(a: &KeySetPrivate, b: &KeySetPrivate) -> Value {
+    let id = Uuid::new_v4();
+    let public = b.public();
+    let (sig, wrap) = keys::validated_public_bytes(&public.sig_pk, &public.wrap_pk).unwrap();
+    let digits = "12345678";
+    json!({"pairing_id":id,"admitter_sig_kid":a.public().sig_kid,
+        "applicant_sig_kid":public.sig_kid,"applicant_wrap_kid":public.wrap_kid,
+        "applicant_sig_pk":public.sig_pk,"applicant_wrap_pk":public.wrap_pk,
+        "sas_digits":digits,"consumed_at":"2026-01-02T00:00:00Z",
+        "admission_sig":ops::sign_pairing_admission(a,id.as_bytes(),digits,&sig,&wrap)})
+}
+
+#[test]
+fn direct_consumed_pairings_are_bidirectional_and_never_transitive() {
+    let [a, b, c] = std::array::from_fn(|_| keys::generate_key_set().unwrap());
+    let account = Uuid::new_v4();
+    let uid = Uuid::new_v4();
+    let snapshot = json!({"account":account,
+        "generations":[{"uid":uid,"generation":1,"invalidated_at":null}],
+        "key_sets":[device(&a,uid),device(&b,uid),device(&c,uid)],
+        "pairing_admissions":[approval(&a,&b),approval(&b,&c)]});
+    let saved = PinnedView::new();
+    let audit: Audit = serde_json::from_value(snapshot.clone()).unwrap();
+    let resolve = |audit: &Audit, holder: &KeySetPrivate| {
+        audit.resolve(holder, &saved, Some(account), Some(uid))
+    };
+    let pins = resolve(&audit, &a).unwrap();
+    assert!(pins.accepts(&b.public().sig_kid));
+    assert!(!pins.accepts(&c.public().sig_kid));
+    assert!(resolve(&audit, &b).unwrap().accepts(&a.public().sig_kid));
+    assert!(saved.members.is_empty());
+    assert!(audit
+        .resolve(&a, &saved, Some(Uuid::new_v4()), None)
+        .is_err());
+    assert!(audit
+        .resolve(&a, &saved, None, Some(Uuid::new_v4()))
+        .is_err());
+    for (field, value) in [
+        ("admission_sig", Value::Null),
+        ("admission_sig", json!("invalid")),
+        ("consumed_at", Value::Null),
+        ("consumed_at", json!("bad")),
+        ("sas_digits", json!("87654321")),
+        ("pairing_id", json!(Uuid::new_v4())),
+        ("applicant_wrap_pk", json!(c.public().wrap_pk)),
+        ("applicant_sig_kid", json!(c.public().sig_kid)),
+    ] {
+        let mut bad = snapshot.clone();
+        bad["pairing_admissions"][0][field] = value;
+        let view = serde_json::from_value(bad).unwrap();
+        assert!(resolve(&view, &a).unwrap().members.is_empty(), "{field}");
+    }
+    for (field, value) in [
+        ("generation_uid", json!(Uuid::new_v4())),
+        ("revoked_at", json!("2026-01-03T00:00:00Z")),
+        ("kind", json!("runner")),
+    ] {
+        let mut bad = snapshot.clone();
+        bad["key_sets"][1][field] = value;
+        assert!(resolve(&serde_json::from_value(bad).unwrap(), &a)
+            .unwrap()
+            .members
+            .is_empty());
+    }
+    let mut duplicate = snapshot.clone();
+    duplicate["pairing_admissions"][1] = snapshot["pairing_admissions"][0].clone();
+    assert!(resolve(&serde_json::from_value(duplicate).unwrap(), &a)
+        .unwrap()
+        .members
+        .is_empty());
+}
+
+#[test]
+fn request_discovery_requires_a_unique_choice_and_does_not_log_error_bodies() {
+    let mut server = mockito::Server::new();
+    let id = Uuid::new_v4();
+    let response = json!({"account":Uuid::new_v4(),"generations":[],"key_sets":[],
+        "pairing_admissions":[],"pairing_intents":[{"pairing_id":id,"exchange_line":{}}]});
+    let get = server
+        .mock("GET", "/keys")
+        .with_body(response.to_string())
+        .create();
+    let client = Registry::new(server.url().parse().unwrap(), "example".into()).unwrap();
+    let view = client.audit().unwrap();
+    assert_eq!(view.request(None).unwrap()["pairing_id"], id.to_string());
+    assert!(view.request(Some(Uuid::new_v4())).is_err());
+    let mut several = response;
+    several["pairing_intents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"pairing_id":Uuid::new_v4()}));
+    let several: Audit = serde_json::from_value(several).unwrap();
+    assert!(several.request(None).is_err());
+    assert!(several.request(Some(id)).is_ok());
+    get.assert();
+    let denial = server
+        .mock("POST", "/keys/reset")
+        .with_status(403)
+        .with_body("private marker")
+        .create();
+    let error = client.reset().unwrap_err().to_string();
+    assert!(error.contains("403") && !error.contains("private marker"));
+    denial.assert();
+}
