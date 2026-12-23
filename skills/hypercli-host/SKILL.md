@@ -8,16 +8,11 @@ related_skills:
   - hypercli-host-exec
 description: >
   Request owner-approved access to an exact host port or one-shot command from
-  an agent, and publish or consume host resources with `hyper host`. Use for
+  an agent, and publish or consume host resources with `hyper-proxy`. Use for
   `host_request` with runtime `host_connect` and `host_exec`, and the existing
   CLI host workflows. Hyper-ACP publishes the request card automatically. Host access starts
   disconnected; requesting it is optional.
-commands:
-  - hyper host --help
-  - hyper host publish <host> <agent-id> connect <port>
-  - hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
-  - hyper host connect <host> <port> [local-port]
-  - hyper host exec <exposure-id> [--stdin]
+commands: []
 ---
 
 # HyperCLI Host Access
@@ -33,15 +28,15 @@ generated automatically.
 ## When the owner says “use this host”
 
 If the owner already published the exact operation, use **Copy command** on its
-publication for the exact `hyper host connect <handle> <port>` or
-`hyper host exec <exposure>` line; consume that offer rather than requesting
+publication for the exact `hyper-proxy connect <handle> <port>` or
+`hyper-proxy exec <exposure>` line; consume that offer rather than requesting
 approval again.
 For a new request, use the device the owner explicitly selected for this DM or
 the handle they just supplied. Otherwise:
 
 1. Check the local `hypercli-agents` tool list for `host_list`. Use it **only if
-   advertised**. The CLI equivalent is `hyper host ls` **only if** the installed
-   `hyper host --help` lists it. Older versions provide neither.
+   advertised**. The CLI equivalent is `hyper-proxy ls` **only if** the installed
+   `hyper-proxy --help` lists it. Older versions provide neither.
 2. Count only this owner's online devices **accepting new requests**. An
    owner-side `hyper-proxy` process serving an existing share declines new
    requests. Being online or having an exposure does not make it an approval
@@ -70,7 +65,7 @@ literal argv do not expand. Keep unrelated runner enrollment, integrations
 and account setup out of this exchange.
 
 Use the canonical [HyperCLI website](https://hypercli.com) for the product entry
-point. Run `hyper host --help` and consult the host reference on the docs
+point. Run `hyper-proxy --help` and consult the host reference on the docs
 site (https://docs.hypercli.com/cli/commands/host) rather than guessing
 options. In the mono repository, see
 [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md#access-to-a-published-host-port-or-command)
@@ -183,16 +178,16 @@ The existing CLI can publish from the owner's machine and consume from an
 authorized hosted runtime without using the agent-originated card flow:
 
 ```bash
-hyper host publish <host> <agent-id> connect <port>
-hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
-hyper host connect <host> <port> [local-port]
-hyper host exec <exposure-id> [--stdin]
+hyper-proxy <host> <agent-id> connect <port>
+hyper-proxy <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
+hyper-proxy connect <host> <port> [local-port]
+hyper-proxy exec <exposure-id> [--stdin]
 ```
 
-`publish` targets one agent with one exact operation. Connect consumption keeps
+Publication targets one agent with one exact operation. Connect consumption keeps
 its runtime-local forward open while the foreground command remains active.
 Exec consumption uses the returned exposure once. Arguments after `--` are
 literal argv: there is no implicit shell, reformulation, or retry. Preserve the
 command's actual stdout, stderr, and exit status rather than flattening them
-into a success message. Check the installed `hyper host --help` for the exact
+into a success message. Check the installed `hyper-proxy --help` for the exact
 accepted options.

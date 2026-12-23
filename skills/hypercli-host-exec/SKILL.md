@@ -10,9 +10,7 @@ description: >
   Run one exact owner-approved command on the owner's machine from a hosted
   agent and report the observed exit code and output. Use for a host-side
   result such as the checked-out Git revision, rather than a persistent shell.
-commands:
-  - hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
-  - hyper --json host exec <exposure-id>
+commands: []
 ---
 
 # Execute one published host command
@@ -27,13 +25,13 @@ owner's checkout, not the agent's workspace.
    exact values. Alternatively the owner can publish from their machine:
 
    ```bash
-   hyper host publish workstation <agent-id> exec --cwd /path/to/checkout -- git rev-parse HEAD
+   hyper-proxy workstation <agent-id> exec --cwd /path/to/checkout -- git rev-parse HEAD
    ```
 
    Keep the publisher running. No shell is inserted between `--` and the program.
 2. **Consume once inside the selected agent.** Call local `hypercli-agents`
    MCP `host_exec` with `{"exposure":"<approved-exposure-id>"}`, or run
-   `hyper --json host exec <exposure-id>`. Use the exposure from approval or
+   `hyper-proxy exec <exposure-id> --json`. Use the exposure from approval or
    publication; a card ID or request ID does not identify a runnable command.
    Supply `stdin_base64` to MCP (or `--stdin` to the CLI) only for an offer
    published with piped stdin.

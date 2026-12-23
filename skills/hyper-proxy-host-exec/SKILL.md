@@ -10,7 +10,7 @@ description: >
   Run one exact owner-approved command on the owner's machine from a hosted
   agent and report the observed exit code and output; request owner-approved
   access to an exact host port or one-shot command and publish or consume
-  host resources with `hyper host`. This skill owns the host-access approval
+  host resources with `hyper-proxy`. This skill owns the host-access approval
   flow — device discovery, the `host_request` card contract, owner controls,
   and the CLI map — with the `host_exec`, `host_request`, and `host_list`
   MCP tools. Use for a host-side result such as the checked-out Git
@@ -23,14 +23,7 @@ tools:
   - host_exec
   - host_request
   - host_list
-commands:
-  - hyper host --help
-  - hyper host ls
-  - hyper host publish <host> <agent-id> connect <port>
-  - hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
-  - hyper host connect <host> <port> [local-port]
-  - hyper host exec <exposure-id> [--stdin]
-  - hyper --json host exec <exposure-id>
+commands: []
 ---
 
 # HyperCLI Host Access
@@ -38,7 +31,7 @@ commands:
 Load `hypercli` for routing and `hypercli-agents` for the local MCP tools.
 This skill owns the host-access family: the owner approval flow, device
 discovery, the `host_request` card contract, owner controls, the complete
-`hyper host` CLI map, and the one exact host command with its exit receipt.
+`hyper-proxy` CLI map, and the one exact host command with its exit receipt.
 For a persistent port forward and destination check, load
 `hyper-proxy-port-forward`. For browser and Chrome debugging endpoints, load
 `hyper-proxy-browser-use`.
@@ -51,15 +44,15 @@ generated automatically.
 ## When the owner says “use this host”
 
 If the owner already published the exact operation, use **Copy command** on its
-publication for the exact `hyper host connect <handle> <port>` or
-`hyper host exec <exposure>` line; consume that offer rather than requesting
+publication for the exact `hyper-proxy connect <handle> <port>` or
+`hyper-proxy exec <exposure>` line; consume that offer rather than requesting
 approval again.
 For a new request, use the device the owner explicitly selected for this DM or
 the handle they just supplied. Otherwise:
 
 1. Check the local `hypercli-agents` tool list for `host_list`. Use it **only if
-   advertised**. The CLI equivalent is `hyper host ls` **only if** the installed
-   `hyper host --help` lists it. Older versions provide neither.
+   advertised**. The CLI equivalent is `hyper-proxy ls` **only if** the installed
+   `hyper-proxy --help` lists it. Older versions provide neither.
 2. Count only this owner's online devices **accepting new requests**. An
    owner-side `hyper-proxy` process serving an existing share declines new
    requests. Being online or having an exposure does not make it an approval
@@ -88,7 +81,7 @@ literal argv do not expand. Keep unrelated runner enrollment, integrations
 and account setup out of this exchange.
 
 Use the canonical [HyperCLI website](https://hypercli.com) for the product entry
-point. Run `hyper host --help` and consult the host reference on the docs
+point. Run `hyper-proxy --help` and consult the host reference on the docs
 site (https://docs.hypercli.com/cli/commands/host) rather than guessing
 options. In the mono repository, see
 [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md#access-to-a-published-host-port-or-command)
@@ -193,13 +186,13 @@ owner's checkout, not the agent's workspace.
    exact values. Alternatively the owner can publish from their machine:
 
     ```bash
-    hyper host publish workstation <agent-id> exec --cwd /path/to/checkout -- git rev-parse HEAD
+    hyper-proxy workstation <agent-id> exec --cwd /path/to/checkout -- git rev-parse HEAD
     ```
 
     Keep the publisher running. No shell is inserted between `--` and the program.
 2. **Consume once inside the selected agent.** Call local `hypercli-agents`
    MCP `host_exec` with `{"exposure":"<approved-exposure-id>"}`, or run
-   `hyper --json host exec <exposure-id>`. Use the exposure from approval or
+   `hyper-proxy exec <exposure-id> --json`. Use the exposure from approval or
    publication; a card ID or request ID does not identify a runnable command.
    Supply `stdin_base64` to MCP (or `--stdin` to the CLI) only for an offer
    published with piped stdin.
@@ -236,18 +229,18 @@ The existing CLI can publish from the owner's machine and consume from an
 authorized hosted runtime without using the agent-originated card flow:
 
 ```bash
-hyper host publish <host> <agent-id> connect <port>
-hyper host publish <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
-hyper host connect <host> <port> [local-port]
-hyper host exec <exposure-id> [--stdin]
+hyper-proxy <host> <agent-id> connect <port>
+hyper-proxy <host> <agent-id> exec [--stdin] [--cwd DIR] [--timeout SECONDS] -- PROGRAM [ARG...]
+hyper-proxy connect <host> <port> [local-port]
+hyper-proxy exec <exposure-id> [--stdin]
 ```
 
-`publish` targets one agent with one exact operation. Connect consumption keeps
+Publication targets one agent with one exact operation. Connect consumption keeps
 its runtime-local forward open while the foreground command remains active.
 Exec consumption uses the returned exposure once. Arguments after `--` are
 literal argv: there is no implicit shell, reformulation, or retry. Preserve the
 command's actual stdout, stderr, and exit status rather than flattening them
-into a success message. Check the installed `hyper host --help` for the exact
+into a success message. Check the installed `hyper-proxy --help` for the exact
 accepted options.
 
 ## Failures
@@ -264,5 +257,5 @@ accepted options.
   grant, a connection, or a process launch. When the owner declines or the
   operation is refused, stop; do not synthesize an owner decision, open a
   public port, or substitute a different host or service.
-- Version drift: when the installed `hyper host --help` contradicts this
+- Version drift: when the installed `hyper-proxy --help` contradicts this
   skill, follow the help, act, and report the drift.

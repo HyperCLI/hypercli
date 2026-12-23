@@ -6,7 +6,7 @@ related_skills:
   - hypercli-auth
 description: >
   Operate HyperCLI product APIs, GPU jobs, media flows, voice, managed
-  agents, and host access with the `hyper` CLI. Use as the router for identity,
+  agents, and host access with `hyper` and `hyper-proxy`. Use as the router for identity,
   credentials, agents, compute, flows, files, voice, and host operations.
 commands:
   - hyper --help
@@ -60,7 +60,7 @@ to fetch verified bytes. The CLI always reads the authenticated API.
 
 The other groups, in the order `hyper --help` prints them: `hyper acp`,
 `hyper soul`, `hyper user`, `hyper persona`, `hyper memory`,
-`hyper agents`, `hyper host`, `hyper agent`, `hyper routines`,
+`hyper agents`, `hyper agent`, `hyper routines`,
 `hyper webhooks`, `hyper rooms`, `hyper jobs`, `hyper flow`, `hyper files`,
 `hyper integrations`, `hyper credentials`, `hyper voice`, and
 `hyper websearch`. A group with a skill in this catalog is owned by the
@@ -107,7 +107,7 @@ configuration; its secret-output and approval rules apply there. Read
 - `configure`, `me`, `skills`: https://docs.hypercli.com/cli/configuration
 - `agents`: https://docs.hypercli.com/cli/commands/agents
 - `acp`: https://docs.hypercli.com/cli/commands/acp
-- `host`: https://docs.hypercli.com/cli/commands/host
+- `hyper-proxy`: https://docs.hypercli.com/cli/commands/host
 - `routines`: https://docs.hypercli.com/cli/commands/routines
 - `webhooks`: https://docs.hypercli.com/cli/commands/webhooks
 - `rooms`: https://docs.hypercli.com/cli/commands/rooms
