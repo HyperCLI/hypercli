@@ -58,7 +58,7 @@ import { readHistoryPage } from '../core/private-history.js';
 import { confirmFirstWrap, registeredCustody } from './private.js';
 import { cmdAgentsLogin } from './agent-login.js';
 import { capturedLogRenderer } from '../core/captured-logs.js';
-import { CliError, UsageError } from '../core/errors.js';
+import { CliError, printError, UsageError } from '../core/errors.js';
 import { collectExecStdin } from '../core/exec-stdin.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
@@ -2414,7 +2414,17 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   };
   const read = async () => {
     const raw = await client.sessions.getMessages(sessionId, { cursor: str(parsed, 'cursor'), limit });
-    const fresh = await readHistoryPage(client.keychain, sessionId, state.private, raw);
+    let fresh: private_.HistoryPage;
+    try {
+      fresh = await readHistoryPage(client.keychain, sessionId, state.private, raw);
+    } catch (error) {
+      if (!parsed.values.follow || !(error instanceof CliError)) throw error;
+      // Reactions must not redisplay an earlier page after access was refused.
+      page = undefined;
+      previousSnapshot = undefined;
+      printError('Cannot read private session history');
+      return;
+    }
     const items = fresh.items.map(row => {
       const prior = page?.items.find(prior => prior.sessionId === row.sessionId && prior.seq === row.seq && prior.messageId === row.messageId);
       const meta = newerSessionMessageMeta(prior?.meta, row.meta);
@@ -2425,7 +2435,6 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   };
   if (!parsed.values.follow) return read();
   const controller = new AbortController();
-  let historyFailure: CliError | undefined;
   const onSigint = () => controller.abort();
   process.once('SIGINT', onSigint);
   try {
@@ -2436,18 +2445,8 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
           if (items !== page.items) { page = { ...page, items }; render(event.type); }
         }
       }
-    }, { signal: controller.signal, onReady: async () => {
-      try {
-        await read();
-      } catch (error) {
-        // The socket retries generic callback failures. A refused page is terminal.
-        if (!(error instanceof CliError)) throw error;
-        historyFailure = error;
-        controller.abort();
-      }
-    } });
+    }, { signal: controller.signal, onReady: read });
   } finally { process.removeListener('SIGINT', onSigint); }
-  if (historyFailure) throw historyFailure;
   return controller.signal.aborted ? 130 : 0;
 }
 
