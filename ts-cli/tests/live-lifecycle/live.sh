@@ -22,7 +22,7 @@ export HYPER_API_BASE="${HYPER_API_BASE:-https://api.dev.hypercli.com}"
 export HYPER_AGENTS_API_BASE="${HYPER_AGENTS_API_BASE:-${HYPER_API_BASE%/}/agents}"
 
 NOID="hypercli-ci-does-not-exist"
-CLI=(node dist/index.js)
+CLI=(./hyper)
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 cd "${CLI_WORKDIR:-/opt/cli}"
@@ -337,7 +337,7 @@ case "${GROUP}/${SUB}" in
   agents/logs)
     step "agents logs (negative path + -n validation)"
     assert_fail 1 "no agent matches '${NOID}'" -- agents logs "${NOID}" -n 10
-    assert_fail 2 "--lines must be a non-negative integer" -- agents logs "${NOID}" -n nope
+    assert_fail 2 "invalid value for --lines" -- agents logs "${NOID}" -n nope
     ;;
 
   agents/exec)
@@ -356,7 +356,7 @@ case "${GROUP}/${SUB}" in
   agents/token)
     step "agents token (negative path only; on a real agent it mints a key)"
     assert_fail 1 "no agent matches '${NOID}'" -- agents token "${NOID}"
-    assert_fail 2 "missing agent id" -- agents token
+    assert_fail 2 "missing required argument" -- agents token
     ;;
 
   agents/create)
@@ -370,7 +370,7 @@ case "${GROUP}/${SUB}" in
 
   agents/activate)
     step "agents activate (no real grant code; deterministic 404)"
-    assert_fail 1 "Grant code not found" -- agents activate CI-BOGUS-CODE-0000
+    assert_fail 1 "HTTP 404" -- agents activate CI-BOGUS-CODE-0000
     ;;
 
   agents/routines)
@@ -545,9 +545,12 @@ case "${GROUP}/${SUB}" in
 
   jobs/create)
     step "jobs create (dry-run positive + usage negatives)"
-    out="$("${CLI[@]}" jobs create --image alpine --dry-run -- echo hi 2>&1)"
-    grep -qF '"image": "alpine"' <<<"${out}"
-    grep -qF '"command": "echo hi"' <<<"${out}"
+    "${CLI[@]}" jobs create --image alpine --dry-run --json -- echo hi | node -e '
+      const preview = JSON.parse(require("fs").readFileSync(0, "utf8"));
+      if (preview.operation !== "jobs create" || preview.dry_run !== true ||
+          preview.executed !== false || preview.argument_count !== 2 || preview.gpu_count !== 1)
+        throw new Error("unexpected GPU job preview");
+    '
     assert_fail 2 "missing '-- CMD...'" -- jobs create --image alpine
     ;;
 
@@ -606,7 +609,7 @@ case "${GROUP}/${SUB}" in
 
   files/get)
     step "files get (404 negative + usage)"
-    assert_fail 1 "failed to get file ${NOID}: 404" -- files get "${NOID}"
+    assert_fail 1 "failed to get file ${NOID}: HTTP 404" -- files get "${NOID}"
     assert_fail 2 "usage: hyper files get" -- files get
     ;;
 
@@ -618,14 +621,14 @@ case "${GROUP}/${SUB}" in
   files/download-url)
     step "files download-url (usage and missing file)"
     assert_fail 2 "usage: hyper files download-url" -- files download-url
-    assert_fail 1 "failed to resolve download: HTTP 404" -- files download-url "${NOID}"
+    assert_fail 1 "failed to resolve download: HTTP 404" -- files download-url "00000000-0000-4000-8000-000000000000"
     ;;
 
   voice/clone|voice/transcribe)
     step "voice clone -> transcribe (checked reference, required live round trip)"
     assert_fail 2 "usage: hyper voice clone" -- voice clone
     assert_fail 2 "usage: hyper voice clone" -- voice clone one two
-    assert_fail 2 "unknown voice command 'bogus'" -- voice bogus
+    assert_fail 2 "unknown command" -- voice bogus
     : "${HYPERCLI_VOICE_REFERENCE_PATH:?Set the checked reference speech fixture path}"
     test -s "${HYPERCLI_VOICE_REFERENCE_PATH}"
     VOICE_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/hypercli-voice-XXXXXXXX")"

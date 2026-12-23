@@ -5,13 +5,9 @@
 # Required env (set by the workflow):
 #   HYPER_API_KEY   — CI key (hypercli-ci-v2, scope *:*)
 #   HYPER_API_BASE=https://api.dev.hypercli.com — product API. Mandatory:
-#   --dev only retargets the AGENTS API; jobs/flow/files/voice read apiUrl
-#   from HYPER_API_BASE and would silently hit prod (401) without it.
+#   The SDK derives service endpoints from the product base.
 #
 # Conventions:
-#   --dev trails subcommand args (hyper --dev agents ls is rejected).
-#   For agents exec / jobs create / jobs exec, --dev must come BEFORE `--`
-#   (everything after -- is folded into the command string).
 #   Exit codes: 0 ok, 1 CliError (mapped API error), 2 UsageError.
 #   Errors print "error: <msg>" on stderr; info ("total N") always stderr.
 #   Persistent refs: hypercli-ci-*; hypercli-ci-does-not-exist never resolves.
@@ -24,34 +20,22 @@ export HYPER_API_KEY="${HYPER_API_KEY:?HYPER_API_KEY is required}"
 export HYPER_API_BASE="${HYPER_API_BASE:-https://api.dev.hypercli.com}"
 
 NOID="hypercli-ci-does-not-exist"
-CLI=(node dist/index.js)
+CLI=(./hyper)
 
 cd "${CLI_WORKDIR:-/opt/cli}"
 
 step() { echo "==> $*"; }
 
 # assert_fail <want-rc> <grep -F pattern> -- <argv...>
-# Runs the CLI (append --dev before any `--`). Non-zero rc is the success
-# case; rc 0 fails the test.
+# Runs the CLI with the exported product base. Non-zero rc is the success
+# case; rc 0 fails the test. Preserve remote command arguments verbatim.
 assert_fail() {
   local want="$1" pat="$2" out rc=0; shift 2
   [ "$1" = "--" ] && shift
-  local args=("$@")
-  local dev_args=() token placed=0
-  for token in "${args[@]}"; do
-    if [ "$placed" = 0 ] && [ "$token" = "--" ]; then
-      dev_args+=("--dev")
-      placed=1
-    fi
-    dev_args+=("$token")
-  done
-  [ "$placed" = 1 ] || dev_args+=("--dev")
-  # Voice selects its environment through HYPER_API_BASE, not retired flags.
-  if [[ "${GROUP}" == "voice" ]]; then dev_args=("${args[@]}"); fi
-  out="$("${CLI[@]}" "${dev_args[@]}" 2>&1)" || rc=$?
+  out="$("${CLI[@]}" "$@" 2>&1)" || rc=$?
   [ "${rc}" -eq "${want}" ] || { echo "want exit ${want}, got ${rc}: ${out}"; exit 1; }
   grep -qF -- "${pat}" <<<"${out}" || { echo "missing '${pat}': ${out}"; exit 1; }
-  echo "expected failure ok (${dev_args[*]}): ${pat}"
+  echo "expected failure ok ($*): ${pat}"
 }
 
 # retry_404 <argv...> — bounded retry for the transient read-after-write 404
@@ -81,22 +65,22 @@ retry_404() {
 # original inline recovery). A second miss is a hard failure.
 wait_running() {
   local id="$1" timeout="$2" retry_timeout="${3:-180}"
-  if "${CLI[@]}" agents wait "${id}" --state RUNNING --timeout "${timeout}" --interval 5 --dev; then
+  if "${CLI[@]}" agents wait "${id}" --state RUNNING --timeout "${timeout}" --interval 5; then
     return 0
   fi
   echo "wait RUNNING missed for ${id}; one explicit start retry" >&2
-  retry_404 "${CLI[@]}" agents start "${id}" --dev
-  "${CLI[@]}" agents wait "${id}" --state RUNNING --timeout "${retry_timeout}" --interval 5 --dev
+  retry_404 "${CLI[@]}" agents start "${id}"
+  "${CLI[@]}" agents wait "${id}" --state RUNNING --timeout "${retry_timeout}" --interval 5
 }
 
 case "${GROUP}/${SUB}" in
   me/me)
     step "me (three authorities: identity, capabilities, agents)"
-    "${CLI[@]}" me --dev | tee /tmp/me-table.txt
+    "${CLI[@]}" me | tee /tmp/me-table.txt
     grep -q '^Identity$' /tmp/me-table.txt
     grep -q '^Capabilities$' /tmp/me-table.txt
     grep -q '^Agents$' /tmp/me-table.txt
-    "${CLI[@]}" me --dev --json > /tmp/me.json
+    "${CLI[@]}" me --json > /tmp/me.json
     node -e '
       const j = JSON.parse(require("fs").readFileSync("/tmp/me.json", "utf8"));
       if (!j.identity || !j.identity.userId) throw new Error("identity.userId missing");
@@ -113,17 +97,17 @@ case "${GROUP}/${SUB}" in
     step "configure (offline help + non-TTY negative path)"
     "${CLI[@]}" configure --help > /dev/null
     rc=0
-    out="$("${CLI[@]}" configure --dev </dev/null 2>&1)" || rc=$?
+    out="$("${CLI[@]}" configure </dev/null 2>&1)" || rc=$?
     [ "${rc}" -eq 2 ] || { echo "configure: expected exit 2, got ${rc}" >&2; exit 1; }
     printf '%s' "${out}" | grep -q 'configure needs a TTY, or pass --api-key/--api-url'
     ;;
 
   skills/list|skills/ls)
     step "skills ${SUB} (authenticated live inventory)"
-    "${CLI[@]}" skills "${SUB}" --dev | tee /tmp/skills-list.txt
+    "${CLI[@]}" skills "${SUB}" | tee /tmp/skills-list.txt
     grep -q '^NAME' /tmp/skills-list.txt
     grep -q 'hypercli-agents' /tmp/skills-list.txt
-    "${CLI[@]}" skills "${SUB}" --dev --json | node -e '
+    "${CLI[@]}" skills "${SUB}" --json | node -e '
       const j = JSON.parse(require("fs").readFileSync(0, "utf8"));
       if (!Array.isArray(j) || j.length === 0) throw new Error("skills list is empty");
       for (const s of j) {
@@ -137,7 +121,7 @@ case "${GROUP}/${SUB}" in
   skills/export)
     step "skills export (positional <dir>)"
     OUT="$(mktemp -d)"
-    "${CLI[@]}" skills export "${OUT}" --dev
+    "${CLI[@]}" skills export "${OUT}"
     count="$(find "${OUT}" -name SKILL.md | wc -l)"
     [ "${count}" -ge 1 ] || { echo "skills export wrote no SKILL.md files" >&2; exit 1; }
     grep -q '^name: hypercli$' "${OUT}/hypercli/SKILL.md"
@@ -152,8 +136,8 @@ case "${GROUP}/${SUB}" in
 
   skills/get)
     step "skills get (live verified artifact fetch: exec bit, direct run; unknown artifact writes nothing)"
-    # No --dev in this case: the CLI takes every endpoint from HYPER_API_BASE
-    # (exported above) and exits 2 on --dev.
+    # The CLI takes every endpoint from HYPER_API_BASE
+    # (exported above) and exits 2 on.
     SKILL_GET_ROOT="/tmp/hypercli-skills"
     SKILL_GET_DIR="${SKILL_GET_ROOT}/cdp-web-browsing"
     SKILL_GET_FILE="${SKILL_GET_DIR}/cdp_live.py"
@@ -199,12 +183,12 @@ case "${GROUP}/${SUB}" in
 
   agents/ls|agents/list)
     step "agents ${SUB} (table, json, state filter, error mapping)"
-    err="$("${CLI[@]}" agents "${SUB}" --dev 2>&1 >/dev/null)"
+    err="$("${CLI[@]}" agents "${SUB}" 2>&1 >/dev/null)"
     grep -q '^total [0-9]' <<<"${err}" || { echo "ls: missing 'total N' on stderr"; exit 1; }
-    jsonout="$("${CLI[@]}" agents "${SUB}" --json --dev 2>/dev/null)"
+    jsonout="$("${CLI[@]}" agents "${SUB}" --json 2>/dev/null)"
     grep -q '^\[' <<<"${jsonout}" || { echo "ls --json: stdout is not a JSON array"; exit 1; }
     grep -q '\]$' <<<"${jsonout}" || { echo "ls --json: unterminated JSON array"; exit 1; }
-    "${CLI[@]}" agents "${SUB}" --state RUNNING --dev >/dev/null
+    "${CLI[@]}" agents "${SUB}" --state RUNNING >/dev/null
     assert_fail 1 "HTTP 422" -- agents "${SUB}" --state running
     ;;
 
@@ -225,11 +209,11 @@ case "${GROUP}/${SUB}" in
   agents/logs)
     step "agents logs (negative path + -n validation)"
     assert_fail 1 "no agent matches '${NOID}'" -- agents logs "${NOID}" -n 10
-    assert_fail 2 "--lines must be a non-negative integer" -- agents logs "${NOID}" -n nope
+    assert_fail 2 "invalid value for --lines" -- agents logs "${NOID}" -n nope
     ;;
 
   agents/exec)
-    step "agents exec (negative path; --dev before --)"
+    step "agents exec (negative path; remote command after --)"
     assert_fail 1 "no agent matches '${NOID}'" -- agents exec "${NOID}" -- echo hi
     assert_fail 2 "usage: hyper agents exec <id> [--] CMD [ARGS...]" -- agents exec "${NOID}"
     ;;
@@ -244,18 +228,18 @@ case "${GROUP}/${SUB}" in
   agents/token)
     step "agents token (negative path only; on a real agent it mints a key)"
     assert_fail 1 "no agent matches '${NOID}'" -- agents token "${NOID}"
-    assert_fail 2 "missing agent id" -- agents token
+    assert_fail 2 "missing required argument" -- agents token
     ;;
 
   agents/models)
     step "agents models (no catalog invocation; openclaw-only per-agent)"
-    assert_fail 2 "missing agent id" -- agents models
+    assert_fail 2 "missing required argument" -- agents models
     assert_fail 1 "no agent matches '${NOID}'" -- agents models "${NOID}"
     ;;
 
   agents/create)
     step "agents create (dry-run payload + validation; real create lives in lifecycle)"
-    out="$("${CLI[@]}" agents create hypercli-ci-dryrun --runtime opencode --dry-run --dev)"
+    out="$("${CLI[@]}" agents create hypercli-ci-dryrun --runtime opencode --dry-run)"
     grep -qF '"name": "hypercli-ci-dryrun"' <<<"${out}"
     # All runtimes ride the single SDK createAgent entry; the legacy per-runtime
     # method spellings (createOpenCode et al) no longer exist in ts-sdk/ts-cli.
@@ -266,7 +250,7 @@ case "${GROUP}/${SUB}" in
 
   agents/activate)
     step "agents activate (no real grant code; deterministic 404)"
-    assert_fail 1 "Grant code not found" -- agents activate CI-BOGUS-CODE-0000
+    assert_fail 1 "HTTP 404" -- agents activate CI-BOGUS-CODE-0000
     ;;
 
   agents/routines)
@@ -282,7 +266,7 @@ case "${GROUP}/${SUB}" in
     # sweep cleans up hypercli-ci-lifecycle-* orphans from crashed runs.
     NAME="hypercli-ci-lifecycle-${LIFECYCLE_SUFFIX:?LIFECYCLE_SUFFIX is required}"
     PREFIX="hypercli-ci-lifecycle"
-    "${CLI[@]}" agents ls --json --dev 2>/dev/null | node -e '
+    "${CLI[@]}" agents ls --json 2>/dev/null | node -e '
       const a = JSON.parse(require("fs").readFileSync(0, "utf8"));
       for (const x of a) {
         const n = x.name || x.display_name || "";
@@ -290,8 +274,8 @@ case "${GROUP}/${SUB}" in
       }
     ' "${PREFIX}" | while read -r OLD_ID OLD_NAME; do
       step "sweep leftover ${OLD_NAME} (${OLD_ID})"
-      "${CLI[@]}" agents stop "${OLD_ID}" --yes --dev || true
-      "${CLI[@]}" agents delete "${OLD_ID}" --yes --dev || true
+      "${CLI[@]}" agents stop "${OLD_ID}" --yes || true
+      "${CLI[@]}" agents delete "${OLD_ID}" --yes || true
     done
 
     # Create (real). The CI account's slot inventory is large-tier; a delete
@@ -300,7 +284,7 @@ case "${GROUP}/${SUB}" in
     ID=""
     CREATE_JSON=""
     for attempt in 1 2 3 4 5 6; do
-      if CREATE_JSON="$("${CLI[@]}" agents create "${NAME}" --runtime opencode --size large --json --dev 2>>/tmp/create.err)"; then
+      if CREATE_JSON="$("${CLI[@]}" agents create "${NAME}" --runtime opencode --size large --json 2>>/tmp/create.err)"; then
         ID="$(printf '%s' "${CREATE_JSON}" | node -e \
           'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).id)')"
       fi
@@ -316,30 +300,30 @@ case "${GROUP}/${SUB}" in
     wait_running "${ID}" 120
 
     step "chat 1/2"
-    "${CLI[@]}" agents chat "${ID}" "Reply with exactly: CI_OK" --timeout 120 --dev
+    "${CLI[@]}" agents chat "${ID}" "Reply with exactly: CI_OK" --timeout 120
 
     step "stop → archive → restore"
-    "${CLI[@]}" agents stop "${ID}" --yes --dev
-    "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 120 --interval 5 --dev
-    "${CLI[@]}" agents archive "${ID}" --dev
+    "${CLI[@]}" agents stop "${ID}" --yes
+    "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 120 --interval 5
+    "${CLI[@]}" agents archive "${ID}"
     # Large-tier storage snapshot/finalize is slow (observed ~73s); wait for
     # the acknowledged archive before restore, which 409s on a pending one.
-    "${CLI[@]}" agents wait "${ID}" --state ARCHIVED --timeout 240 --interval 5 --dev
-    retry_404 "${CLI[@]}" agents restore "${ID}" --dev
+    "${CLI[@]}" agents wait "${ID}" --state ARCHIVED --timeout 240 --interval 5
+    retry_404 "${CLI[@]}" agents restore "${ID}"
     # Restore is async too: storage must finish re-materializing (back to
     # STOPPED) before start, which 409s on a still-restoring agent. The wait
     # polls get agent, so it rides the same post-transition 404 window.
-    retry_404 "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 240 --interval 5 --dev
+    retry_404 "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 240 --interval 5
 
     step "start → chat 2/2"
-    retry_404 "${CLI[@]}" agents start "${ID}" --dev
+    retry_404 "${CLI[@]}" agents start "${ID}"
     wait_running "${ID}" 180
-    "${CLI[@]}" agents chat "${ID}" "Reply with exactly: CI_OK" --timeout 120 --dev
+    "${CLI[@]}" agents chat "${ID}" "Reply with exactly: CI_OK" --timeout 120
 
     step "stop → delete"
-    "${CLI[@]}" agents stop "${ID}" --yes --dev
-    "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 120 --interval 5 --dev || true
-    "${CLI[@]}" agents delete "${ID}" --yes --dev
+    "${CLI[@]}" agents stop "${ID}" --yes
+    "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 120 --interval 5 || true
+    "${CLI[@]}" agents delete "${ID}" --yes
     echo "lifecycle ok: ${NAME} (${ID}) create → start → chat → stop → archive → restore → start → chat → stop → delete"
     ;;
 
@@ -355,10 +339,10 @@ case "${GROUP}/${SUB}" in
 
     cleanup() {
       step "cleanup (best-effort)"
-      [ -z "${RID}" ] || "${CLI[@]}" routines delete "${RID}" --yes --dev || true
+      [ -z "${RID}" ] || "${CLI[@]}" routines delete "${RID}" --yes || true
       if [ -n "${ID}" ]; then
-        "${CLI[@]}" agents stop "${ID}" --yes --dev || true
-        "${CLI[@]}" agents delete "${ID}" --yes --dev || true
+        "${CLI[@]}" agents stop "${ID}" --yes || true
+        "${CLI[@]}" agents delete "${ID}" --yes || true
       fi
     }
     on_exit() {
@@ -376,7 +360,7 @@ case "${GROUP}/${SUB}" in
     trap on_exit EXIT
 
     # Presweep orphans from crashed runs.
-    "${CLI[@]}" agents ls --json --dev 2>/dev/null | node -e '
+    "${CLI[@]}" agents ls --json 2>/dev/null | node -e '
       const a = JSON.parse(require("fs").readFileSync(0, "utf8"));
       for (const x of a) {
         const n = x.name || x.display_name || "";
@@ -384,15 +368,15 @@ case "${GROUP}/${SUB}" in
       }
     ' "${PREFIX}" | while read -r OLD_ID OLD_NAME; do
       step "sweep leftover ${OLD_NAME} (${OLD_ID})"
-      "${CLI[@]}" agents stop "${OLD_ID}" --yes --dev || true
-      "${CLI[@]}" agents delete "${OLD_ID}" --yes --dev || true
+      "${CLI[@]}" agents stop "${OLD_ID}" --yes || true
+      "${CLI[@]}" agents delete "${OLD_ID}" --yes || true
     done
 
     # Create (real). Same 6x/15s retry as agents/lifecycle: slot release after
     # a delete lags, and hostname release is async.
     CREATE_JSON=""
     for attempt in 1 2 3 4 5 6; do
-      if CREATE_JSON="$("${CLI[@]}" agents create "${NAME}" --runtime opencode --size large --json --dev 2>>/tmp/create.err)"; then
+      if CREATE_JSON="$("${CLI[@]}" agents create "${NAME}" --runtime opencode --size large --json 2>>/tmp/create.err)"; then
         ID="$(printf '%s' "${CREATE_JSON}" | node -e \
           'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).id)')"
       fi
@@ -406,12 +390,12 @@ case "${GROUP}/${SUB}" in
 
     # create leaves agents provisioning; wait for STOPPED then start (the raw
     # start immediately after create 409s on storage provisioning).
-    "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 240 --interval 5 --dev
-    "${CLI[@]}" agents start "${ID}" --dev
-    "${CLI[@]}" agents wait "${ID}" --state RUNNING --timeout 180 --interval 5 --dev
+    "${CLI[@]}" agents wait "${ID}" --state STOPPED --timeout 240 --interval 5
+    "${CLI[@]}" agents start "${ID}"
+    "${CLI[@]}" agents wait "${ID}" --state RUNNING --timeout 180 --interval 5
 
     step "chat 1/2 (fresh session)"
-    "${CLI[@]}" agents chat "${ID}" "Reply with exactly: CI_OK" --timeout 120 --json --dev > /tmp/chat1.json
+    "${CLI[@]}" agents chat "${ID}" "Reply with exactly: CI_OK" --timeout 120 --json > /tmp/chat1.json
     SESSION_ID="$(node -e '
       const j = JSON.parse(require("fs").readFileSync("/tmp/chat1.json", "utf8"));
       if (typeof j.session_id !== "string" || j.session_id.length === 0) throw new Error("session_id missing");
@@ -422,7 +406,7 @@ case "${GROUP}/${SUB}" in
     echo "session ${SESSION_ID} (resumed=false)"
 
     step "chat 2/2 (resume with -s)"
-    "${CLI[@]}" agents chat "${ID}" "ping" -s "${SESSION_ID}" --timeout 120 --json --dev > /tmp/chat2.json
+    "${CLI[@]}" agents chat "${ID}" "ping" -s "${SESSION_ID}" --timeout 120 --json > /tmp/chat2.json
     node -e '
       const j = JSON.parse(require("fs").readFileSync("/tmp/chat2.json", "utf8"));
       if (!j.session || j.session.id !== process.argv[1]) throw new Error("session.id mismatch on resume");
@@ -435,7 +419,7 @@ case "${GROUP}/${SUB}" in
     FLAG="/home/node/hyperci-flag-${TOKEN}.txt"
     RUN_AT="$(date -u -d "+90 seconds" +%Y-%m-%dT%H:%M:%SZ)"
     "${CLI[@]}" routines create --run-at "${RUN_AT}" --agent "${ID}" --session "${SESSION_ID}" \
-      --prompt "Create the file ${FLAG} containing exactly ${TOKEN}" --name "${NAME}" --json --dev > /tmp/routine.json
+      --prompt "Create the file ${FLAG} containing exactly ${TOKEN}" --name "${NAME}" --json > /tmp/routine.json
     RID="$(node -e '
       const j = JSON.parse(require("fs").readFileSync("/tmp/routine.json", "utf8"));
       if (typeof j.id !== "string" || j.id.length === 0) throw new Error("routine id missing");
@@ -448,7 +432,7 @@ case "${GROUP}/${SUB}" in
     deadline=$(( $(date +%s) + 480 ))
     fired=0
     while [ "$(date +%s)" -lt "${deadline}" ]; do
-      if got="$("${CLI[@]}" routines get "${RID}" --json --dev 2>/dev/null | node -e '
+      if got="$("${CLI[@]}" routines get "${RID}" --json 2>/dev/null | node -e '
         const j = JSON.parse(require("fs").readFileSync(0, "utf8"));
         process.stdout.write(j.enabled === false && j.next_run_at === null ? "1" : "0");
       ')" && [ "${got}" = "1" ]; then
@@ -463,7 +447,7 @@ case "${GROUP}/${SUB}" in
     step "verify flag file (up to 3 min after fire)"
     deadline=$(( $(date +%s) + 180 ))
     while true; do
-      if "${CLI[@]}" agents exec "${ID}" --dev -- cat "${FLAG}" 2>/dev/null | grep -qF "${TOKEN}"; then
+      if "${CLI[@]}" agents exec "${ID}" -- cat "${FLAG}" 2>/dev/null | grep -qF "${TOKEN}"; then
         echo "flag ok: ${FLAG} contains ${TOKEN}"
         break
       fi
@@ -474,14 +458,14 @@ case "${GROUP}/${SUB}" in
 
   jobs/gpus)
     step "jobs gpus (catalog; count varies on dev)"
-    "${CLI[@]}" jobs gpus --dev | grep -q 'GPU_TYPE'
-    "${CLI[@]}" jobs gpus --json --dev | grep -qF '"gpuType"'
+    "${CLI[@]}" jobs gpus | grep -q 'GPU_TYPE'
+    "${CLI[@]}" jobs gpus --json | grep -qF '"gpuType"'
     ;;
 
   jobs/list|jobs/ls)
     step "jobs ${SUB} (table + json)"
-    "${CLI[@]}" jobs "${SUB}" --dev | grep -q 'ID'
-    "${CLI[@]}" jobs "${SUB}" --json --dev | grep -qF '['
+    "${CLI[@]}" jobs "${SUB}" | grep -q 'ID'
+    "${CLI[@]}" jobs "${SUB}" --json | grep -qF '['
     ;;
 
   jobs/get|jobs/logs)
@@ -492,9 +476,12 @@ case "${GROUP}/${SUB}" in
 
   jobs/create)
     step "jobs create (dry-run positive + usage negatives)"
-    out="$("${CLI[@]}" jobs create --image alpine --dry-run --dev -- echo hi 2>&1)"
-    grep -qF '"image": "alpine"' <<<"${out}"
-    grep -qF '"command": "echo hi"' <<<"${out}"
+    "${CLI[@]}" jobs create --image alpine --dry-run --json -- echo hi | node -e '
+      const preview = JSON.parse(require("fs").readFileSync(0, "utf8"));
+      if (preview.operation !== "jobs create" || preview.dry_run !== true ||
+          preview.executed !== false || preview.argument_count !== 2 || preview.gpu_count !== 1)
+        throw new Error("unexpected GPU job preview");
+    '
     assert_fail 2 "missing '-- CMD...'" -- jobs create --image alpine
     ;;
 
@@ -510,14 +497,14 @@ case "${GROUP}/${SUB}" in
     ;;
 
   jobs/exec)
-    step "jobs exec (unknown-id negative; --dev before --)"
+    step "jobs exec (unknown-id negative; remote command after --)"
     assert_fail 1 "no job in 'hyper jobs list'" -- jobs exec "${NOID}" -- echo hi
     ;;
 
   flow/list)
     step "flow list (table + json)"
-    "${CLI[@]}" flow list --dev | grep -q 'TYPE'
-    "${CLI[@]}" flow list --json --dev | grep -qF '['
+    "${CLI[@]}" flow list | grep -q 'TYPE'
+    "${CLI[@]}" flow list --json | grep -qF '['
     ;;
 
   flow/status)
@@ -534,7 +521,7 @@ case "${GROUP}/${SUB}" in
 
   flow/create)
     step "flow create (dry-run positive + type/prompt validation)"
-    out="$("${CLI[@]}" flow create text-to-image --prompt "ci smoke" --dry-run --dev 2>&1)"
+    out="$("${CLI[@]}" flow create text-to-image --prompt "ci smoke" --dry-run 2>&1)"
     grep -qF '"type": "text-to-image"' <<<"${out}"
     assert_fail 2 "unknown flow type 'bogus-type'" -- flow create bogus-type
     assert_fail 2 "requires --prompt" -- flow create text-to-image
@@ -553,7 +540,7 @@ case "${GROUP}/${SUB}" in
 
   files/get)
     step "files get (404 negative + usage)"
-    assert_fail 1 "failed to get file ${NOID}: 404" -- files get "${NOID}"
+    assert_fail 1 "failed to get file ${NOID}: HTTP 404" -- files get "${NOID}"
     assert_fail 2 "usage: hyper files get" -- files get
     ;;
 
@@ -566,7 +553,7 @@ case "${GROUP}/${SUB}" in
     step "voice clone -> transcribe (checked reference, required live round trip)"
     assert_fail 2 "usage: hyper voice clone" -- voice clone
     assert_fail 2 "usage: hyper voice clone" -- voice clone one two
-    assert_fail 2 "unknown voice command 'bogus'" -- voice bogus
+    assert_fail 2 "unknown command" -- voice bogus
     : "${HYPERCLI_VOICE_REFERENCE_PATH:?Set the checked reference speech fixture path}"
     test -s "${HYPERCLI_VOICE_REFERENCE_PATH}"
     VOICE_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/hypercli-voice-XXXXXXXX")"

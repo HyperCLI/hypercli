@@ -1,7 +1,7 @@
 // Offline harness for the live-tester shell pair vendored in
 // tests/live-lifecycle/{live.sh,lifecycle.sh} (mirrors of the mono's
 // .github/scripts/cli/ copies, which the mono's live workflow still runs).
-// Bash executes the real scripts; `node dist/index.js` inside them resolves
+// Bash executes the real scripts; the relative ./hyper entrypoint resolves
 // to a stateful fake written per run, so the full lifecycle/presweep logic is
 // exercised with zero network, zero secrets, zero real agents.
 
@@ -23,7 +23,7 @@ const old = (state, extra = {}) => ({
   tags: [`agent:${oldId}`], state, ...extra,
 });
 
-// A command-level fake: Bash invokes the real node CLI argv entry point, and
+// A command-level fake: Bash invokes the same executable path as CI, and
 // the fake persists API-like state between invocations. No network or keys.
 const mock = String.raw`
 const fs = require('node:fs');
