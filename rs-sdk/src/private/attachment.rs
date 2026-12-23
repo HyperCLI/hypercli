@@ -145,6 +145,11 @@ pub fn open(
         return Err(invalid());
     }
     let (pk, signature) = audit.signer(&leg.sender)?;
+    if !audit.key_sets.iter().any(|device| {
+        device.public.sig_kid == leg.sender && matches!(device.kind.as_str(), "runner" | "app")
+    }) {
+        return Err(Error::RefusedKeySet);
+    }
     let bytes = ops::decrypt_item_final(
         key,
         context,

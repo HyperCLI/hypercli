@@ -291,6 +291,21 @@ it.each([
   expect(await client.newSession()).toMatchObject({ sessionId: 'session-1' });
 });
 
+it('dispatches sealed attachments separately and drops mixed frames', async () => {
+  const f = await fixture(), client = await f.connect();
+  const plain = vi.fn(), sealed = vi.fn(), updates = vi.fn();
+  client.addAttachmentListener(plain);
+  client.addEncryptedAttachmentListener(sealed);
+  client.addUpdateListener(updates);
+  const event = { type: 'attachment', id: 'pub', sessionId: 's', agentId: 'agent', nativeSessionId: 'n',
+    enc: 'opaque', _meta: { 'com.hypercli/encrypted-leg': { v: 2, epoch: 1, sender: 'host', idx: 0, n: 'nonce' } } };
+  f.peers[0].send(JSON.stringify({ ...event, file: {} }));
+  f.peers[0].send(JSON.stringify(event));
+  await vi.waitFor(() => expect(sealed.mock.calls).toEqual([[event]]));
+  expect(plain).not.toHaveBeenCalled();
+  expect(updates).not.toHaveBeenCalled();
+});
+
 it('binds a negotiated opening notice to exactly the following matching native chunk', async () => {
   const f = await fixture(), client = await f.connect({ transport: 'proxy', openingChunks: true });
   expect(f.urls[0].searchParams.get('opening_chunks')).toBe('1');

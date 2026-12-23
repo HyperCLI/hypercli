@@ -34,7 +34,7 @@ function row(kind: 'user' | 'final' | 'delta' | 'backend', seq: number, content?
 function fixture() {
   const page = { items: [row('backend', 3), row('final', 2), row('user', 1)],
     headSeq: 7, nextCursor: 'opaque+/=', hasMore: true, importOutcome: null };
-  const context = { sessionId, holder, pins: p.newView(), roster: [owner, runner].map(k => ({ ...k, revoked_at: null as string | null })),
+  const context = { sessionId, holder, pins: p.newView(), roster: [owner, runner].map(k => ({ ...k, kind: k === runner ? 'runner' : 'cli', revoked_at: null as string | null })),
     bag: { sessionId, enc_v: 2 as const, epoch: 2, enc_pk: p.b64encode(key.pk), stanzas: [{ ...stanza }] } };
   return { page, context };
 }
@@ -53,6 +53,7 @@ it('verifies standalone signed attachments without reusing native message identi
     expect(() => read({ ...event, [field]: 'other' })).toThrow();
   }
   expect(() => read(content)).toThrow();
+  expect(() => read(p.sealAttachment(key, holder, sessionId, 'agent', 2, 5, content))).toThrow('host signer');
   expect(() => read({ ...event, _meta: { [p.LEG_META_KEY]: { ...event._meta[p.LEG_META_KEY], sender: 'backend0' } } })).toThrow();
 });
 

@@ -8,7 +8,7 @@ import { LEG_META_KEY, RecordClass, type IdentityHalf, type LegRecord } from './
 import { getCodec, type EpochKey } from './record.js';
 import { accepts, type PinnedView } from './view.js';
 
-type Signer = KeySetPublic & { revoked_at: string | null };
+type Signer = KeySetPublic & { revoked_at: string | null; kind?: string };
 export interface HistoryContext {
   sessionId: string;
   holder: KeySetPrivate;
@@ -161,6 +161,7 @@ export function openAttachment(frame: EncryptedSessionAttachment, key: EpochKey,
       Object.keys(frame._meta).length !== 1 || typeof frame.enc !== 'string' || leg.epoch !== bag.epoch ||
       leg.sender === 'backend0') throw new Error('Invalid private attachment frame');
   const author = signer(roster, leg.sender);
+  if (author.kind !== 'runner' && author.kind !== 'app') throw new Error('Expected a registered host signer');
   const opened = getCodec(2).open(key, {
     sessionUuid: hexToBytes(sessionId.replaceAll('-', '')), wireSessionId: sessionId, leg,
     identity: attachmentIdentity(sessionId, frame.agentId), recordClass: RecordClass.AgentUpdate,
