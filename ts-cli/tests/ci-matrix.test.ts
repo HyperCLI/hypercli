@@ -106,6 +106,14 @@ const isBareGroupHelp = (smoke: Smoke) =>
   smoke.argv.length === 1 && smoke.argv[0] === '--help';
 
 describe('ci-matrix.json structure', () => {
+  it.each([
+    ['agents', 'agents.chat.private'],
+    ['private-keys', 'private-keys'],
+    ['private-keys', 'private-keys-v2'],
+  ])('selects the private-session suite for %s: %s', (group, suite) => {
+    expect(manifest.groups[group].tests).toContain(suite);
+  });
+
   it('omits shared workspaces from dispatch, help groups and smoke coverage', () => {
     expect(findGroup('workspaces')).toBeUndefined();
     expect(GROUPS.map((group) => group.name)).not.toContain('workspaces');

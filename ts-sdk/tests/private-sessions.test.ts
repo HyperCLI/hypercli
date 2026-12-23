@@ -1,4 +1,6 @@
+import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import pkg from "../package.json" with { type: "json" };
 
 import {
   b64decode, b64encode, hexToBytes, bytesToHex, concat, be32, be64, u16be,
@@ -58,6 +60,14 @@ const WIRE = "golden-wire-session";
 function seededKey(sig: Uint8Array, wrap: Uint8Array): KeySetPrivate {
   return { sig_sk: new Uint8Array(sig), wrap_sk: new Uint8Array(wrap) };
 }
+
+it("selects every private-session suite in the offline SDK test command", () => {
+  const suites = readdirSync(new URL(".", import.meta.url))
+    .filter(name => name.startsWith("private-sessions") && name.endsWith(".test.ts"))
+    .map(name => `tests/${name}`);
+  const selected = pkg.scripts.test.split(/\s+/);
+  expect(suites.filter(file => !selected.includes(file))).toEqual([]);
+});
 
 describe("strict canonical base64url", () => {
   it("round-trips canonical values", () => {
