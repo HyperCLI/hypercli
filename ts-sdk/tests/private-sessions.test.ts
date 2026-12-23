@@ -3,20 +3,20 @@ import { describe, expect, it } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 
 import {
-  b64decode, b64encode, hexToBytes, bytesToHex, concat, be32, be64, u16be,
-  LEG_META_KEY, LegRecord, RecordClass, IdentityHalf, recordAadV2, wrapAad,
+  b64decode, b64encode, hexToBytes, bytesToHex, concat,
+  LegRecord, RecordClass, IdentityHalf, recordAadV2, wrapAad,
   getCodec, versions, UnsupportedVersionError,
-  generateKeySet, keySetPublic, kid, birationalSafe, checkGeneratedPair,
+  generateKeySet, keySetPublic, birationalSafe, checkGeneratedPair,
   verifyStrict, sign, validatePublicKeySet, isLowOrderX25519,
   encap, decap, sealBase, openBase,
   pairingSide, verifyPeer, shared, sasCode, SasError,
   exchangeLine, ceremonySas, sasDigits, admissionMessage,
   deriveKeyPair, keySchedule,
   newView, observeP0, addMember, accepts, GenerationRegressionError,
-  wrapSessionKey, unwrapSessionKey, confirmEpochKey, verifyStanza, stanzaBytes, Stanza,
-  KeySetPrivate, epochKeyFromSk, epochPkOf,
+  wrapSessionKey, unwrapSessionKey, confirmEpochKey, verifyStanza, Stanza,
+  keySetFromSeeds, epochKeyFromSk, epochPkOf, mintEpochKey,
 } from "../src/private/index.js";
-import { ed25519, x25519, edwardsToMontgomery } from "@noble/curves/ed25519.js";
+import { ed25519, edwardsToMontgomery } from "@noble/curves/ed25519.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
 // The canonical golden fixtures — the SAME file the Rust crate reads.
@@ -47,18 +47,15 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const GROUPED = new RegExp(`^[${ALPHABET}]{4}-[${ALPHABET}]{4}$`);
 
 const SESSION_UUID = hexToBytes("000102030405060708090a0b0c0d0e0f");
-const WRAPPER_SEED = new Uint8Array(32).fill(0x11);
-const WRAPPER_WRAP_SEED = new Uint8Array(32).fill(0x12);
-const RECIPIENT_SEED = new Uint8Array(32).fill(0x13);
-const RECIPIENT_WRAP_SEED = new Uint8Array(32).fill(0x14);
 const EPOCH_SK = hexToBytes(
   "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
 );
 const EPOCH_KEY = epochKeyFromSk(EPOCH_SK);
 const WIRE = "golden-wire-session";
 
-function seededKey(sig: Uint8Array, wrap: Uint8Array): KeySetPrivate {
-  return { sig_sk: new Uint8Array(sig), wrap_sk: new Uint8Array(wrap) };
+function fixtureKey(name: keyof typeof FIXTURE.keys) {
+  const { seed_sig, seed_wrap } = FIXTURE.keys[name];
+  return keySetFromSeeds(hexToBytes(seed_sig), hexToBytes(seed_wrap));
 }
 
 it("selects every private-session suite in the offline SDK test command", () => {
@@ -89,23 +86,22 @@ describe("strict canonical base64url", () => {
 
 describe("the golden fixtures are byte-identical with the crate", () => {
   it("the key sets and the epoch keypair", () => {
-    const sender = keySetPublic(seededKey(hexToBytes(FIXTURE.keys.sender.seed_sig),
-                                           hexToBytes(FIXTURE.keys.sender.seed_wrap)));
+    expect(FIXTURE.version).toBe(2);
+    expect(FIXTURE.wire_session_id).toBe(WIRE);
+    expect(b64decode(FIXTURE.epoch_key.sk)).toEqual(EPOCH_SK);
+    expect(() => confirmEpochKey(b64decode(FIXTURE.epoch_key.sk), b64decode(FIXTURE.epoch_key.pk))).not.toThrow();
+    const sender = keySetPublic(fixtureKey("sender"));
     expect(sender).toEqual(FIXTURE.keys.sender.public);
-    const recipient = keySetPublic(seededKey(hexToBytes(FIXTURE.keys.recipient.seed_sig),
-                                             hexToBytes(FIXTURE.keys.recipient.seed_wrap)));
+    const recipient = keySetPublic(fixtureKey("recipient"));
     expect(recipient).toEqual(FIXTURE.keys.recipient.public);
     // The pinned sk derives the pinned pk (the pk↔sk check passes).
     expect(b64encode(epochPkOf(EPOCH_SK))).toBe(FIXTURE.epoch_key.pk);
   });
   it("the bag stanza wraps the session sk, and the wrap AAD", () => {
-    const sender = keySetPublic(seededKey(hexToBytes(FIXTURE.keys.sender.seed_sig),
-                                           hexToBytes(FIXTURE.keys.sender.seed_wrap)));
-    const recipient = keySetPublic(seededKey(hexToBytes(FIXTURE.keys.recipient.seed_sig),
-                                             hexToBytes(FIXTURE.keys.recipient.seed_wrap)));
+    const sender = fixtureKey("sender");
+    const recipient = keySetPublic(fixtureKey("recipient"));
     const stanza = wrapSessionKey(
-      seededKey(hexToBytes(FIXTURE.keys.sender.seed_sig), hexToBytes(FIXTURE.keys.sender.seed_wrap)),
-      sender.sig_kid, recipient, SESSION_UUID, 1, EPOCH_SK, 1_700_000_000,
+      sender, keySetPublic(sender).sig_kid, recipient, SESSION_UUID, 1, EPOCH_SK, 1_700_000_000,
       hexToBytes("2121212121212121212121212121212121212121212121212121212121212121"),
     );
     expect(stanza).toEqual(FIXTURE.bag.stanza);
@@ -114,8 +110,7 @@ describe("the golden fixtures are byte-identical with the crate", () => {
   });
   it("all four record vectors, their AADs, and their signatures", () => {
     const codec = getCodec(2);
-    const senderSet = seededKey(hexToBytes(FIXTURE.keys.sender.seed_sig),
-                                 hexToBytes(FIXTURE.keys.sender.seed_wrap));
+    const senderSet = fixtureKey("sender");
     const sender = keySetPublic(senderSet);
     const cases: Array<{ name: "delta" | "user_turn" | "item_final" | "backend_row";
                          cls: RecordClass; identity: IdentityHalf; signed: boolean }> = [
@@ -128,6 +123,8 @@ describe("the golden fixtures are byte-identical with the crate", () => {
     ];
     for (const vector of cases) {
       const section = FIXTURE.records[vector.name];
+      expect(section, vector.name).toBeDefined();
+      expect(section.sealed.leg.v).toBe(2);
       const senderKid = vector.name === "backend_row" ? "backend0" : sender.sig_kid;
       const sealed = codec.seal(EPOCH_KEY, {
         sessionUuid: SESSION_UUID, wireSessionId: WIRE, epoch: 1,
@@ -143,16 +140,18 @@ describe("the golden fixtures are byte-identical with the crate", () => {
         senderKidBytes: b64decode(senderKid), nonce: b64decode(sealed.leg.n),
       }))).toBe(section.aad);
       if (vector.signed) {
+        expect(section.signature).toBeDefined();
         // The pinned Ed25519 signature tail: the last 64 body bytes.
         const body = b64decode(sealed.ciphertext);
         expect(bytesToHex(body.subarray(body.length - 64))).toBe(section.signature);
+      } else {
+        expect(section.signature).toBeUndefined();
       }
     }
   });
   it("round-trips through the codec and opens the crate's ciphertexts", () => {
     const codec = getCodec(2);
-    const sender = keySetPublic(seededKey(hexToBytes(FIXTURE.keys.sender.seed_sig),
-                                          hexToBytes(FIXTURE.keys.sender.seed_wrap)));
+    const sender = keySetPublic(fixtureKey("sender"));
     const opened = codec.open(EPOCH_KEY, {
       sessionUuid: SESSION_UUID, wireSessionId: WIRE, leg: FIXTURE.records.user_turn.sealed.leg,
       recordClass: RecordClass.UserTurn, identity: { agentId: "golden-agent" },
@@ -167,14 +166,10 @@ describe("the golden fixtures are byte-identical with the crate", () => {
     expect(delta.signed).toBe(false);
   });
   it("the stanza signature verifies and the bag opens cross-stack", () => {
-    const sender = keySetPublic(seededKey(hexToBytes(FIXTURE.keys.sender.seed_sig),
-                                         hexToBytes(FIXTURE.keys.sender.seed_wrap)));
+    const sender = keySetPublic(fixtureKey("sender"));
     verifyStanza(b64decode(sender.sig_pk), SESSION_UUID, 1, b64decode(FIXTURE.keys.recipient.public.wrap_kid),
                  FIXTURE.bag.stanza);
-    const sk = unwrapSessionKey(FIXTURE.bag.stanza,
-                                seededKey(hexToBytes(FIXTURE.keys.recipient.seed_sig),
-                                          hexToBytes(FIXTURE.keys.recipient.seed_wrap)),
-                                SESSION_UUID, 1);
+    const sk = unwrapSessionKey(FIXTURE.bag.stanza, fixtureKey("recipient"), SESSION_UUID, 1);
     expect(bytesToHex(sk)).toBe(bytesToHex(EPOCH_SK));
     // The pk↔sk check at bag open (wired in every stack).
     confirmEpochKey(sk, b64decode(FIXTURE.epoch_key.pk));
@@ -429,13 +424,79 @@ describe("F13 — the p0_generation monotonicity fence", () => {
   });
 });
 
+describe("v2 epoch keys and records", () => {
+  it("derives and confirms the minted public key and rejects a mismatch", () => {
+    const key = mintEpochKey();
+    expect(epochPkOf(key.sk)).toEqual(key.pk);
+    expect(() => confirmEpochKey(key.sk, key.pk)).not.toThrow();
+    const wrong = new Uint8Array(key.pk);
+    wrong[0] ^= 1;
+    expect(() => confirmEpochKey(key.sk, wrong)).toThrow();
+  });
+
+  it("wraps a fresh epoch private key in a fixed-size stanza and confirms it after open", () => {
+    const key = mintEpochKey();
+    const wrapper = generateKeySet();
+    const recipient = generateKeySet();
+    const stanza = wrapSessionKey(wrapper, keySetPublic(wrapper).sig_kid, keySetPublic(recipient),
+      SESSION_UUID, 1, key.sk, 1_700_000_000);
+    expect(b64decode(stanza.enc)).toHaveLength(32);
+    expect(b64decode(stanza.ct)).toHaveLength(48);
+    const sk = unwrapSessionKey(stanza, recipient, SESSION_UUID, 1);
+    expect(sk).toEqual(key.sk);
+    expect(() => confirmEpochKey(sk, key.pk)).not.toThrow();
+  });
+
+  it("uses the supplied wire nonce and opens an unsigned delta", () => {
+    const key = mintEpochKey();
+    const codec = getCodec(2);
+    const seed = { nonce: new Uint8Array(24).fill(0x41), ikmE: new Uint8Array(32).fill(0x42) };
+    const context = {
+      sessionUuid: SESSION_UUID, wireSessionId: WIRE, recordClass: RecordClass.AgentUpdate, identity: {},
+    };
+    const plaintext = new TextEncoder().encode("delta bytes");
+    const sealed = codec.seal(key, {
+      ...context, epoch: 1, senderKid: keySetPublic(generateKeySet()).sig_kid, idx: 1,
+      signature: { kind: "unsigned" }, seed,
+    }, plaintext);
+    expect(sealed.leg.v).toBe(2);
+    expect(sealed.leg.n).toBe(b64encode(seed.nonce));
+    const body = b64decode(sealed.ciphertext);
+    expect(body).toHaveLength(32 + plaintext.length + 16);
+    const opened = codec.open(key, { ...context, leg: sealed.leg }, body);
+    expect(opened.plaintext).toEqual(plaintext);
+    expect(opened.signed).toBe(false);
+  });
+
+  it("verifies the signature on a signed user turn and rejects a modified signature", () => {
+    const key = mintEpochKey();
+    const codec = getCodec(2);
+    const sender = generateKeySet();
+    const senderPublic = keySetPublic(sender);
+    const context = {
+      sessionUuid: SESSION_UUID, wireSessionId: WIRE, recordClass: RecordClass.UserTurn, identity: {},
+    };
+    const plaintext = new TextEncoder().encode("the signed user turn");
+    const sealed = codec.seal(key, {
+      ...context, epoch: 1, senderKid: senderPublic.sig_kid, idx: 1,
+      signature: { kind: "signed", sigSk: sender.sig_sk },
+    }, plaintext);
+    const body = b64decode(sealed.ciphertext);
+    expect(body).toHaveLength(32 + plaintext.length + 16 + 64);
+    const input = { ...context, leg: sealed.leg };
+    const sigPk = b64decode(senderPublic.sig_pk);
+    expect(codec.open(key, input, body, sigPk).signed).toBe(true);
+    body[body.length - 1] ^= 1;
+    expect(() => codec.open(key, input, body, sigPk)).toThrow();
+  });
+});
+
 describe("the decoder registry", () => {
   it("walks exactly v2; the v1 decoder is dropped, not retained", () => {
     expect(versions()).toEqual([2]);
     expect(getCodec(2).version).toBe(2);
-    // The owner's drop ruling: a v:1 record hits the explicit refusal —
-    // never a decode.
     expect(() => getCodec(1)).toThrow(UnsupportedVersionError);
+    expect(() => getCodec(1)).toThrow("unsupported encryption version 1");
     expect(() => getCodec(99)).toThrow(UnsupportedVersionError);
   });
   it("the wrapper strictness: a non-24-byte nonce is rejected on seal", () => {

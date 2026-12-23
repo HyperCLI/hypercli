@@ -1,9 +1,8 @@
 /**
  * The private-sessions crypto module (the second supported implementation,
  * held to byte-identical interop with the Rust core by the golden
- * fixtures). The Node zeroization honesty: zeroization is best-effort —
- * the DEK necessarily passes through JS in this stack (a local,
- * user-owned process; stated, accepted).
+ * fixtures). The epoch private key passes through JavaScript in the
+ * user's local process, so zeroization is best-effort.
  */
 
 export * from "./b64.js";

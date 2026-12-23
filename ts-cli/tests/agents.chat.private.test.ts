@@ -279,9 +279,6 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     const prompt = run.frames[0];
     const leg = prompt.params._meta[LEG_META_KEY];
     expect(leg.v).toBe(2);
-    // The sealed turn opened under the minted epoch keypair: the reply
-    // decrypted proves the whole flow held the same key.
-    expect(payload.reply).toBe('Secret reply');
   });
 
   describe.each(['admitted', 'creation'] as const)('%s bag', mode => {

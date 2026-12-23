@@ -174,7 +174,7 @@ export function sessionUuidBytes(sessionId: string): Uint8Array {
   return bytes;
 }
 
-/** The explicit not-admitted state: honest, never auto-admission. */
+/** Report missing admission when the session cannot be opened by this device. */
 export class PrivateNotAdmittedError extends Error {
   constructor(detail: string) {
     super(
@@ -203,7 +203,7 @@ export interface RosterRow {
  * is never trusted — the recomputed kid must match; the sender's Ed25519
  * key resolves the signature; unresolvable kids fail loud. */
 function resolveSender(roster: RosterRow[], kid: string):
-    { sender?: { kind: string; label: string; revoked: boolean }; sigPk?: Uint8Array } {
+    { sender: NonNullable<OpenedUpdate['sender']>; sigPk: Uint8Array } | undefined {
   for (const row of roster) {
     if (row.sig_kid !== kid) continue;
     const sigPk = b64decode(row.sig_pk);
@@ -218,7 +218,7 @@ function resolveSender(roster: RosterRow[], kid: string):
       sigPk,
     };
   }
-  return {};
+  return undefined;
 }
 
 /** One decrypted legged update: the content, the signature state, and the
@@ -262,11 +262,6 @@ export class PrivateChatLane {
       key, custody.keySet.sig_sk, sessionUuid, roster);
   }
 
-  /** The epoch public key (the served/uploaded half). */
-  get epochPk(): Uint8Array {
-    return this.key.pk;
-  }
-
   /** Seal one user turn — SIGNED by this custody's Ed25519 half (the
    * user-turn final granularity): the prompt blocks become one record body
    * + the leg record the caller stamps under `_meta`. */
@@ -303,8 +298,9 @@ export class PrivateChatLane {
     if (typeof update.agentId === 'string') identity.agentId = update.agentId;
     const codec = getCodec(leg.v);
     const body = b64decode(enc);
-    const { sender, sigPk } = resolveSender(this.roster, leg.sender);
-    if (sigPk !== undefined) {
+    const resolved = resolveSender(this.roster, leg.sender);
+    if (resolved !== undefined) {
+      const { sender, sigPk } = resolved;
       // The resolved lane: try the SIGNED expectation first. An unsigned
       // delta fails the signature slice and falls to the unsigned parse;
       // a genuinely signed body can never open unsigned (the tail breaks
@@ -324,11 +320,6 @@ export class PrivateChatLane {
       }
       const content = JSON.parse(new TextDecoder().decode(opened.plaintext));
       if (!opened.signed) return { content, signed: false };
-      if (sender === undefined) {
-        // The signature verified but the roster renders nothing — the loud
-        // state ("unverified, unknown signer"), never a silent skip.
-        return { content, signed: true, unresolved: true };
-      }
       return { content, signed: true, sender };
     }
     // No resolvable signer key: the unsigned expectation. A body carrying

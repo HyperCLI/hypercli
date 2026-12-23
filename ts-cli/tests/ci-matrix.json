@@ -60,6 +60,7 @@
         "agents",
         "agents.chat",
         "agents.chat.acp",
+        "agents.chat.private",
         "agents.logs",
         "captured-logs",
         "agent-login"
@@ -835,7 +836,8 @@
     "private-keys": {
       "tests": [
         "ci-matrix",
-        "private-keys"
+        "private-keys",
+        "private-keys-v2"
       ],
       "windows": true,
       "smokes": [

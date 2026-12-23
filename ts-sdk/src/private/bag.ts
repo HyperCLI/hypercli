@@ -1,5 +1,5 @@
 /**
- * The key bag: per-session per-epoch DEKs, one single-shot HPKE stanza per
+ * The key bag wraps the session epoch's private key in one HPKE stanza per
  * authorized recipient, every stanza signed (the stanza-bytes signature —
  * `0x01 ‖ recipient_kid ‖ kem ‖ enc ‖ ct` — byte-identical with the
  * crate's canonical encoding). The TS module is the cross-stack testing

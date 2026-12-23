@@ -1,7 +1,6 @@
 /**
- * The version→decoder registry and the v2 record codec (the current
- * codec): the per-(session,epoch) X25519 keypair replaces the DEK as the
- * content-encryption root; each record is per-record DHKEM(X25519) base
+ * The version→decoder registry and the v2 record codec. Each session
+ * epoch has an X25519 keypair. Each record uses DHKEM(X25519) base
  * mode, ephemeral-static to the epoch public key, with XChaCha20-Poly1305
  * keyed by the HPKE schedule and the WIRE `n` AS THE NONCE (a labelled
  * PRIVATE composition, never presented as RFC 9180 — the duplicate-`n`
@@ -15,9 +14,7 @@
  * Sealing needs only the epoch pk (the write-only lane); opening needs
  * the sk. Sealing is not access.
  *
- * The v1 decoder is DROPPED (the owner's ruling — never decode-only):
- * getCodec(1) is the explicit unsupported state, so any un-purged dev
- * row carrying a v:1 leg record is honestly distinguishable.
+ * The registry serves only v2. getCodec(1) throws UnsupportedVersionError.
  */
 
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";

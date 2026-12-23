@@ -1,13 +1,6 @@
 /**
- * The v2 red batch for `hyper private-keys` (RED on the current code):
- * the CLI becomes a FULL member — the wrap-first verb (mint the
- * per-(session,epoch) keypair on key_missing, upload the epoch pk, wrap
- * the session sk for self), the creation-capable copy (the "CLI never
- * admits itself" era ends: a capable creator self-admits at creation),
- * and the rotate/upload port (every new-epoch write carries the pk).
- *
- * Mock seam: the same vi.fn keychain the account suite uses — nothing
- * touches the network.
+ * Offline v2 coverage for first wrap, rotation, creation guidance and
+ * sender verification. The keychain is mocked; keys and records are real.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,7 +93,7 @@ describe('the wrap-first verb (the first wrap under B11\'s bootstrap allowance)'
   });
 });
 
-describe('the rotate port', () => {
+describe('rotate', () => {
   it('mints the next-epoch keypair and uploads its pk with the re-key', async () => {
     const { custody } = ensurePrivateCustody(custodyPath());
     const uuid = sessionUuidBytes(SESSION);
@@ -119,8 +112,8 @@ describe('the rotate port', () => {
   });
 });
 
-describe('the creation-capable copy', () => {
-  it('ends the "CLI never admits itself" era', () => {
+describe('admission guidance', () => {
+  it('explains when a creator can self-admit', () => {
     expect(PrivateNotAdmittedError, 'the honest not-admitted state still exists').toBeDefined();
     const message = new PrivateNotAdmittedError('no stanza for this key').message;
     expect(message).not.toContain('never admits itself');
@@ -128,12 +121,7 @@ describe('the creation-capable copy', () => {
   });
 });
 
-describe('the verify lane surfaces the resolved sender (the signature-resolution ruling)', () => {
-  // The v2 lane shape: PrivateChatLane.open(sessionId, custody, bag,
-  // roster) — the roster (the audit view's rows) is the sender-resolution
-  // lane the signed rows verify against. On the current code the factory
-  // takes three arguments and the v2 record codecs do not exist: that
-  // missing-API failure is the legitimate red shape for this block.
+describe('sender verification against the served roster', () => {
   it('resolves kid→row for signed rows and renders the reserved stream unsigned', async () => {
     const { custody } = ensurePrivateCustody(custodyPath());
     const rows = [{ ...custody.public, key_set_id: '77777777-7777-4777-8777-777777777777', kind: 'cli', label: 'laptop', revoked_at: null }];
