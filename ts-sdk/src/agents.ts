@@ -1345,9 +1345,6 @@ function buildBuzzLaunchEnv(
     BUZZ_ACP_AGENT_COMMAND: harness.command,
     BUZZ_ACP_AGENT_ARGS: harness.args.join(','),
   };
-  if (runtime === 'claude-code') {
-    env.CLAUDE_CODE_EXECUTABLE = '/opt/hypercli/bin/claude';
-  }
   if (buzz.rustLog) env.RUST_LOG = buzz.rustLog;
   const optional: Record<string, string | undefined | null> = {
     BUZZ_ACP_MODEL: buzz.model,

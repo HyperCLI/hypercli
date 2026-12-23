@@ -215,6 +215,9 @@ with open({executable!r}, "rb") as binary:
     result = run_json(image, ["python3", "-c", source, f"{cli}-initialize",
                               json.dumps([executable])])
     assert result == {"initialized": cli}, result
+    host = run_json(image, ["python3", "-c", source, "initialize",
+                            json.dumps(["/usr/local/bin/hyper-acp", "--agent-command", executable])])
+    assert host["initialize"]["agentInfo"]["name"] == "hyper-acp", host
 
 
 def assert_runtime_auth_wrapper(

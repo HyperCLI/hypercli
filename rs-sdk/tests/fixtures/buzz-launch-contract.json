@@ -60,7 +60,7 @@
       "stock_agent_command": "claude",
       "agent_command": "/opt/hypercli/bin/claude",
       "agent_args": "",
-      "claude_code_executable": "/opt/hypercli/bin/claude",
+      "claude_code_executable": null,
       "env": {}
     },
     "goose": {

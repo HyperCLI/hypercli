@@ -125,6 +125,35 @@ def scanned_sources() -> list[tuple[str, str]]:
 
 
 class ProbeContractTests(unittest.TestCase):
+    def test_native_buzz_fixture_matches_image_contract(self):
+        fixture = ROOT.parents[1] / "rs-sdk/tests/fixtures/buzz-launch-contract.json"
+        for runtime, cli in (("claude-code", "claude"), ("codex", "codex")):
+            path = f"/opt/hypercli/bin/{cli}"
+            expected = {"uid": 1000, "env": {
+                "BUZZ_ACP_AGENT_COMMAND": path, "BUZZ_ACP_AGENT_ARGS": ""},
+                "executables": {"/usr/local/bin/hyper-acp": True, path: True}}
+            with self.subTest(runtime=runtime), \
+                    patch.dict("os.environ", HYPERCLI_TEST_LAUNCH_CONTRACT=str(fixture)), \
+                    patch.object(testlib, "run_python", return_value=expected), \
+                    patch.object(testlib, "run"):
+                testlib.assert_buzz_launch_contract("fixture", runtime=runtime)
+
+    def test_handshake_does_not_hide_failed_exit(self):
+        child = """
+import sys
+sys.stdin.readline()
+print('{"id":1,"result":{"userAgent":"fixture"}}', flush=True)
+sys.stdin.readline()
+sys.exit(42)
+"""
+        result = subprocess.run([
+            sys.executable, str(ROOT / "native_acp_setup.py"), "codex-initialize",
+            json.dumps([sys.executable, "-c", child]),
+        ], capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("status 42", result.stderr)
+        self.assertFalse(result.stdout)
+
     def test_native_image_commands(self):
         for cli in ("claude", "codex"):
             with self.subTest(cli=cli):

@@ -70,6 +70,11 @@ def test_goose_uses_injected_runtime_key_and_has_no_destructive_logout():
         agent.auth.logout()
 
 
+@pytest.mark.parametrize("runtime,cli", [("codex", "codex"), ("claude-code", "claude")])
+def test_native_auth_uses_stock_cli(runtime, cli):
+    assert RuntimeAuthClient._COMMANDS[runtime]["agent"] == (cli,)
+
+
 def test_codex_auth_methods_use_native_login_without_probe():
     agent = Agent.from_dict(_agent_payload("codex"))
     agent._deployments = Mock()

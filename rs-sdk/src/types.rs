@@ -1453,12 +1453,6 @@ impl BuzzLaunchConfig {
         request
             .env
             .insert("BUZZ_ACP_AGENT_ARGS".to_owned(), agent_args.to_owned());
-        if request.runtime == ManagedRuntime::ClaudeCode {
-            request.env.insert(
-                "CLAUDE_CODE_EXECUTABLE".to_owned(),
-                "/opt/hypercli/bin/claude".to_owned(),
-            );
-        }
         // HYPER_ACP_WS_URL is NOT minted here: HyperCliClient::create_deployment
         // derives it from the client's configured agents base
         // (crate::config::default_hyper_acp_ws_url, ts `defaultHyperAcpWsUrl`
@@ -4082,7 +4076,7 @@ mod tests {
     }
 
     #[test]
-    fn buzz_launch_rederives_claude_executable_inside_the_image() {
+    fn buzz_launch_strips_host_claude_override_inside_the_image() {
         let mut request = CreateDeploymentRequest::new(ManagedRuntime::ClaudeCode);
         request.env.insert(
             "CLAUDE_CODE_EXECUTABLE".to_owned(),
@@ -4092,10 +4086,8 @@ mod tests {
 
         buzz.apply_to(&mut request).unwrap();
 
-        assert_eq!(
-            request.env["CLAUDE_CODE_EXECUTABLE"],
-            "/opt/hypercli/bin/claude"
-        );
+        assert!(!request.env.contains_key("CLAUDE_CODE_EXECUTABLE"));
+        assert_eq!(request.env["BUZZ_ACP_AGENT_COMMAND"], "/opt/hypercli/bin/claude");
     }
 
     #[test]

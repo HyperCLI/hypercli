@@ -99,14 +99,21 @@ def initialize():
     return result
 
 
+native = home is not None or operation in ("codex-initialize", "claude-initialize")
 try:
-    print(json.dumps(initialize()))
+    result = initialize()
 finally:
-    child.stdin.close()
+    if native:
+        child.stdin.close()
+    else:
+        child.terminate()
     try:
-        child.wait(timeout=10)
+        child.wait(timeout=10 if home else 5)
     except subprocess.TimeoutExpired:
         child.kill()
         child.wait()
     if home:
         home.cleanup()
+if native and child.returncode:
+    raise RuntimeError(f"native probe exited with status {child.returncode}")
+print(json.dumps(result))
