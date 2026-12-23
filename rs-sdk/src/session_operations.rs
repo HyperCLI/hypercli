@@ -220,6 +220,16 @@ pub struct SessionDeleted {
     pub deleted_at: String,
 }
 
+fn valid_deletion_timestamp(value: &str) -> bool {
+    // Chrono also permits year zero, leap seconds, alternate separators and Unicode minus.
+    value.is_ascii()
+        && !value.starts_with("0000")
+        && value.get(10..11) == Some("T")
+        && value.get(17..19) != Some("60")
+        && !value.ends_with('z')
+        && chrono::DateTime::parse_from_rfc3339(value).is_ok()
+}
+
 impl TryFrom<Record> for SessionDeleted {
     type Error = &'static str;
 
@@ -236,7 +246,7 @@ impl TryFrom<Record> for SessionDeleted {
             || receipt.room_id.as_ref().is_some_and(|room| {
                 room == &receipt.id || canonical_uuid(room).as_ref() != Some(room)
             })
-            || chrono::DateTime::parse_from_rfc3339(&receipt.deleted_at).is_err()
+            || !valid_deletion_timestamp(&receipt.deleted_at)
         {
             return Err("Invalid session deletion receipt");
         }

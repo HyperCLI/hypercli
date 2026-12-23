@@ -1185,7 +1185,7 @@ export interface SessionDeleted {
 }
 
 function validDeletionTimestamp(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
+  if (typeof value !== 'string' || value.startsWith('0000')) return false;
   const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
   if (!match) return false;
   // Round-trip the wall clock without the offset to detect Date's calendar and 24:00 rollover.
