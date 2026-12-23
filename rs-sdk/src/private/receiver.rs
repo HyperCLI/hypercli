@@ -56,41 +56,37 @@ impl ReceiverState {
         }
     }
 
-    /// Apply the receiver rule to an incoming leg record. Errors are the
+    /// Commit an authenticated, validated record. Errors leave positions
+    /// and nonces unchanged. Errors are the
     /// explicit states ([`Error::Replay`], [`Error::DuplicateNonce`],
     /// [`Error::Fenced`], [`Error::Budget`]); acceptance reports gaps.
     pub fn accept(&mut self, leg: &LegRecord) -> Result<Acceptance> {
-        let state = self
-            .senders
-            .entry((leg.epoch, leg.sender.clone()))
-            .or_default();
-        if let Some(high) = state.high_water {
-            if leg.idx <= high {
-                // Lower/equal is replay. A repeated `(epoch, sender, n)`
-                // with a fresh idx is the next check; the classic replay
-                // (same idx) dies here.
-                if leg.idx == high && !state.nonces.insert(leg.nonce()?) {
-                    return Err(Error::DuplicateNonce);
-                }
-                return Err(Error::Replay);
-            }
+        let nonce = leg.nonce()?;
+        let key = (leg.epoch, leg.sender.clone());
+        let previous = self.senders.get(&key);
+        let high = previous.and_then(|state| state.high_water);
+        if high.is_some_and(|idx| leg.idx < idx) {
+            return Err(Error::Replay);
         }
-        if !state.nonces.insert(leg.nonce()?) {
-            // A fresh idx with a reused nonce: rejected outright — never
-            // rendered, never a stream-cipher catastrophe in the making.
+        if previous.is_some_and(|state| state.nonces.contains(&nonce)) {
             return Err(Error::DuplicateNonce);
         }
-        let gap = state.high_water.is_some_and(|high| leg.idx > high + 1);
-        state.high_water = Some(leg.idx);
+        if high == Some(leg.idx) {
+            return Err(Error::Replay);
+        }
         if leg.idx >= RECORD_BUDGET {
             return Err(Error::Budget);
         }
         // The cross-epoch fence: an old-epoch record above that epoch's
         // own high-water, arriving after the epoch moved, is fenced —
         // surfaced as blocked, never silently accepted.
-        if leg.epoch < self.current_epoch {
+        if leg.epoch == 0 || leg.epoch != self.current_epoch {
             return Err(Error::Fenced);
         }
+        let gap = high.is_some_and(|idx| leg.idx > idx + 1);
+        let state = self.senders.entry(key).or_default();
+        state.nonces.insert(nonce);
+        state.high_water = Some(leg.idx);
         Ok(if gap {
             Acceptance::Gapped
         } else {
@@ -123,7 +119,7 @@ impl ReceiverState {
     /// Move the epoch (an explicit re-key by a remaining holder;
     /// reconnects and replays never call this).
     pub fn rotate_epoch(&mut self, epoch: u32) {
-        self.current_epoch = epoch;
+        self.current_epoch = self.current_epoch.max(epoch);
     }
 }
 
@@ -140,6 +136,22 @@ mod tests {
             idx,
             n: b64::encode(&nonce),
         }
+    }
+
+    #[test]
+    fn refusals_do_not_consume_positions_or_nonces() {
+        let mut state = ReceiverState::new(1);
+        state.accept(&leg(1, 1, [1; 24])).unwrap();
+        assert!(state.accept(&leg(1, 1, [2; 24])).is_err());
+        state.accept(&leg(1, 2, [2; 24])).unwrap();
+        assert!(state.accept(&leg(1, RECORD_BUDGET, [3; 24])).is_err());
+        state.accept(&leg(1, 3, [3; 24])).unwrap();
+        let next = leg(2, 0, [4; 24]);
+        assert!(matches!(state.accept(&next), Err(Error::Fenced)));
+        state.rotate_epoch(2);
+        state.rotate_epoch(1);
+        assert_eq!(state.current_epoch, 2);
+        state.accept(&next).unwrap();
     }
 
     #[test]

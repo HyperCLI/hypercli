@@ -70,7 +70,7 @@ export const usage = [
   'hyper agents ls [--state X]',
   'hyper agents status <id> [--verbose]',
   'hyper agents wait <id> [--state X] [--timeout S] [--interval S]',
-  'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--private] [--dry-run] [-- CMD [ARGS...]]',
+  'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--private] [--kind host|agent] [--dry-run] [-- CMD [ARGS...]]',
   'hyper agents start <id> [--dry-run]',
   'hyper agents set runtime <id> <runtime> [--dry-run]  (resets the launch image to the runtime default)',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream] [--dry-run]',
@@ -609,6 +609,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     cwd: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
     private: { type: 'boolean', default: false },
+    kind: { type: 'string' },
   });
   if (parsed.help) return printHelp();
   // `hyper agents create <name> [flags] [-- CMD [ARGS...]]` — the argv after
@@ -684,6 +685,11 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const launch = launchOptionsFromCreateFlags(parsed, commandArgv);
   const privateAgent = parsed.values.private === true;
+  const kind = str(parsed, 'kind');
+  if (kind !== undefined && kind !== 'host' && kind !== 'agent') throw new UsageError('--kind must be host or agent');
+  if (kind === 'agent' && !privateAgent) throw new UsageError('--kind agent requires --private');
+  if (privateAgent && !!runner !== !!executor) throw new UsageError('Private Runner and executor must be specified together');
+  if (privateAgent && executor === 'docker' && kind !== 'agent') throw new UsageError('Private Docker requires --kind agent');
   const payload: Record<string, unknown> = {
     name: agentName,
     ...(size ? { size } : {}),
@@ -692,6 +698,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     ...(executor ? { executor } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
     ...(privateAgent ? { private: true } : {}),
+    ...(kind ? { kind } : {}),
     ...launch,
     ...(Object.keys(mergedEnv).length > 0 ? { env: mergedEnv } : {}),
     ...(Object.keys(configBag).length > 0 ? { config: configBag } : {}),
@@ -1916,6 +1923,8 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     // session proxy (/ws/acp) by default; --session awaits native v1 resume
     // inside acpConnect. A refusal fails attachment without a replacement.
     let privateLane: PrivateChatLane | undefined;
+    let signature: 'unsigned' | 'verified' | 'verified-revoked' = 'verified';
+    let gapped = false;
     const acp = await atStage('connect', () =>
       agent.acpConnect({
         ...(cwd !== undefined ? { cwd } : {}),
@@ -1935,6 +1944,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
         ...(sessionName !== undefined ? { sessionId: sessionName } : {}),
         onUpdate: (notification, legMeta) => {
           if (terminalError || terminalPermissionError) return;
+          if (privateAgent && (!privateLane || notification.sessionId !== privateLane.sessionId)) return;
           let update = notification.update as unknown as {
             sessionUpdate?: string;
             content?: unknown;
@@ -1955,7 +1965,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
               }
               let opened;
               try {
-                opened = privateLane.decryptUpdate(legged, update);
+                opened = privateLane.decryptUpdate(legged, update, agent.id);
               } catch (error) {
                 stop(new CliError(`chat: the legged session/update failed to decrypt (${describeFailure(error)})`));
                 return;
@@ -1967,11 +1977,17 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
                 stop(new CliError('chat: a legged session/update names an unresolvable sender (unverified, unknown signer)'));
                 return;
               }
-              if (opened.signed && opened.sender?.revoked) {
-                ctx.output.info('chat: a signed row from a since-revoked key (the signature verifies)');
+              if (opened.gapped) {
+                gapped = true;
+                process.stderr.write('Private update stream has a gap.\n');
+              }
+              if (!opened.signed) signature = 'unsigned';
+              else if (opened.sender?.revoked && signature !== 'unsigned') signature = 'verified-revoked';
+              if (stream) {
+                process.stderr.write(`Private update: ${!opened.signed ? 'unsigned' : opened.sender?.revoked ? 'verified-revoked' : 'verified'}\n`);
               }
               update = opened.content as typeof update;
-            } else if (typeof update.enc === 'string') {
+            } else if (update.enc !== undefined || update.sessionUpdate === 'agent_message_chunk') {
               // P4: a stripped leg record is undecryptable, never plaintext.
               stop(new CliError('chat: a private session/update arrived without its leg record; it is undecryptable, never rendered as plaintext'));
               return;
@@ -2085,6 +2101,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
 
     const payload = {
       reply,
+      ...(privateLane ? { signature, gapped } : {}),
       session_id: sessionId,
       session: { id: sessionId, resumed: sessionResumed },
       runtime,
@@ -2101,7 +2118,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       ctx.output.result(payload, reply === streamedText ? '' : reply);
       return;
     }
-    ctx.output.result(payload, reply);
+    ctx.output.result(payload, privateLane ? `Private reply (${signature})\n${reply}` : reply);
   };
 
   const work = runAll();

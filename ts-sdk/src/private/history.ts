@@ -95,7 +95,7 @@ export function openCurrentEpochKey({ sessionId, bag, holder, pins, roster }: Hi
   }
 }
 
-function legRecord(value: unknown): LegRecord {
+export function legRecord(value: unknown): LegRecord {
   if (!object(value) || Object.keys(value).length !== 5 || value.v !== 2 ||
       typeof value.epoch !== 'number' || typeof value.sender !== 'string' ||
       typeof value.idx !== 'number' || !Number.isSafeInteger(value.idx) || value.idx < 0 ||
@@ -103,7 +103,7 @@ function legRecord(value: unknown): LegRecord {
   return { v: 2, epoch: value.epoch, sender: value.sender, idx: value.idx, n: value.n };
 }
 
-function identity(update: ObjectRow): IdentityHalf {
+export function updateIdentity(update: ObjectRow): IdentityHalf {
   const result: IdentityHalf = {};
   for (const field of ['sessionUpdate', 'messageId', 'toolCallId', 'compactionId', 'agentId'] as const) {
     const value = update[field];
@@ -192,7 +192,7 @@ function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid:
     encoded = prompt[0].text;
   } else {
     if (frame.type !== 'session/update' || !object(params.update)) throw invalid;
-    visible = identity(params.update);
+    visible = updateIdentity(params.update);
     encoded = params.update.enc;
   }
   if (typeof encoded !== 'string') throw invalid;
@@ -211,7 +211,7 @@ function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid:
       if (!Array.isArray(content)) throw invalid;
       return { signature, content };
     }
-    if (!object(content) || JSON.stringify(identity(content)) !== JSON.stringify(visible)) throw invalid;
+    if (!object(content) || JSON.stringify(updateIdentity(content)) !== JSON.stringify(visible)) throw invalid;
     return { signature, content };
   } catch {
     throw invalid;

@@ -231,6 +231,7 @@ export interface RosterRow {
   wrap_kid: string;
   wrap_pk: string;
   kind?: string;
+  agent_id?: string | null;
   label?: string;
   revoked_at?: string | null;
 }
@@ -238,13 +239,15 @@ export interface RosterRow {
 /** The kid→row resolution (the valid() discipline): the row's declared kid
  * is never trusted — the recomputed kid must match; the sender's Ed25519
  * key resolves the signature; unresolvable kids fail loud. */
-function resolveSender(roster: RosterRow[], kid: string):
+function resolveSender(roster: RosterRow[], kid: string, agentId?: string):
     { sender: NonNullable<OpenedUpdate['sender']>; sigPk: Uint8Array } | undefined {
-  for (const row of roster) {
-    if (row.sig_kid !== kid) continue;
+  const rows = roster.filter(row => row.sig_kid === kid);
+  if (rows.length === 1) {
+    const row = rows[0];
+    if (row.kind === 'agent' && (!agentId || row.agent_id !== agentId)) return undefined;
     const sigPk = b64decode(row.sig_pk);
     // The kid recheck: kid(sig_pk) must equal the declared kid.
-    if (private_.kid(sigPk) !== kid) continue;
+    if (private_.kid(sigPk) !== kid) return undefined;
     return {
       sender: {
         kind: row.kind ?? 'unknown',
@@ -260,6 +263,7 @@ function resolveSender(roster: RosterRow[], kid: string):
 /** One decrypted legged update: the content, the signature state, and the
  * resolved sender (a rendering annotation — never a verification gate). */
 export interface OpenedUpdate {
+  gapped?: boolean;
   content: unknown;
   signed: boolean;
   sender?: { kind: string; label: string; revoked: boolean };
@@ -269,6 +273,7 @@ export interface OpenedUpdate {
 /** One unlocked private session: the epoch keypair held in memory for this
  * invocation, plus the served roster the signed rows resolve against. */
 export class PrivateChatLane {
+  private readonly streams = new Map<string, { high: number; nonces: Set<string> }>();
   private constructor(
     readonly sessionId: string,
     readonly epoch: number,
@@ -322,59 +327,43 @@ export class PrivateChatLane {
    * (surfaced, never rendered as verified); the signed item final verifies
    * against the resolved sender key. An unresolvable kid on a signed row
    * fails LOUD — "unverified, unknown signer". */
-  decryptUpdate(leg: private_.LegRecord, update: Record<string, unknown>): OpenedUpdate {
+  decryptUpdate(input: private_.LegRecord, update: Record<string, unknown>, agentId?: string): OpenedUpdate {
+    const leg = private_.legRecord(input);
+    if (leg.epoch !== this.epoch || leg.idx >= 2 ** 20) throw new Error('Invalid live epoch or record index');
+    const previous = this.streams.get(leg.sender);
+    if (previous && (leg.idx <= previous.high || previous.nonces.has(leg.n))) throw new Error('Repeated private update');
     const enc = update.enc;
     if (typeof enc !== 'string') {
       throw new Error('a legged update carries no ciphertext body');
     }
-    const identity: private_.IdentityHalf = {};
-    if (typeof update.sessionUpdate === 'string') identity.kind = update.sessionUpdate;
-    if (typeof update.messageId === 'string') identity.messageId = update.messageId;
-    if (typeof update.toolCallId === 'string') identity.toolCallId = update.toolCallId;
-    if (typeof update.compactionId === 'string') identity.compactionId = update.compactionId;
-    if (typeof update.agentId === 'string') identity.agentId = update.agentId;
+    const identity = private_.updateIdentity(update);
+    if (!identity.kind || (agentId && identity.agentId && identity.agentId !== agentId)) throw new Error('Invalid private update identity');
     const codec = getCodec(leg.v);
     const body = b64decode(enc);
-    const resolved = resolveSender(this.roster, leg.sender);
-    if (resolved !== undefined) {
-      const { sender, sigPk } = resolved;
-      // The resolved lane: try the SIGNED expectation first. An unsigned
-      // delta fails the signature slice and falls to the unsigned parse;
-      // a genuinely signed body can never open unsigned (the tail breaks
-      // the tag) — the two expectations are unambiguous in both
-      // directions, so a failure of both is a genuine decrypt failure.
-      let opened;
-      try {
-        opened = codec.open(this.key, {
-          sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
-          recordClass: RecordClass.AgentUpdate, identity,
-        }, body, sigPk);
-      } catch {
-        opened = codec.open(this.key, {
-          sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
-          recordClass: RecordClass.AgentUpdate, identity,
-        }, body);
-      }
-      const content = JSON.parse(new TextDecoder().decode(opened.plaintext));
-      if (!opened.signed) return { content, signed: false };
-      return { content, signed: true, sender };
-    }
-    // No resolvable signer key: the unsigned expectation. A body carrying
-    // the signature tail fails its tag there — the LOUD unresolvable state
-    // (the forgery signal this feature exists to surface), never a silent
-    // plaintext render.
+    const resolved = resolveSender(this.roster, leg.sender, agentId);
+    const context = { sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
+      recordClass: RecordClass.AgentUpdate, identity };
+    let opened;
+    // Both carriages authenticate the complete body. Only a verified
+    // signature can contribute sender attribution.
     try {
-      const opened = codec.open(this.key, {
-        sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
-        recordClass: RecordClass.AgentUpdate, identity,
-      }, body);
-      const content = JSON.parse(new TextDecoder().decode(opened.plaintext));
-      return { content, signed: false };
+      opened = codec.open(this.key, context, body);
     } catch (error) {
-      if (body.length >= 32 + 16 + 64) {
+      if (!resolved) {
+        if (body.length < 32 + 16 + 64) throw error;
         return { content: null, signed: false, unresolved: true };
       }
-      throw error;
+      opened = codec.open(this.key, context, body, resolved.sigPk);
     }
+    const content = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(opened.plaintext));
+    if (!content || typeof content !== 'object' || Array.isArray(content) ||
+        JSON.stringify(private_.updateIdentity(content)) !== JSON.stringify(identity)) {
+      throw new Error('Invalid private update identity');
+    }
+    const gapped = previous !== undefined && leg.idx > previous.high + 1;
+    const nonces = previous?.nonces ?? new Set<string>();
+    nonces.add(leg.n);
+    this.streams.set(leg.sender, { high: leg.idx, nonces });
+    return { content, signed: opened.signed, sender: opened.signed ? resolved?.sender : undefined, gapped };
   }
 }

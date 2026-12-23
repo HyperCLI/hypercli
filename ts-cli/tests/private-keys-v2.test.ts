@@ -234,6 +234,20 @@ describe('sender verification against the served roster', () => {
     // never a bare kid.
     expect(opened.signed).toBe(true);
     expect(opened.sender).toEqual({ kind: 'cli', label: 'laptop', revoked: false });
+    const update = { enc: sealed.ciphertext, sessionUpdate: 'agent_message_chunk' };
+    expect(() => lane.decryptUpdate(sealed.leg, update)).toThrow();
+    const delta = (epoch: number, idx: number, kind = 'agent_message_chunk') => codec.seal(key, {
+      sessionUuid: uuid, wireSessionId: SESSION, epoch, senderKid: custody.public.sig_kid, idx,
+      recordClass: private_.RecordClass.AgentUpdate, identity: { kind: 'agent_message_chunk' },
+      signature: { kind: 'unsigned' },
+    }, new TextEncoder().encode(JSON.stringify({ sessionUpdate: kind })));
+    const read = (item: ReturnType<typeof delta>) => lane.decryptUpdate(item.leg, { ...update, enc: item.ciphertext });
+    expect(() => read(delta(2, 1))).toThrow();
+    expect(() => read(delta(1, 1, 'tool_call'))).toThrow();
+    const next = delta(1, 1);
+    expect(() => read({ ...next, ciphertext: 'AA' })).toThrow();
+    expect(read(next).signed).toBe(false);
+    expect(read(delta(1, 3)).gapped).toBe(true);
     // The Backend's reserved stream (a non-kid sender name) opens as an
     // unsigned row — never rendered as a verified sender.
     const reserved = codec.seal({ sk: key.sk, pk: key.pk }, {

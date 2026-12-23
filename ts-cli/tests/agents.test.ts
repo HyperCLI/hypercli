@@ -803,6 +803,17 @@ describe('hyper agents create', () => {
     expect(await runErr(ctx, ['create', 'hosted', '--runtime', 'codex', '--cwd', '/remote'])).toBeInstanceOf(UsageError);
   });
 
+  it('requires explicit agent custody for private Docker creation', async () => {
+    const d = createMockDeploymentsApi([agentFixture()]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+    const args = ['create', 'px', '--runtime', 'codex', '--runner-id', ID_A, '--executor', 'docker'];
+    await agents.run(ctx, [...args, '--private', '--kind', 'agent']);
+    expect(d.createAgent).toHaveBeenCalledWith('codex', expect.objectContaining({ private: true, kind: 'agent' }));
+    expect(await runErr(ctx, [...args, '--private'])).toBeInstanceOf(UsageError);
+    expect(await runErr(ctx, [...args, '--kind', 'agent'])).toBeInstanceOf(UsageError);
+    expect(d.createAgent).toHaveBeenCalledTimes(1);
+  });
+
   it('--private rides the creation-only marker and omission sends none', async () => {
     const d = createMockDeploymentsApi([agentFixture()]);
     const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');

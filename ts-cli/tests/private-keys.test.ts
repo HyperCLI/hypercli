@@ -321,8 +321,9 @@ describe('private account and session operations', () => {
     expect(stdout()).not.toMatch(/register/i);
   });
 
-  it('opens a supplied bag and reports only the confirmed public key and epoch', async () => {
+  it.each([true, false])('opens an offline bag (legacy missing ID: %s) and reports only the confirmed public key and epoch', async legacy => {
     const { run, bag } = fixture();
+    if (legacy) Reflect.deleteProperty(bag, 'sessionId');
     await run('open', '--session', session.replaceAll('-', ''), '--bag', JSON.stringify(bag));
     expect(JSON.parse(stdout())).toEqual({ epoch: 1, enc_pk: bag.enc_pk });
   });
@@ -344,13 +345,15 @@ describe('private account and session operations', () => {
     });
   });
 
-  describe.each(['admit', 'rotate'])('%s current bag', verb => {
+  describe.each(['open', 'admit', 'rotate'])('%s current bag', verb => {
     it.each([{ sessionId: otherId }, { epoch: '1' }, { epoch: 2 ** 32 + 1 },
       { state: 'key_missing' }, { state: 'unknown' }, { enc_v: undefined }])('refuses %j before writing', async patch => {
       const { run, bag, keychain } = fixture();
       Object.assign(bag, patch);
       const args = verb === 'admit' ? ['--key-set', otherId] : ['--recipient', ownerId, '--yes'];
-      await expect(run(verb, '--session', session, ...args)).rejects.toThrow();
+      await expect(verb === 'open'
+        ? run(verb, '--session', session.replaceAll('-', ''), '--bag', JSON.stringify(bag))
+        : run(verb, '--session', session, ...args)).rejects.toThrow();
       expect(keychain.putKeybag).not.toHaveBeenCalled();
       expect(stdout()).toBe('');
     });

@@ -567,14 +567,16 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     const { readFileSync } = await import('node:fs');
     const record = JSON.parse(readFileSync(path, 'utf8')) as { sig_sk: string; wrap_sk: string };
-    const bag = JSON.parse(bagText) as { epoch: number; enc_pk?: string; stanzas: private_.Stanza[] };
+    const id = sessionHex.toLowerCase().replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+    const bag = JSON.parse(bagText) as { sessionId?: string; epoch: number; enc_pk?: string; stanzas: private_.Stanza[] };
+    // Older offline exports omit the ID. An explicit ID must always agree.
+    if (bag && typeof bag === 'object' && !('sessionId' in bag)) bag.sessionId = id;
+    KeychainAPI.validateKeybagEnvelope(id, bag);
     const keySet = { sig_sk: b64decode(record.sig_sk), wrap_sk: b64decode(record.wrap_sk) };
     const publicView = keySetPublic(keySet);
     const own = bag.stanzas.find((s) => s.recipient_kid === publicView.wrap_kid);
     if (!own) throw new UsageError('no stanza for this holder (the explicit unpaired state)');
-    const sessionUuid = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) sessionUuid[i] = parseInt(sessionHex.slice(i * 2, i * 2 + 2), 16);
-    const { pk } = openEpochKey(bag, own, keySet, sessionUuid);
+    const { pk } = openEpochKey(bag, own, keySet, sessionUuidBytes(id));
     ctx.output.result({ epoch: bag.epoch, enc_pk: b64encode(pk) },
       `epoch      ${bag.epoch}\nepoch pk   ${b64encode(pk)} (the session key is held in memory only)`);
     return;

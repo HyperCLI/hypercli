@@ -237,6 +237,7 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     expect(run.code, run.stderr).toBe(0);
     const payload = JSON.parse(run.stdout);
     expect(payload.reply).toBe('Secret reply');
+    expect(payload.signature).toBe('unsigned');
     expect(payload.session_id).toBe(SID);
 
     // The prompt frame: one ciphertext block + the five-field leg record,
