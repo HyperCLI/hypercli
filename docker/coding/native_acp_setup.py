@@ -5,6 +5,7 @@ import select
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 
 command = (json.loads(sys.argv[2]) if len(sys.argv) > 2 else
@@ -15,8 +16,15 @@ if operation == "claude-initialize":
                     "--output-format", "stream-json"])
 elif operation == "codex-initialize":
     command.extend(["app-server", "--listen", "stdio://"])
+home = None
+options = {}
+if command[0] == "/usr/local/bin/hyper-acp":
+    home = tempfile.TemporaryDirectory()
+    options = dict(cwd=home.name, env={
+        "HOME": home.name, "PATH": "/opt/hypercli/bin:/usr/local/bin:/usr/bin:/bin",
+    })
 child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, bufsize=0)
+                         stderr=subprocess.DEVNULL, bufsize=0, **options)
 buffer = b""
 
 
@@ -85,7 +93,7 @@ def initialize():
     assert initialized["protocolVersion"] == 1
     result = {"initialize": initialized}
     if operation == "session/new":
-        result["session"] = request(2, "session/new", {"cwd": os.getcwd(), "mcpServers": []})
+        result["session"] = request(2, "session/new", {"cwd": home.name if home else os.getcwd(), "mcpServers": []})
     else:
         assert operation == "initialize"
     return result
@@ -94,9 +102,11 @@ def initialize():
 try:
     print(json.dumps(initialize()))
 finally:
-    child.terminate()
+    child.stdin.close()
     try:
-        child.wait(timeout=5)
+        child.wait(timeout=10)
     except subprocess.TimeoutExpired:
         child.kill()
         child.wait()
+    if home:
+        home.cleanup()
