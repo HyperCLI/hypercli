@@ -259,6 +259,53 @@ function auditRows(row: Record<string, unknown>, field: keyof KeychainAuditView)
   return rows;
 }
 
+function intentString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function intentTimestamp(value: unknown): string {
+  // Check the calendar date separately: Date.parse rolls February 30 into March.
+  // Keep the wire string, including its original offset and sub-millisecond digits.
+  if (typeof value !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) ||
+      new Date(value.slice(0, 10)).getUTCDate() !== Number(value.slice(8, 10))) {
+    throw new Error('Invalid keychain intent timestamp.');
+  }
+  return value;
+}
+
+function isApplicantExchange(value: unknown): value is PairingIntent['exchange_line'] {
+  const line = asRecord(value);
+  const keys = asRecord(line.key_set);
+  return [line.public, line.commitment, keys.sig_kid, keys.sig_pk, keys.wrap_kid, keys.wrap_pk].every(intentString);
+}
+
+function pairingIntentFromWire(data: unknown): PairingIntent {
+  const row = asRecord(data);
+  const { pairing_id, label = null, exchange_line } = row;
+  if (!intentString(pairing_id) || (label !== null && typeof label !== 'string') || !isApplicantExchange(exchange_line)) {
+    throw new Error('Invalid pairing intent.');
+  }
+  return {
+    pairing_id, label, exchange_line,
+    ...('created_at' in row ? { created_at: intentTimestamp(row.created_at) } : {}),
+    ...('announced_at' in row ? { announced_at: intentTimestamp(row.announced_at) } : {}),
+    expires_at: intentTimestamp(row.expires_at),
+  };
+}
+
+function healIntentFromWire(data: unknown): KeychainHealIntentView {
+  const { session_id, asker_sig_kid, created_at, announced_at, expires_at } = asRecord(data);
+  if (!intentString(session_id) || !intentString(asker_sig_kid)) throw new Error('Invalid heal intent.');
+  return {
+    session_id, asker_sig_kid,
+    created_at: intentTimestamp(created_at),
+    announced_at: intentTimestamp(announced_at),
+    expires_at: intentTimestamp(expires_at),
+  };
+}
+
 function inventoryFromWire(data: unknown): KeychainSessionInventoryView {
   const row = asRecord(data);
   if (typeof row.epoch !== 'number' || !Number.isSafeInteger(row.epoch) || !Array.isArray(row.members)) {
@@ -417,28 +464,9 @@ export class KeychainAPI {
         consumed_at: timestampField(entry, 'consumed_at'),
       };
     }) ?? [];
-    const intents = auditRows(row, 'pairing_intents')?.map((item): PairingIntent => {
-      const entry = asRecord(item);
-      return {
-        pairing_id: stringField(entry, 'pairing_id'),
-        label: typeof entry.label === 'string' ? entry.label : null,
-        exchange_line: entry.exchange_line as PairingIntent['exchange_line'],
-        ...('created_at' in entry ? { created_at: stringField(entry, 'created_at') } : {}),
-        ...('announced_at' in entry ? { announced_at: stringField(entry, 'announced_at') } : {}),
-        expires_at: stringField(entry, 'expires_at'),
-      };
-    }) ?? [];
+    const intents = auditRows(row, 'pairing_intents')?.map(pairingIntentFromWire) ?? [];
     const inventories = auditRows(row, 'session_inventories')?.map(inventoryFromWire);
-    const heals = auditRows(row, 'heal_intents')?.map((item): KeychainHealIntentView => {
-      const entry = asRecord(item);
-      return {
-        session_id: stringField(entry, 'session_id'),
-        asker_sig_kid: stringField(entry, 'asker_sig_kid'),
-        created_at: stringField(entry, 'created_at'),
-        announced_at: stringField(entry, 'announced_at'),
-        expires_at: stringField(entry, 'expires_at'),
-      };
-    });
+    const heals = auditRows(row, 'heal_intents')?.map(healIntentFromWire);
     return {
       key_sets: keySets, generations, pairing_admissions: admissions, pairing_intents: intents,
       ...(inventories !== undefined ? { session_inventories: inventories } : {}),
