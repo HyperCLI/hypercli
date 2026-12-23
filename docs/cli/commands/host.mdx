@@ -134,9 +134,10 @@ the command again could repeat its work.
 An agent can also ask for access. It sends a request card for one exact port
 or command to its conversation. The card is a request, not a grant, and it
 runs nothing. Approve it in the desktop app with **Allow once**, decline it,
-or use **Revoke** on an approval you gave. The grant reaches the agent that
-asked, which then consumes it itself: once with `host_connect` for a port, or
-once with `host_exec` for the command.
+or use **Revoke** on an approval you gave. The requesting SDK instance holds
+the grant privately. Use `host_connect` or `host_exec` through the same MCP
+server that handled `host_request`. A new `hyper-proxy` process cannot use
+that grant. The terminal examples above consume manual publications only.
 
 To review pending requests from a terminal, use `hyper-proxy`, the publisher
 helper that ships with the desktop app:

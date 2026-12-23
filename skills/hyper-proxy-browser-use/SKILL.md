@@ -10,8 +10,8 @@ related_skills:
 description: >
   Reach the owner's Chrome DevTools Protocol (CDP) debugging endpoint, such as
   port `9222`, through an owner-approved host port forward and connect a
-  browser integration to it. Use for forwarding a debugging endpoint with
-  `hyper-proxy connect`; acting in an existing browser tab over CDP is a
+  browser integration to it. Use `host_connect` for interactive approval and
+  `hyper-proxy connect` for manual publications. Acting in an existing browser tab over CDP is a
   separate workflow, not this skill. Browser internet egress through the
   in-cluster WARP SOCKS alias `hyper-proxy:8080` is a separate operation,
   never host access. The forward's approval flow and card contract belong to
@@ -37,8 +37,11 @@ browser tab over CDP is a separate workflow and stays outside this skill.
    port with `hyper-proxy`. Browser-share approval is its own owner
    decision; request the debugging endpoint explicitly.
 2. **Bind inside the agent.** Call the local `hypercli-agents` MCP tool
-   `host_connect`, or run `hyper-proxy connect <host> <port>` in the hosted
-   runtime and keep that process running. Use the returned loopback address.
+   `host_connect`. For interactive approval, use the same MCP server that
+   handled `host_request`: the requesting SDK instance holds the grant.
+   For a manual publication only, you can also run
+   `hyper-proxy connect <host> <port>` in the hosted runtime and keep that
+   process running. Use the returned loopback address.
 3. **Connect the integration.** A compatible integration connects through
    the approved forward's direct `/devtools/browser` WebSocket while
    preserving the upgrade and path; Chrome's per-connection approval still

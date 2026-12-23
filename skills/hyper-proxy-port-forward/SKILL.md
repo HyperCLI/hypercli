@@ -8,7 +8,7 @@ related_skills:
   - hypercli-agents
 description: >
   Forward one owner-approved TCP port from the owner's computer into a hosted
-  agent with `hyper-proxy connect` or the `host_connect` MCP tool. Use for a
+  agent with `host_connect` or, for manual publications, `hyper-proxy connect`. Use for a
   local dev server, preview, or service behind a host proxy forward. Browser
   internet egress through the in-cluster WARP SOCKS alias `hyper-proxy:8080`
   is a separate operation, never host access. Browser and Chrome debugging
@@ -40,8 +40,11 @@ the owner's loopback port `5173`:
    machine and keep it running. Use only one publisher for the share.
 2. **Bind inside the agent.** Call the local `hypercli-agents` MCP tool
    `host_connect` with `{"host":"workstation","port":5173}`, substituting the
-   actual handle. Or run `hyper-proxy connect workstation 5173` in the
-   hosted runtime and keep that process running. Use the returned loopback
+   actual handle. For interactive approval, use the same MCP server that
+   handled `host_request`: the requesting SDK instance holds the grant.
+   For a manual publication only, you can also run
+   `hyper-proxy connect workstation 5173` in the hosted runtime and keep
+   that process running. Use the returned loopback
    address; the local port need not be `5173`.
 3. **Verify the destination.** From that same agent, request a known page or
    health route using the service's protocol and the returned address. Report

@@ -27,7 +27,7 @@ generated automatically.
 
 ## When the owner says “use this host”
 
-If the owner already published the exact operation, use **Copy command** on its
+For a manual publication of the exact operation, use **Copy command** on its
 publication for the exact `hyper-proxy connect <handle> <port>` or
 `hyper-proxy exec <exposure>` line; consume that offer rather than requesting
 approval again.
@@ -111,7 +111,9 @@ Call `host_request` with the exact session, request ID, host, and operation:
 }
 ```
 
-The runtime retains the grant privately; keep using the same runtime. Only after owner approval, consume the approved connect with `host_connect`:
+The requesting SDK instance retains the grant privately. A new `hyper-proxy`
+process cannot use it. After approval, call `host_connect` or `host_exec`
+through the same MCP server that handled `host_request`. For a port, use:
 
 ```json
 { "host": "mbp", "port": 5173 }
@@ -172,7 +174,7 @@ controls; do not claim that they were restored. Unavailable, declined, revoked,
 and disconnected states are not approval. Selected-tab access is unavailable;
 this request surface covers only exact connect and exec operations.
 
-## Existing CLI alternatives
+## Manual publications
 
 The existing CLI can publish from the owner's machine and consume from an
 authorized hosted runtime without using the agent-originated card flow:

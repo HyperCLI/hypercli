@@ -29,10 +29,12 @@ owner's checkout, not the agent's workspace.
    ```
 
    Keep the publisher running. No shell is inserted between `--` and the program.
-2. **Consume once inside the selected agent.** Call local `hypercli-agents`
-   MCP `host_exec` with `{"exposure":"<approved-exposure-id>"}`, or run
-   `hyper-proxy exec <exposure-id> --json`. Use the exposure from approval or
-   publication; a card ID or request ID does not identify a runnable command.
+2. **Consume once inside the selected agent.** For an interactive approval,
+   call `host_exec` with `{"exposure":"<approved-exposure-id>"}` through the
+   same MCP server that handled `host_request`. The requesting SDK instance
+   holds the grant privately. For a manual publication only, you can also run
+   `hyper-proxy exec <exposure-id> --json`. A card ID or request ID does not
+   identify a runnable command.
    Supply `stdin_base64` to MCP (or `--stdin` to the CLI) only for an offer
    published with piped stdin.
 3. **Read the receipt.** Decode stdout and stderr separately. For the Git

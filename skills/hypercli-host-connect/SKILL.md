@@ -27,8 +27,11 @@ the owner's loopback port `5173`:
    machine and keep it running. Use only one publisher for the share.
 2. **Bind inside the agent.** Call the local `hypercli-agents` MCP tool
    `host_connect` with `{"host":"workstation","port":5173}`, substituting the
-   actual handle. Or run `hyper-proxy connect workstation 5173` in the
-   hosted runtime and keep that process running. Use the returned loopback
+   actual handle. For interactive approval, use the same MCP server that
+   handled `host_request`: the requesting SDK instance holds the grant.
+   For a manual publication only, you can also run
+   `hyper-proxy connect workstation 5173` in the hosted runtime and keep
+   that process running. Use the returned loopback
    address; the local port need not be `5173`.
 3. **Verify the destination.** From that same agent, request a known page or
    health route using the service's protocol and the returned address. Report

@@ -9,6 +9,7 @@ import sys
 import shutil
 import tarfile
 import tempfile
+from uuid import UUID
 
 
 async def node_turn(root, env, cross):
@@ -43,17 +44,17 @@ async def node_turn(root, env, cross):
             cwd=consumer, env=env)
         return await process.wait()
 
-async def cli_turn(cli, port):
-    """Run the exported Docker toolchain, with no checkout dependencies on its path."""
+async def cli_turn(proxy, port):
+    """Run the exported hyper-proxy with no checkout dependencies on its path."""
     with tempfile.TemporaryDirectory() as home:
         env = {"HOME": home, "PATH": os.environ["PATH"], "HYPER_AGENTS_API_BASE": f"http://127.0.0.1:{port}/agents"}
         publisher = await asyncio.create_subprocess_exec(
-            cli, "--json", "host", "publish", "workstation", "470a6379-999d-4108-98ce-4016e4c34cf6",
+            proxy, "workstation", "470a6379-999d-4108-98ce-4016e4c34cf6",
             "exec", "--", sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff'); sys.exit(7)",
             env={**env, "HYPER_API_KEY": "test-owner"}, stdout=asyncio.subprocess.PIPE)
         try:
-            exposure = json.loads(await asyncio.wait_for(publisher.stdout.readline(), 10))["exposure"]
-            consumer = await asyncio.create_subprocess_exec(cli, "--json", "host", "exec", exposure,
+            exposure = str(UUID((await asyncio.wait_for(publisher.stdout.readline(), 10)).decode().strip()))
+            consumer = await asyncio.create_subprocess_exec(proxy, "exec", exposure, "--json",
                 env={**env, "HYPER_ACP_WS_URL": f"ws://127.0.0.1:{port}/ws?token=acp-only#attachment",
                      "HYPER_AGENTS_API_KEY": "test-runtime", "HYPER_HOST_RUNTIME_PROOF": "test-proof"},
                 stdout=asyncio.subprocess.PIPE)
@@ -69,7 +70,7 @@ async def cli_turn(cli, port):
             if publisher.returncode is None:
                 publisher.terminate()
                 await asyncio.wait_for(publisher.wait(), 10)
-    print("exported hyper: publisher + consumer, stdout=ff exit=7")
+    print("exported hyper-proxy: publisher + consumer, stdout=ff exit=7")
     return 0
 
 
@@ -187,7 +188,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     consumer = parser.add_mutually_exclusive_group()
     consumer.add_argument("--sdk", choices=["rust", "node", "cross"], default="rust")
-    consumer.add_argument("--cli", type=Path, help="exercise the exported Linux CLI against --fixture")
+    consumer.add_argument("--cli", type=Path, help="exercise the exported Linux hyper-proxy against --fixture")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture", action="store_true", help="use independent public SDK wire peer")
     mode.add_argument("mono_checkout", nargs="?", type=Path, help="use this checkout's product relay")
