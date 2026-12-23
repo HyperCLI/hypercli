@@ -103,9 +103,8 @@ function spawnAsync(command, args, options) {
 async function run(scenario = {}, env = {}, sub = 'lifecycle') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-lifecycle-test-'));
   try {
-    fs.mkdirSync(path.join(root, 'dist'));
     fs.mkdirSync(path.join(root, 'scratch'));
-    fs.writeFileSync(path.join(root, 'dist/index.js'), mock);
+    fs.writeFileSync(path.join(root, 'hyper'), '#!/usr/bin/env node\n' + mock, {mode:0o700});
     const state = path.join(root, 'mock.json');
     fs.writeFileSync(state, JSON.stringify({owner, newId, agents:[], calls:[], ...scenario}), {mode:0o600});
     const result = await spawnAsync('bash', [script, 'agents', sub], {
