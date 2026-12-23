@@ -2564,9 +2564,16 @@ impl HyperCliClient {
     ) -> Result<Deployment, HyperCliError> {
         if (request.kind == crate::PlacementKind::Agent && !request.private)
             || (request.private
-                && request.runner.is_some()
-                && request.kind == crate::PlacementKind::Host
-                && request.executor.as_deref() != Some("process"))
+                && !matches!(
+                    (
+                        request.runner.is_some(),
+                        request.kind,
+                        request.executor.as_deref()
+                    ),
+                    (false, _, None)
+                        | (true, _, Some("process"))
+                        | (true, crate::PlacementKind::Agent, Some("docker"))
+                ))
         {
             return Err(HyperCliError::InvalidResponse(
                 "invalid deployment placement".into(),
@@ -2601,11 +2608,20 @@ impl HyperCliClient {
         };
         let status = response.status();
         let headers = trace_headers(&response);
-        let result = decode_json::<Deployment>(response).and_then(|row| {
+        let result = decode_json::<Value>(response).and_then(|value| {
+            let missing_kind = value.get("kind").is_none();
+            let row: Deployment = decode_response(value).map_err(HyperCliError::InvalidResponse)?;
+            let executor = row
+                .launch_config
+                .as_map()
+                .get("executor")
+                .and_then(Value::as_str);
             if row.kind != request.kind
                 || row.private != request.private
                 || (request.private
-                    && (request.runner.is_some() != row.runner.is_some()
+                    && (missing_kind
+                        || request.runner.is_some() != row.runner.is_some()
+                        || request.executor.as_deref() != executor
                         || request
                             .runner
                             .as_ref()

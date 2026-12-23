@@ -2601,7 +2601,10 @@ pub struct AgentInferenceTargetMutation {
 
 impl<'de> Deserialize<'de> for Deployment {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let row = Self::deserialize(d)?;
+        // Inspect presence before the serde default maps legacy rows to Host.
+        let value = Value::deserialize(d)?;
+        let legacy = value.get("kind").is_none();
+        let row = Self::deserialize(value).map_err(serde::de::Error::custom)?;
         if row.kind == PlacementKind::Agent && !row.private {
             return Err(serde::de::Error::custom("agent placement requires privacy"));
         }
@@ -2612,10 +2615,12 @@ impl<'de> Deserialize<'de> for Deployment {
             .filter(|v| !v.is_null());
         if row.private && (row.runner.is_some() || executor.is_some()) {
             let id = row.runner.as_ref().and_then(|r| r.runner_id.as_deref());
+            let valid_executor = matches!(
+                (row.kind, executor.and_then(Value::as_str)),
+                (_, Some("process")) | (PlacementKind::Agent, Some("docker"))
+            ) || (legacy && executor.is_none());
             if id.is_none_or(|id| crate::canonical_uuid(id).as_deref() != Some(id))
-                || executor.is_some_and(|e| {
-                    e != "process" && !(row.kind == PlacementKind::Agent && e == "docker")
-                })
+                || !valid_executor
             {
                 return Err(serde::de::Error::custom("invalid private Runner placement"));
             }

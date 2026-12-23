@@ -2385,9 +2385,10 @@ function agentStateFromDict(data: AgentHydrationData): AgentStateFields {
   const launchConfig = isPlainRecord(data.launch_config) ? structuredClone(data.launch_config) : null;
   if (data.private === true && (data.runner != null || launchConfig?.executor != null)) {
     const id = data.runner?.runner_id;
-    if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id) ||
-        (launchConfig?.executor != null && launchConfig.executor !== 'process' &&
-          !(launchConfig.executor === 'docker' && data.kind === 'agent'))) {
+    const executor = launchConfig?.executor;
+    const validExecutor = executor === 'process' || (executor === 'docker' && data.kind === 'agent') ||
+      (executor == null && !('kind' in data));
+    if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id) || !validExecutor) {
       throw new Error('Invalid private Runner placement');
     }
   }
@@ -4024,6 +4025,9 @@ export class Deployments {
     if (options.meta?.integrations) body.meta = { ...body.meta, integrations: structuredClone(options.meta.integrations) };
     if (options.tags?.length) body.tags = [...options.tags];
     if (options.runner) {
+      if (options.private && options.runner.runnerId != null && !options.runner.runnerId) {
+        throw new Error('Invalid private Runner ID');
+      }
       body.runner = {
         ...(options.runner.tags ? { tags: [...options.runner.tags] } : {}),
         ...(options.runner.runnerId ? { runner_id: options.runner.runnerId } : {}),
@@ -4035,7 +4039,10 @@ export class Deployments {
     if (options.private === true) body.private = true;
     const expected = placementKind(options);
     if ('kind' in options) body.kind = expected;
-    if (options.private && options.runner && expected === 'host' && options.executor !== 'process') {
+    if (body.private && Boolean(body.runner) !== (body.executor != null)) {
+      throw new Error('Private Runner and executor must be specified together');
+    }
+    if (body.private && body.runner && expected === 'host' && body.executor !== 'process') {
       throw new Error('Private host placement requires a process Runner');
     }
 
@@ -4044,9 +4051,10 @@ export class Deployments {
       body,
       { retries: 1 },
     );
-    if (placementKind(data) !== expected || (options.private === true) !== (data.private === true) ||
-        (options.private && (Boolean(options.runner) !== Boolean(data.runner) ||
-          (options.runner?.runnerId != null && data.runner?.runner_id !== options.runner.runnerId)))) {
+    if (placementKind(data) !== expected || (body.private === true) !== (data.private === true) ||
+        (body.private && (!('kind' in data) || Boolean(body.runner) !== Boolean(data.runner) ||
+          (body.runner && data.launch_config?.executor !== body.executor) ||
+          (body.runner?.runner_id != null && data.runner?.runner_id !== body.runner.runner_id)))) {
       throw new Error('Deployment response does not match requested placement');
     }
     return this.hydrateAgent(data);

@@ -1134,8 +1134,10 @@ def _agent_kwargs_from_dict(data: dict) -> dict[str, Any]:
     executor = (launch_config or {}).get("executor")
     if data.get("private") and (runner is not None or executor is not None):
         rid = runner.get("runner_id") if isinstance(runner, dict) else None
-        if (not isinstance(rid, str) or str(UUID(rid)) != rid
-                or (executor not in (None, "process") and not (executor == "docker" and data.get("kind") == "agent"))):
+        # Only legacy rows predating placement kind may lack a Runner executor.
+        valid_executor = (executor == "process" or (executor == "docker" and data.get("kind") == "agent")
+                          or (executor is None and "kind" not in data))
+        if not isinstance(rid, str) or str(UUID(rid)) != rid or not valid_executor:
             raise ValueError("Invalid private Runner placement")
     is_launchable = data.get("is_launchable")
     if is_launchable is None:
@@ -3052,12 +3054,15 @@ class Deployments:
             body["kind"] = expected
         if private:
             body["private"] = True
+            if (runner is None) != (executor is None):
+                raise ValueError("Private Runner and executor must be specified together")
             if runner is not None and expected == "host" and executor != "process":
                 raise ValueError("Private host placement requires a process Runner")
         data = self._post(AGENTS_API_PREFIX, json=body)
         agent = self._hydrate_agent(data)
         if (agent.kind != expected or agent.private != private
-                or (private and (runner is None) != (agent.runner is None))
+                or (private and ("kind" not in data or (runner is None) != (agent.runner is None)
+                                 or (agent.launch_config or {}).get("executor") != executor))
                 or (private and runner is not None and agent.runner is not None
                     and runner.get("runner_id") is not None
                     and str(runner["runner_id"]) != agent.runner["runner_id"])):

@@ -72,6 +72,7 @@ it('binds historical agent signatures to one participant and never accepts their
     participantId, acp: { type: 'session/update', _meta: { [p.LEG_META_KEY]: leg },
       params: { sessionId, update: { ...visible, agentId, enc: ciphertext } } } }] }, context);
   expect(read(agentId).items[0].privateContent?.signature).toBe('verified');
+  expect(() => read(sessionId)).toThrow();
   expect(() => read(crypto.randomUUID())).toThrow();
   const content = { id: 'pub', nativeSessionId: 'native', file: { type: 'resource_link' as const,
     uri: 'file:///workspace/.outbox/report.pdf', name: 'report.pdf', mimeType: 'application/pdf',

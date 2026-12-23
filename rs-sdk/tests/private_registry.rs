@@ -16,6 +16,7 @@ fn agent_keys_require_explicit_recipient_and_cannot_authorize() {
     let b = keys::generate_key_set().unwrap();
     let uid = Uuid::new_v4();
     let id = Uuid::new_v4();
+    let session_id = Uuid::new_v4();
     let mut agent = device(&b, uid);
     agent["kind"] = json!("agent");
     agent["agent_id"] = json!(id);
@@ -26,8 +27,8 @@ fn agent_keys_require_explicit_recipient_and_cannot_authorize() {
     let pins = PinnedView::new();
     assert!(audit.resolve(&b, &pins, None, None).is_err());
     let bag = Keybag::parse(
-        id,
-        &json!({"sessionId":id,"enc_v":2,"epoch":1,"state":"key_missing","stanzas":[]}),
+        session_id,
+        &json!({"sessionId":session_id,"enc_v":2,"epoch":1,"state":"key_missing","stanzas":[]}),
     )
     .unwrap();
     assert!(bag
@@ -50,8 +51,8 @@ fn agent_keys_require_explicit_recipient_and_cannot_authorize() {
         .prepare(&a, &pins, &audit, Change::First, &[a.public()], 0)
         .unwrap();
     let mut published = first.preview();
-    published["sessionId"] = json!(id);
-    let bag = Keybag::parse(id, &published).unwrap();
+    published["sessionId"] = json!(session_id);
+    let bag = Keybag::parse(session_id, &published).unwrap();
     for change in [Change::Admit, Change::Rotate] {
         let ordinary = if change == Change::Admit {
             vec![]
@@ -97,6 +98,7 @@ fn agent_keys_require_explicit_recipient_and_cannot_authorize() {
         "verified-revoked"
     );
     assert!(read(&uid.to_string()).is_err());
+    assert!(read(&session_id.to_string()).is_err());
 }
 
 #[test]

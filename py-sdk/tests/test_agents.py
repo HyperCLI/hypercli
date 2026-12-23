@@ -1775,18 +1775,68 @@ def test_start_honours_explicitly_empty_redactable_keys(agents_client):
 def test_private_placement(agents_client, monkeypatch):
     def post(path, json):
         assert json["kind"] == "agent" and json["private"] is True
-        return {**json, "id": "test", "state": "STOPPED"}
+        return {"id": "test", "state": "STOPPED", "private": True, "kind": "agent",
+                "runner": None, "launch_config": {}}
     monkeypatch.setattr(agents_client, "_post", post)
     agent = agents_client.create(private=True, kind="agent")
     assert agent.private and agent.kind == "agent"
-    with pytest.raises(ValueError):
-        agents_client.create(private=True, kind="agent", executor="docker", runner={"tags": ["docker"]})
     assert type(agent).from_dict({"id": "test"}).kind == "host"
     for kind in (None, 1, "runner", "agent"):
         with pytest.raises(ValueError):
             agents_client.create(kind=kind)
         with pytest.raises(ValueError):
             type(agent).from_dict({"id": "test", "kind": kind})
+
+
+@pytest.mark.parametrize("kind,executor", [
+    ("agent", "docker"), ("agent", "process"), ("host", "process"), (None, "process"),
+])
+def test_private_runner_placement(agents_client, monkeypatch, kind, executor):
+    runner = {"tags": ["local"], "runner_id": "11111111-2222-4333-8444-555555555555"}
+    target = runner if kind else {"tags": ["local"]}
+    options = {"private": True, "runner": target, "executor": executor}
+    if kind:
+        options["kind"] = kind
+    options.update({"image": "example:1"} if executor == "docker" else {"command": ["test"]})
+    row = {"id": "a", "private": True, "kind": kind or "host", "runner": runner,
+           "launch_config": {"executor": executor}}
+    post = Mock(return_value=row)
+    monkeypatch.setattr(agents_client, "_post", post)
+    assert agents_client.create_agent("generic", **options).runner == runner
+    body = post.call_args.kwargs["json"]
+    assert body.get("kind") == kind and body["executor"] == executor and body["runner"] == target
+    legacy = {"id": "a", "private": True, "runner": runner}
+    assert Agent.from_dict(legacy).kind == "host"
+    other = "process" if executor == "docker" else "docker"
+    for bad in [
+        {**row, "launch_config": {"executor": other}},
+        {**row, "launch_config": {"executor": None}},
+        {**row, "launch_config": {}},
+        {**legacy, "kind": row["kind"], "executor": executor},
+        {**legacy, "launch_config": row["launch_config"]},
+        {**row, "runner": None},
+        {**row, "kind": "agent" if row["kind"] == "host" else "host"},
+    ]:
+        post.return_value = bad
+        with pytest.raises(ValueError):
+            agents_client.create(**options)
+    if kind:
+        post.return_value = {**row, "runner": {**runner, "runner_id": "22222222-2222-4333-8444-555555555555"}}
+        with pytest.raises(ValueError):
+            agents_client.create(**options)
+    with pytest.raises(ValueError):
+        Agent.from_dict({**legacy, "kind": row["kind"]})
+
+
+def test_private_placement_rejected_before_post(agents_client, monkeypatch):
+    post = Mock()
+    monkeypatch.setattr(agents_client, "_post", post)
+    for kind in ("host", "agent"):
+        with pytest.raises(ValueError):
+            agents_client.create(private=True, kind=kind, executor="process")
+        with pytest.raises(ValueError):
+            agents_client.create(private=True, kind=kind, runner={"tags": ["local"]})
+    post.assert_not_called()
 
 
 def test_start_refuses_to_invent_registry_auth_for_private_registry(agents_client):

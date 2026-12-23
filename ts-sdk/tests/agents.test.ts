@@ -158,18 +158,43 @@ describe('Agents SDK', () => {
   });
 
   const designatedId = '0194faba-4ed2-7000-8000-000000000001';
-  it('creates agent custody and rejects a missing or substituted Runner', async () => {
+  it.each([
+    ['agent', 'docker'], ['agent', 'process'], ['host', 'process'], [undefined, 'process'],
+  ] as const)('checks private Runner placement for %s / %s', async (kind, executor) => {
     const post = vi.fn();
     const api = new Deployments({ post } as unknown as HTTPClient, 'test', 'https://example.test/agents');
-    const options = { private: true, kind: 'agent', executor: 'docker', runner: { runnerId: designatedId } } as const;
-    const row = { id: 'a', private: true, kind: 'agent', state: 'STOPPED' };
-    post.mockResolvedValueOnce({ ...row, runner: { runner_id: designatedId } });
-    expect((await api.create(options)).kind).toBe('agent');
-    expect(post.mock.calls[0][1]).toMatchObject({ private: true, kind: 'agent', executor: 'docker' });
-    for (const runner of [null, { runner_id: crypto.randomUUID() }]) {
-      post.mockResolvedValueOnce({ ...row, runner });
+    const options = { private: true, ...(kind ? { kind } : {}), executor,
+      runner: kind ? { runnerId: designatedId } : { tags: ['local'] },
+      ...(executor === 'docker' ? { image: 'example:1' } : { command: ['test'] }) };
+    const legacy = { id: 'a', private: true, runner: { runner_id: designatedId, tags: ['local'] } };
+    const row = { ...legacy, kind: kind ?? 'host', state: 'STOPPED', launch_config: { executor } };
+    post.mockResolvedValueOnce(row);
+    expect((await api.createAgent('generic', options)).kind).toBe(row.kind);
+    expect(post.mock.calls[0][1]).toMatchObject({ private: true, executor });
+    expect(post.mock.calls[0][1].kind).toBe(kind);
+    expect(Agent.fromDict(legacy).kind).toBe('host');
+    for (const bad of [
+      { ...row, launch_config: { executor: executor === 'docker' ? 'process' : 'docker' } },
+      { ...row, launch_config: { executor: null } }, { ...row, launch_config: {} },
+      { ...legacy, kind: row.kind, executor }, { ...legacy, launch_config: { executor } },
+      { ...row, runner: null }, { ...row, kind: row.kind === 'agent' ? 'host' : 'agent' },
+      ...(kind ? [{ ...row, runner: { runner_id: crypto.randomUUID() } }] : []),
+    ]) {
+      post.mockResolvedValueOnce(bad);
       await expect(api.create(options)).rejects.toThrow();
     }
+    expect(() => Agent.fromDict({ ...legacy, kind: row.kind })).toThrow();
+  });
+  it('rejects private hosted executors and missing Runner executors before POST', async () => {
+    const post = vi.fn();
+    const api = new Deployments({ post } as unknown as HTTPClient, 'test', 'https://example.test/agents');
+    for (const kind of ['host', 'agent'] as const) {
+      await expect(api.create({ private: true, kind, executor: 'process' })).rejects.toThrow();
+      await expect(api.create({ private: true, kind, runner: { tags: ['local'] } })).rejects.toThrow();
+      await expect(api.create({ private: true, kind, executor: 'process',
+        runner: { runnerId: '', tags: ['local'] } })).rejects.toThrow();
+    }
+    expect(post).not.toHaveBeenCalled();
   });
   it.each([
     { used: false, deployment_id: null },

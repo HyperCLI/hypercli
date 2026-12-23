@@ -128,7 +128,8 @@ fn creation_preserves_private_selection_and_runner_fields_on_the_wire() {
     let post=server.mock("POST","/agents/deployments")
         .match_body(Matcher::PartialJson(json!({"private":true,"executor":"process","cwd":"/home/test directory","runtime":"codex","runner":{"tags":["local"]},"config":{"model":"test"},"env":{"HYPER_WORKSPACES_DIR":"/home/node/custom-shared"},"command":["hyper-acp","--agent-command","codex"]})))
         .with_body(json!({"id":"agent","runtime":"codex","private":true,"state":"STOPPED",
-            "runner":{"runner_id":"11111111-2222-4333-8444-555555555555"}}).to_string()).expect(1).create();
+            "kind":"host","launch_config":{"executor":"process"},
+            "runner":{"tags":["local"],"runner_id":"11111111-2222-4333-8444-555555555555"}}).to_string()).expect(1).create();
     let row = client.create_deployment(&req).unwrap();
     assert!(row.private);
     assert_eq!(row.kind, hypercli_sdk::PlacementKind::Host);
@@ -142,6 +143,108 @@ fn creation_preserves_private_selection_and_runner_fields_on_the_wire() {
         );
     }
     assert_eq!(row.state, "STOPPED");
+    post.assert();
+}
+
+#[test]
+fn private_runner_create_matches_the_resolved_placement() {
+    use hypercli_sdk::{Deployment, PlacementKind, RunnerTargetSpec};
+    let mut server = Server::new();
+    let client = client(&server);
+    let id = "11111111-2222-4333-8444-555555555555";
+    let runner = json!({"tags":["local"],"runner_id":id});
+    let legacy = json!({"id":"a","private":true,"runner":runner});
+    assert_eq!(
+        serde_json::from_value::<Deployment>(legacy.clone())
+            .unwrap()
+            .kind,
+        PlacementKind::Host
+    );
+    for (kind, executor, other) in [
+        (PlacementKind::Agent, "docker", "process"),
+        (PlacementKind::Agent, "process", "docker"),
+        (PlacementKind::Host, "process", "docker"),
+    ] {
+        let mut req =
+            CreateDeploymentRequest::managed(ManagedRuntime::Codex, executor == "process");
+        req.private = true;
+        req.kind = kind;
+        req.executor = Some(executor.into());
+        req.runner = Some(RunnerTargetSpec {
+            tags: vec!["local".into()],
+            runner_id: Some(id.into()),
+        });
+        let row = json!({"id":"a","private":true,"kind":kind,"runner":runner,
+            "launch_config":{"executor":executor}});
+        let mut check = |response: Value, ok: bool| {
+            let post = server
+                .mock("POST", "/agents/deployments")
+                .match_body(Matcher::PartialJson(
+                    json!({"executor":executor,"runner":runner}),
+                ))
+                .with_body(response.to_string())
+                .expect(1)
+                .create();
+            assert_eq!(client.create_deployment(&req).is_ok(), ok, "{response}");
+            post.assert();
+        };
+        check(row.clone(), true);
+        for config in [
+            json!({"executor":other}),
+            json!({}),
+            json!({"executor":null}),
+        ] {
+            let mut bad = row.clone();
+            bad["launch_config"] = config;
+            check(bad, false);
+        }
+        let mut missing = row.clone();
+        missing.as_object_mut().unwrap().remove("kind");
+        check(missing, false);
+        let mut wrong = row.clone();
+        wrong["runner"]["runner_id"] = json!("22222222-2222-4333-8444-555555555555");
+        check(wrong, false);
+        let mut incomplete = legacy.clone();
+        incomplete["kind"] = json!(kind);
+        incomplete["executor"] = json!(executor);
+        check(incomplete.clone(), false);
+        assert!(serde_json::from_value::<Deployment>(incomplete).is_err());
+        let mut wrong_kind = row.clone();
+        wrong_kind["kind"] = json!(if kind == PlacementKind::Host {
+            "agent"
+        } else {
+            "host"
+        });
+        check(wrong_kind, false);
+        let mut missing_runner = row;
+        missing_runner["runner"] = Value::Null;
+        check(missing_runner, false);
+    }
+}
+
+#[test]
+fn private_runner_and_executor_must_be_requested_together() {
+    let mut server = Server::new();
+    let client = client(&server);
+    let post = server
+        .mock("POST", "/agents/deployments")
+        .expect(0)
+        .create();
+    for kind in [
+        hypercli_sdk::PlacementKind::Host,
+        hypercli_sdk::PlacementKind::Agent,
+    ] {
+        let mut req = CreateDeploymentRequest::managed(ManagedRuntime::Codex, true);
+        req.private = true;
+        req.kind = kind;
+        assert!(client.create_deployment(&req).is_err());
+        req.runner = Some(hypercli_sdk::RunnerTargetSpec {
+            tags: vec!["local".into()],
+            runner_id: None,
+        });
+        req.executor = None;
+        assert!(client.create_deployment(&req).is_err());
+    }
     post.assert();
 }
 
