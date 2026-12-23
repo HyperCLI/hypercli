@@ -45,6 +45,7 @@ pub struct Runner {
     pub connection_scope: Option<String>,
     pub private: Option<bool>,
     pub enrolled: Option<bool>,
+    pub agent_placement: Option<bool>,
     pub pairing_eligible: Option<bool>,
 }
 
@@ -173,6 +174,12 @@ fn runner(data: Value, id: Option<&str>, inventory: bool) -> Result<Runner, Hype
             .any(|k| data.get(k).is_some() != inventory)
         || (private && (!inventory || data["private"] != true))
         || data.get("enrolled").is_some() != private
+        || (data.get("agent_placement").is_some()
+            && (!private
+                || data["agent_placement"] != true
+                || data["enrolled"] != true
+                || data["ready"] != true
+                || data["connected"] != true))
         || data.get("pairing_eligible").is_some() != (private && id.is_some())
     {
         return Err(invalid());

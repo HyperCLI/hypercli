@@ -45,7 +45,9 @@ impl<'a> Reader<'a> {
             {
                 return Err(invalid());
             }
-            if let Some(content) = self.open(row.seq, &row.acp)? {
+            if let Some(content) =
+                self.open_for_participant(row.seq, &row.acp, row.participant_id.as_deref())?
+            {
                 result.insert(row.seq, content);
             }
         }
@@ -55,6 +57,15 @@ impl<'a> Reader<'a> {
     /// Bookkeeping has no encrypted content. Content without its required
     /// leg, or a signed class without its signature, is an error.
     pub fn open(&mut self, seq: u64, frame: &Value) -> Result<Option<Value>> {
+        self.open_for_participant(seq, frame, None)
+    }
+
+    pub fn open_for_participant(
+        &mut self,
+        seq: u64,
+        frame: &Value,
+        participant: Option<&str>,
+    ) -> Result<Option<Value>> {
         if self.sequences.contains(&seq) {
             return Err(Error::Replay);
         }
@@ -120,13 +131,14 @@ impl<'a> Reader<'a> {
         } else {
             return Err(invalid());
         };
-        let content = open_content(
+        let content = open_content_for_participant(
             self.key,
             self.context,
             self.audit,
             &leg,
             encoded.as_str().ok_or_else(invalid)?,
             (!user).then_some(update),
+            participant,
         )?;
         self.sequences.insert(seq);
         self.positions.insert(position);
@@ -145,6 +157,18 @@ pub fn open_content(
     encoded: &str,
     update: Option<&Value>,
 ) -> Result<Value> {
+    open_content_for_participant(key, context, audit, leg, encoded, update, None)
+}
+
+pub fn open_content_for_participant(
+    key: &EpochKey,
+    context: &SessionContext,
+    audit: &Audit,
+    leg: &LegRecord,
+    encoded: &str,
+    update: Option<&Value>,
+    participant: Option<&str>,
+) -> Result<Value> {
     if leg.epoch != context.epoch {
         return Err(Error::Fenced);
     }
@@ -156,7 +180,14 @@ pub fn open_content(
             "unsigned",
         )
     } else {
-        let (pk, status) = audit.signer(&leg.sender)?;
+        let agent = participant.filter(|id| {
+            update.is_some()
+                && identity
+                    .agent_id
+                    .as_deref()
+                    .is_none_or(|visible| visible == *id)
+        });
+        let (pk, status) = audit.history_signer(&leg.sender, agent)?;
         let bytes = if update.is_none() {
             ops::decrypt_user_turn(key, context, leg, identity.clone(), &cipher, &pk)?
         } else {

@@ -51,6 +51,9 @@ describe('Agents SDK', () => {
   });
 
   it('hydrates the private marker; only an explicit true is private', () => {
+    expect(Agent.fromDict({ id: 'a', private: true, kind: 'agent' }).kind).toBe('agent');
+    expect(Agent.fromDict({ id: 'a' }).kind).toBe('host');
+    for (const kind of [null, 1, 'runner', 'agent']) expect(() => Agent.fromDict({ id: 'a', kind })).toThrow();
     expect(Agent.fromDict({ id: 'agent-1', state: 'RUNNING', private: true }).private).toBe(true);
     // An older Backend without the field hydrates as false, never undefined.
     expect(Agent.fromDict({ id: 'agent-2', state: 'RUNNING' }).private).toBe(false);
@@ -155,6 +158,19 @@ describe('Agents SDK', () => {
   });
 
   const designatedId = '0194faba-4ed2-7000-8000-000000000001';
+  it('creates agent custody and rejects a missing or substituted Runner', async () => {
+    const post = vi.fn();
+    const api = new Deployments({ post } as unknown as HTTPClient, 'test', 'https://example.test/agents');
+    const options = { private: true, kind: 'agent', executor: 'docker', runner: { runnerId: designatedId } } as const;
+    const row = { id: 'a', private: true, kind: 'agent', state: 'STOPPED' };
+    post.mockResolvedValueOnce({ ...row, runner: { runner_id: designatedId } });
+    expect((await api.create(options)).kind).toBe('agent');
+    expect(post.mock.calls[0][1]).toMatchObject({ private: true, kind: 'agent', executor: 'docker' });
+    for (const runner of [null, { runner_id: crypto.randomUUID() }]) {
+      post.mockResolvedValueOnce({ ...row, runner });
+      await expect(api.create(options)).rejects.toThrow();
+    }
+  });
   it.each([
     { used: false, deployment_id: null },
     { used: true, deployment_id: designatedId },

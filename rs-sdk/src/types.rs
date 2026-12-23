@@ -1659,8 +1659,24 @@ pub fn is_agent_delete_offerable(
     since_seconds.is_some_and(|age| age >= AGENT_STOPPING_DELETE_OFFER_SECONDS)
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PlacementKind {
+    #[default]
+    Host,
+    Agent,
+}
+
+impl PlacementKind {
+    fn is_host(&self) -> bool {
+        *self == Self::Host
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CreateDeploymentRequest {
+    #[serde(default, skip_serializing_if = "PlacementKind::is_host")]
+    pub kind: PlacementKind,
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1705,6 +1721,7 @@ impl CreateDeploymentRequest {
     pub fn new(runtime: ManagedRuntime) -> Self {
         Self {
             private: false,
+            kind: PlacementKind::Host,
             executor: None,
             cwd: None,
             config: BTreeMap::new(),
@@ -2047,8 +2064,11 @@ impl fmt::Debug for DeploymentRouteMap {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(remote = "Self")]
 pub struct Deployment {
     pub id: String,
+    #[serde(default)]
+    pub kind: PlacementKind,
     /// Creation-bound privacy selection returned by deployment hydration.
     #[serde(default)]
     pub private: bool,
@@ -2577,6 +2597,37 @@ pub struct AgentInferenceTargetMutation {
     pub key_present: bool,
     #[serde(default)]
     pub launch_epoch: u64,
+}
+
+impl<'de> Deserialize<'de> for Deployment {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let row = Self::deserialize(d)?;
+        if row.kind == PlacementKind::Agent && !row.private {
+            return Err(serde::de::Error::custom("agent placement requires privacy"));
+        }
+        let executor = row
+            .launch_config
+            .as_map()
+            .get("executor")
+            .filter(|v| !v.is_null());
+        if row.private && (row.runner.is_some() || executor.is_some()) {
+            let id = row.runner.as_ref().and_then(|r| r.runner_id.as_deref());
+            if id.is_none_or(|id| crate::canonical_uuid(id).as_deref() != Some(id))
+                || executor.is_some_and(|e| {
+                    e != "process" && !(row.kind == PlacementKind::Agent && e == "docker")
+                })
+            {
+                return Err(serde::de::Error::custom("invalid private Runner placement"));
+            }
+        }
+        Ok(row)
+    }
+}
+
+impl Serialize for Deployment {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, s)
+    }
 }
 
 impl Deployment {
@@ -3620,6 +3671,7 @@ mod tests {
     #[test]
     fn deployment_recognizes_stable_and_legacy_buzz_tags() {
         let deployment = |tags: &[&str]| Deployment {
+            kind: PlacementKind::Host,
             private: false,
             id: "agent-1".to_owned(),
             name: "Fizz".to_owned(),
@@ -3681,6 +3733,7 @@ mod tests {
         assert!(!is_agent_transitional_state("future_server_state"));
 
         let deployment = |state: &str| Deployment {
+            kind: PlacementKind::Host,
             private: false,
             id: "agent-1".to_owned(),
             name: "Archive test".to_owned(),

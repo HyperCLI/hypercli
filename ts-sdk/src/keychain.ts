@@ -49,7 +49,8 @@ export interface KeychainKeySetView {
   sig_alg?: string;
   wrap_alg?: string;
   key_set_id: string;
-  kind: 'recovery' | 'app' | 'cli' | 'runner' | (string & {});
+  kind: 'recovery' | 'app' | 'cli' | 'runner' | 'agent' | (string & {});
+  agent_id?: string | null;
   label: string;
   sig_kid: string;
   sig_pk: string;
@@ -159,7 +160,7 @@ export interface KeychainAuditView {
  * `private_`'s `proofOfPossession`). */
 export interface KeychainRegisterOptions {
   first_use?: true;
-  kind: 'app' | 'cli' | 'runner' | (string & {});
+  kind: 'app' | 'cli' | 'runner' | 'agent' | (string & {});
   label: string;
   sig_kid: string;
   sig_pk: string;
@@ -341,6 +342,11 @@ function inventoryFromWire(data: unknown): KeychainSessionInventoryView {
 
 function keySetFromWire(data: unknown, scoped: boolean): KeychainKeySetView {
   const row = asRecord(data);
+  if (row.kind === 'agent' ? (typeof row.agent_id !== 'string' ||
+      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(row.agent_id) ||
+      row.runner_id !== null || row.p0 !== false) : row.agent_id != null) {
+    throw new Error('Invalid agent key binding.');
+  }
   if (scoped && (typeof row.p0 !== 'boolean' || (row.runner_id !== null && !stringField(row, 'runner_id')))) {
     throw new Error('Invalid key set role.');
   }
@@ -359,6 +365,7 @@ function keySetFromWire(data: unknown, scoped: boolean): KeychainKeySetView {
     wrap_kid: stringField(row, 'wrap_kid'),
     wrap_pk: stringField(row, 'wrap_pk'),
     runner_id: stringField(row, 'runner_id') || null,
+    ...('agent_id' in row ? { agent_id: row.agent_id as string | null } : {}),
     created_at: stringField(row, 'created_at'),
     revoked_at: row.revoked_at,
     p0: row.p0 === true,
@@ -411,6 +418,8 @@ export class KeychainAPI {
    * placement supersession stay with the Backend.
    */
   async register(options: KeychainRegisterOptions): Promise<KeychainRegisterResult> {
+    if (options.kind === 'agent' && (options.first_use || options.runner_id != null ||
+        options.pairing_id != null || 'agent_id' in options)) throw new Error('Invalid runtime registration');
     const payload: Record<string, unknown> = {
       kind: options.kind,
       label: options.label,
@@ -545,7 +554,8 @@ export class KeychainAPI {
    */
   async pendingAdmissions(options: { sessionId?: string } = {}): Promise<KeychainPendingAdmission[]> {
     const view = await this.auditView();
-    const active = view.key_sets.filter(keySet => keySet.revoked_at === null);
+    // Agent grants require explicit selection of the exact leg and wrap kid.
+    const active = view.key_sets.filter(keySet => keySet.revoked_at === null && keySet.kind !== 'agent');
     if (options.sessionId === undefined) {
       return active.map(({ key_set_id, kind, label, sig_kid, sig_pk, wrap_kid, wrap_pk }) => ({
         key_set_id, kind, label, sig_kid, sig_pk, wrap_kid, wrap_pk,

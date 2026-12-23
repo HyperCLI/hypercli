@@ -1208,6 +1208,13 @@ export interface CreateAgentOptions extends BuildAgentConfigOptions {
    * behavior; there is no post-creation switch in either direction.
    */
   private?: boolean;
+  kind?: 'host' | 'agent';
+}
+
+function placementKind(data: { kind?: unknown; private?: unknown }): 'host' | 'agent' {
+  if (!('kind' in data) || data.kind === 'host') return 'host';
+  if (data.kind === 'agent' && data.private === true) return 'agent';
+  throw new Error('Invalid deployment placement kind');
 }
 
 export interface StartAgentOptions {
@@ -1892,6 +1899,7 @@ export interface AgentStateFields {
    * Backends without the field hydrate as `false` — never a silent absence.
    */
   private: boolean;
+  kind: 'host' | 'agent';
   hostname?: string | null;
   tags?: string[];
   jwtToken?: string | null;
@@ -1946,6 +1954,7 @@ export interface AgentHydrationData {
   slot_type?: unknown;
   /** Private sessions (087): creation-only marker; absent on an older Backend hydrates as false. */
   private?: boolean;
+  kind?: unknown;
   hostname?: string | null;
   tags?: string[] | null;
   jwt_token?: string | null;
@@ -2374,6 +2383,14 @@ function rejectReservedSize(size: unknown, config?: Record<string, unknown> | nu
 
 function agentStateFromDict(data: AgentHydrationData): AgentStateFields {
   const launchConfig = isPlainRecord(data.launch_config) ? structuredClone(data.launch_config) : null;
+  if (data.private === true && (data.runner != null || launchConfig?.executor != null)) {
+    const id = data.runner?.runner_id;
+    if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id) ||
+        (launchConfig?.executor != null && launchConfig.executor !== 'process' &&
+          !(launchConfig.executor === 'docker' && data.kind === 'agent'))) {
+      throw new Error('Invalid private Runner placement');
+    }
+  }
   if (launchConfig) {
     delete launchConfig.secrets;
   }
@@ -2399,6 +2416,7 @@ function agentStateFromDict(data: AgentHydrationData): AgentStateFields {
     slotType: data.slot_type === 'atlas' ? 'atlas' : null,
     // Absent on an older Backend: only an explicit true is private.
     private: data.private === true,
+    kind: placementKind(data),
     hostname: data.hostname ?? null,
     tags: Array.isArray(data.tags) ? data.tags : [],
     jwtToken: data.jwt_token ?? null,
@@ -2872,6 +2890,7 @@ export class Agent {
   public readonly slotType: 'atlas' | null;
   /** Private sessions (087): the creation-only marker; false on an older Backend. */
   public readonly private: boolean;
+  public readonly kind: 'host' | 'agent';
   public readonly hostname: string | null;
   public readonly tags: string[];
   public jwtToken: string | null;
@@ -2918,6 +2937,7 @@ export class Agent {
     this.requestedSize = fields.requestedSize ?? null;
     this.slotType = fields.slotType ?? null;
     this.private = fields.private;
+    this.kind = placementKind(fields);
     this.hostname = fields.hostname ?? null;
     this.tags = [...(fields.tags ?? [])];
     this.jwtToken = fields.jwtToken ?? null;
@@ -4013,12 +4033,22 @@ export class Deployments {
     // The creation-only private marker (087): rides the create body exactly
     // once at creation; a public create sends nothing (the Backend default).
     if (options.private === true) body.private = true;
+    const expected = placementKind(options);
+    if ('kind' in options) body.kind = expected;
+    if (options.private && options.runner && expected === 'host' && options.executor !== 'process') {
+      throw new Error('Private host placement requires a process Runner');
+    }
 
     const data = await this.agentHttp.post<AgentHydrationData>(
       DEPLOYMENTS_API_PREFIX,
       body,
       { retries: 1 },
     );
+    if (placementKind(data) !== expected || (options.private === true) !== (data.private === true) ||
+        (options.private && (Boolean(options.runner) !== Boolean(data.runner) ||
+          (options.runner?.runnerId != null && data.runner?.runner_id !== options.runner.runnerId)))) {
+      throw new Error('Deployment response does not match requested placement');
+    }
     return this.hydrateAgent(data);
   }
 

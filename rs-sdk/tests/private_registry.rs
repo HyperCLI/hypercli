@@ -10,6 +10,96 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 #[test]
+fn agent_keys_require_explicit_recipient_and_cannot_authorize() {
+    use hypercli_sdk::private::session::{Change, Keybag};
+    let a = keys::generate_key_set().unwrap();
+    let b = keys::generate_key_set().unwrap();
+    let uid = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let mut agent = device(&b, uid);
+    agent["kind"] = json!("agent");
+    agent["agent_id"] = json!(id);
+    let audit: Audit = serde_json::from_value(json!({"account":Uuid::new_v4(),
+        "generations":[{"uid":uid,"generation":1,"invalidated_at":null}],
+        "key_sets":[device(&a,uid),agent],"pairing_admissions":[]}))
+    .unwrap();
+    let pins = PinnedView::new();
+    assert!(audit.resolve(&b, &pins, None, None).is_err());
+    let bag = Keybag::parse(
+        id,
+        &json!({"sessionId":id,"enc_v":2,"epoch":1,"state":"key_missing","stanzas":[]}),
+    )
+    .unwrap();
+    assert!(bag
+        .prepare(
+            &a,
+            &pins,
+            &audit,
+            Change::First,
+            &[a.public(), b.public()],
+            0
+        )
+        .is_err());
+    let public = b.public();
+    let approval = [(id, public.wrap_kid.as_str())];
+    assert!(audit
+        .agent_recipient(Uuid::new_v4(), &public.wrap_kid)
+        .is_err());
+    assert!(audit.agent_recipient(id, &a.public().wrap_kid).is_err());
+    let first = bag
+        .prepare(&a, &pins, &audit, Change::First, &[a.public()], 0)
+        .unwrap();
+    let mut published = first.preview();
+    published["sessionId"] = json!(id);
+    let bag = Keybag::parse(id, &published).unwrap();
+    for change in [Change::Admit, Change::Rotate] {
+        let ordinary = if change == Change::Admit {
+            vec![]
+        } else {
+            vec![a.public()]
+        };
+        let write = bag
+            .prepare_with_agents(&a, &pins, &audit, change, &ordinary, &approval, 1)
+            .unwrap();
+        assert_eq!(
+            write.preview()["stanzas"][ordinary.len()]["recipient_kid"],
+            public.wrap_kid
+        );
+    }
+    let context = bag.context();
+    let key = bag.unlock(&a, &pins, &audit).unwrap();
+    let update = json!({"agentId":id,"sessionUpdate":"agent_message_chunk"});
+    let sealed = ops::encrypt_item_final(
+        &key,
+        &context,
+        &b,
+        0,
+        hypercli_sdk::private::IdentityHalf::from_update(&update),
+        &serde_json::to_vec(&update).unwrap(),
+    )
+    .unwrap();
+    let mut history = audit;
+    history.key_sets[1].revoked_at = json!("2026-01-01T00:00:00Z");
+    assert!(history.agent_recipient(id, &public.wrap_kid).is_err());
+    let read = |participant: &str| {
+        hypercli_sdk::private::history::open_content_for_participant(
+            &key,
+            &context,
+            &history,
+            &sealed.leg,
+            &sealed.ciphertext,
+            Some(&update),
+            Some(participant),
+        )
+    };
+    assert_eq!(
+        read(&id.to_string()).unwrap()["signature"],
+        "verified-revoked"
+    );
+    assert!(read(&uid.to_string()).is_err());
+}
+
+#[test]
 fn session_grants_and_history_use_independent_authorization() {
     use hypercli_sdk::private::{
         history,
@@ -188,6 +278,14 @@ fn first_use_accepts_only_pristine_history_or_the_exact_live_holder() {
     assert!(audit(&view).first_use(None).unwrap().is_none());
     let anchor = json!({"uid":uid,"generation":1,"invalidated_at":null});
     view["generations"] = json!([anchor]);
+    let mut ephemeral = device(&set, uid);
+    ephemeral["kind"] = json!("agent");
+    ephemeral["agent_id"] = json!(Uuid::new_v4());
+    view["key_sets"] = json!([ephemeral]);
+    assert!(audit(&view).first_use(None).unwrap().is_none());
+    view["key_sets"][0]["agent_id"] = Value::Null;
+    assert!(audit(&view).first_use(None).is_err());
+    view["key_sets"] = json!([]);
     assert!(audit(&view).first_use(Some(&local)).unwrap().is_none());
     for history in [
         json!([anchor, anchor]),

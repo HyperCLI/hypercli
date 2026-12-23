@@ -101,6 +101,12 @@ it('keeps inventory projections separate from base and private detail', async ()
   expect(rows[1].pairingEligible).toBeUndefined();
   expect(rows[1].runnerId).not.toBe(rows[0].runnerId);
   await mock.sent('GET', root);
+  mock.reply([{ ...privateRow, ready: true, enrolled: true, agent_placement: true }]);
+  expect((await api.list())[0].agentPlacement).toBe(true);
+  await mock.sent('GET', root);
+  mock.reply([{ ...privateRow, agent_placement: true }]);
+  await expect(api.list()).rejects.toThrow();
+  await mock.sent('GET', root);
   mock.reply({ ...privateRow, pairing_eligible: true });
   expect((await api.get(privateId)).pairingEligible).toBe(true);
   await mock.sent('GET', `${root}/${privateId}`);

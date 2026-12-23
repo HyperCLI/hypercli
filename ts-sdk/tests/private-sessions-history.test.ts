@@ -57,6 +57,38 @@ it('verifies standalone signed attachments without reusing native message identi
   expect(() => read({ ...event, _meta: { [p.LEG_META_KEY]: { ...event._meta[p.LEG_META_KEY], sender: 'backend0' } } })).toThrow();
 });
 
+it('binds historical agent signatures to one participant and never accepts their wraps', () => {
+  const { context, page } = fixture();
+  const agentId = crypto.randomUUID();
+  const agent = { ...context.roster[1], kind: 'agent', agent_id: agentId, runner_id: null, p0: false };
+  context.roster[1] = agent;
+  expect(() => p.openHistoryPage(page, context)).toThrow();
+  const { leg, ciphertext } = p.getCodec(2).seal(key, {
+    sessionUuid, wireSessionId: sessionId, epoch: 2, idx: 6, senderKid: runner.sig_kid,
+    recordClass: p.RecordClass.AgentUpdate, identity: { kind: visible.sessionUpdate, messageId: 'm', agentId },
+    signature: { kind: 'signed', sigSk: host.sig_sk },
+  }, new TextEncoder().encode(JSON.stringify({ ...final, agentId })));
+  const read = (participantId: string) => p.openHistoryPage({ ...page, items: [{ ...page.items[1],
+    participantId, acp: { type: 'session/update', _meta: { [p.LEG_META_KEY]: leg },
+      params: { sessionId, update: { ...visible, agentId, enc: ciphertext } } } }] }, context);
+  expect(read(agentId).items[0].privateContent?.signature).toBe('verified');
+  expect(() => read(crypto.randomUUID())).toThrow();
+  const content = { id: 'pub', nativeSessionId: 'native', file: { type: 'resource_link' as const,
+    uri: 'file:///workspace/.outbox/report.pdf', name: 'report.pdf', mimeType: 'application/pdf',
+    size: 33, sha256: 'a'.repeat(64) } };
+  const event = p.sealAttachment(key, host, sessionId, agentId, 2, 4, content);
+  expect(p.openAttachment(event, key, context).signature).toBe('verified');
+  agent.revoked_at = '2026-01-01T00:00:00Z';
+  expect(read(agentId).items[0].privateContent?.signature).toBe('verified-revoked');
+  expect(p.openAttachment(event, key, context).signature).toBe('verified-revoked');
+  agent.agent_id = crypto.randomUUID();
+  expect(() => p.openAttachment(event, key, context)).toThrow();
+  agent.revoked_at = null;
+  context.bag.stanzas = [p.wrapSessionKey(host, runner.sig_kid, owner, sessionUuid, 2, key.sk, 1)];
+  p.addMember(context.pins, runner.sig_kid);
+  expect(() => p.openCurrentEpochKey(context)).toThrow();
+});
+
 it('opens only the authenticated current stanza with the supplied effective pins', () => {
   const { context } = fixture();
   context.bag.stanzas = [p.wrapSessionKey(host, runner.sig_kid, owner, sessionUuid, 2, key.sk, 1)];

@@ -167,6 +167,9 @@ impl Registry {
         pairing: Option<Uuid>,
         runner: Option<Uuid>,
     ) -> Result<Value> {
+        if kind == "agent" && (pairing.is_some() || runner.is_some()) {
+            return Err(invalid());
+        }
         let mut body = Self::proof(set, label)?;
         body["kind"] = json!(kind);
         if let Some(id) = pairing {

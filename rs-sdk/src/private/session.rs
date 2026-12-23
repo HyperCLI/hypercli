@@ -125,15 +125,37 @@ impl Keybag {
         recipients: &[KeySetPublic],
         now_seconds: u64,
     ) -> Result<PreparedWrite> {
+        self.prepare_with_agents(holder, saved, audit, change, recipients, &[], now_seconds)
+    }
+
+    /// The caller supplies approved (session participant, wrap kid) pairs
+    /// separately from ordinary recipients. Every approval is revalidated.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_agents(
+        &self,
+        holder: &KeySetPrivate,
+        saved: &PinnedView,
+        audit: &Audit,
+        change: Change,
+        ordinary: &[KeySetPublic],
+        agents: &[(Uuid, &str)],
+        now_seconds: u64,
+    ) -> Result<PreparedWrite> {
+        let mut recipients = ordinary.to_vec();
+        for (agent, kid) in agents {
+            recipients.push(audit.agent_recipient(*agent, kid)?.public.clone());
+        }
         if recipients.is_empty()
             || (change != Change::Admit && !recipients.contains(&holder.public()))
         {
             return Err(Error::Invalid("Missing required recipient".into()));
         }
         let mut targets = HashSet::new();
-        for recipient in recipients {
+        for (index, recipient) in recipients.iter().enumerate() {
+            let device = audit.active(&recipient.sig_kid)?;
             if !targets.insert(&recipient.wrap_kid)
-                || &audit.active(&recipient.sig_kid)?.public != recipient
+                || &device.public != recipient
+                || (index < ordinary.len() && device.kind == "agent")
                 || (change == Change::Admit
                     && bag::first_for_recipient(&self.stanzas, &recipient.wrap_kid).is_some())
             {
@@ -158,7 +180,7 @@ impl Keybag {
             holder,
             &context,
             key.sk().ok_or_else(invalid)?,
-            recipients,
+            &recipients,
             now_seconds,
         )?;
         Ok(PreparedWrite {

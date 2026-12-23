@@ -144,9 +144,10 @@ pub fn open(
     {
         return Err(invalid());
     }
-    let (pk, signature) = audit.signer(&leg.sender)?;
+    let (pk, signature) = audit.history_signer(&leg.sender, Some(&frame.agent_id))?;
     if !audit.key_sets.iter().any(|device| {
-        device.public.sig_kid == leg.sender && matches!(device.kind.as_str(), "runner" | "app")
+        device.public.sig_kid == leg.sender
+            && matches!(device.kind.as_str(), "runner" | "app" | "agent")
     }) {
         return Err(Error::RefusedKeySet);
     }
@@ -231,5 +232,27 @@ mod tests {
             json!({"signature":"verified","content":body})
         );
         assert!(reader.open(3, &frame).is_err());
+        let sealed = seal(
+            &key,
+            &context,
+            &host,
+            6,
+            &id,
+            &serde_json::from_value(body).unwrap(),
+        )
+        .unwrap();
+        let frame = json!({"type":"attachment","sessionId":id,"agentId":id,"id":"publication",
+            "nativeSessionId":"native","enc":sealed.ciphertext,"_meta":{(LEG_META_KEY):sealed.leg}});
+        let mut audit = audit;
+        audit.key_sets[0].kind = "agent".into();
+        audit.key_sets[0].runner_id = Value::Null;
+        audit.key_sets[0].agent_id = Some(id);
+        audit.key_sets[0].revoked_at = json!("2026-01-01T00:00:00Z");
+        assert_eq!(
+            open(&key, &context, &audit, &frame).unwrap()["signature"],
+            "verified-revoked"
+        );
+        audit.key_sets[0].agent_id = Some(Uuid::new_v4().to_string());
+        assert!(open(&key, &context, &audit, &frame).is_err());
     }
 }

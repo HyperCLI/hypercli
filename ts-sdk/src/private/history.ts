@@ -8,7 +8,8 @@ import { LEG_META_KEY, RecordClass, type IdentityHalf, type LegRecord } from './
 import { getCodec, type EpochKey } from './record.js';
 import { accepts, type PinnedView } from './view.js';
 
-type Signer = KeySetPublic & { revoked_at: string | null; kind?: string };
+type Signer = KeySetPublic & { revoked_at: string | null; kind?: string; agent_id?: string | null;
+  runner_id?: string | null; p0?: boolean };
 export interface HistoryContext {
   sessionId: string;
   holder: KeySetPrivate;
@@ -49,7 +50,9 @@ function signer(roster: readonly Signer[], kid: string): Signer {
   } catch {
     throw new Error('Invalid private signer public keys');
   }
-  if (kids[0] !== kid || kids[1] !== row.wrap_kid ||
+  if ((row.kind === 'agent' ? (row.runner_id !== null || row.p0 !== false ||
+      typeof row.agent_id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(row.agent_id))
+      : row.agent_id != null) || kids[0] !== kid || kids[1] !== row.wrap_kid ||
       (row.revoked_at !== null && (typeof row.revoked_at !== 'string' || !row.revoked_at))) {
     throw new Error('Inconsistent private signer');
   }
@@ -79,6 +82,7 @@ export function openCurrentEpochKey({ sessionId, bag, holder, pins, roster }: Hi
     throw new UnrecognizedWrapError('Private stanza signer is outside the pinned view');
   }
   const wrapper = signer(roster, stanza.wrapped_by);
+  if (wrapper.kind === 'agent') throw new UnrecognizedWrapError('Agent keys cannot authorize private wraps');
   let sk: Uint8Array | undefined;
   try {
     verifyStanza(b64decode(wrapper.sig_pk), uuid, bag.epoch, b64decode(local.wrap_kid), stanza);
@@ -161,7 +165,8 @@ export function openAttachment(frame: EncryptedSessionAttachment, key: EpochKey,
       Object.keys(frame._meta).length !== 1 || typeof frame.enc !== 'string' || leg.epoch !== bag.epoch ||
       leg.sender === 'backend0') throw new Error('Invalid private attachment frame');
   const author = signer(roster, leg.sender);
-  if (author.kind !== 'runner' && author.kind !== 'app') throw new Error('Expected a registered host signer');
+  if (author.kind !== 'runner' && author.kind !== 'app' &&
+      !(author.kind === 'agent' && author.agent_id === frame.agentId)) throw new Error('Expected a registered host signer');
   const opened = getCodec(2).open(key, {
     sessionUuid: hexToBytes(sessionId.replaceAll('-', '')), wireSessionId: sessionId, leg,
     identity: attachmentIdentity(sessionId, frame.agentId), recordClass: RecordClass.AgentUpdate,
@@ -172,7 +177,7 @@ export function openAttachment(frame: EncryptedSessionAttachment, key: EpochKey,
   return { signature: author.revoked_at === null ? 'verified' as const : 'verified-revoked' as const, content };
 }
 
-function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid: Uint8Array,
+function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid: Uint8Array, participant: string | null,
                    { sessionId, roster }: HistoryContext): PrivateContent {
   const params = frame.params;
   const invalid = new Error('Private message could not be authenticated');
@@ -194,6 +199,8 @@ function openFrame(frame: ObjectRow, leg: LegRecord, key: EpochKey, sessionUuid:
   if (typeof encoded !== 'string') throw invalid;
   // Only the reserved backend stream is unsigned. Never retry a final as a live delta.
   const author = !user && leg.sender === 'backend0' ? undefined : signer(roster, leg.sender);
+  if (author?.kind === 'agent' && (user || author.agent_id !== participant ||
+      (visible.agentId !== undefined && visible.agentId !== participant))) throw invalid;
   try {
     const opened = getCodec(2).open(key, {
       sessionUuid, wireSessionId: sessionId, leg, identity: visible,
@@ -249,7 +256,7 @@ export function openHistoryPage(page: AcpSessionMessagePage, context: HistoryCon
         publications.add(event.id);
         return { ...row, privateContent: openAttachment(event, key, context) };
       }
-      return { ...row, privateContent: openFrame(frame, leg, key, uuid, context) };
+      return { ...row, privateContent: openFrame(frame, leg, key, uuid, row.participantId, context) };
     });
     return { ...page, items };
   } finally {

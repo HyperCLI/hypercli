@@ -1115,6 +1115,12 @@ def _deep_merge_config(base: dict[str, Any], patch: dict[str, Any]) -> dict[str,
     return merged
 
 
+def _placement_kind(kind, private: bool) -> str:
+    if type(private) is not bool or kind not in ("host", "agent") or (kind == "agent" and not private):
+        raise ValueError("Invalid deployment privacy or placement kind")
+    return kind
+
+
 def _agent_kwargs_from_dict(data: dict) -> dict[str, Any]:
     meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
     launch_config = (
@@ -1124,11 +1130,20 @@ def _agent_kwargs_from_dict(data: dict) -> dict[str, Any]:
     )
     if launch_config is not None:
         launch_config.pop("secrets", None)
+    runner = data.get("runner")
+    executor = (launch_config or {}).get("executor")
+    if data.get("private") and (runner is not None or executor is not None):
+        rid = runner.get("runner_id") if isinstance(runner, dict) else None
+        if (not isinstance(rid, str) or str(UUID(rid)) != rid
+                or (executor not in (None, "process") and not (executor == "docker" and data.get("kind") == "agent"))):
+            raise ValueError("Invalid private Runner placement")
     is_launchable = data.get("is_launchable")
     if is_launchable is None:
         is_launchable = data.get("managed", True) is not False
     return {
         "id": data.get("id", ""),
+        "private": data.get("private", False),
+        "kind": _placement_kind(data.get("kind", "host"), data.get("private", False)),
         "user_id": data.get("user_id", ""),
         "state": data.get("state", "unknown"),
         "name": data.get("name"),
@@ -1965,6 +1980,8 @@ class Agent:
     agent_slot_id: Optional[str] = None
     cluster_id: Optional[str] = None
     runner: Optional[dict] = None
+    private: bool = False
+    kind: str = "host"
     launch_epoch: int = 0
     # Whole seconds since the Backend last accepted a write of this row. Not
     # a state-entry age: an ordinary edit moves it too, and a re-projected
@@ -2964,6 +2981,8 @@ class Deployments:
         meta_ui: dict = None,
         runner: dict = None,
         dry_run: bool = False,
+        private: bool = False,
+        kind: str | object = _UNSET,
     ) -> Agent:
         """Submit provisioning for a new agent and return its admission snapshot.
 
@@ -3028,8 +3047,21 @@ class Deployments:
             body["tags"] = list(tags)
         if runner is not None:
             body["runner"] = _build_runner_target(runner)
+        expected = _placement_kind("host" if kind is _UNSET else kind, private)
+        if kind is not _UNSET:
+            body["kind"] = expected
+        if private:
+            body["private"] = True
+            if runner is not None and expected == "host" and executor != "process":
+                raise ValueError("Private host placement requires a process Runner")
         data = self._post(AGENTS_API_PREFIX, json=body)
-        return self._hydrate_agent(data)
+        agent = self._hydrate_agent(data)
+        if (agent.kind != expected or agent.private != private
+                or (private and (runner is None) != (agent.runner is None))
+                or (private and runner is not None and runner.get("runner_id") is not None
+                    and str(runner["runner_id"]) != agent.runner["runner_id"])):
+            raise ValueError("Deployment response does not match requested placement")
+        return agent
 
     def create_agent(
         self,
@@ -3066,6 +3098,8 @@ class Deployments:
         cron_enabled: bool | None = None,
         memory_index: dict | None = None,
         trusted_proxies: list[str] | tuple[str, ...] | None = None,
+        private: bool = False,
+        kind: str | object = _UNSET,
     ) -> Agent:
         """Create a managed agent for a runtime in one call.
 
@@ -3117,6 +3151,8 @@ class Deployments:
             "meta_ui": meta_ui,
             "runner": runner,
             "dry_run": dry_run,
+            "private": private,
+            "kind": kind,
         }
         if runtime == "generic":
             return self.create(**launch)

@@ -127,9 +127,20 @@ fn creation_preserves_private_selection_and_runner_fields_on_the_wire() {
     );
     let post=server.mock("POST","/agents/deployments")
         .match_body(Matcher::PartialJson(json!({"private":true,"executor":"process","cwd":"/home/test directory","runtime":"codex","runner":{"tags":["local"]},"config":{"model":"test"},"env":{"HYPER_WORKSPACES_DIR":"/home/node/custom-shared"},"command":["hyper-acp","--agent-command","codex-acp"]})))
-        .with_body(json!({"id":"agent","runtime":"codex","private":true,"state":"STOPPED"}).to_string()).expect(1).create();
+        .with_body(json!({"id":"agent","runtime":"codex","private":true,"state":"STOPPED",
+            "runner":{"runner_id":"11111111-2222-4333-8444-555555555555"}}).to_string()).expect(1).create();
     let row = client.create_deployment(&req).unwrap();
     assert!(row.private);
+    assert_eq!(row.kind, hypercli_sdk::PlacementKind::Host);
+    assert!(json!(req).get("kind").is_none());
+    req.kind = hypercli_sdk::PlacementKind::Agent;
+    assert_eq!(json!(req)["kind"], "agent");
+    for kind in [json!("agent"), Value::Null, json!("runner"), json!(1)] {
+        assert!(
+            serde_json::from_value::<hypercli_sdk::Deployment>(json!({"id":"a","kind":kind}))
+                .is_err()
+        );
+    }
     assert_eq!(row.state, "STOPPED");
     post.assert();
 }

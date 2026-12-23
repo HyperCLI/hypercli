@@ -25,11 +25,26 @@ function valid(key: PairingIdentity): boolean {
   }
 }
 
+function agentKey(row: KeychainKeySetView): boolean {
+  return row.kind === 'agent' && uuid(row.agent_id) && row.runner_id === null && row.p0 === false;
+}
+
+/** Recheck a specific approved identity against a fresh authenticated snapshot.
+ * A replacement, ambiguous binding or stale approval requires a new decision. */
+export function agentRecipient(view: KeychainAuditView, agentId: string, wrapKid: string): KeychainKeySetView {
+  const rows = view.key_sets.filter(k => k.agent_id === agentId && k.revoked_at === null);
+  const [row] = rows;
+  if (rows.length !== 1 || !agentKey(row) || row.wrap_kid !== wrapKid) {
+    throw new Error('Expected the explicitly approved agent recipient');
+  }
+  return activeHolder(view, { local: row }).holder;
+}
+
 /** Only undefined permits initial registration on deliberate first use.
  * A fresh private session may already have stamped generation one. */
 export function firstUse(view: KeychainAuditView, local?: KeySetPublic): KeychainKeySetView | undefined {
   const [anchor] = view.generations;
-  if (uuid(view.account) && !view.key_sets.length && !view.pairing_admissions.length &&
+  if (uuid(view.account) && view.key_sets.every(agentKey) && !view.pairing_admissions.length &&
       (!view.generations.length || (view.generations.length === 1 && uuid(anchor.uid) &&
         anchor.generation === 1 && anchor.invalidated_at === null))) return undefined;
   if (!local) throw new Error('Existing keychain requires registered custody.');
@@ -112,7 +127,8 @@ function activeHolder(view: KeychainAuditView, options: PairingTrustOptions) {
   }
   const keys = view.key_sets;
   function active(row: KeychainKeySetView | undefined): row is KeychainKeySetView {
-    return !!row && uuid(row.key_set_id) && row.revoked_at === null && row.generation_uid === anchor.uid &&
+    return !!row && (row.kind === 'agent' ? agentKey(row) : row.agent_id == null) &&
+      uuid(row.key_set_id) && row.revoked_at === null && row.generation_uid === anchor.uid &&
       keys.filter(k => k.key_set_id === row.key_set_id || k.sig_kid === row.sig_kid || k.wrap_kid === row.wrap_kid ||
         k.sig_pk === row.sig_pk || k.wrap_pk === row.wrap_pk).length === 1 && valid(row);
   }
@@ -127,7 +143,8 @@ function activeHolder(view: KeychainAuditView, options: PairingTrustOptions) {
  * A bad snapshot fails closed; individual unusable rows grant no new trust. */
 export function resolvePairingTrust(view: KeychainAuditView, options: PairingTrustOptions): PairingTrust {
   const { local, pins: saved = newView() } = options;
-  const { active, anchor } = activeHolder(view, options);
+  const { active, anchor, holder } = activeHolder(view, options);
+  if (holder.kind === 'agent') throw new Error('Agent keys cannot establish pairing trust');
   const keys = view.key_sets;
   const recovery = keys.filter(k => k.revoked_at === null && (k.p0 || k.kind === 'recovery'));
   const [root] = recovery;

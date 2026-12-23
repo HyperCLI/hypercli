@@ -91,6 +91,7 @@ class Runner(_Wire):
     connection_scope: Literal["current_backend_instance"] | None = None
     private: bool | None = None
     enrolled: bool | None = None
+    agent_placement: bool | None = None
     pairing_eligible: bool | None = None
 
     @field_validator("created_at", "last_seen_at", "disconnected_at", mode="before")
@@ -118,9 +119,11 @@ def _runner(data, runner_id=None, *, inventory=False) -> Runner:
     expected = presence.copy() if inventory else set()
     if inventory and row.private is True:
         expected.update(("private", "enrolled"))
+        if row.agent_placement and row.enrolled and row.ready and row.connected:
+            expected.add("agent_placement")
         if runner_id is not None:
             expected.add("pairing_eligible")
-    projected = presence | {"private", "enrolled", "pairing_eligible"}
+    projected = presence | {"private", "enrolled", "pairing_eligible", "agent_placement"}
     if projected & row.model_fields_set != expected or any(data[k] is None for k in expected):
         raise ValueError("Invalid runner inventory projection")
     return row

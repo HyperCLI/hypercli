@@ -2562,6 +2562,16 @@ impl HyperCliClient {
         &self,
         request: &CreateDeploymentRequest,
     ) -> Result<Deployment, HyperCliError> {
+        if (request.kind == crate::PlacementKind::Agent && !request.private)
+            || (request.private
+                && request.runner.is_some()
+                && request.kind == crate::PlacementKind::Host
+                && request.executor.as_deref() != Some("process"))
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "invalid deployment placement".into(),
+            ));
+        }
         let url = self.endpoint("deployments");
         let mut request_body = deployment_request_body(request)?;
         mint_buzz_bridge_env(request, &mut request_body, &self.api_base)?;
@@ -2591,7 +2601,26 @@ impl HyperCliClient {
         };
         let status = response.status();
         let headers = trace_headers(&response);
-        let result: Result<Deployment, HyperCliError> = decode_json(response);
+        let result = decode_json::<Deployment>(response).and_then(|row| {
+            if row.kind != request.kind
+                || row.private != request.private
+                || (request.private
+                    && (request.runner.is_some() != row.runner.is_some()
+                        || request
+                            .runner
+                            .as_ref()
+                            .and_then(|target| target.runner_id.as_ref())
+                            .is_some_and(|wanted| {
+                                row.runner.as_ref().and_then(|r| r.runner_id.as_ref())
+                                    != Some(wanted)
+                            })))
+            {
+                return Err(HyperCliError::InvalidResponse(
+                    "deployment placement mismatch".into(),
+                ));
+            }
+            Ok(row)
+        });
         self.trace_http(
             "create_deployment",
             "POST",

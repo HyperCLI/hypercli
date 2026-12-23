@@ -251,7 +251,10 @@ async fn registry_wire_contract() {
     assert_eq!(rows[1].enrolled, Some(false));
     assert_ne!(rows[0].runner_id, rows[1].runner_id);
     list.assert_async().await;
-    private["pairing_eligible"] = json!(true);
+    private["ready"] = json!(true);
+    private["enrolled"] = json!(true);
+    private["agent_placement"] = json!(true);
+    private["pairing_eligible"] = json!(false);
     let private_id = f["private"]["runner_id"].as_str().unwrap();
     let get = server
         .mock("GET", format!("{root}/{private_id}").as_str())
@@ -259,10 +262,9 @@ async fn registry_wire_contract() {
         .with_body(private.to_string())
         .create_async()
         .await;
-    assert_eq!(
-        api.get(private_id).await.unwrap().pairing_eligible,
-        Some(true)
-    );
+    let capable = api.get(private_id).await.unwrap();
+    assert_eq!(capable.pairing_eligible, Some(false));
+    assert_eq!(capable.agent_placement, Some(true));
     get.assert_async().await;
     let ui = |patch| RunnerUpdateRequest {
         ui: Some(Nullable::Value(patch)),

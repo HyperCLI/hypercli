@@ -36,6 +36,8 @@ pub struct Device {
     // Missing is not equivalent to explicit null for these registry facts.
     pub runner_id: Value,
     #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
     pub label: String,
     pub p0: bool,
     pub p0_generation: u32,
@@ -49,6 +51,16 @@ pub struct Device {
 }
 
 impl Device {
+    fn bound_agent(&self) -> bool {
+        self.kind == "agent"
+            && !self.p0
+            && self.runner_id.is_null()
+            && self
+                .agent_id
+                .as_deref()
+                .is_some_and(|s| Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+    }
+
     pub fn live(&self) -> bool {
         self.revoked_at.is_null()
     }
@@ -134,7 +146,7 @@ impl Audit {
     /// A fresh private session may already have stamped generation one.
     /// Missing custody on an established account must never mint a replacement.
     pub fn first_use(&self, local: Option<&KeySetPublic>) -> Result<Option<&Device>> {
-        if self.key_sets.is_empty()
+        if self.key_sets.iter().all(Device::bound_agent)
             && self.pairing_admissions.is_empty()
             && (self.generations.is_empty()
                 || (self.generations.len() == 1 && self.generation()?.generation == 1))
@@ -190,7 +202,19 @@ impl Audit {
     /// Historical verification may include a revoked key. Never use this
     /// lookup to authorize a new grant.
     pub fn signer(&self, kid: &str) -> Result<([u8; 32], &'static str)> {
+        self.history_signer(kid, None)
+    }
+
+    /// Agent signing authority is confined to content from this participant.
+    pub fn history_signer(
+        &self,
+        kid: &str,
+        agent_id: Option<&str>,
+    ) -> Result<([u8; 32], &'static str)> {
         let row = self.unique(kid)?;
+        if row.kind == "agent" && row.agent_id.as_deref() != agent_id {
+            return Err(Error::RefusedKeySet);
+        }
         let status = match &row.revoked_at {
             Value::Null => "verified",
             Value::String(s) if chrono::DateTime::parse_from_rfc3339(s).is_ok() => {
@@ -219,6 +243,11 @@ impl Audit {
             })
             .count()
             != 1
+            || (if row.kind == "agent" {
+                !row.bound_agent()
+            } else {
+                row.agent_id.is_some()
+            })
             || row.sig_alg.as_deref().is_some_and(|s| s != "ed25519")
             || row
                 .wrap_alg
@@ -228,6 +257,20 @@ impl Audit {
             return Err(Error::RefusedKeySet);
         }
         Ok(row)
+    }
+
+    /// Revalidate the exact approved wrap key. Never follow a replacement.
+    pub fn agent_recipient(&self, agent_id: Uuid, wrap_kid: &str) -> Result<&Device> {
+        let id = agent_id.to_string();
+        let mut rows = self
+            .key_sets
+            .iter()
+            .filter(|row| row.live() && row.agent_id.as_ref() == Some(&id));
+        let row = rows.next().ok_or(Error::RefusedKeySet)?;
+        if rows.next().is_some() || !row.bound_agent() || row.public.wrap_kid != wrap_kid {
+            return Err(Error::RefusedKeySet);
+        }
+        self.active(&row.public.sig_kid)
     }
 
     pub fn active(&self, kid: &str) -> Result<&Device> {
@@ -327,9 +370,11 @@ impl Audit {
     ) -> Result<PinnedView> {
         let local = holder.public();
         let anchor = self.generation()?;
-        if account.is_some_and(|id| id != self.account)
+        let device = self.active(&local.sig_kid)?;
+        if device.kind == "agent"
+            || account.is_some_and(|id| id != self.account)
             || generation_uid.is_some_and(|id| id != anchor.uid)
-            || self.active(&local.sig_kid)?.public != local
+            || device.public != local
         {
             return Err(Error::RefusedKeySet);
         }

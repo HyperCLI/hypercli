@@ -68,6 +68,15 @@ def test_inventory(registry):
     assert calls == [("GET", URL, None), ("GET", f"{URL}/{PRIVATE_ID}", None), ("GET", URL, None)]
 
 
+def test_agent_placement_capability(registry):
+    api, _, replies = registry
+    ready = {**ROW, **F["private"], "enrolled": True, "ready": True, "agent_placement": True}
+    replies.extend([(200, [ready]), (200, [{**ready, "enrolled": False}])])
+    assert api.list()[0].agent_placement is True
+    with pytest.raises(ValueError):
+        api.list()
+
+
 def test_patch(registry):
     api, calls, replies = registry
     for body in [{}, {"ui": None}, {"ui": {}}, F["patch"], {"ui": {"avatar": None}},

@@ -48,6 +48,7 @@ export interface Runner {
   connectionScope?: 'current_backend_instance';
   private?: true;
   enrolled?: boolean;
+  agentPlacement?: true;
   pairingEligible?: boolean;
 }
 
@@ -158,6 +159,11 @@ function runner(value: unknown, inventory: boolean, id?: string): Runner {
     result.connectionScope = data.connection_scope;
   } else {
     check(!('connected' in data || 'ready' in data || 'connection_scope' in data));
+  }
+  if ('agent_placement' in data) {
+    check(inventory && data.private === true && data.connected === true && data.ready === true &&
+      data.enrolled === true && data.agent_placement === true);
+    result.agentPlacement = true;
   }
   if (inventory && data.private === true) {
     check(typeof data.enrolled === 'boolean');

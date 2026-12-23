@@ -64,6 +64,15 @@ describe('signed pairing discovery', () => {
     const empty = { ...view, key_sets: [], pairing_admissions: [] };
     expect(p.firstUse({ ...empty, generations: [] })).toBeUndefined();
     expect(p.firstUse(empty, a)).toBeUndefined();
+    const agent = { ...a, kind: 'agent', agent_id: crypto.randomUUID() };
+    expect(p.firstUse({ ...empty, key_sets: [agent] })).toBeUndefined();
+    const snapshot = { ...empty, key_sets: [agent] };
+    expect(p.agentRecipient(snapshot, agent.agent_id, agent.wrap_kid)).toBe(agent);
+    expect(() => p.agentRecipient(snapshot, crypto.randomUUID(), agent.wrap_kid)).toThrow();
+    expect(() => p.agentRecipient(snapshot, agent.agent_id, b.wrap_kid)).toThrow();
+    expect(() => p.agentRecipient({ ...snapshot, key_sets: [agent, agent] }, agent.agent_id, agent.wrap_kid)).toThrow();
+    expect(() => p.resolvePairingTrust(snapshot, { local: agent })).toThrow();
+    expect(() => p.firstUse({ ...empty, key_sets: [{ ...agent, agent_id: null }] })).toThrow();
     const [anchor] = view.generations;
     for (const generations of [[anchor, anchor], [{ ...anchor, generation: 2 }],
       [{ ...anchor, invalidated_at: anchor.created_at }]]) {

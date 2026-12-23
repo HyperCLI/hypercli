@@ -1772,6 +1772,23 @@ def test_start_honours_explicitly_empty_redactable_keys(agents_client):
     assert any(path.endswith("/secrets") for path in calls)
 
 
+def test_private_placement(agents_client, monkeypatch):
+    def post(path, json):
+        assert json["kind"] == "agent" and json["private"] is True
+        return {**json, "id": "test", "state": "STOPPED"}
+    monkeypatch.setattr(agents_client, "_post", post)
+    agent = agents_client.create(private=True, kind="agent")
+    assert agent.private and agent.kind == "agent"
+    with pytest.raises(ValueError):
+        agents_client.create(private=True, kind="agent", executor="docker", runner={"tags": ["docker"]})
+    assert type(agent).from_dict({"id": "test"}).kind == "host"
+    for kind in (None, 1, "runner", "agent"):
+        with pytest.raises(ValueError):
+            agents_client.create(kind=kind)
+        with pytest.raises(ValueError):
+            type(agent).from_dict({"id": "test", "kind": kind})
+
+
 def test_start_refuses_to_invent_registry_auth_for_private_registry(agents_client):
     stored = build_agent_config(
         image="registry.example.com/hypercli/private:sha",
