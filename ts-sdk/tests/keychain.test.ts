@@ -60,6 +60,44 @@ describe('signed pairing discovery', () => {
     applicant_sig_kid: b.sig_kid, applicant_wrap_kid: b.wrap_kid, applicant_sig_pk: b.sig_pk,
     applicant_wrap_pk: b.wrap_pk, admission_sig: p.b64encode(p.sign(signer.sig_sk, message)) };
   const view = { ...AUDIT, account, key_sets: [a, b, other], pairing_admissions: [approval] };
+  it('first use accepts pristine history or the exact active holder only', () => {
+    const empty = { ...view, key_sets: [], pairing_admissions: [] };
+    expect(p.firstUse({ ...empty, generations: [] })).toBeUndefined();
+    expect(p.firstUse(empty, a)).toBeUndefined();
+    const [anchor] = view.generations;
+    for (const generations of [[anchor, anchor], [{ ...anchor, generation: 2 }],
+      [{ ...anchor, invalidated_at: anchor.created_at }]]) {
+      expect(() => p.firstUse({ ...empty, generations })).toThrow();
+    }
+    for (const kind of ['app', 'cli']) {
+      const holder = { ...b, kind, label: 'hosted' };
+      expect(p.firstUse({ ...view, key_sets: [a, holder] }, b)).toEqual(holder);
+    }
+    expect(() => p.firstUse(view)).toThrow();
+    for (const change of [{ revoked_at: a.created_at }, { generation_uid: crypto.randomUUID() },
+      { kind: 'runner' }, { wrap_pk: b.wrap_pk }, { p0: true }]) {
+      expect(() => p.firstUse({ ...view, key_sets: [{ ...a, ...change }] }, a)).toThrow();
+    }
+  });
+  it('first use requires a matching account, generation and identity after success or conflict', async () => {
+    const before = { ...view, key_sets: [], pairing_admissions: [] };
+    const options = { ...keySetPublic(signer), kind: 'cli' as const, label: 'holder',
+      admission_sig: signProofOfPossession(signer) };
+    for (const conflict of [false, true]) {
+      for (const after of [view, { ...view, key_sets: [b] }, { ...view, account: crypto.randomUUID() },
+        { ...view, generations: [{ ...view.generations[0], uid: crypto.randomUUID() }] }]) {
+        const post = conflict ? vi.fn().mockRejectedValue(new APIError(409, 'changed')) :
+          vi.fn().mockResolvedValue({ key_set_id: a.key_set_id, generation: 1, p0: false, p0_generation: 0, superseded: [] });
+        const api = new KeychainAPI(httpMock({ get: vi.fn().mockResolvedValue(after), post }));
+        const result = p.registerInitial(api, before, options);
+        if (after === view) await expect(result).resolves.toMatchObject(view);
+        else await expect(result).rejects.toThrow();
+        expect(post).toHaveBeenCalledWith('/keys/register', { ...options, first_use: true },
+          expect.objectContaining({ singleTransmission: true }));
+        expect(post).toHaveBeenCalledTimes(1);
+      }
+    }
+  });
   it('exposes identical verification and authenticated discovery through both entrypoints', async () => {
     const client = new browser.BrowserHyperCLI({ apiUrl: 'https://example.test', token: 'fixture' });
     expect(client.keychain).toBeInstanceOf(KeychainAPI);

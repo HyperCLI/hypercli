@@ -178,6 +178,88 @@ fn direct_consumed_pairings_are_bidirectional_and_never_transitive() {
 }
 
 #[test]
+fn first_use_accepts_only_pristine_history_or_the_exact_live_holder() {
+    let uid = Uuid::new_v4();
+    let set = keys::generate_key_set().unwrap();
+    let local = set.public();
+    let mut view = json!({"account":Uuid::new_v4(),"generations":[],"key_sets":[],
+        "pairing_admissions":[],"pairing_intents":[{"pairing_id":Uuid::new_v4()}]});
+    let audit = |v: &Value| serde_json::from_value::<Audit>(v.clone()).unwrap();
+    assert!(audit(&view).first_use(None).unwrap().is_none());
+    let anchor = json!({"uid":uid,"generation":1,"invalidated_at":null});
+    view["generations"] = json!([anchor]);
+    assert!(audit(&view).first_use(Some(&local)).unwrap().is_none());
+    for history in [
+        json!([anchor, anchor]),
+        json!([{"uid":uid,"generation":2,"invalidated_at":null}]),
+        json!([{"uid":uid,"generation":1,"invalidated_at":"reset"}]),
+    ] {
+        let mut bad = view.clone();
+        bad["generations"] = history;
+        assert!(audit(&bad).first_use(None).is_err());
+    }
+    view["key_sets"] = json!([device(&set, uid)]);
+    for kind in ["cli", "app"] {
+        view["key_sets"][0]["kind"] = json!(kind);
+        assert!(audit(&view).first_use(Some(&local)).unwrap().is_some());
+        assert!(audit(&view).first_use(None).is_err());
+    }
+    for (field, value) in [
+        ("kind", json!("runner")),
+        ("revoked_at", json!("revoked")),
+        ("generation_uid", json!(Uuid::new_v4())),
+        ("wrap_pk", json!("wrong")),
+    ] {
+        let mut bad = view.clone();
+        bad["key_sets"][0][field] = value;
+        assert!(audit(&bad).first_use(Some(&local)).is_err());
+    }
+}
+
+#[test]
+fn first_use_registration_requires_exact_readback_even_on_conflict() {
+    let set = keys::generate_key_set().unwrap();
+    let uid = Uuid::new_v4();
+    let mut view = json!({"account":Uuid::new_v4(),"key_sets":[],"pairing_admissions":[],
+        "generations":[{"uid":uid,"generation":1,"invalidated_at":null}]});
+    let before: Audit = serde_json::from_value(view.clone()).unwrap();
+    let row = device(&set, uid);
+    for (status, same) in [(200, true), (409, true), (409, false), (200, false)] {
+        let mut server = mockito::Server::new();
+        let client = Registry::new(server.url().parse().unwrap(), "example".into()).unwrap();
+        let post = server
+            .mock("POST", "/keys/register")
+            .match_body(mockito::Matcher::PartialJson(
+                json!({"first_use":true,"kind":"cli"}),
+            ))
+            .with_status(status)
+            .with_body(
+                json!({"key_set_id":row["key_set_id"],"generation":1,"p0":false,
+                "p0_generation":0,"superseded":[]})
+                .to_string(),
+            )
+            .create();
+        view["key_sets"] = json!([if same {
+            row.clone()
+        } else {
+            device(&keys::generate_key_set().unwrap(), uid)
+        }]);
+        let read = server
+            .mock("GET", "/keys")
+            .with_body(view.to_string())
+            .create();
+        assert_eq!(
+            client
+                .register_initial(&before, &set, "holder", "cli")
+                .is_ok(),
+            same
+        );
+        post.assert();
+        read.assert();
+    }
+}
+
+#[test]
 fn request_discovery_requires_a_unique_choice_and_does_not_log_error_bodies() {
     let mut server = mockito::Server::new();
     let id = Uuid::new_v4();
