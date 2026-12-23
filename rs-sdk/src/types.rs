@@ -1397,8 +1397,8 @@ impl BuzzLaunchConfig {
         let (agent_command, agent_args) = match request.runtime {
             ManagedRuntime::BuzzAgent => ("/usr/local/bin/buzz-agent", ""),
             ManagedRuntime::Opencode => ("/opt/hypercli/bin/opencode", "acp"),
-            ManagedRuntime::Codex => ("/opt/hypercli/bin/codex-acp", ""),
-            ManagedRuntime::ClaudeCode => ("/opt/hypercli/bin/claude-agent-acp", ""),
+            ManagedRuntime::Codex => ("/opt/hypercli/bin/codex", ""),
+            ManagedRuntime::ClaudeCode => ("/opt/hypercli/bin/claude", ""),
             ManagedRuntime::Goose => ("/usr/local/bin/goose", "acp"),
             ManagedRuntime::KimiCode => ("/opt/hypercli/bin/kimi", "acp"),
             ManagedRuntime::Pi => ("/opt/hypercli/bin/pi-acp", ""),

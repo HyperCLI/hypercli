@@ -1405,7 +1405,7 @@ class RuntimeAuthClient:
             "logout": ("opencode", "auth", "logout"),
         },
         "codex": {
-            "agent": ("codex-acp",),
+            "agent": ("codex",),
             "status": ("codex", "login", "status"),
             "logout": ("codex", "logout"),
             "native_methods": (
@@ -1419,7 +1419,7 @@ class RuntimeAuthClient:
             ),
         },
         "claude-code": {
-            "agent": ("claude-agent-acp",),
+            "agent": ("claude",),
             "status": ("claude", "auth", "status", "--json"),
             "logout": ("claude", "auth", "logout"),
             "native_methods": (

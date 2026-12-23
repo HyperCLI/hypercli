@@ -171,11 +171,11 @@ const BUZZ_RUNTIME_COMMANDS: Record<CodingAgentRuntime, {
     args: ['acp'],
   },
   codex: {
-    command: '/opt/hypercli/bin/codex-acp',
+    command: '/opt/hypercli/bin/codex',
     args: [],
   },
   'claude-code': {
-    command: '/opt/hypercli/bin/claude-agent-acp',
+    command: '/opt/hypercli/bin/claude',
     args: [],
   },
   goose: {
@@ -3351,7 +3351,7 @@ const RUNTIME_AUTH_CONFIG: Record<CodingAgentRuntime, RuntimeAuthConfig> = {
     nativeMethods: [],
   },
   codex: {
-    agentCommand: ['codex-acp'],
+    agentCommand: ['codex'],
     statusCommand: ['codex', 'login', 'status'],
     logoutCommand: ['codex', 'logout'],
     nativeMethods: [{
@@ -3364,7 +3364,7 @@ const RUNTIME_AUTH_CONFIG: Record<CodingAgentRuntime, RuntimeAuthConfig> = {
     }],
   },
   'claude-code': {
-    agentCommand: ['claude-agent-acp'],
+    agentCommand: ['claude'],
     statusCommand: ['claude', 'auth', 'status', '--json'],
     logoutCommand: ['claude', 'auth', 'logout'],
     nativeMethods: [

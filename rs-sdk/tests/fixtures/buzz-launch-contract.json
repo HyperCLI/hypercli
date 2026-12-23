@@ -48,8 +48,8 @@
     "codex": {
       "sync_include": [".codex", ".hypercli/skills", ".hypercli/personas"],
       "image": "ghcr.io/hypercli/hypercli-codex:prod",
-      "stock_agent_command": "codex-acp",
-      "agent_command": "/opt/hypercli/bin/codex-acp",
+      "stock_agent_command": "codex",
+      "agent_command": "/opt/hypercli/bin/codex",
       "agent_args": "",
       "claude_code_executable": null,
       "env": {}
@@ -57,8 +57,8 @@
     "claude-code": {
       "sync_include": [".claude", ".claude.json", ".hypercli/skills", ".hypercli/personas"],
       "image": "ghcr.io/hypercli/hypercli-claude:prod",
-      "stock_agent_command": "claude-agent-acp",
-      "agent_command": "/opt/hypercli/bin/claude-agent-acp",
+      "stock_agent_command": "claude",
+      "agent_command": "/opt/hypercli/bin/claude",
       "agent_args": "",
       "claude_code_executable": "/opt/hypercli/bin/claude",
       "env": {}

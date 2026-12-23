@@ -126,7 +126,7 @@ fn creation_preserves_private_selection_and_runner_fields_on_the_wire() {
         "/home/node/custom-shared".into(),
     );
     let post=server.mock("POST","/agents/deployments")
-        .match_body(Matcher::PartialJson(json!({"private":true,"executor":"process","cwd":"/home/test directory","runtime":"codex","runner":{"tags":["local"]},"config":{"model":"test"},"env":{"HYPER_WORKSPACES_DIR":"/home/node/custom-shared"},"command":["hyper-acp","--agent-command","codex-acp"]})))
+        .match_body(Matcher::PartialJson(json!({"private":true,"executor":"process","cwd":"/home/test directory","runtime":"codex","runner":{"tags":["local"]},"config":{"model":"test"},"env":{"HYPER_WORKSPACES_DIR":"/home/node/custom-shared"},"command":["hyper-acp","--agent-command","codex"]})))
         .with_body(json!({"id":"agent","runtime":"codex","private":true,"state":"STOPPED",
             "runner":{"runner_id":"11111111-2222-4333-8444-555555555555"}}).to_string()).expect(1).create();
     let row = client.create_deployment(&req).unwrap();

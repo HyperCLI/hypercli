@@ -35,13 +35,13 @@
       "workspaces_sync_env": false
     },
     "codex": {
-      "agent_command": ["codex-acp"],
-      "process_argv": ["hyper-acp", "--agent-command", "codex-acp"],
+      "agent_command": ["codex"],
+      "process_argv": ["hyper-acp", "--agent-command", "codex"],
       "workspaces_sync_env": false
     },
     "claude-code": {
-      "agent_command": ["claude-agent-acp"],
-      "process_argv": ["hyper-acp", "--agent-command", "claude-agent-acp"],
+      "agent_command": ["claude"],
+      "process_argv": ["hyper-acp", "--agent-command", "claude"],
       "workspaces_sync_env": false
     },
     "goose": {

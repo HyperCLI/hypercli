@@ -912,7 +912,8 @@ describe('runner process executor', () => {
 
   it.each([
     ['opencode', ['hyper-acp', '--agent-command', 'opencode', '--agent-arg', 'acp']],
-    ['codex', ['hyper-acp', '--agent-command', 'codex-acp']],
+    ['codex', ['hyper-acp', '--agent-command', 'codex']],
+    ['claude-code', ['hyper-acp', '--agent-command', 'claude']],
   ] as const)('launches %s on a runner with the process executor and no image', async (runtime, expectedArgv) => {
     const post = vi.fn().mockResolvedValue(runnerResponse(runtime));
 
