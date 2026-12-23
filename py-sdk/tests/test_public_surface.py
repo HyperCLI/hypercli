@@ -213,6 +213,8 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "RoomAgentReceipt",
         "RoomParticipant",
         "RoomParticipants",
+        "RoomAccessRoster",
+        "RoomParticipantAccess",
         "RoomAttachment",
         "RoomAttachmentDelivery",
         "RoomInvitation",
