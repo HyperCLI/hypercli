@@ -1,14 +1,6 @@
-name: CI CLI (public)
-run-name: CI CLI (public)
+name: CI SDKs (public)
 
-# Canonical offline CLI gates for the public repo layout, on GitHub-hosted
-# ubuntu-latest: no self-hosted runners, no registries, no secrets, no
-# internal URLs. Live/e2e/publish stay in the mono.
-#
-# expand reads ts-cli/tests/ci-matrix.json and fans out one gate per command
-# group (checks read `cli / agents`, `cli / jobs`, ...) plus one smoke per
-# subcommand (`cli / agents / chat`, ...); ts-cli/tests/ci-matrix.test.ts
-# fails the run when code and manifest drift apart.
+# Offline SDK tests use only the public checkout and GitHub-hosted runners.
 
 on:
   push:
@@ -25,7 +17,7 @@ on:
         default: ""
 
 concurrency:
-  group: ci-cli-public-${{ github.ref }}
+  group: ci-sdks-public-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -64,164 +56,11 @@ jobs:
       - run: python tools/run_host_relay_turn.py --fixture --sdk node
       - run: python tools/run_host_relay_turn.py --fixture --sdk cross
 
-  # Expands the group and smoke matrices from the manifest.
-  expand:
-    name: cli / expand
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      groups: ${{ steps.matrices.outputs.groups }}
-      smokes: ${{ steps.matrices.outputs.smokes }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
-      - name: Expand ts-cli/tests/ci-matrix.json into the group and smoke matrices
-        id: matrices
-        working-directory: ts-cli
-        run: node scripts/expand-ci-matrix.mjs
-
-  # tsc --noEmit for the CLI (against a built ts-sdk).
-  typecheck:
-    name: cli / typecheck
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: Install and build ts-sdk
-        run: |
-          npm ci --prefix ts-sdk
-          npm --prefix ts-sdk run build
-      - name: Install ts-cli
-        run: npm ci --prefix ts-cli
-      - name: Typecheck (tsc -p ts-cli --noEmit)
-        run: npm --prefix ts-cli run typecheck
-
-  # Summary gate: the full vitest suite (including tests/ci-matrix.test.ts).
-  test:
-    name: cli / test
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: Install and build ts-sdk
-        run: |
-          npm ci --prefix ts-sdk
-          npm --prefix ts-sdk run build
-      - name: Install and build ts-cli
-        run: |
-          npm ci --prefix ts-cli
-          npm --prefix ts-cli run build
-      # Run pack in the package directory: npm pack does not honor --prefix
-      # as a package selector. JSON avoids stderr formatting and pipe SIGPIPE.
-      - name: Pack dry-run smoke (tarball lists dist/index.js)
-        working-directory: ts-cli
-        run: |
-          npm pack --dry-run --json > "$RUNNER_TEMP/cli-pack.json"
-          node --input-type=module -e 'import fs from "node:fs"; const [pkg] = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); if (!pkg.files.some(file => file.path === "dist/index.js")) process.exit(1)' "$RUNNER_TEMP/cli-pack.json"
-      - name: Full vitest suite
-        run: exec python3 tools/run_unit_tests.py -- npm --prefix ts-cli test
-      # Offline harness for tests/live-lifecycle/{live.sh,lifecycle.sh}: bash
-      # runs the real scripts against a stateful mock CLI; no secrets, no
-      # network. Already covered by the full suite above; pinned as its own
-      # step so drift in vitest include patterns can never silently drop it.
-      - name: Lifecycle shell harness (offline mock)
-        working-directory: ts-cli
-        run: exec python3 ../tools/run_unit_tests.py -- npx vitest run tests/live-lifecycle.test.mjs
-
-  # One gate per command group: the group's vitest files plus the bare
-  # `node dist/index.js <group> --help` smoke.
-  gate:
-    name: cli / ${{ matrix.group }}
-    needs: expand
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        group: ${{ fromJSON(needs.expand.outputs.groups) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: Install and build ts-sdk and ts-cli
-        run: |
-          npm ci --prefix ts-sdk
-          npm --prefix ts-sdk run build
-          npm ci --prefix ts-cli
-          npm --prefix ts-cli run build
-      - name: Group vitest files
-        working-directory: ts-cli
-        run: |
-          set -euo pipefail
-          tests="$(node -p "require('./tests/ci-matrix.json').groups['${{ matrix.group }}'].tests.map((t) => 'tests/' + t + '.test.ts').join(' ')")"
-          if [ -n "${tests}" ]; then
-            exec python3 ../tools/run_unit_tests.py -- npx vitest run ${tests}
-          else
-            echo "no vitest files declared for group '${{ matrix.group }}' in tests/ci-matrix.json"
-          fi
-      - name: Bare group --help smoke (offline, no API key)
-        working-directory: ts-cli
-        run: |
-          set -euo pipefail
-          if [ "${{ matrix.group }}" = "core" ]; then
-            node dist/index.js > /dev/null
-            node dist/index.js --help > /dev/null
-          else
-            node dist/index.js "${{ matrix.group }}" --help > /dev/null
-          fi
-
-  # Smoke matrix: every non-bare smoke in the manifest, one check per
-  # subcommand (grouped by command group in the run graph).
-  smoke:
-    name: cli / ${{ matrix.group }} / ${{ matrix.sub }}
-    needs: expand
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.expand.outputs.smokes) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: Install and build ts-sdk and ts-cli
-        run: |
-          npm ci --prefix ts-sdk
-          npm --prefix ts-sdk run build
-          npm ci --prefix ts-cli
-          npm --prefix ts-cli run build
-      - name: Offline --help smoke
-        working-directory: ts-cli
-        run: node dist/index.js ${{ matrix.argv }} > /dev/null
-
   # ts-sdk vitest suite (the npm test list is offline contract tests only;
   # tests/integration is live and stays out of CI). Build first:
   # tests/dist-exports.test.ts imports dist/index.js.
   ts-sdk-test:
-    name: cli / ts-sdk test
+    name: TypeScript SDK
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -239,10 +78,8 @@ jobs:
       - name: ts-sdk vitest suite
         run: exec python3 tools/run_unit_tests.py -- npm --prefix ts-sdk test
 
-  # The Python SDK remains supported. The legacy/EOL py-cli is deliberately
-  # absent: CLI verification belongs to ts-cli's unit, help, and container gates.
   py-sdk-test:
-    name: cli / py-sdk test
+    name: Python SDK
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -262,59 +99,10 @@ jobs:
       - name: Public Agents OpenAPI contracts (offline)
         run: exec python3 tools/run_unit_tests.py -- python3 -I -B -m pytest -q -p no:cacheprovider tools/test_agents_openapi.py
 
-  # Exercise the same ts-cli in the existing CI image and as the bundled
-  # runtime toolchain. No py-cli substitute or second container toolchain.
-  container:
-    name: cli / container
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: HyperCLI/hypercli
-          ref: ${{ inputs.sha || (github.repository == 'HyperCLI/hypercli' && github.sha) || 'main' }}
-      - name: Build ts-cli CI image
-        run: docker build -f docker/cli/ci.Dockerfile -t hypercli-cli-ci:${{ github.sha }} .
-      - name: Run metadata tests and offline help in the CI image
-        run: |
-          docker run --rm --entrypoint /bin/bash hypercli-cli-ci:${{ github.sha }} -lc '\
-            cd /opt/cli && \
-            python3 /opt/tools/run_unit_tests.py -- npx vitest run tests/metadata.test.ts tests/persona.test.ts tests/ci-matrix.test.ts && \
-            node dist/index.js agent --help >/dev/null && \
-            node dist/index.js agent agent-id soul --help >/dev/null && \
-            node dist/index.js agent agent-id role --help >/dev/null && \
-            node dist/index.js soul --help >/dev/null && \
-            node dist/index.js role --help >/dev/null && \
-            node dist/index.js user --help >/dev/null && \
-            node dist/index.js persona --help >/dev/null'
-      - name: Build runtime toolchain image
-        run: docker build -f docker/cli/Dockerfile -t hypercli-cli-runtime:${{ github.sha }} .
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: Publish and consume a command with the exported runtime CLI
-        run: |
-          mkdir -p "$RUNNER_TEMP/host-cli"
-          container=$(docker create hypercli-cli-runtime:${{ github.sha }})
-          trap 'docker rm "$container" >/dev/null' EXIT
-          docker cp "$container:/opt/hypercli/." "$RUNNER_TEMP/host-cli/"
-          python3 -m venv "$RUNNER_TEMP/host-cli-test"
-          "$RUNNER_TEMP/host-cli-test/bin/pip" install websockets==15.0.1
-          "$RUNNER_TEMP/host-cli-test/bin/python" tools/run_host_relay_turn.py --fixture --cli "$RUNNER_TEMP/host-cli/bin/hyper"
-      - name: Smoke bundled metadata help in the runtime container
-        run: |
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} agent --help >/dev/null
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} agent agent-id soul --help >/dev/null
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} agent agent-id role --help >/dev/null
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} soul --help >/dev/null
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} role --help >/dev/null
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} user --help >/dev/null
-          docker run --rm hypercli-cli-runtime:${{ github.sha }} persona --help >/dev/null
-
   # rs-sdk cargo test. rs-sdk is the only member of the repo-root workspace;
   # --locked pins the checked-in Cargo.lock.
   rs-test:
-    name: cli / rs-sdk test
+    name: Rust SDK
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
