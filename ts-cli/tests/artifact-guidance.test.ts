@@ -42,7 +42,7 @@ describe('public artifact guidance', () => {
     expect(readme).toContain('canonicalOptionIds');
     expect(readme).toContain('normalizeAnswer');
     expect(skill).toContain('HYPER_SESSION_ID');
-    expect(skill).toContain('get_chat({"source":"<exact-source>"})');
+    expect(skill).toContain("hyper session get '<exact-source>'");
     expect(skill).toContain('Without `waitSeconds`, it performs one authorized revision read.');
     expect(skill).toContain('With\n`waitSeconds` from 1 through 30');
   });

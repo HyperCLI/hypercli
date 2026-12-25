@@ -33,7 +33,7 @@ describe('TS CLI documentation and skill contract', () => {
     expect(index).toContain('hyper user');
     const account = read('skills/hypercli-account/SKILL.md');
     expect(account).not.toContain('hyper role');
-    expect(account).toContain('hyper_persona_resolve');
+    expect(account).toContain('hyper persona resolve');
     expect(account).toContain('hyper user');
     const canonical = read('docs/cli/commands/agent.mdx');
     expect(canonical).toContain('hyper agent <id> soul');

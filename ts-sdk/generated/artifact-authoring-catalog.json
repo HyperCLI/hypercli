@@ -427,8 +427,8 @@
           "operation"
         ]
       },
-      "authoring": "host_request",
-      "note": "Hyper-ACP constructs this card inside host_request; agents never materialize it directly."
+      "authoring": "reference_only",
+      "note": "Historical card; agents must never materialize it directly."
     },
     "hypercli.connection-request": {
       "schema": {

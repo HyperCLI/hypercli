@@ -60,9 +60,13 @@ availability with `tools/list`; do not infer these tools from the public catalog
 - `wait_artifact` reads or waits for that exact artifact revision and durable
   reply. Without `waitSeconds` it performs one authorized read; a bounded wait
   uses 1–30 seconds.
-- `resources/read` exposes `hypercli://artifacts/authoring-catalog` through
-  Hyper-ACP, with each direct-authoring model's JSON Schema and a validated full
-  example.
+- `resources/list` advertises `hypercli://artifacts/authoring-catalog/index`.
+  Read it with `resources/read` for exact type keys, authoring availability,
+  interaction kinds and URI patterns. For example, read
+  `hypercli://artifacts/authoring-catalog/types/hypercli.table/schema` and
+  change `/schema` to `/example` when you need the full table example.
+  An explicit read of `hypercli://artifacts/authoring-catalog` still returns
+  the entire SDK catalog.
 
 See [Artifacts and semantic HTML previews](/ts-sdk/artifacts) for constructors
 and examples, and the canonical [`generate-artifact` skill](https://github.com/HyperCLI/hypercli/blob/main/skills/generate-artifact/SKILL.md)
@@ -85,8 +89,10 @@ Run the listed `hyper skills get` command to download and verify each file
 through the API. MCP does not transfer artifact bytes.
 
 The public product endpoint and the hosted agent's local `hypercli-agents`
-listener expose different tools. Discover `host_request`, `host_connect` and
-`host_exec` on the **local** listener; see [host access](/cli/commands/host).
+listener expose different tools. The local listener offers
+`materialize_artifact`, `wait_artifact` and the artifact authoring catalog.
+Use [`hyper acp attach`](/cli/commands/acp) for host file publication,
+`hyper session send` for user turns and `hyper-proxy` for [host access](/cli/commands/host).
 
 The following are examples from the platform catalog. Use MCP `tools/list`
 for the connected server's authoritative names, descriptions, and input schemas:

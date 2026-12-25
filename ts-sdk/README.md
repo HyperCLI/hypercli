@@ -180,14 +180,17 @@ alias. `ARTIFACT_REGISTRY` has exactly 51 unique canonical types and maps each t
 `{dataType,schema,authoring,example?,fromData(data,options?)}`; the integration
 specialization is not registered twice. `schema` is exact full-data JSON Schema with
 a required discriminator, and `example` is a constructor-validated full v1 dictionary.
-Host alone has `authoring:"host_request"`, a reference note, and no direct example.
+Host alone has `authoring:"reference_only"`, a reference note, and no direct example.
 
 `ARTIFACT_AUTHORING_CATALOG` combines those registrations with the envelope and all
 three interaction schemas/examples. `artifactAuthoringCatalogJSON()` emits stable
 pretty JSON. The same catalog is packaged as
 `@hypercli.com/sdk/artifact-authoring-catalog.json` and served by Hyper-ACP at
-`hypercli://artifacts/authoring-catalog`; the MCP tool references it instead of
-embedding a 51-type oneOf. Generated parity is tested and checked at prepack.
+`hypercli://artifacts/authoring-catalog` on explicit request. MCP `resources/list`
+advertises only `hypercli://artifacts/authoring-catalog/index`. Read that index
+for exact type keys, authoring availability, interaction kinds and URI patterns.
+Use `uris.envelope` or replace `{key}` in the selected `uris.types` or
+`uris.interactions` `schema` or `example` URI. Generated parity is checked at prepack.
 
 | API | Exact behavior |
 | --- | --- |
@@ -413,10 +416,10 @@ The SDK schema objects also generate `ARTIFACT_AUTHORING_CATALOG`,
 `artifactAuthoringCatalogJSON()`, the packaged
 `@hypercli.com/sdk/artifact-authoring-catalog.json`, and Hyper-ACP's
 `hypercli://artifacts/authoring-catalog` resource. Every direct-authoring entry has
-exact JSON Schema plus a constructor-validated full v1 example. Host carries only a
-`host_request` reference marker and no direct example. The model tool points to this
-catalog instead of embedding a 51-type oneOf. SDK tests and generated parity validate
-all examples and both JSON copies. `J` remains arbitrary JSON; there is no deep
+exact JSON Schema plus a constructor-validated full v1 example. Host has a
+`reference_only` schema and note with no direct example. The model tool points
+to the compact `/index`. SDK tests validate the examples against the generated
+catalog. `J` remains arbitrary JSON; there is no deep
 keyword blacklist. Closed fields, explicit credential guards, and URL policy supply
 the actual restrictions. Host/connection evidence interactions are rejected by the
 producer, while unknown future types retain generic fallback.
@@ -531,8 +534,7 @@ Recipes are ordered composition fixtures, not batch publication or execution. Th
 primary sequence is exact; description/role and named alternatives are presentation
 only. Every referenced artifact retains independent publication and authority.
 
-HostRequestArtifact is reference-only in the authoring catalog: Hyper-ACP constructs
-it inside host_request. An agent never materializes it directly. Host and existing
+HostRequestArtifact is reference-only in the authoring catalog. An agent never materializes it directly. Host and existing
 connection-request evidence reject interactions at the producer.
 
 SDK/native catalog presence alone is not per-row app shipment evidence. Use the
@@ -636,12 +638,8 @@ read, and resolved under the ordinary contract. A recipe cannot skip a step,
 combine scopes, settle an interaction, mint a grant, or claim a receipt.
 
 `HostRequestArtifact` is the inert data model for the existing host-request card.
-The agent calls `host_request` with the exact session/request/host/operation;
-**Hyper-ACP constructs and publishes `hypercli.host-request` through the exact
-product/native binding. An agent never calls `materialize_artifact` for it.**
-Publication failure sends no owner request; status/history updates create no new
-card. Owner authority comes only from the matching live native publisher
-projection, never artifact fields or an authored reply.
+The catalog marks it `reference_only`. An agent never calls `materialize_artifact` for this card.
+Use `hyper-proxy` for manual owner publications.
 
 ### Platform session metadata
 

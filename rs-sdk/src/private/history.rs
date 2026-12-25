@@ -23,6 +23,47 @@ fn invalid() -> Error {
     Error::Invalid("Private message could not be authenticated".into())
 }
 
+/// Open a complete page with independently authenticated per-epoch readers.
+/// Sequence numbers and publication identities remain session-wide.
+pub fn open_epochs(
+    page: &crate::SessionMessagePage,
+    id: uuid::Uuid,
+    current: u32,
+    readers: &mut BTreeMap<u32, Reader<'_>>,
+) -> Result<BTreeMap<u64, Value>> {
+    let mut seen = HashSet::new();
+    let mut pubs = HashSet::new();
+    let mut result = BTreeMap::new();
+    for row in &page.page.items {
+        if row.session_id != id.to_string() || !seen.insert(row.seq) {
+            return Err(invalid());
+        }
+        let epoch = match row.acp["_meta"].get(LEG_META_KEY) {
+            None => current,
+            Some(leg) => serde_json::from_value::<LegRecord>(leg.clone())?.epoch,
+        };
+        let reader=readers.get_mut(&epoch).ok_or_else(||Error::Invalid(format!("Missing authenticated history key for epoch {epoch}; supply the corresponding prior keybag")))?;
+        if reader.context.session_uuid != *id.as_bytes()
+            || epoch > current
+            || reader.context.epoch != epoch
+        {
+            return Err(invalid());
+        }
+        if row.acp["type"] == "attachment"
+            && (row.participant_id.as_deref() != row.acp["agentId"].as_str()
+                || !pubs.insert(row.acp["id"].as_str().ok_or_else(invalid)?))
+        {
+            return Err(invalid());
+        }
+        if let Some(content) =
+            reader.open_for_participant(row.seq, &row.acp, row.participant_id.as_deref())?
+        {
+            result.insert(row.seq, content);
+        }
+    }
+    Ok(result)
+}
+
 impl<'a> Reader<'a> {
     pub fn new(key: &'a EpochKey, context: &'a SessionContext, audit: &'a Audit) -> Self {
         Self {

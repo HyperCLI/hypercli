@@ -155,7 +155,56 @@ const PROMPT_METHOD: &str = "session/prompt";
 /// Stream of `session/update` notification params; see [`AcpClient::take_updates`].
 pub type AcpUpdateReceiver = mpsc::UnboundedReceiver<Value>;
 
-type Outbound = (Message, Option<Box<dyn Send>>);
+/// A live ACP permission request. Dropping it declines the request. The
+/// response preserves the original JSON-RPC ID and only accepts offered IDs.
+pub struct PermissionRequest {
+    frame: Value,
+    outbound: Option<mpsc::UnboundedSender<Outbound>>,
+}
+
+impl PermissionRequest {
+    pub fn params(&self) -> &Value {
+        &self.frame["params"]
+    }
+
+    pub fn select(mut self, option: &str) -> Result<(), AcpError> {
+        if option.is_empty()
+            || self.params()["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|o| o["optionId"] == option)
+                .count()
+                != 1
+        {
+            return Err(AcpError::Protocol("Invalid permission option".into()));
+        }
+        self.send(json!({"outcome":"selected","optionId":option}))
+    }
+
+    fn send(&mut self, outcome: Value) -> Result<(), AcpError> {
+        let reply = json!({"jsonrpc":"2.0","id":self.frame["id"],"result":{"outcome":outcome}});
+        self.outbound
+            .take()
+            .ok_or(AcpError::Closed)?
+            .send((Message::Text(reply.to_string().into()), None))
+            .map_err(|_| AcpError::Closed)
+    }
+}
+
+impl Drop for PermissionRequest {
+    fn drop(&mut self) {
+        if self.outbound.is_some() {
+            let _ = self.send(json!({"outcome":"cancelled"}));
+        }
+    }
+}
+
+enum WriteCompletion {
+    Guard(Box<dyn Send>),
+    Flushed(oneshot::Sender<()>),
+}
+type Outbound = (Message, Option<WriteCompletion>);
 
 /// ACP client failure with retry-safety classification.
 ///
@@ -376,6 +425,7 @@ impl Drop for PendingGuard {
 
 struct ConnState {
     attachments: tokio::sync::broadcast::Sender<Value>,
+    permissions: Mutex<Option<mpsc::Sender<PermissionRequest>>>,
     chat_frames: AtomicBool,
     update_frames: AtomicBool,
     pending: Mutex<HashMap<u64, Pending>>,
@@ -535,6 +585,7 @@ impl AcpClient {
     ) -> Self {
         let state = Arc::new(ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            permissions: Mutex::new(None),
             chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             pending: Mutex::new(HashMap::new()),
@@ -627,6 +678,18 @@ impl AcpClient {
     /// Latest successful `initialize` response, `Value::Null` before then.
     pub fn initialize_response(&self) -> Value {
         self.initialize_response.lock().unwrap().clone()
+    }
+
+    /// Opt in to per-request decisions for this transport only. Full or closed
+    /// receivers decline immediately. The default policy remains cancellation.
+    pub fn take_permissions(&self) -> Option<mpsc::Receiver<PermissionRequest>> {
+        let mut slot = self.state.permissions.lock().unwrap();
+        if slot.is_some() {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel(8);
+        *slot = Some(tx);
+        Some(rx)
     }
 
     /// True once [`AcpClient::close`] ran or `initialize` failed.
@@ -1256,6 +1319,22 @@ impl AcpClient {
     /// Queue standard cancellation after previously queued prompt writes. Success
     /// is only local enqueueing, not acknowledgment that execution has stopped.
     pub fn cancel(&self, session_id: &str) -> Result<(), AcpError> {
+        self.enqueue_cancel(session_id, None)
+    }
+
+    /// Wait for the notification write before a short-lived client exits.
+    /// ACP has no acknowledgment of cancellation or its outcome.
+    pub async fn write_cancel(&self, session_id: &str) -> Result<(), AcpError> {
+        let (tx, rx) = oneshot::channel();
+        self.enqueue_cancel(session_id, Some(WriteCompletion::Flushed(tx)))?;
+        rx.await.map_err(|_| AcpError::Closed)
+    }
+
+    fn enqueue_cancel(
+        &self,
+        session_id: &str,
+        completion: Option<WriteCompletion>,
+    ) -> Result<(), AcpError> {
         self.require_connection()?;
         let outbound = self
             .outbound
@@ -1264,7 +1343,7 @@ impl AcpClient {
             .as_ref()
             .cloned()
             .ok_or(AcpError::Closed)?;
-        outbound.send((Message::Text(json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":session_id}}).to_string().into()), None))
+        outbound.send((Message::Text(json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":session_id}}).to_string().into()), completion))
             .map_err(|_| AcpError::Closed)
     }
 
@@ -1367,7 +1446,10 @@ impl AcpClient {
             });
             preamble_err
                 || outbound
-                    .send((Message::Text(frame.to_string().into()), write_guard))
+                    .send((
+                        Message::Text(frame.to_string().into()),
+                        write_guard.map(WriteCompletion::Guard),
+                    ))
                     .is_err()
         };
         if send_failed {
@@ -1409,9 +1491,15 @@ async fn write_loop<S: AsyncRead + AsyncWrite + Unpin>(
     mut sink: SplitSink<WebSocketStream<S>, Message>,
     state: Arc<ConnState>,
 ) {
-    while let Some((message, guard)) = outbound.recv().await {
+    while let Some((message, completion)) = outbound.recv().await {
         let result = sink.send(message).await;
-        drop(guard);
+        match completion {
+            Some(WriteCompletion::Guard(guard)) => drop(guard),
+            Some(WriteCompletion::Flushed(tx)) if result.is_ok() => {
+                let _ = tx.send(());
+            }
+            _ => {}
+        }
         if let Err(error) = result {
             fail_pending(
                 &state,
@@ -1623,6 +1711,13 @@ fn dispatch_frame(
         return;
     }
     let reply = if method == "session/request_permission" {
+        if let Some(tx) = state.permissions.lock().unwrap().as_ref() {
+            let _ = tx.try_send(PermissionRequest {
+                frame: frame.clone(),
+                outbound: Some(outbound.clone()),
+            });
+            return;
+        }
         if state.update_frames.load(Ordering::Acquire) {
             let _ = updates.send(frame.clone());
         }
@@ -2163,6 +2258,7 @@ mod tests {
     async fn permission_replies_preserve_upstream_request_id_types() {
         let state = ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            permissions: Mutex::new(None),
             chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
@@ -2188,12 +2284,46 @@ mod tests {
             assert_eq!(response["id"], id);
             assert_eq!(response["result"]["outcome"]["outcome"], "cancelled");
         }
+        let (tx, mut rx) = mpsc::channel(1);
+        *state.permissions.lock().unwrap() = Some(tx);
+        for choice in ["deny", "allow", "unoffered", ""] {
+            dispatch_frame(
+                &json!({"jsonrpc":"2.0","id":-23,"method":"session/request_permission",
+                "params":{"sessionId":"s","options":[{"optionId":"deny"},{"optionId":"allow"}]}}),
+                &state,
+                &outbound,
+                &updates,
+                &config_options,
+            );
+            let request = rx.try_recv().unwrap();
+            assert_eq!(request.params()["sessionId"], "s");
+            assert!(received.try_recv().is_err());
+            let expected = match choice {
+                "" => {
+                    drop(request);
+                    json!({"outcome":"cancelled"})
+                }
+                "unoffered" => {
+                    assert!(request.select(choice).is_err());
+                    json!({"outcome":"cancelled"})
+                }
+                _ => {
+                    request.select(choice).unwrap();
+                    json!({"outcome":"selected","optionId":choice})
+                }
+            };
+            let (message, _) = received.try_recv().unwrap();
+            let reply: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            assert_eq!(reply["id"], -23);
+            assert_eq!(reply["result"]["outcome"], expected);
+        }
     }
 
     #[test]
     fn decoder_routes_batch_members_independently_and_never_answers_notifications() {
         let state = ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            permissions: Mutex::new(None),
             chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             artifact_notices: None,
@@ -3815,6 +3945,7 @@ mod tests {
     fn dispatch_frame_folds_config_option_update_into_the_retained_catalog() {
         let state = ConnState {
             attachments: tokio::sync::broadcast::channel(32).0,
+            permissions: Mutex::new(None),
             chat_frames: AtomicBool::new(false),
             update_frames: AtomicBool::new(false),
             artifact_notices: None,

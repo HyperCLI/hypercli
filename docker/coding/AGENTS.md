@@ -20,10 +20,9 @@ this repository or its build contexts.
 - Read current bootstrap context through product MCP (`hyper_persona`,
   `hyper_user`, `hyper_soul`) or CLI (`hyper persona`, `hyper user`,
   `hyper soul`), where SOUL is the user's optional override and a selected
-  persona adds guidance. The local `hypercli-agents` MCP server
-  (`hyper_persona_resolve`, `hyper_user`, `hyper_soul`) and
-  `hyper persona resolve` return the combined view and honor enabled debug
-  overrides.
+  persona adds guidance. Use `hyper whoami` for public session guidance and
+`hyper session messages` for retained history. `hyper persona resolve`
+returns the combined view and honors enabled debug overrides.
 - The private mono's `acp/hyper-acp` owns hosted ACP startup. Plain ACP launches run
   `hyper-acp` with `HYPER_ACP_AGENT_COMMAND` and `HYPER_ACP_AGENT_ARGS`.
   Buzz/Nostr launches run `hyper-acp` with Buzz credentials, which links the copied

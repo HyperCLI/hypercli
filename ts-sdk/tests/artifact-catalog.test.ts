@@ -702,9 +702,9 @@ describe('generated authoring catalog', () => {
       const registration = ARTIFACT_REGISTRY[type];
       expect(entry.schema).toEqual(registration.schema);
       if (type === 'hypercli.host-request') {
-        expect(entry.authoring).toBe('host_request');
+        expect(entry.authoring).toBe('reference_only');
         expect(entry).not.toHaveProperty('example');
-        expect(entry.note).toContain('host_request');
+        expect(entry.note).toContain('never materialize');
         continue;
       }
       expect(entry.authoring).toBe('direct');

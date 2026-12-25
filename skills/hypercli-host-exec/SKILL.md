@@ -7,46 +7,26 @@ related_skills:
   - hypercli-host
   - hypercli-host-connect
 description: >
-  Run one exact owner-approved command on the owner's machine from a hosted
-  agent and report the observed exit code and output. Use for a host-side
-  result such as the checked-out Git revision, rather than a persistent shell.
+  Publish or consume one exact host command or port for a selected hosted agent
+  with `hyper-proxy`. Browser internet egress through the in-cluster WARP
+  SOCKS alias `hyper-proxy:8080` is a separate operation, never host access.
 commands: []
 ---
 
 # Execute one published host command
 
-For “which revision is my local checkout on?”, the command must run in the
-owner's checkout, not the agent's workspace.
+Use `hyper-proxy ls` to check availability. Confirm the host handle, agent UUID
+and exact operation with the owner. If there is no matching manual publication,
+ask the owner to publish it. Stop if they decline or withdraw access. Local MCP
+cannot request a grant. A retained card or request ID conveys no authority.
 
-1. **Identify the operation.** Use `hypercli-host` for device selection.
-   Agree on literal argv, the owner's working
-   directory, timeout and whether stdin is needed. If no matching offer exists,
-   use the request card and `host_request` flow in `hypercli-host` with those
-   exact values. Alternatively the owner can publish from their machine:
+On the owner's machine, publish literal arguments, for example:
 
-   ```bash
-   hyper-proxy workstation <agent-id> exec --cwd /path/to/checkout -- git rev-parse HEAD
-   ```
+```bash
+hyper-proxy <host> <agent-id> exec --cwd /path/to/checkout -- git rev-parse HEAD
+```
 
-   Keep the publisher running. No shell is inserted between `--` and the program.
-2. **Consume once inside the selected agent.** For an interactive approval,
-   call `host_exec` with `{"exposure":"<approved-exposure-id>"}` through the
-   same MCP server that handled `host_request`. The requesting SDK instance
-   holds the grant privately. For a manual publication only, you can also run
-   `hyper-proxy exec <exposure-id> --json`. A card ID or request ID does not
-   identify a runnable command.
-   Supply `stdin_base64` to MCP (or `--stdin` to the CLI) only for an offer
-   published with piped stdin.
-3. **Read the receipt.** Decode stdout and stderr separately. For the Git
-   example, report the revision only if the process exited with zero and
-   returned a revision. Report a nonzero exit as observed. If the connection
-   drops without an exit receipt, say the outcome is unknown: running it again
-   could repeat work. A new execution needs a new approved exposure.
-
-For an ongoing connection to a host service, use `hypercli-host-connect`.
-A one-shot exec is bounded by its timeout; it is not a service supervisor.
-If a browser needs to remain open, prefer the owner starting a dedicated
-profile. If the owner requests a launch via exec, first confirm the OS,
-executable, and dedicated profile path. A launch receipt neither approves a
-port forward nor proves that the browser is listening. Request connect
-separately and check the service through the returned address.
+Keep the publisher running. In the selected agent run `hyper-proxy exec <exposure-id> --json`
+once. Decode `stdoutBase64` and `stderrBase64` separately and report `exitCode`.
+Use `--stdin` only for an explicitly piped publication. A lost receipt leaves the
+outcome unknown. Never retry automatically; a second run requires a fresh publication.

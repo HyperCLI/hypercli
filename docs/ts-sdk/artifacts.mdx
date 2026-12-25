@@ -92,8 +92,7 @@ const image = ARTIFACT_REGISTRY["hypercli.image"].fromData({
   | `VllmStatusArtifact` | `hypercli.vllm-status` | Direct |
 </Accordion>
 
-`HostRequestArtifact` is reference-only for agent authoring: Hyper-ACP constructs
-it inside `host_request`. Host and connection requests reject interactions.
+`HostRequestArtifact` is reference-only for agent authoring: It represents historical evidence. Host and connection requests reject interactions.
 `IntegrationRequestArtifact` requires `purpose`, emits it as `reason`, and shares
 `hypercli.connection-request`; there is no separate integration-request wire type.
 See [Validate and parse](#validate-and-parse) for the complete packaged schemas
@@ -740,8 +739,15 @@ import catalog from "@hypercli.com/sdk/artifact-authoring-catalog.json" with {
 };
 ```
 
-Hyper-ACP exposes the same catalog as the `hypercli://artifacts/authoring-catalog`
-MCP resource.
+For MCP browsing, read `hypercli://artifacts/authoring-catalog/index` with
+`resources/read`. Its `types` map shows which keys are `direct` and which are
+`reference_only`. Replace `{key}` in `uris.types.schema` with an exact type
+such as `hypercli.table`. Read `uris.types.example` the same way for a full
+direct-authoring example. `uris.envelope` gives the envelope schema.
+Use a kind from `interactions` in `uris.interactions.schema` or
+`uris.interactions.example` for the interaction schema or both example forms.
+An explicit read of `hypercli://artifacts/authoring-catalog` returns the full
+packaged JSON unchanged.
 
 ## Preview security and bounds
 

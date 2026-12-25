@@ -203,11 +203,23 @@ impl HyperCliClient {
 
     /// Attach to the selected deployment using the configured product proxy.
     pub async fn connect_deployment_acp(&self, id: &str) -> Result<AcpClient, AcpError> {
+        self.connect_deployment_acp_with_source(id, None).await
+    }
+
+    /// Product provenance on the gateway connection, outside native ACP.
+    pub async fn connect_deployment_acp_with_source(
+        &self,
+        id: &str,
+        source: Option<&str>,
+    ) -> Result<AcpClient, AcpError> {
         let base = crate::config::default_hyper_acp_ws_url(self.api_base.as_str())
             .map_err(|_| AcpError::Retryable("invalid agents API base".into()))?;
         let mut url = Url::parse(&format!("{}/acp", base.trim_end_matches('/')))
             .map_err(|_| AcpError::Retryable("invalid ACP proxy URL".into()))?;
         url.query_pairs_mut().append_pair("agent_id", id);
+        if let Some(source) = source {
+            url.query_pairs_mut().append_pair("source", source);
+        }
         self.connect_acp(url.as_str(), self.api_key.expose_secret(), id)
             .await
     }

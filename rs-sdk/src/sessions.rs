@@ -158,25 +158,27 @@ where
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionParticipant {
     pub kind: String,
     pub participant_id: String,
     pub internal_session_id: Option<String>,
+    pub native_config: Option<Value>,
     #[serde(default)]
     pub cursor_pos: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionReceipt {
     pub message_id: String,
+    pub participant_id: Option<String>,
     pub role: String,
     pub created_at: Option<String>,
     pub delivered_at: Option<String>,
     pub completed_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionImportOutcome {
     pub status: String,
     pub protocol_version: Option<u64>,
@@ -192,7 +194,7 @@ pub struct SessionImportOutcome {
 
 /// Catalog record plus optional detail fields. Absent detail counters are unknown,
 /// not evidence of an empty session. Source and agent state remain forward-open.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionRecord {
     pub id: String,
     /// Unknown on older servers. Only Some(false) confirms a public session.
@@ -222,7 +224,7 @@ pub struct SessionRecord {
     pub agent_state: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionMessage {
     pub session_id: String,
     /// Stable platform identity, separate from the retained ACP payload.
@@ -258,7 +260,7 @@ pub struct RoomParticipants {
     pub participants: Vec<RoomParticipant>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionPage<T> {
     pub items: Vec<T>,
     pub next_cursor: Option<String>,
@@ -272,7 +274,7 @@ pub struct SessionMessagePage {
     pub import_outcome: Option<SessionImportOutcome>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionDiscoveryStatus {
     pub status: String,
     pub history_status: Option<String>,
@@ -328,8 +330,10 @@ pub struct SessionSearchOptions {
     pub limit: Option<u32>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionSearchHit {
+    pub agent_id: Option<String>,
+    pub title: Option<String>,
     pub session_id: String,
     pub seq: u64,
     pub role: String,
@@ -338,7 +342,7 @@ pub struct SessionSearchHit {
     pub score: Option<f64>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionMessagesWindow {
     pub session_id: String,
     pub focus_seq: u64,
@@ -348,7 +352,7 @@ pub struct SessionMessagesWindow {
 /// Receipt of a room-reaction mutation: the message's refreshed session-style
 /// reaction metadata (the two room-reaction endpoints reply with the same
 /// metadata shape as session messages).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct RoomReactionReceipt {
     pub message_id: String,
     pub meta: SessionMessageMeta,
@@ -367,6 +371,110 @@ impl HyperCliClient {
 }
 
 impl SessionsClient<'_> {
+    /// Opaque adapter reference. It identifies a lookup, never an access grant.
+    pub fn session_reference(&self, agent: &str, session: &str) -> Result<String, HyperCliError> {
+        let base = format!("{}/", self.client.api_base.as_str().trim_end_matches('/'));
+        Ok(format!(
+            "hyper:{}",
+            serde_json::json!([
+                "v1",
+                base,
+                Self::context_session_id(agent)?,
+                Self::context_session_id(session)?
+            ])
+        ))
+    }
+
+    pub fn parse_session_reference(
+        &self,
+        reference: &str,
+    ) -> Result<(String, String), HyperCliError> {
+        let invalid =
+            || HyperCliError::InvalidResponse("Invalid or foreign session reference".into());
+        let [version, base, agent, session]: [String; 4] =
+            serde_json::from_str(reference.strip_prefix("hyper:").ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+        if version != "v1"
+            || self.session_reference(&agent, &session)? != reference
+            || base != format!("{}/", self.client.api_base.as_str().trim_end_matches('/'))
+        {
+            return Err(invalid());
+        }
+        Ok((
+            Self::context_session_id(&agent)?,
+            Self::context_session_id(&session)?,
+        ))
+    }
+
+    /// Current authorized executing leg. No account or local-file fallback.
+    pub async fn whoami(&self, session: &str, agent: Option<&str>) -> Result<Value, HyperCliError> {
+        let session = Self::context_session_id(session)?;
+        let agent = agent.map(Self::context_session_id).transpose()?;
+        let mut req = self
+            .request(Method::GET, &[&session, "whoami"])?
+            .header("Cache-Control", "no-store");
+        if let Some(id) = &agent {
+            req = req.query(&[("agent_id", id)]);
+        }
+        let result: Value = Self::read(req).await?;
+        if result["session_id"] != session
+            || result["agent_id"]
+                .as_str()
+                .and_then(canonical_uuid)
+                .is_none()
+            || agent.is_some_and(|id| result["agent_id"] != id)
+            || !matches!(result["mode"].as_str(), Some("DM" | "MULTI"))
+            || result["markdown"]
+                .as_str()
+                .is_none_or(|s| s.contains('\0') || s.is_empty())
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "Invalid session context".into(),
+            ));
+        }
+        Ok(result)
+    }
+
+    /// Preserve extension fields, nulls and original field spelling for export.
+    pub async fn session_document(&self, id: &str) -> Result<Value, HyperCliError> {
+        let id = Self::context_session_id(id)?;
+        let row: Value = Self::read(self.request(Method::GET, &[&id])?).await?;
+        if row["id"] != id {
+            return Err(HyperCliError::InvalidResponse(
+                "Session identity mismatch".into(),
+            ));
+        }
+        Ok(row)
+    }
+
+    pub async fn catalog_document(
+        &self,
+        options: &SessionListOptions,
+    ) -> Result<Value, HyperCliError> {
+        Self::read(self.request(Method::GET, &[])?.query(options)).await
+    }
+
+    pub async fn history_document(
+        &self,
+        id: &str,
+        options: &SessionMessagesOptions,
+    ) -> Result<Value, HyperCliError> {
+        let id = Self::context_session_id(id)?;
+        let page: Value = Self::read(
+            self.request(Method::GET, &[&id, "messages"])?
+                .query(options),
+        )
+        .await?;
+        if page["items"]
+            .as_array()
+            .is_none_or(|rows| rows.iter().any(|row| row["session_id"] != id))
+        {
+            return Err(HyperCliError::InvalidResponse(
+                "Session history identity mismatch".into(),
+            ));
+        }
+        Ok(page)
+    }
     /// Read original setup for this exact session and agent; null means unknown.
     pub async fn get_setup(
         &self,
@@ -594,13 +702,48 @@ impl SessionsClient<'_> {
         seq: u64,
         radius: Option<u32>,
     ) -> Result<SessionMessagesWindow, HyperCliError> {
+        let doc = self.around_document(session_id, seq, radius).await?;
+        serde_json::from_value(doc)
+            .map_err(|_| HyperCliError::InvalidResponse("Invalid session window".into()))
+    }
+
+    /// Validate the requested ascending window without dropping extension fields.
+    /// A filtered bookkeeping row can leave the focus absent or the window empty.
+    pub async fn around_document(
+        &self,
+        session_id: &str,
+        seq: u64,
+        radius: Option<u32>,
+    ) -> Result<Value, HyperCliError> {
+        let invalid = || HyperCliError::InvalidResponse("Invalid session window".into());
+        if seq == 0 || radius.is_some_and(|r| r > 50) {
+            return Err(invalid());
+        }
         let mut request = self
             .request(Method::GET, &[session_id, "messages", "around"])?
             .query(&[("seq", seq)]);
         if let Some(radius) = radius {
             request = request.query(&[("radius", radius)]);
         }
-        Self::read(request).await
+        let doc: Value = Self::read(request).await?;
+        if doc["session_id"] != session_id || doc["focus_seq"] != seq {
+            return Err(invalid());
+        }
+        let mut previous = 0;
+        for item in doc["items"].as_array().ok_or_else(invalid)? {
+            let n = item["seq"].as_u64().ok_or_else(invalid)?;
+            if item["session_id"] != session_id
+                || n <= previous
+                || n.abs_diff(seq) > u64::from(radius.unwrap_or(10))
+                || !item["acp"].is_object()
+                || item.get("privateContent").is_some()
+                || !matches!(item["role"].as_str(), Some("user" | "assistant" | "tool"))
+            {
+                return Err(invalid());
+            }
+            previous = n;
+        }
+        Ok(doc)
     }
 
     /// Add the caller's reaction to one room message

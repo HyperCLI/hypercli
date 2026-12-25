@@ -1,7 +1,132 @@
 ---
-title: hyper sessions
-description: Preview or delete one standalone or Room conversation.
+title: hyper session
+description: Read retained conversations, send turns, and manage individual sessions with the Rust CLI.
 ---
+
+`hyper sessions` is an alias. Use a public session UUID. Where `--id` is
+available, `HYPER_SESSION_ID` supplies the default. Delete always requires an
+explicit UUID. Never select a conversation by recency or by a native session ID.
+
+```bash
+hyper session ls
+hyper sessions ls 'Exact agent name'
+hyper session list --agent AGENT_UUID --json
+hyper sessions read SESSION_ID --tail
+hyper session read --tail 5 --json
+hyper session get SESSION_ID --json
+hyper session messages SESSION_ID --limit 50 --json
+hyper whoami --id SESSION_ID --agent AGENT_UUID
+hyper session create --agent AGENT_UUID --json
+hyper session resume SESSION_ID
+hyper session send --session-id SESSION_ID 'Summarize the changes' --json
+hyper session send --session-id SESSION_ID --blocks blocks.json --json
+hyper session send --session-id SESSION_ID --file ./report.txt --json
+hyper session update SESSION_ID --title 'Release review'
+hyper session update SESSION_ID --clear-title
+```
+
+Both command names expose `ls`/`list` and `read`/`messages`. Select an agent
+by full UUID or unique exact name, either positionally or with `--agent`.
+`--tail` requests the newest 20 retained rows in chronological order; supply
+1–200 to change the requested count. The server can include extra rows to keep
+chunk and tool runs complete. Omit `--tail` for newest-first cursor paging.
+`read --follow --json` emits complete history pages as they change. Pages can
+overlap; identify rows by session and sequence. `search` uses `--session-id`
+or `--id` first, then `HYPER_SESSION_ID`, and searches across sessions if neither is set.
+`around SESSION_ID --seq N` reads an ascending window without advancing the read receipt.
+
+`send` treats every positional argument as content, including a leading UUID.
+`--session-id` and `--id` take precedence over `HYPER_SESSION_ID`; conflicting
+explicit IDs fail. Public JSON includes the aggregate `reply`. When the final
+native text has an ID, `final_message` contains that `message_id` and all of
+its text chunks, even when other messages interleave. `--interactive` asks
+for a terminal decision on each permission request. The default declines.
+
+Use `session admission SESSION_ID` to inspect pending private recipients.
+For older private history in `read` or `around`, repeat `--epoch-bag FILE` with previously retained
+signed keybags. Reads require current admission and a verified key for each
+epoch. The Backend serves only the current bag.
+
+Agent-scoped list pages include `references` in item order. Pass an exact quoted
+`hyper:` reference to `get` or `messages` on the same gateway. Use `--cursor`
+for the next page. `hyper whoami` returns authorized public session context;
+`hyper me` identifies the account. `hyper persona resolve` fetches effective
+context first. Only `HYPER_ACP_CONTEXT_DEBUG=1` enables local USER.md and the
+selected PERSONA.md or unselected SOUL.md in `$HYPER_HOME/context` (default
+`~/.hypercli/context`). No files are created.
+
+Create and resume are silent and require a running agent. Omit `--mcp-servers`
+to recover the stored setup on resume. `--blocks` accepts an ordered JSON array
+of ACP content blocks, including file-only resource links. Each `--file` uploads
+bytes to the selected agent’s `.inbox` before sending the link. Private turns
+seal the text and links; uploaded files use separate agent storage. A failed
+turn may leave uploaded files there. Ctrl-C requests
+cancellation of the current turn. From another process, `hyper session cancel
+SESSION_ID --agent AGENT_UUID` sends a DM cancellation notification without
+resuming. A successful write does not prove that the agent stopped. After an uncertain outcome, inspect history
+before retrying. Private sessions require an admitted device and session keys.
+
+Use `discovery`, `import`, `search` and `around` for retained history;
+`setup`, `capabilities` and `config` inspect or change native settings. For Room
+children use `room-upload`, `send --room`, `room-events` and `react`. Read an
+exact revision with `artifact` and answer with `resolve`. Use `hyper files ls
+--id SESSION_ID` for session files. See each command's `--help` for options.
+
+## Send or retrieve a session file
+
+```bash
+hyper session file send ./report.pdf --session-id SESSION_ID --json
+hyper sessions file get FILE_UUID --revision REVISION_UUID --out report.pdf --id SESSION_ID
+export HYPER_SESSION_ID=SESSION_ID
+hyper session file get docs/report.pdf
+hyper session file send --resource docs/report.pdf
+hyper session file send FILE_UUID --revision REVISION_UUID
+hyper session file get 'attachment:PUBLICATION_ID' --out report.pdf
+```
+
+`file send` publishes without starting an agent or submitting a prompt. Use
+`session send --file` separately when you intend to start a turn. Both file
+commands require the exact session. Explicit `--session-id` or `--id` wins
+over `HYPER_SESSION_ID`. There is no account-file fallback.
+
+For `send`, a path names a local file. Use `--file` to disambiguate a local
+UUID-shaped filename, or `--resource` for a session-relative catalog path.
+Both commands accept a logical file UUID, an exact retained member URL, a
+retained `.outbox` file URI or `attachment:PUBLICATION_ID` from this session.
+Use `--revision` to pin a catalog original. The CLI verifies length and SHA-256
+before saving or resending. `get` replaces the destination file, defaulting to
+the original basename in the current directory. Resource URIs require a matching
+retained publication; arbitrary URLs, public share links and prompt-only inbox
+links are unsupported. Workspace reads require the original agent binding,
+authorized workspace access and an identifiable Files root. Hosted reads need
+an explicit `sync_root` that covers the outbox. The Room workspace comes from
+the current runtime; a DM uses the saved working directory for its agent.
+When a runtime resends a verified public resource, `source` describes the
+original bytes and uploader, and `publisher` contains the separate host receipt.
+
+The authenticated session and sender determine delivery:
+
+- In a public DM, a user publishes under the source basename. Reusing the
+  same catalog path publishes a new revision. For an explicit destination or
+  retry key, use `hyper files upload --dest ... --request-id ...`.
+- In a Room, a user upload returns an `attachmentId` and individual delivery
+  results. Storage can succeed even when every delivery fails. To include
+  the upload in a message, use `session send --room --attachment ID` as the
+  uploader. For retrieval, use the committed file UUID or catalog path from
+  `hyper files ls`. The delivery ID alone has no exposed revision mapping.
+- A bound runtime uses its authenticated local attachment publisher. Public
+  and private chat attachments use the runtime outbox. Private publication
+  signs and seals the descriptor; the file remains on the runtime. These file
+  commands never access Files for private sessions. Private remote retrieval,
+  retained-source resend and human publication are unsupported.
+- Slack, Telegram and Buzz require the matching active runtime turn and a
+  local source. Remote retrieval is unsupported. Runtime publication requires
+  the invocation credential to match the selected profile and local host;
+  `--dev` cannot select a local publisher.
+
+After an uncertain send, check the destination before retrying.
+
+## Delete a conversation
 
 `hyper sessions delete` deletes one conversation for everyone and withdraws
 its file links. Supply the full session UUID explicitly. The command never

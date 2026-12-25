@@ -37,7 +37,8 @@ fn fail() -> ReactionMetaError {
 }
 
 /// Live support state the backend reports for a message's reactions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ReactionSupport {
     Supported,
     Unsupported,
@@ -52,7 +53,7 @@ pub enum ReactionKind {
 }
 
 /// One actor currently reacted on a message: botness and optional receipt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SessionReactionActor {
     pub is_bot: bool,
     pub receipt: Option<String>,
@@ -60,7 +61,7 @@ pub struct SessionReactionActor {
 
 /// Current projected group for one reaction key. `count` is null when the
 /// backend can only prove a partial actor list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SessionReactionGroup {
     /// None means unknown, never zero; the actor list may be partial.
     pub count: Option<u64>,
@@ -71,7 +72,7 @@ pub struct SessionReactionGroup {
 /// Current product metadata on an existing session message, never ACP
 /// metadata. Reactions map keys are exact `unicode:<value>` or
 /// `custom:<scopedReference>` strings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SessionMessageMeta {
     pub reactions: BTreeMap<String, SessionReactionGroup>,
     pub reaction_support: ReactionSupport,

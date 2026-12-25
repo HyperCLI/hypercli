@@ -134,7 +134,7 @@ pub enum RoomParticipantReceipt {
 }
 
 /// One canonical room message committed by the authenticated owner.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct RoomMessage {
     pub session_id: String,
     pub message_id: String,
@@ -154,7 +154,7 @@ pub struct RoomMessage {
 }
 
 /// One uploaded room attachment with the backend's per-agent delivery report.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct RoomAttachment {
     pub attachment_id: String,
     pub name: String,
@@ -164,7 +164,7 @@ pub struct RoomAttachment {
 }
 
 /// One agent's attachment-delivery evidence.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct RoomAttachmentDelivery {
     pub agent_id: String,
     pub delivered: bool,

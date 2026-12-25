@@ -162,6 +162,37 @@ fn session_grants_and_history_use_independent_authorization() {
     .unwrap();
     let mut frame = json!({"type":"user_message","_meta":{(LEG_META_KEY):sealed.leg},"params":{
         "sessionId":id,"_meta":{(LEG_META_KEY):sealed.leg},"prompt":[{"type":"text","text":sealed.ciphertext}]}});
+    let mut later = rotated.preview();
+    later["sessionId"] = json!(id);
+    let later = Keybag::parse(id, &later).unwrap();
+    let next = later.unlock(&b, &pins, &audit).unwrap();
+    let after = later.context();
+    let msg = ops::encrypt_user_turn(
+        &next,
+        &after,
+        &b,
+        0,
+        IdentityHalf::default(),
+        br#"[{"type":"text","text":"later"}]"#,
+    )
+    .unwrap();
+    let second = json!({"type":"user_message","_meta":{(LEG_META_KEY):msg.leg},"params":{
+        "sessionId":id,"_meta":{(LEG_META_KEY):msg.leg},"prompt":[{"type":"text","text":msg.ciphertext}]}});
+    let page:hypercli_sdk::SessionMessagePage=serde_json::from_value(json!({"items":[
+        {"seq":2,"role":"user","session_id":id,"acp":second},{"seq":1,"role":"user","session_id":id,"acp":frame}
+    ],"has_more":false})).unwrap();
+    let mut current =
+        std::collections::BTreeMap::from([(2, history::Reader::new(&next, &after, &audit))]);
+    assert!(history::open_epochs(&page, id, 2, &mut current).is_err());
+    let mut readers = std::collections::BTreeMap::from([
+        (2, history::Reader::new(&next, &after, &audit)),
+        (1, history::Reader::new(&key, &context, &audit)),
+    ]);
+    let verified = history::open_epochs(&page, id, 2, &mut readers).unwrap();
+    assert_eq!(verified[&1]["content"][0]["text"], "example");
+    assert_eq!(verified[&2]["content"][0]["text"], "later");
+    assert!(verified.values().all(|v| v["signature"] == "verified"));
+    assert!(history::open_epochs(&page, id, 2, &mut readers).is_err());
     let mut reader = history::Reader::new(&key, &context, &audit);
     assert_eq!(
         reader.open(1, &frame).unwrap().unwrap()["signature"],

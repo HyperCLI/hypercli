@@ -103,6 +103,13 @@ fn session_context_is_authenticated_and_exact() {
             .create()
     };
     runtime.block_on(async {
+        let context = json!({"session_id":sid,"agent_id":other,"mode":"DM","markdown":"current"});
+        let request = get("whoami", context.clone(), 200);
+        assert_eq!(sessions.whoami(sid, None).await.unwrap(), context);
+        request.assert();
+        let reference = sessions.session_reference(other, sid).unwrap();
+        assert_eq!(sessions.parse_session_reference(&reference).unwrap(), (other.to_owned(), sid.to_owned()));
+        assert!(sessions.parse_session_reference(&reference.replace("/agents/", "/another/")).is_err());
         assert!(sessions.get_room_prompt("..").await.is_err());
         for text in ["", "  調査\r\n  "] {
             let request = get("room/prompt", json!({"prompt": text}), 200);

@@ -2,50 +2,30 @@
 name: hyper-proxy-browser-use
 version: 1
 firstrun: false
-tools:
-  - host_connect
 related_skills:
   - hyper-proxy-host-exec
   - hyper-proxy-port-forward
 description: >
-  Reach the owner's Chrome DevTools Protocol (CDP) debugging endpoint, such as
-  port `9222`, through an owner-approved host port forward and connect a
-  browser integration to it. Use `host_connect` for interactive approval and
-  `hyper-proxy connect` for manual publications. Acting in an existing browser tab over CDP is a
-  separate workflow, not this skill. Browser internet egress through the
-  in-cluster WARP SOCKS alias `hyper-proxy:8080` is a separate operation,
-  never host access. The forward's approval flow and card contract belong to
-  `hyper-proxy-host-exec`; an ordinary service forward belongs to
-  `hyper-proxy-port-forward`.
+  Forward a Chrome debugging endpoint with explicit browser consent
+  with `hyper-proxy`. Browser internet egress through the in-cluster WARP
+  SOCKS alias `hyper-proxy:8080` is a separate operation, never host access.
 commands: []
 ---
 
 # Forward a browser debugging endpoint to the agent
 
-Load `hypercli` for routing. This skill owns the browser lane of the
-host-access family: forwarding the owner's Chrome debugging endpoint into the
-agent and connecting a browser integration to it. For the owner approval
-flow, device discovery, the `host_request` card contract, and owner controls,
-load `hyper-proxy-host-exec`; it owns the family's doctrine. For an ordinary
-service forward, load `hyper-proxy-port-forward`. Acting in an existing
-browser tab over CDP is a separate workflow and stays outside this skill.
+Load `hypercli` for routing. Use `hyper-proxy ls` to check availability. Confirm the host handle, agent UUID
+and exact operation with the owner. If there is no matching manual publication,
+ask the owner to publish it. Stop if they decline or withdraw access. Local MCP
+cannot request a grant. A retained card or request ID conveys no authority.
 
-## Forward the debugging endpoint
+The owner runs `hyper-proxy <host> <agent-id> connect <port>` for an existing
+service. In the agent, keep `hyper-proxy connect <host> <port>` in the foreground
+and use its printed loopback address. Check the intended service through that
+address. A bound listener alone does not establish service readiness. Stop the
+forward when done. Do not expose the listener on a public interface.
 
-1. **Get the approved forward.** Follow `hyper-proxy-host-exec` for the owner
-   approval flow and `host_request`, or have the owner publish the debugging
-   port with `hyper-proxy`. Browser-share approval is its own owner
-   decision; request the debugging endpoint explicitly.
-2. **Bind inside the agent.** Call the local `hypercli-agents` MCP tool
-   `host_connect`. For interactive approval, use the same MCP server that
-   handled `host_request`: the requesting SDK instance holds the grant.
-   For a manual publication only, you can also run
-   `hyper-proxy connect <host> <port>` in the hosted runtime and keep that
-   process running. Use the returned loopback address.
-3. **Connect the integration.** A compatible integration connects through
-   the approved forward's direct `/devtools/browser` WebSocket while
-   preserving the upgrade and path; Chrome's per-connection approval still
-   applies.
+Confirm separate permission for browser access before connecting a compatible integration.
 
 ## Browser-share boundaries
 
@@ -58,8 +38,9 @@ Current Chrome's user-enabled, normal-profile automation intentionally rejects
 `/json/*`, including `/json/version`, with an empty 404. That is expected approval
 mode behavior, not evidence that Chrome or the relay is broken. Do not restart
 Chrome, add remote-debugging flags, use a disposable profile, or request an exec
-merely to diagnose that expected 404. If no compatible
-browser integration is available, report **relay ready; browser MCP unavailable**
+merely to diagnose that expected 404. An authorized browser integration must
+support the direct `/devtools/browser` WebSocket in approval mode. If no
+compatible browser integration is available, report **relay ready; browser MCP unavailable**
 and stop instead of running manual probes.
 
 A dedicated browser with ordinary CDP discovery can use a known health route when

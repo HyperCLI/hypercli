@@ -10,14 +10,14 @@ description: Search hosted agent session memory and read summaries, chunks, and 
 | Command | What it does | Effect |
 | --- | --- | --- |
 | `hyper memory search <query>` | Searches indexed session chunks, best matches first | Read-only |
-| `hyper memory summary <session-id>` | Prints a session's summary, or its pending state | Read-only |
-| `hyper memory chunks <session-id>` | Pages through a session's indexed chunks in order | Read-only |
-| `hyper memory tail <session-id>` | Prints a session's last messages | Read-only |
+| `hyper memory summary [session-id]` | Prints a session's summary, or its pending state | Read-only |
+| `hyper memory chunks [session-id]` | Pages through a session's indexed chunks in order | Read-only |
+| `hyper memory tail [session-id]` | Prints a session's last messages | Read-only |
 | `hyper memory rebuild <session-id>` | Requests a new summary | Schedules a rebuild |
 
 No command is hidden from `hyper memory --help`. Every command accepts `--json`.
 
-A session ID is the session's own ID; the `SESSION` column of a `search` result gives you one. `summary`, `chunks`, `tail` and `rebuild` each take exactly one.
+`summary`, `chunks` and `tail` use the supplied session ID or default to `HYPER_SESSION_ID`. `rebuild` always requires an explicit ID.
 
 ## Search
 

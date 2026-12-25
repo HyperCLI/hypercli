@@ -407,7 +407,7 @@ function hostRequestData(input: HostRequestArtifactInput): Record<string, unknow
   return typedData('hypercli.host-request', input);
 }
 
-/** Inert publication data for the separate live host_request authority flow. */
+/** Inert publication data for historical host cards. */
 export class HostRequestArtifact extends Artifact {
   static readonly dataType = 'hypercli.host-request' as const;
 
@@ -596,7 +596,7 @@ interface ObjectSchema {
   readonly validate?: (data: Record<string, unknown>) => void;
   /** Existing table/excerpt/link models alone retain additional inert display facts. */
   readonly open?: boolean;
-  /** Hyper-ACP owns direct construction through host_request; no direct example is emitted. */
+  /** Historical card only; no direct example is emitted. */
   readonly hostOwned?: boolean;
   /** Schema-local override for cross-linked or exact-sequence examples. */
   readonly example?: Record<string, unknown>;
@@ -1706,7 +1706,7 @@ export class VllmStatusArtifact extends CatalogArtifact<VllmStatusArtifactInput>
 export interface ArtifactTypeRegistration {
   readonly dataType: string;
   readonly schema: Readonly<Record<string, unknown>>;
-  readonly authoring: 'direct' | 'host_request';
+  readonly authoring: 'direct' | 'reference_only';
   readonly example?: ArtifactDictionary;
   readonly note?: string;
   readonly fromData: (data: Record<string, unknown>, options?: ArtifactEnvelopeOptions) => Artifact;
@@ -1895,9 +1895,9 @@ function registerModel(Model: RegisteredConstructor, modelSchema: ObjectSchema):
   return Object.freeze({
     dataType: Model.dataType,
     schema,
-    authoring: hostOwned ? 'host_request' as const : 'direct' as const,
+    authoring: hostOwned ? 'reference_only' as const : 'direct' as const,
     ...(!hostOwned ? { example: fromData(exampleData, exampleOptions).toJSON() } : {}),
-    ...(hostOwned ? { note: 'Hyper-ACP constructs this card inside host_request; agents never materialize it directly.' } : {}),
+    ...(hostOwned ? { note: 'Historical card; agents must never materialize it directly.' } : {}),
     fromData,
   });
 }
@@ -1928,7 +1928,7 @@ export interface ArtifactCatalogInteraction {
 }
 export interface ArtifactCatalogType {
   readonly schema: Readonly<Record<string, unknown>>;
-  readonly authoring: 'direct' | 'host_request';
+  readonly authoring: 'direct' | 'reference_only';
   readonly example?: ArtifactDictionary;
   readonly note?: string;
 }

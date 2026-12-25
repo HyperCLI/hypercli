@@ -24,25 +24,30 @@ construction and validation; the agent must choose a real model and pass its
 visualization from whichever fields happen to seem useful.
 
 Every direct-authoring model has exact JSON Schema and a constructor-validated
-full v1 example in the SDK-generated catalog. Read it before using a model:
+full v1 example in the SDK-generated catalog. Read the selected schema before using a model:
 
 - SDK: `ARTIFACT_AUTHORING_CATALOG`, `artifactAuthoringCatalogJSON()`, or the
   packaged `@hypercli.com/sdk/artifact-authoring-catalog.json`.
-- Hyper-ACP resource: `hypercli://artifacts/authoring-catalog` through
-  `resources/read`.
+- Hyper-ACP: start with `resources/read` at `hypercli://artifacts/authoring-catalog/index`.
+  Pick a `direct` key in `types` and substitute it for `{key}` in `uris.types.schema`.
+  Read `uris.types.example` with that same key when an example is needed.
+  For the envelope use `uris.envelope`; for an interaction substitute its exact
+  kind in `uris.interactions.schema` or `uris.interactions.example`.
+  The unlisted `hypercli://artifacts/authoring-catalog` returns the entire catalog
+  only on explicit request.
 
 The catalog has **51 registered `data.type` values, 52 artifact classes, and 50
 direct-authoring examples**. `HostRequestArtifact` is reference-only because
-Hyper-ACP constructs it inside `host_request`. `IntegrationRequestArtifact` and
+it represents historical host evidence. `IntegrationRequestArtifact` and
 `ConnectionRequestArtifact` intentionally share `hypercli.connection-request`;
 there is no `hypercli.integration-request` alias.
 
 ## Construct before publishing
 
 1. Identify the exact current product DM from `HYPER_SESSION_ID` or resolve an
-   exact source reference with `get_chat({"source":"<exact-source>"})`; never
+   exact source reference with `hyper session get '<exact-source>'`; never
    guess, select the latest chat, or substitute a native session ID.
-2. Select the matching SDK class below and read its current schema/example.
+2. Select the matching SDK class below and read its current schema and any needed example.
 3. Construct that class with the literal evidence and an optional title or exact
    interaction. Let the constructor reject missing, unknown, or malformed fields.
 4. Publish the resulting plain `{v:1,title?,data,interaction?}` envelope with the
@@ -146,7 +151,7 @@ constructor.
 
 | SDK class | Exact `data.type` | Evidence supplied to the constructor |
 | --- | --- | --- |
-| `HostRequestArtifact` | `hypercli.host-request` | Reference only: exact request ID, host handle, and connect/exec operation. Hyper-ACP authors it; agents never materialize it. |
+| `HostRequestArtifact` | `hypercli.host-request` | Reference only: exact request ID, host handle, and connect/exec operation. Agents never materialize this historical card. |
 | `ConnectionRequestArtifact`, `IntegrationRequestArtifact` | `hypercli.connection-request` | `{provider,can,cannot,reason?}`; integration state comes only from the real integration surface. App **Not now** is only an honest manual composer continuation: no dismissal, provider/integration mutation, connection, or new alias. |
 | `TableArtifact` | `hypercli.table` | Ordered unique `{columns:[{key,label}],rows}` plus inert display facts. |
 | `ExcerptArtifact` | `hypercli.excerpt` | `{text,format?,path?}` plus inert display facts; no file is read from `path`. App previews are bounded to 12 lines and 1,600 Unicode code points with accessible expand/collapse and exact full-text copy; heavy diff expansion is app presentation, not a new SDK model or protocol feature. |
@@ -199,7 +204,7 @@ constructor.
 | `VllmStatusArtifact` | `hypercli.vllm-status` | `{job,capturedAt,vllm,gpuUtilizationPercent?,gpuMemoryPercent?,canCancel,canExtend,canViewLogs}`; focused scheduler/token/request evidence with optional observed mean GPU and memory percentages, never the detailed GPU/system tables. |
 
 `HostRequestArtifact` is reference-only: agents never call
-`materialize_artifact` for it. Hyper-ACP constructs it inside `host_request`.
+`materialize_artifact` for it. It represents historical host evidence.
 Host and existing connection-request evidence reject authored interactions.
 
 Shared shapes such as `Fact`, `Link`, `Source`, `Scope`, `Check`, `Task`,

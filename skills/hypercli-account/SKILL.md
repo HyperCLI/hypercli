@@ -87,9 +87,8 @@ For session guidance use `hyper persona` or product MCP
 unless you supply `--id SESSION_ID`. Read the owner's profile with `hyper user`
 or `hyper_user()` and the optional user override with `hyper soul` or
 `hyper_soul()`. Empty USER or SOUL is valid; a failed read is not empty.
-`hyper persona resolve` and local `hypercli-agents` `hyper_persona_resolve`
-return a combined view: USER and the selected persona, or the stored SOUL
-when no persona is selected. Local tools may apply enabled debug overrides.
+`hyper persona resolve` returns a combined view: USER and the selected persona, or the stored SOUL
+when no persona is selected. Only the CLI resolver applies opt-in debug files after authentication. Use `hyper whoami --id SESSION_ID` for public session context and `hyper me` for account identity.
 
 `hyper user` and `hyper soul` print Backend-owned Markdown; use `-f <file>` or
 `-f -` to replace it.

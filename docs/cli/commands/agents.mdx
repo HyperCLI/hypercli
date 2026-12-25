@@ -454,15 +454,13 @@ one plane: `USER.md`, `SOUL.md` or the selected `PERSONA.md` (256 KiB each).
 This does not configure a first message or a Room brief.
 The Backend value is still fetched first, so a Backend
 failure is never hidden. A file that is blank, oversized, unreadable or not a
-regular UTF-8 file falls back to the Backend with a diagnostic, as does a
+regular UTF-8 file falls back to the Backend, as does a
 symlinked file or directory. `PERSONA.md` is ignored while no persona is
 selected. There are no standalone `GUARDRAIL.md`, `INDEX.md` or `SKILL.md`
 overrides.
 
-`hyper persona get` and `hyper persona resolve` always show Backend state, not
-the override. File existence is not proof of use: confirm it through the
-agent-side context read, or a `hypercli-agents context:` log line that reports
-`source=local-override`. To clean up, remove only files you staged, then stop,
+Run `hyper persona resolve --json` in the agent to check the effective text.
+`hyper persona get` still reads the catalog. To clean up, remove only files you staged, then stop,
 wait for `STOPPED`, remove the flag with `deleteEnv` or `delete_env`, and start
 a fresh session.
 

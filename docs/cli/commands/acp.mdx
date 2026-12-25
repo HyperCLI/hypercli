@@ -4,18 +4,15 @@ description: Publish a local attachment through a running Hyper-ACP host.
 ---
 
 `hyper acp attach` sends one file from the machine it runs on into one
-conversation. It is the command form of the `attach_file` tool: it calls that
-tool on the local `hypercli-agents` MCP server that Hyper-ACP runs beside a
-hosted agent. Run it inside the agent, where that listener and the runtime key
-exist.
-
-`hyper acp --help` prints the single usage line.
+conversation. Run it inside the agent, where Hyper-ACP can read the file and
+publish it using the current session binding. Use `hyper session send --file`
+only to supply input to an agent.
 
 ## Command
 
 | Command | What it does | Effect |
 | --- | --- | --- |
-| `hyper acp attach --file PATH [--id SESSION_ID]` | Attach one local file to one conversation. | Publishes the file to that conversation's audience |
+| `hyper acp attach --file PATH [--id SESSION_ID] [--overwrite] [--dry-run]` | Attach one local file to one conversation. | Publishes the file to that conversation's audience |
 
 ## Attach a file
 
@@ -26,13 +23,16 @@ hyper acp attach --file ./report.pdf
 
 - `--file` is required. The path is resolved on the machine running the
   command, so a relative path works. The file must exist and be a regular file
-  within the tool's size limit.
+  within the host's size limit.
 - `--id` (alias `--session-id`) is the product conversation UUID. Omit it when
   `HYPER_SESSION_ID` is set: the command falls back to that value. Use the
   exact id and never guess one.
 
-The command prints the tool's result as JSON. It exits 0, or 1 when the tool
-reports an error. A `Copied and shared` result means a new copy of the file
+- `--dry-run` previews the target without reading the file or contacting the host.
+- `--overwrite` replaces an existing outbox basename atomically. By default,
+  collisions get a timestamp. Files already in the outbox are reused in place.
+
+The command prints a JSON receipt. It exits 0 on success or 1 on refusal. A `Copied and shared` result means a new copy of the file
 was published, into the `.outbox/` directory of the session workspace.
 
 <Warning>
@@ -53,9 +53,9 @@ when Workspace sync is enabled. Use `hyper acp attach`.
 | `HYPER_ACP_MCP_PORT` | Port of the local listener. Default `18521`. |
 | `HYPER_ACP_MCP_SERVER` | If set, it must equal `http://127.0.0.1:<port>/mcp`. |
 
-The listener is `http://127.0.0.1:18521/mcp` by default. The attachment is a
-host tool operation, not an ACP protocol extension. See
-[MCP Server](/mcp-server/index).
+The CLI sends one authenticated `POST /attach` on that loopback listener. It
+requires a matching Hyper-ACP version and never falls back to MCP. External
+conversations require the owning adapter's active turn and return its receipt.
 
 ## When to stop
 

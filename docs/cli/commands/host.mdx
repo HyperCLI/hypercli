@@ -39,7 +39,7 @@ and an `accepts_requests` field:
 
 | Output | Meaning |
 | --- | --- |
-| `true` | The device can take request cards from agents. |
+| `true` | The publisher advertises interactive support. Local MCP cannot request it. |
 | `false` | The device serves what its owner already published and declines new requests. |
 | `null` | An older publisher did not report the capability. |
 
@@ -129,40 +129,11 @@ connection drops without an exit receipt, the outcome is unknown, and running
 the command again could repeat its work.
 </Warning>
 
-## Let an agent ask
+## Owner publication
 
-An agent can also ask for access. It sends a request card for one exact port
-or command to its conversation. The card is a request, not a grant, and it
-runs nothing. Approve it in the desktop app with **Allow once**, decline it,
-or use **Revoke** on an approval you gave. The requesting SDK instance holds
-the grant privately. Use `host_connect` or `host_exec` through the same MCP
-server that handled `host_request`. A new `hyper-proxy` process cannot use
-that grant. The terminal examples above consume manual publications only.
-
-To review pending requests from a terminal, use `hyper-proxy`, the publisher
-helper that ships with the desktop app:
-
-```bash
-hyper-proxy serve workstation
-hyper-proxy requests
-hyper-proxy approve --request <id>
-```
-
-The first command starts an interactive publisher on your machine. Run the
-other two in a second terminal under the same OS user. Check the agent id and
-the exact port or literal command, then pass the listed `id` verbatim (the
-short flag `-r <id>` works too; `allow --request` remains a hidden compat
-alias). The
-second process talks to the running publisher over local IPC and needs no API
-key. `approved` confirms your decision, not a successful connection or
-execution. A duplicate or stale id fails. Do not start a second publisher for
-a handle the app already owns.
-
-Inside the agent, the local `hypercli-agents` MCP server exposes the same two
-consumers as `host_connect` and `host_exec`, and the agent-side request flow as
-`host_request`. Consuming an existing offer does not ask for permission again.
-See [MCP Server](/mcp-server/index) and the
-[`hyper-proxy-host-exec` skill](https://github.com/HyperCLI/hypercli/blob/main/skills/hyper-proxy-host-exec/SKILL.md).
+Ask the owner to publish the exact operation for the selected agent. The local
+MCP server cannot request access or manage a forward. Use `hyper-proxy ls`
+inside the agent and consume only the agreed publication.
 
 ## Identifiers
 
