@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Project the single app release version; Python 3.11+, no dependencies.
+"""Check committed release projections; Python 3.11+, no dependencies.
 
 The public checkout is standalone. --parent enables the parent's ownership map
 and its explicit projectionOwners along the SDK submodule chain.
@@ -18,9 +18,31 @@ PUBLIC = Path(__file__).resolve().parents[1]
 MANIFESTS = {"package.json", "Cargo.toml", "pyproject.toml"}
 
 
+def owned_path(root: Path, name: str) -> Path:
+    """Keep inputs and targets in the owning worktree, including missing files."""
+    relative = Path(name)
+    if (relative.is_absolute() or not relative.parts or ".." in relative.parts
+            or ".git" in relative.parts or relative.as_posix() != name):
+        raise ValueError(f"invalid repository path: {name}")
+    path = root
+    for part in relative.parts:
+        path /= part
+        if path.is_symlink():
+            raise ValueError(f"unexpected symlink: {path}")
+        if (path / ".git").exists():
+            raise ValueError(f"path crosses repository boundary: {path}")
+    if path.exists() and not path.is_file():
+        raise ValueError(f"expected regular file: {path}")
+    return path
+
+
+def ownership_map(root: Path) -> dict:
+    return json.loads(owned_path(root, "version-ownership.json").read_text())
+
+
 def check_parent_checkout(parent: Path, public: Path) -> list[Path]:
     """Verify indexed gitlinks, including staged updates, and return declared owners."""
-    ownership = json.loads((parent / "version-ownership.json").read_text())
+    ownership = ownership_map(parent)
     path = Path(ownership.get("sdkPath", "hypercli"))
     if path.is_absolute() or ".." in path.parts or path.name != "hypercli":
         raise ValueError("sdkPath must be a relative submodule chain ending in hypercli")
@@ -40,8 +62,8 @@ def check_parent_checkout(parent: Path, public: Path) -> list[Path]:
         check_link(parent, name)
         parent = child
     for root in roots:
-        manifest = root / "version-ownership.json"
-        if manifest.is_symlink() or not manifest.is_file():
+        manifest = owned_path(root, "version-ownership.json")
+        if not manifest.is_file():
             raise ValueError(f"Expected a checked-out ownership map at {manifest}")
     return roots
 
@@ -68,12 +90,10 @@ def check_link(parent: Path, name: str) -> None:
 
 
 def app_version(root: Path) -> str:
-    authority = json.loads((root / "versions.json").read_text())
-    if set(authority) != {"appVersion"}:
-        raise ValueError("versions.json must contain only appVersion")
-    version = authority["appVersion"]
-    if not isinstance(version, str) or not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
-        raise ValueError("appVersion must be stable SemVer (major.minor.patch)")
+    text = owned_path(root, "VERSION").read_bytes().decode("ascii")
+    if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}\r?\n", text):
+        raise ValueError(f"{root}/VERSION must contain one stable SemVer line (major.minor.patch)")
+    version = text.rstrip("\r\n")
     if int(version.split(".")[0]) >= 2000:
         raise ValueError("calendar versions are not app release versions")
     return version
@@ -119,12 +139,18 @@ def project(text: str, rule: dict, version: str) -> str:
 
 
 def cargo_lock_coverage(text: str, names: list[str], version: str) -> list[str]:
-    """Every local package at appVersion is a committed projection and must be registered."""
+    """Cover both the existing local release and the target during a bump."""
     data = tomllib.loads(text)
+    releases = {version}
+    for package in data["package"]:
+        if package["name"] in names:
+            if "source" in package:
+                raise ValueError(f'expected local package: {package["name"]}')
+            releases.add(package["version"])
     return [
         f'local package "{package["name"]}" tracks appVersion but is not in the cargo-lock names list'
         for package in data["package"]
-        if package["version"] == version and "source" not in package and package["name"] not in names
+        if package["version"] in releases and "source" not in package and package["name"] not in names
     ]
 
 
@@ -215,16 +241,24 @@ def local_sdk_errors(root: Path, ownership: dict) -> list[str]:
 
 
 def plan(root: Path, ownership: dict, version: str) -> tuple[list[str], dict[Path, str]]:
+    for name in ownership["manifests"]:
+        owned_path(root, name)
+    targets = set()
+    for rule in ownership["projections"]:
+        name = rule["path"]
+        owned_path(root, name)
+        if name in targets or name in {"VERSION", "version-ownership.json"}:
+            raise ValueError(f"duplicate or reserved projection: {name}")
+        if ownership["manifests"].get(name, "").startswith("excluded:"):
+            raise ValueError(f"excluded manifest cannot be projected: {name}")
+        targets.add(name)
     errors = inventory(root, ownership)
     errors.extend(local_sdk_errors(root, ownership))
     changes: dict[Path, str] = {}
     for rule in ownership["projections"]:
         path = root / rule["path"]
-        if not path.resolve().is_relative_to(root.resolve()):
-            errors.append(f"projection escapes repository: {rule['path']}")
-            continue
         try:
-            text = changes.get(path, path.read_text() if path.exists() else "")
+            text = path.read_text() if path.exists() else ""
             if rule["kind"] == "cargo-lock":
                 errors += [f"{rule['path']}: {error}" for error in cargo_lock_coverage(text, rule["names"], version)]
             expected = project(text, rule, version)
@@ -263,23 +297,19 @@ def main() -> int:
             parent = args.parent.resolve()
             roots.extend(check_parent_checkout(parent, PUBLIC))
             roots.append(parent)
+        if not args.check:
+            raise ValueError("standalone validation requires --check; synchronize from hypercli-mono")
         version = app_version(PUBLIC)
         errors = []
-        plans = []
         for root in roots:
-            ownership = json.loads((root / "version-ownership.json").read_text())
-            problems, changes = plan(root, ownership, version)
+            if app_version(root) != version:
+                errors.append(f"{root.name}: version drift: VERSION")
+            problems = synchronize(root, ownership_map(root), version, check=True)
             errors.extend(f"{root.name}: {error}" for error in problems)
-            if args.check:
-                errors.extend(f"{root.name}: version drift: {p.relative_to(root)}" for p in changes)
-            plans.append((root, changes))
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
-        if not args.check:
-            for root, changes in plans:
-                apply(root, changes)
-        print(f"appVersion {version}: {'checked' if args.check else 'synchronized'}")
+        print(f"appVersion {version}: checked")
         return 0
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:
         print(f"version check failed: {exc}", file=sys.stderr)

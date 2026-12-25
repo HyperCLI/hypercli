@@ -1,17 +1,13 @@
 # Release versions
 
-[`versions.json`](versions.json) is the sole release-version authority (`appVersion`).
-Edit only that value to change a release version; then run
-`python3 tools/sync_versions.py`. All managed manifests, local lock entries,
-dependency constraints and runtime constants are committed projections. Never
-introduce package-specific or calendar release versions. Build revisions and
-development channels are separate metadata, not release versions.
+[`VERSION`](VERSION) is a committed mirror of the sole editable release value,
+`hypercli-mono/VERSION`. Release maintainers run `python3 scripts/sync_versions.py`
+in mono. Never edit the mirror, managed manifests, local lock versions or
+runtime constants independently. Build revisions and channels stay separate.
 
-`version-ownership.json` explicitly owns projections and classifies every package
-manifest. New manifests must be classified; app-release manifests must be managed.
-`python3 tools/sync_versions.py --check` is nonmutating and runs in CI. Packages
-build standalone using their committed projections; no parent checkout is needed.
-In the mono checkout, also run with `--parent ..` to synchronize private packages.
+`version-ownership.json` classifies package manifests and defines projections.
+Register new packages there. Run `python3 tools/sync_versions.py --check` here;
+the check and package builds need no parent checkout or private access.
 Protocol/schema/API/database format versions and external dependency pins are
 independent of the app release. See `docs/versioning.md` for scope and exclusions.
 

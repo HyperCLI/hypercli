@@ -1,13 +1,11 @@
 # One app release version
 
-`versions.json` contains exactly one value: `appVersion`.
-This deliberately resets the formerly calendar-versioned Python and TypeScript
-packages to the app's version. There are no per-package release exceptions.
-
-To change the release version, edit **only** `versions.json` and run:
+The release maintainer edits only `hypercli-mono/VERSION` and runs
+`python3 scripts/sync_versions.py` in mono. This repository's `VERSION` is a
+generated, committed mirror: one stable `major.minor.patch` line. Never bump
+individual packages. To check a standalone SDK checkout, run:
 
 ```sh
-python3 tools/sync_versions.py
 python3 tools/sync_versions.py --check
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
@@ -29,12 +27,10 @@ or build their release version.
 The TS CLI's existing `file:../ts-sdk` dependency remains a source-layout packaging
 constraint; this change does not redesign npm distribution.
 
-In the parent checkout, `python3 hypercli/tools/sync_versions.py --parent .`
-also applies its root `version-ownership.json` to the private app, runner, ACP
-and owned plugin/provider packages. Use `--check --parent .` for a nonmutating
-cross-repository check. New package manifests fail the inventory gate until
-explicitly owned or classified. Keep the public commit and parent submodule
-pointer together: publish public changes first, then the parent.
+A standalone App checkout checks its generated `VERSION`, SDK pin and package
+projections with `python3 hypercli/tools/sync_versions.py --check --parent .`.
+The full release check is `python3 scripts/sync_versions.py --check` in mono.
+Publish the SDK first, then advance its pin in the App and each parent in turn.
 
 ## Independent versions
 
