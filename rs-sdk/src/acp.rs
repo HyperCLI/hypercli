@@ -167,6 +167,10 @@ impl PermissionRequest {
         &self.frame["params"]
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the public AcpError return type for permission selection"
+    )]
     pub fn select(mut self, option: &str) -> Result<(), AcpError> {
         if option.is_empty()
             || self.params()["options"]
@@ -182,6 +186,10 @@ impl PermissionRequest {
         self.send(json!({"outcome":"selected","optionId":option}))
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Return AcpError::Closed directly to select without boxing"
+    )]
     fn send(&mut self, outcome: Value) -> Result<(), AcpError> {
         let reply = json!({"jsonrpc":"2.0","id":self.frame["id"],"result":{"outcome":outcome}});
         self.outbound
@@ -652,7 +660,7 @@ impl AcpClient {
                 "initialize",
                 json!({
                     "protocolVersion": ACP_PROTOCOL_VERSION,
-                    "clientCapabilities": {},
+                    "clientCapabilities": {"session": {"configOptions": {"boolean": {}}}},
                     "clientInfo": {"name": name, "version": version},
                 }),
             )
@@ -1330,6 +1338,10 @@ impl AcpClient {
         rx.await.map_err(|_| AcpError::Closed)
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Propagate AcpError unchanged to cancel and write_cancel"
+    )]
     fn enqueue_cancel(
         &self,
         session_id: &str,
@@ -2821,7 +2833,10 @@ mod tests {
                 let init = read_frame(&mut socket).await;
                 assert_eq!(init["method"], "initialize");
                 assert_eq!(init["params"]["protocolVersion"], 1);
-                assert!(init["params"]["clientCapabilities"].is_object());
+                assert_eq!(
+                    init["params"]["clientCapabilities"]["session"]["configOptions"]["boolean"],
+                    json!({})
+                );
                 assert_eq!(init["params"]["clientInfo"], json!({"name":"hypercli-rs-sdk","version":env!("CARGO_PKG_VERSION")}));
                 let init_id = init["id"].as_u64().unwrap();
                 send_frame(&mut socket, respond(init_id, initialize_result(true))).await;
