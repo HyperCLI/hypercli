@@ -27,6 +27,8 @@ mod platform;
 #[cfg(not(any(unix, windows)))]
 compile_error!("custody requires native filesystem access controls");
 use platform::Directory;
+#[cfg(windows)]
+pub use platform::{open_private_reader, PrivateAppendFile};
 
 /// Prepare the custody parent before another writer creates its first entry.
 /// Existing directories are validated without changing their permissions.

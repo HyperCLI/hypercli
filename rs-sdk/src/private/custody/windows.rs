@@ -281,6 +281,7 @@ fn component(name: &OsStr) -> io::Result<Vec<u16>> {
 enum Kind {
     Directory,
     Secret,
+    Append,
     Lock,
     SenderLock,
 }
@@ -378,6 +379,11 @@ impl Directory {
                 FILE_READ_ATTRIBUTES | FILE_TRAVERSE | READ_CONTROL | SYNCHRONIZE,
                 nt::FILE_DIRECTORY_FILE,
             )
+        } else if kind == Kind::Append {
+            (
+                FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE,
+                nt::FILE_NON_DIRECTORY_FILE,
+            )
         } else if matches!(kind, Kind::Lock | Kind::SenderLock) {
             (
                 FILE_GENERIC_READ | FILE_GENERIC_WRITE,
@@ -403,6 +409,8 @@ impl Directory {
                 FILE_ATTRIBUTE_NORMAL,
                 if kind == Kind::Lock || (sd.is_some() && kind == Kind::Secret) {
                     0
+                } else if kind == Kind::Append {
+                    FILE_SHARE_READ
                 } else if kind == Kind::SenderLock {
                     FILE_SHARE_READ | FILE_SHARE_WRITE
                 } else {
@@ -509,6 +517,79 @@ impl Directory {
     }
 }
 
+/// Open a protected, owner-only file for concurrent snapshot reads.
+///
+/// # Errors
+/// Refuses missing or unsafe paths, links and non-private ACLs.
+pub fn open_private_reader(path: &Path) -> io::Result<File> {
+    let (parent, name) = super::parts(path).map_err(|_| refused())?;
+    let dir = Directory::open(parent, false)?;
+    let file = dir.open_file(name)?;
+    dir.validate_created(&file).map_err(|_| refused())?;
+    Ok(file)
+}
+
+/// Exclusive writer with concurrent readers and handle-relative rotation.
+pub struct PrivateAppendFile {
+    dir: Directory,
+    name: std::ffi::OsString,
+    file: File,
+}
+
+impl PrivateAppendFile {
+    /// Append to a protected owner-only file or create it privately.
+    ///
+    /// # Errors
+    /// Refuses unsafe paths, linked files, unprotected ACLs and concurrent writers.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        use io::{Seek, SeekFrom};
+        let (parent, name) = super::parts(path).map_err(|_| refused())?;
+        let dir = Directory::open(parent, true)?;
+        let mut file = match dir.child(name, Kind::Append, None) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                dir.child(name, Kind::Append, Some(&dir.user.private_descriptor()?))?
+            }
+            other => other?,
+        };
+        dir.validate_created(&file).map_err(|_| refused())?;
+        file.seek(SeekFrom::End(0))?;
+        Ok(Self {
+            dir,
+            name: name.into(),
+            file,
+        })
+    }
+
+    /// The validated writer, positioned at the end of the file.
+    #[must_use]
+    pub fn writer(&self) -> &File {
+        &self.file
+    }
+
+    /// Move the open file to its `.1` sibling and start a fresh private file.
+    ///
+    /// # Errors
+    /// Refuses unsafe targets. On any failure the caller must discard this writer.
+    pub fn rotate(&mut self) -> io::Result<()> {
+        let mut previous = self.name.clone();
+        previous.push(".1");
+        match self.dir.open_file(&previous) {
+            Ok(file) => self.dir.validate_created(&file).map_err(|_| refused())?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+        self.dir.commit(&self.name, &self.file, &previous, true)?;
+        let file = self.dir.child(
+            &self.name,
+            Kind::Append,
+            Some(&self.dir.user.private_descriptor()?),
+        )?;
+        self.dir.validate_created(&file).map_err(|_| refused())?;
+        self.file = file;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,6 +665,41 @@ mod tests {
             assert_ne!(control & SE_DACL_PROTECTED, 0);
             assert!(!acl.is_null());
             assert_eq!((*acl).AceCount, 1);
+        }
+    }
+
+    #[test]
+    fn private_append_preserves_open_readers_and_rejects_unsafe_files() {
+        use std::io::{Read, Write};
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("private");
+        let path = parent.join("log");
+        let mut writer = PrivateAppendFile::open(&path).unwrap();
+        writer.writer().write_all(b"first").unwrap();
+        assert!(PrivateAppendFile::open(&path).is_err());
+        let mut reader = open_private_reader(&path).unwrap();
+        writer.rotate().unwrap();
+        writer.writer().write_all(b"second").unwrap();
+        drop(writer);
+        assert_protected(&path);
+        assert_protected(&parent.join("log.1"));
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"first");
+        drop(reader);
+        let writer = PrivateAppendFile::open(&path).unwrap();
+        writer.writer().write_all(b"+").unwrap();
+        drop(writer);
+        assert_eq!(std::fs::read(&path).unwrap(), b"second+");
+        let link = root.path().join("link");
+        std::fs::hard_link(&path, &link).unwrap();
+        assert!(PrivateAppendFile::open(&path).is_err());
+        assert!(open_private_reader(&path).is_err());
+        std::fs::remove_file(link).unwrap();
+        for ace in [Some("(A;;FR;;;WD)"), None] {
+            change_acl(&path, ace);
+            assert!(PrivateAppendFile::open(&path).is_err());
+            assert!(open_private_reader(&path).is_err());
         }
     }
 
@@ -677,6 +793,9 @@ mod tests {
         }
         drop(dir);
         let linked = junction.join("keys");
+        assert!(PrivateAppendFile::open(&linked).is_err());
+        assert!(open_private_reader(&linked).is_err());
+        assert!(PrivateAppendFile::open(&root.path().join("keys:stream")).is_err());
         assert_eq!(std::fs::read(&linked).unwrap(), b"old");
         assert!(crate::private::custody::open_lock_file(&linked).is_err());
         assert!(crate::private::custody::open_lock_file(&junction).is_err());
