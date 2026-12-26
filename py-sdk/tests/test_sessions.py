@@ -143,10 +143,13 @@ async def test_private_room_permission_responds_without_canonical_event():
 async def test_recent_room_activity_is_independently_negotiated_and_scoped():
     stop = asyncio.Event()
     updates = []
+    messages = []
+    fixtures = Path(__file__).parents[2] / "rs-sdk/tests/fixtures"
+    invalid_times = json.loads((fixtures / "room-activity-invalid-timestamps.json").read_text())
     decision = dict(kind="decision", agentId="a", seq=1, createdAt="2026-12-01T00:00:00Z",
                     hold=True, firstMessageArmed=False, mode="enforce", choice="informational",
                     score=0.1, margin=0.7, reason="score", disposition="held")
-    turn = dict(kind="turn", agentId="a", seq=4, createdAt="2026-12-01T00:00:02Z")
+    turn = dict(kind="turn", agentId="a", seq=4, createdAt="2026-12-01T00:00:02.123456+00:00")
 
     async def peer(ws):
         await ws.send(json.dumps({"type": "ready"}))
@@ -154,21 +157,25 @@ async def test_recent_room_activity_is_independently_negotiated_and_scoped():
         assert registration == dict(type="sessionSubscribe", roomRecentActivity=True, requestId="1", sessionId="s")
         await ws.send(json.dumps({**registration, "type": "sessionSubscribed"}))
         frame = dict(type="roomRecentActivity", requestId="1", sessionId="s", event=decision)
+        for created_at in invalid_times:
+            for event in (decision, turn):
+                await ws.send(json.dumps(dict(frame, event=dict(event, createdAt=created_at))))
         for item in [dict(frame, sessionId="other"), dict(frame, requestId="0"),
                      dict(frame, event=dict(decision, score=-1)), frame, dict(frame, event=turn)]:
             await ws.send(json.dumps(item))
+        await ws.send(json.dumps(dict(type="sessionMessage", sessionId="s", message=MESSAGE)))
         await ws.wait_closed()
 
-    def recent(event):
-        updates.append(event)
-        if event == turn:
-            stop.set()
+    def message(event):
+        messages.append(event.message.seq)
+        stop.set()
 
     async with serve(peer, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         client = HyperCLI(api_key="test", agents_api_base_url=f"http://127.0.0.1:{port}/agents")
-        await asyncio.wait_for(client.deployments.subscribe_session("s", pytest.fail, stop_event=stop,
-                               on_room_recent_activity=recent), 3)
+        await asyncio.wait_for(client.deployments.subscribe_session("s", message, stop_event=stop,
+                               on_room_recent_activity=updates.append), 3)
+    assert messages == [MESSAGE["seq"]]
     assert updates == [decision, turn, None]
 
 
@@ -206,6 +213,62 @@ async def test_room_activity_opt_in_typing_and_independent_expiry():
     assert snapshots[:2] == [[{"kind": "user", "id": "guest"}], []]
     assert channels[-1] is None
     await channels[0](True)  # A stale sender cannot affect another connection.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["recent", "permission", "typing", "activity", "event"])
+async def test_room_callback_failure_finishes_registration_cleanup(failure):
+    stop = asyncio.Event()
+    frames, cleared = [], []
+    original = OSError("callback failed")
+
+    async def peer(ws):
+        await ws.send(json.dumps({"type": "ready"}))
+        registration = json.loads(await ws.recv())
+        frames.append(registration)
+        await ws.send(json.dumps({**registration, "type": "sessionSubscribed"}))
+        if failure == "event":
+            await ws.send(json.dumps({
+                "type": "roomRecentActivity", "requestId": "1", "sessionId": "s",
+                "event": {"kind": "turn", "agentId": "a", "seq": 1, "createdAt": "2026-12-01T00:00:00Z"},
+            }))
+        async for frame in ws:
+            frames.append(json.loads(frame))
+
+    def clear(name, *args):
+        cleared.append((name, *args))
+        if name == failure:
+            raise original
+
+    async def recent(event):
+        if event is not None:
+            raise original
+        await asyncio.sleep(0)
+        clear("recent", event)
+        if failure == "event":
+            raise ValueError("secondary cleanup failure")
+
+    def channel(send):
+        if send is None:
+            clear("typing", send)
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = HyperCLI(api_key="test", agents_api_base_url=f"http://127.0.0.1:{port}/agents")
+        with pytest.raises(OSError) as exc:
+            await asyncio.wait_for(client.deployments.subscribe_session(
+                "s", pytest.fail, stop_event=stop, on_ready=None if failure == "event" else stop.set,
+                on_room_recent_activity=recent, on_typing_channel=channel,
+                on_room_permission=lambda frame, reply: clear("permission", frame, reply),
+                on_room_activity=lambda actors: clear("activity", actors),
+            ), 3)
+    assert exc.value is original
+    assert cleared == [("recent", None), ("permission", None, None), ("typing", None), ("activity", [])]
+    assert frames == [
+        {"type": "sessionSubscribe", "requestId": "1", "sessionId": "s",
+         "roomRecentActivity": True, "roomPermissions": True, "roomActivity": True},
+        {"type": "sessionUnsubscribe", "requestId": "2", "sessionId": "s"},
+    ]
 
 
 @pytest.mark.asyncio

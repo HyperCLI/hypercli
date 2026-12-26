@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import json
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import datetime
@@ -14,14 +15,24 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from .sessions import SessionMessage, SessionMessageEvent
 
+_ACTIVITY_TIMESTAMP = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2})"
+    r"(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+    re.ASCII | re.IGNORECASE,
+)
+
 
 def _recent_activity(item) -> bool:
     if (not isinstance(item, dict) or type(item.get("seq")) is not int or not 0 < item["seq"] < 2**53
             or not isinstance(item.get("agentId"), str) or not item["agentId"]
             or not isinstance(item.get("createdAt"), str)):
         return False
+    timestamp = _ACTIVITY_TIMESTAMP.fullmatch(item["createdAt"])
+    if not timestamp:
+        return False
     try:
-        datetime.fromisoformat(item["createdAt"])
+        # Validate the calendar and clock separately from the offset and fraction for Python 3.10.
+        datetime.fromisoformat(timestamp[1])
     except ValueError:
         return False
     if item.get("kind") == "turn":
@@ -75,16 +86,25 @@ async def subscribe_session(
     query["mode"] = "observe"
     url = urlunsplit(parts._replace(query=urlencode(query)))
 
+    callback_failure: _CallbackError | None = None
+    cleaning_up = False
+
     async def callback(fn, *args):
+        nonlocal callback_failure
         if fn is not None:
             try:
                 result = fn(*args)
                 if inspect.isawaitable(result):
                     await result
             except Exception as exc:
-                raise _CallbackError(exc) from exc
+                # Preserve the first failure without skipping independent loss callbacks.
+                if callback_failure is None:
+                    callback_failure = _CallbackError(exc)
+                if not cleaning_up:
+                    raise callback_failure from exc
 
     async def run():
+        nonlocal cleaning_up
         delay = 0.25
         request = 0
         while stop_event is None or not stop_event.is_set():
@@ -197,6 +217,7 @@ async def subscribe_session(
                                 raise ValueError("Session message does not match selected session")
                             await callback(handler, SessionMessageEvent("sessionMessage", session_id, message))
                     finally:
+                        cleaning_up = True
                         retired.set()
                         if recent:
                             await callback(on_room_recent_activity, None)
@@ -205,9 +226,15 @@ async def subscribe_session(
                         if enabled:
                             await callback(on_typing_channel, None)
                             await callback(on_room_activity, [])
-                        if ws.state.name == "OPEN":
-                            with suppress(ConnectionClosed):
-                                await ws.send(json.dumps({"type": "sessionUnsubscribe", "requestId": str(request + 1), "sessionId": session_id}))
+                        try:
+                            if ws.state.name == "OPEN":
+                                with suppress(ConnectionClosed):
+                                    await ws.send(json.dumps({"type": "sessionUnsubscribe",
+                                                              "requestId": str(request + 1), "sessionId": session_id}))
+                        finally:
+                            cleaning_up = False
+                            if callback_failure is not None:
+                                raise callback_failure
             except _CallbackError as exc:
                 raise exc.error
             except ConnectionClosed as exc:
@@ -237,9 +264,13 @@ async def subscribe_session(
     stopped = asyncio.create_task(stop_event.wait())
     try:
         done, _ = await asyncio.wait((task, stopped), return_when=asyncio.FIRST_COMPLETED)
-        if task in done:
+        # Stop interrupts a pending read, but must not cut off loss notifications.
+        if task in done or cleaning_up:
             await task
     finally:
         task.cancel()
         stopped.cancel()
         await asyncio.gather(task, stopped, return_exceptions=True)
+    # Stop can win while the socket is closing or trigger cleanup of an idle read.
+    if callback_failure is not None:
+        raise callback_failure.error

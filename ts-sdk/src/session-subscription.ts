@@ -1,12 +1,23 @@
 import type { SessionSnapshot } from './acp.js';
 import type { RoomRecentActivity, SessionSubscribeOptions } from './sessions.js';
 
+const activityTimestamp = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
+
+function validActivityTimestamp(value: unknown): boolean {
+  const match = typeof value === 'string' && activityTimestamp.exec(value);
+  if (!match) return false;
+  // Round-trip the wall time without shifting by the offset. Date normalizes February 30 and 24:00.
+  const wallTime = match[1].toUpperCase();
+  const date = new Date(wallTime + 'Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === wallTime;
+}
+
 function recentActivity(item: unknown): item is RoomRecentActivity {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
   const { kind, seq, agentId, createdAt, mode, choice, score, margin, reason, hold, firstMessageArmed, disposition } =
     item as Record<string, unknown>;
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || typeof agentId !== 'string' || !agentId ||
-      typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) return false;
+      !validActivityTimestamp(createdAt)) return false;
   if (kind === 'turn') return Object.keys(item).length === 4;
   return kind === 'decision' && Object.keys(item).length === 12 &&
     (mode === 'enforce' || mode === 'shadow') && typeof hold === 'boolean' && typeof firstMessageArmed === 'boolean' &&

@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import fixture from '../../rs-sdk/tests/fixtures/talk-wire.json';
 import artifacts from '../../rs-sdk/tests/fixtures/session-artifacts.json';
 import context from '../../rs-sdk/tests/fixtures/session-context.json';
+import invalidActivityTimes from '../../rs-sdk/tests/fixtures/room-activity-invalid-timestamps.json';
 import { talkReceiptFromMessage } from '../src/sessions.js';
 
 describe('authenticated session context', () => {
@@ -701,7 +702,8 @@ describe('session observer loopback', () => {
     const decision = { kind: 'decision', seq: 3, agentId: 'a', createdAt: '2026-12-01T10:00:00Z',
       choice: 'answer_now', score: 0.4, margin: 0.02, mode: 'shadow', reason: 'score',
       hold: true, firstMessageArmed: false, disposition: 'proceed' };
-    const turn = { kind: 'turn', seq: 5, agentId: 'a', createdAt: '2026-12-01T10:01:00Z' };
+    const turn = { kind: 'turn', seq: 5, agentId: 'a', createdAt: '2026-12-01T10:01:00.123456+00:00' };
+    const messages: number[] = [];
     let requested;
     wss.on('connection', ws => {
       ws.send(JSON.stringify({ type: 'ready' }));
@@ -713,15 +715,20 @@ describe('session observer loopback', () => {
         for (const frame of [{ type: 'sessionSubscribed', sessionId: 's', requestId: cmd.requestId, roomRecentActivity: enabled },
           { ...activity, requestId: 'wrong' }, { ...activity, sessionId: 'wrong' },
           { ...activity, event: { ...decision, score: -3 } }, { ...activity, event: { ...decision, choice: 'free text' } },
+          ...invalidActivityTimes.flatMap(createdAt => [
+            { ...activity, event: { ...decision, createdAt, mode: 'enforce', disposition: 'held' } },
+            { ...activity, event: { ...turn, createdAt } },
+          ]),
           activity, { ...activity, event: turn }, { type: 'sessionMessage', sessionId: 's', message: row }]) {
           ws.send(JSON.stringify(frame));
         }
       });
     });
     try {
-      await api.subscribe('s', () => { stop.abort(); }, {
+      await api.subscribe('s', event => { messages.push(event.message.seq); stop.abort(); }, {
         signal: stop.signal, onRoomRecentActivity: event => events.push(event),
       });
+      expect(messages).toEqual([row.seq]);
       expect(requested).toEqual({ type: 'sessionSubscribe', sessionId: 's', requestId: '1', roomRecentActivity: true });
       expect(events).toEqual(enabled ? [decision, turn, null] : []);
     } finally { stop.abort(); await close(); }

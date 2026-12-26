@@ -719,6 +719,7 @@ fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
 #[tokio::test(flavor = "multi_thread")]
 async fn recent_room_activity_is_independently_negotiated_and_scoped() {
     use futures_util::{SinkExt, StreamExt};
+    use hypercli_sdk::SessionObserverEvent;
     use tokio_tungstenite::tungstenite::Message;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -741,22 +742,37 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         let decision = json!({"kind":"decision","agentId":"a","seq":1,"createdAt":"2026-12-01T00:00:00Z",
             "mode":"enforce","hold":true,"firstMessageArmed":true,"disposition":"proceed",
             "choice":"informational","score":0.1,"margin":0.7,"reason":"score"});
-        let mut frame =
+        let frame =
             json!({"type":"roomRecentActivity","requestId":"1","sessionId":"s","event":decision});
         let mut wrong = frame.clone();
         wrong["requestId"] = json!("wrong");
         let mut invalid = frame.clone();
         invalid["event"]["score"] = json!(2);
-        for item in [ack, wrong, invalid, frame.clone()] {
+        let mut frames = vec![ack, wrong, invalid];
+        let invalid_times: Vec<String> = serde_json::from_str(include_str!(
+            "fixtures/room-activity-invalid-timestamps.json"
+        ))
+        .unwrap();
+        let mut turn = frame.clone();
+        turn["event"] = json!({"kind":"turn","agentId":"a","seq":5,
+            "createdAt":"2026-12-01T00:00:02.123456+00:00"});
+        for created_at in invalid_times {
+            for mut malformed in [frame.clone(), turn.clone()] {
+                malformed["event"]["createdAt"] = json!(created_at);
+                frames.push(malformed);
+            }
+        }
+        frames.extend([
+            frame,
+            turn,
+            json!({"type":"sessionMessage","sessionId":"s",
+            "message":{"session_id":"s","seq":6,"role":"assistant","acp":{}}}),
+        ]);
+        for item in frames {
             ws.send(Message::Text(item.to_string().into()))
                 .await
                 .unwrap();
         }
-        frame["event"] =
-            json!({"kind":"turn","agentId":"a","seq":5,"createdAt":"2026-12-01T00:00:02Z"});
-        ws.send(Message::Text(frame.to_string().into()))
-            .await
-            .unwrap();
         ws.close(None).await.unwrap();
     });
     let config = ClientConfig {
@@ -769,16 +785,25 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         .await
         .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let mut messages = Vec::new();
     client
         .sessions()
-        .subscribe_session_with_observers("s", Default::default(), None, Some(tx), |_| {
-            panic!("unexpected chat or presence")
+        .subscribe_session_with_observers("s", Default::default(), None, Some(tx), |event| {
+            match event {
+                SessionObserverEvent::Message(row) => messages.push(row.seq),
+                _ => panic!("unexpected presence"),
+            }
         })
         .await
         .unwrap();
     server.await.unwrap();
-    assert_eq!(rx.recv().await.unwrap()["kind"], "decision");
-    assert_eq!(rx.recv().await.unwrap()["seq"], 5);
+    assert_eq!(messages, [6]);
+    let decision = rx.recv().await.unwrap();
+    assert_eq!(decision["kind"], "decision");
+    assert_eq!(decision["createdAt"], "2026-12-01T00:00:00Z");
+    let turn = rx.recv().await.unwrap();
+    assert_eq!(turn["seq"], 5);
+    assert_eq!(turn["createdAt"], "2026-12-01T00:00:02.123456+00:00");
     assert!(rx.recv().await.is_none());
 }
 
