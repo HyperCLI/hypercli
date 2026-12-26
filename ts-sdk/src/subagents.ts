@@ -23,6 +23,8 @@ export interface SubagentWatchOptions {
  * with a fresh Read or a matching retained transcript, never a blind retry.
  */
 export interface SubagentObserver {
+  /** Clear copied previews even after collapse or timeout. An absent child means the entire observer. */
+  onAccessLost?: (childId?: string) => void;
   list(options?: SubagentPageOptions): Promise<SubagentListResult>;
   read(childId: string, options?: SubagentPageOptions): Promise<SubagentReadResult>;
   tail(childId: string, options?: SubagentPageOptions & { runId?: string }): Promise<SubagentTailResult>;
@@ -33,7 +35,7 @@ export interface SubagentObserver {
 
 type Frame = ReturnType<typeof subagentFrame>;
 type Reply = Exclude<Frame, SubagentEvent | { type: 'subagentError' }>;
-type Pending = { type: string; childId?: string; receive: (reply: Reply) => void; fail: (error: SubagentError) => void };
+type Pending = { childId?: string; receive: (reply: Reply) => void; fail: (error: SubagentError) => void };
 type Watch = SubagentWatchOptions & { childId: string; position: string };
 const invalid = () => new SubagentError('invalid_request');
 const unavailable = () => new SubagentError('unavailable');
@@ -52,17 +54,24 @@ function page({ cursor, limit }: SubagentPageOptions = {}) {
 export async function connectSubagentObserver(
   url: URL, sessionId: string, agentId: string, signal?: AbortSignal,
 ): Promise<SubagentObserver> {
-  if (!identifier(sessionId) || !identifier(agentId) || !/\/ws\/?$/.test(url.pathname)) throw invalid();
+  if (!identifier(sessionId) || !identifier(agentId) || !/\/ws\/?$/.test(url.pathname) ||
+      !['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.hash) throw invalid();
   const Socket = await observerSocket();
   if (signal?.aborted) throw unavailable();
   let socket: WebSocket;
   try { socket = new Socket(url.toString()); } catch { throw unavailable(); }
   const scope = { sessionId, agentId };
   const pending = new Map<string, Pending>();
+  // Keep the scope of unanswered requests after the caller times out. A live
+  // transcript can outlast its watch, but the observer must not keep it alive.
+  const scopes = new Map<string, { childId?: string; released?: WeakRef<SubagentTranscript> }>();
+  const views = new Set<WeakRef<SubagentTranscript>>();
   const watches = new Map<string, Watch>();
   const retired = new Set<string>();
   let sequence = 0;
   let closed: SubagentError | undefined;
+  let observer: SubagentObserver;
+  const atCapacity = () => pending.size >= 8 || scopes.size >= 64;
 
   function retire(subscriptionId: string) {
     watches.delete(subscriptionId);
@@ -73,7 +82,19 @@ export async function connectSubagentObserver(
     try { watch.onError(error); } catch { /* one listener cannot break another */ }
   }
 
+  function accessLost(childId?: string) {
+    try { observer.onAccessLost?.(childId); } catch { /* still notify all affected watches */ }
+  }
+
   function failScope(error: SubagentError, childId?: string) {
+    if (revoked(error)) {
+      for (const reference of views) {
+        const view = reference.deref();
+        if (view && childId !== undefined && view.childId !== childId) continue;
+        views.delete(reference);
+        view?.invalidate(error);
+      }
+    }
     for (const waiting of pending.values()) {
       if (childId === undefined || waiting.childId === childId) waiting.fail(error);
     }
@@ -85,6 +106,7 @@ export async function connectSubagentObserver(
       if (discardView(error)) watch.transcript?.invalidate(error);
       affected.push(watch);
     }
+    if (revoked(error)) accessLost(childId);
     for (const watch of affected) notify(watch, error);
   }
 
@@ -93,6 +115,11 @@ export async function connectSubagentObserver(
     retire(id);
     if (error.code === 'resync_required') watch.transcript?.invalidate(error);
     notify(watch, error);
+  }
+
+  function discontinuity(id: string, watch: Watch) {
+    failWatch(id, watch, resync());
+    releaseUnused(id);
   }
 
   function request<T>(
@@ -105,27 +132,45 @@ export async function connectSubagentObserver(
         reject(error);
       };
       if (closed) return decline(closed);
+      const releasing = command.type === 'subagentUnsubscribe';
+      // Refuse excess work rather than evict an unanswered authorization.
+      if (atCapacity()) return decline(unavailable());
+      if (!releasing && transcript) {
+        for (const reference of views) {
+          const held = reference.deref();
+          if (!held || held === transcript) views.delete(reference);
+        }
+        if (views.size >= 1024) return decline(unavailable());
+        views.add(new WeakRef(transcript));
+      }
       const requestId = String(++sequence);
+      const childId = command.childId ?? transcript?.childId;
+      if (!releasing) scopes.set(requestId, { childId });
+      else if (transcript) scopes.set(requestId, { childId, released: new WeakRef(transcript) });
       const timer = setTimeout(() => fail(unavailable()), timeout);
       const done = () => { clearTimeout(timer); pending.delete(requestId); };
       const fail = (error: SubagentError) => { done(); decline(error); };
       pending.set(requestId, {
-        type: command.type,
-        childId: command.childId ?? transcript?.childId,
+        childId,
         fail,
         receive(frame) {
           done();
           try { resolve(decode(frame)); } catch (e) { decline(e); }
         },
       });
-      try { socket.send(JSON.stringify({ ...command, requestId })); } catch { fail(unavailable()); }
+      try { socket.send(JSON.stringify({ ...command, requestId })); } catch {
+        scopes.delete(requestId);
+        fail(unavailable());
+      }
     });
   }
 
-  function release(subscriptionId: string, transcript?: SubagentTranscript) {
-    return request({ type: 'subagentUnsubscribe', subscriptionId }, reply => {
-      if (reply.type !== 'subagentUnsubscribed' || reply.subscriptionId !== subscriptionId) throw invalid();
-    }, transcript);
+  // An unusable watch has no caller awaiting an ACK. Release it even under
+  // load without taking a slot from an outstanding authorization check.
+  function releaseUnused(subscriptionId: string) {
+    if (closed) return;
+    try { socket.send(JSON.stringify({ type: 'subagentUnsubscribe', subscriptionId, requestId: String(++sequence) })); }
+    catch { /* best effort, already retired locally */ }
   }
 
   function event(frame: SubagentEvent, watch: Watch) {
@@ -138,8 +183,7 @@ export async function connectSubagentObserver(
       watch.position = frame.position;
     } catch {
       if (!watches.has(frame.subscriptionId)) return;
-      failWatch(frame.subscriptionId, watch, resync());
-      void release(frame.subscriptionId).catch(() => {});
+      discontinuity(frame.subscriptionId, watch);
     }
   }
 
@@ -156,7 +200,7 @@ export async function connectSubagentObserver(
       failScope(error);
       if (socket.readyState < 2) socket.close();
     }
-    const observer: SubagentObserver = {
+    observer = {
       async list(options) {
         return request({ type: 'subagentList', ...scope, ...page(options) }, reply => {
           if (reply.type !== 'subagentListResult') throw invalid();
@@ -187,7 +231,7 @@ export async function connectSubagentObserver(
           if (reply.type !== 'subagentSubscribed' || watches.has(reply.subscriptionId) || retired.has(reply.subscriptionId)) throw invalid();
           if (after && after !== reply.position) {
             retired.add(reply.subscriptionId);
-            void release(reply.subscriptionId).catch(() => {});
+            releaseUnused(reply.subscriptionId);
             throw resync();
           }
           watches.set(reply.subscriptionId, { ...options, childId, position: reply.position });
@@ -198,7 +242,13 @@ export async function connectSubagentObserver(
         const watch = watches.get(id);
         if (!watch) throw invalid();
         retire(id); // Fence deliveries now, including ones queued ahead of the ACK.
-        return release(id, watch.transcript);
+        if (atCapacity()) {
+          releaseUnused(id);
+          throw unavailable();
+        }
+        return request({ type: 'subagentUnsubscribe', subscriptionId: id }, reply => {
+          if (reply.type !== 'subagentUnsubscribed' || reply.subscriptionId !== id) throw invalid();
+        }, watch.transcript);
       },
       close,
     };
@@ -215,6 +265,8 @@ export async function connectSubagentObserver(
         return;
       }
       const waiter = pending.get(raw?.requestId);
+      const requested = scopes.get(raw?.requestId);
+      scopes.delete(raw?.requestId);
       // Older peers only understand sessionSubscribe. Never register for chat
       // as a fallback or forward the peer's free-form error to the caller.
       if (raw?.type === 'sessionSubscriptionError' && waiter) {
@@ -224,22 +276,35 @@ export async function connectSubagentObserver(
       let frame: Frame;
       try { frame = subagentFrame(raw); } catch {
         if (waiter) return waiter.fail(invalid());
+        // A malformed change on a known watch breaks only its continuity.
+        // Never infer identity from the invalid status or payload.
+        if (raw?.type === 'subagentEvent' && !('requestId' in raw)) {
+          if (retired.has(raw.subscriptionId)) return;
+          const watch = watches.get(raw.subscriptionId);
+          if (watch) return discontinuity(raw.subscriptionId, watch);
+        }
         return finish(invalid());
       }
       if ('requestId' in frame) {
+        if (requested && frame.type === 'subagentError' && (frame.code === 'denied' || frame.code === 'revoked')) {
+          const error = new SubagentError(frame.code);
+          if (!requested.released) return failScope(error, requested.childId);
+          // Unsubscribe concerns only the released watch, including a late refusal.
+          requested.released.deref()?.invalidate(error);
+          waiter?.fail(error);
+          return accessLost(requested.childId);
+        }
         if (!waiter) {
           // A revoked or timed-out operation may still have a response in flight.
           if (!/^[1-9]\d*$/.test(frame.requestId) || Number(frame.requestId) > sequence) return finish(invalid());
           if (frame.type === 'subagentSubscribed' && !watches.has(frame.subscriptionId) && !retired.has(frame.subscriptionId)) {
             retired.add(frame.subscriptionId);
-            void release(frame.subscriptionId).catch(() => {});
+            releaseUnused(frame.subscriptionId);
           }
           return;
         }
         if (frame.type === 'subagentError') {
-          const error = new SubagentError(frame.code);
-          if (revoked(error) && waiter.type !== 'subagentUnsubscribe') failScope(error, waiter.childId);
-          else waiter.fail(error);
+          waiter.fail(new SubagentError(frame.code));
         } else waiter.receive(frame);
         return;
       }

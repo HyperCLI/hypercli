@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SessionsAPI, SubagentTranscript, type SubagentObserver } from '../src/browser.js';
+import { BrowserHyperCLI, SessionsAPI, SubagentTranscript, type SubagentObserver } from '../src/browser.js';
+import { HyperCLI } from '../src/client.js';
 import { subagentFrame } from '../src/subagent-wire.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/subagent-observation.json', import.meta.url), 'utf8'));
 const { requests, responses, events, errors, unsafeUpdates, invalid, updates } = fixture;
 const http = { base: 'https://control.example/prefix/agents', credential: 'fixture', get: vi.fn() };
 const sessions = new SessionsAPI(http);
+const proof = { loginToken: 'signed.in.human' };
 
 class Socket extends globalThis.EventTarget {
   readyState = 1;
@@ -34,12 +36,13 @@ let socket: Socket;
 let reader: SubagentObserver;
 beforeEach(async () => {
   vi.stubGlobal('WebSocket', Socket);
-  reader = await sessions.openSubagentObserver('dm1', 'ivy');
+  reader = await sessions.openSubagentObserver('dm1', 'ivy', proof);
   socket = sockets[0];
 });
 afterEach(() => {
   reader?.close();
   sockets.length = 0;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -59,8 +62,90 @@ it('allows a verified live arrival only for a listed child on a complete page', 
 
 it('does not send observer commands to a configured ACP endpoint', async () => {
   const wrong = new SessionsAPI(http, 'wss://control.example/ws/acp');
-  await expect(wrong.openSubagentObserver('dm1', 'ivy')).rejects.toThrow('invalid_request');
+  await expect(wrong.openSubagentObserver('dm1', 'ivy', proof)).rejects.toThrow('invalid_request');
   expect(sockets).toHaveLength(1);
+});
+
+it('requires a separate login proof before dialing even if ordinary credentials are present', async () => {
+  await expect(Reflect.apply(sessions.openSubagentObserver, sessions, ['dm1', 'ivy'])).rejects.toThrow('denied');
+  for (const loginToken of ['', 'machine', 'x..y', 'a.b.c.d', 'a. b.c', 'a.b.c\n']) {
+    await expect(sessions.openSubagentObserver('dm1', 'ivy', { loginToken })).rejects.toThrow('denied');
+  }
+  expect(sockets).toHaveLength(1);
+});
+
+it('uses only the supplied sign-in on both Node and browser observers, leaving ordinary auth alone', async () => {
+  const options = { apiUrl: 'https://control.example', agentsApiBaseUrl: http.base, agentApiKey: 'agent-key' };
+  const node = new HyperCLI({ ...options, apiKey: 'machine', agentsWsUrl: 'wss://control.example/prefix/ws?token=stale' });
+  const browser = new BrowserHyperCLI({ ...options, token: 'browser' });
+  for (const [client, normal] of [[node, 'machine'], [browser, 'agent-key']] as const) {
+    const observer = await client.sessions.openSubagentObserver('dm1', 'ivy', proof);
+    const url = new URL(sockets[sockets.length - 1].url);
+    expect(url.searchParams.getAll('token')).toEqual([proof.loginToken]);
+    expect(url.searchParams.get('mode')).toBe('observe');
+    observer.close();
+    const controller = new AbortController();
+    const sub = client.sessions.subscribe('dm1', vi.fn(), { signal: controller.signal });
+    await vi.waitFor(() => expect(sockets.at(-1)?.sent[0]?.type).toBe('sessionSubscribe'));
+    expect(new URL(sockets[sockets.length - 1].url).searchParams.get('token')).toBe(normal);
+    controller.abort();
+    await sub;
+  }
+});
+
+it.each(['startedAt', 'endedAt'])('validates %s on current runs, older pages and live statuses', field => {
+  for (const stamp of ['bad', '2025-02-29T11:00:00Z', '2024-01-01T24:00:00Z', '2024-01-01T00:00:00',
+    '0000-01-01T00:00:00Z', '2024-01-01t00:00:00z', '2024-01-01T08:30:00+24:00', '2024-01-01T08:30:60Z']) {
+    expect(() => subagentFrame({ ...responses[1], [field]: stamp })).toThrow('invalid_request');
+    expect(() => subagentFrame({ ...responses[1], previousRuns: [{ ...responses[1].previousRuns[0], [field]: stamp }] })).toThrow('invalid_request');
+    expect(() => subagentFrame({ ...events[0], status: { ...events[0].status, [field]: stamp } })).toThrow('invalid_request');
+  }
+  for (const stamp of [null, '2024-02-29T01:02:03.123456Z', '2024-03-01T01:02:03-05:30']) {
+    expect(subagentFrame({ ...responses[1], [field]: stamp })).toMatchObject({ [field]: stamp });
+  }
+});
+
+it('rejects a malformed Read and resyncs a malformed live timestamp only on its own watch', async () => {
+  const view = new SubagentTranscript(responses[1]);
+  const affected = { transcript: view, onEvent: vi.fn(), onError: vi.fn() };
+  const sibling = { onEvent: vi.fn(), onError: vi.fn() };
+  const pending = [reader.subscribe('c7', affected), reader.subscribe('c8', sibling)];
+  socket.reply(responses[2], 0);
+  socket.reply({ ...responses[2], subscriptionId: 'other' });
+  await Promise.all(pending);
+  const page = reader.read('c7');
+  socket.reply({ ...responses[1], endedAt: '2025-02-29T11:00:00Z' });
+  await expect(page).rejects.toThrow('invalid_request');
+  socket.receive({ ...events[0], status: { ...events[0].status, startedAt: 'bad' } });
+  expect(affected.onEvent).not.toHaveBeenCalled();
+  expect(affected.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'resync_required' }));
+  expect(() => view.snapshot()).toThrow('resync_required');
+  expect(socket.sent.at(-1)).toMatchObject({ type: 'subagentUnsubscribe', subscriptionId: 'watch' });
+  socket.reply(responses[5]);
+  socket.receive({ ...events[0], subscriptionId: 'other' });
+  expect(sibling.onEvent).toHaveBeenCalledOnce();
+  expect(sibling.onError).not.toHaveBeenCalled();
+});
+
+it('discards the full transcript on a mismatched status page', () => {
+  const view = new SubagentTranscript(responses[1]);
+  view.mergeTail(responses[3]);
+  expect(() => view.mergeRead({ ...responses[1], asOf: 'other' })).toThrow('resync_required');
+  expect(() => view.snapshot()).toThrow('resync_required');
+  expect(() => view.position).toThrow('resync_required');
+});
+
+it('isolates retained items and runs from mutations to the original pages', () => {
+  const read = structuredClone(responses[1]);
+  const page = structuredClone(responses[3]);
+  const view = new SubagentTranscript(read);
+  view.mergeTail(page);
+  const before = view.snapshot();
+  page.items[0].acp.params.update.content.text = 'changed';
+  read.previousRuns[0].state = 'idle';
+  expect(view.snapshot()).toEqual(before);
+  view.mergeTail(responses[3]);
+  expect(view.snapshot()).toEqual(before);
 });
 
 it('rejects pre-acknowledgement events without delivering them', async () => {
@@ -82,7 +167,7 @@ it('rejects an acknowledgement at a different position and releases its watch', 
 
 it('closes one observer on scope change, leaving another connection using the same watch ID untouched', async () => {
   const controller = new AbortController();
-  const other = await sessions.openSubagentObserver('dm2', 'ivy', { signal: controller.signal });
+  const other = await sessions.openSubagentObserver('dm2', 'ivy', { ...proof, signal: controller.signal });
   const first = { onEvent: vi.fn(), onError: vi.fn() };
   const second = { onEvent: vi.fn(), onError: vi.fn() };
   const subscriptions = [reader.subscribe('c7', first), other.subscribe('c7', second)];
@@ -105,7 +190,7 @@ it('rejects an out-of-scope Tail and refuses to mix historical snapshots', async
 });
 
 it('uses only five product operations and preserves k4 status while merging k5 Tail, live and older pages', async () => {
-  expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=fixture');
+  expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=signed.in.human');
   expect(socket.sent).toEqual([]);
   const list = reader.list();
   const read = reader.read('c7');
@@ -206,7 +291,7 @@ it('fails before ready on a rejected connection and does not reopen it', async (
   vi.stubGlobal('WebSocket', class extends Socket {
     receive() { this.close(4403); }
   });
-  await expect(sessions.openSubagentObserver('dm1', 'ivy')).rejects.toThrow('denied');
+  await expect(sessions.openSubagentObserver('dm1', 'ivy', proof)).rejects.toThrow('denied');
   expect(sockets).toHaveLength(2);
   expect(sockets[1].sent).toEqual([]);
 });
@@ -256,7 +341,7 @@ it.each(['revoked', 'denied'])('rejects unwatched work and releases a late Subsc
 });
 
 it.each(['revoked', 'denied'])('withdraws every matching view before %s callbacks on this connection', async code => {
-  const other = await sessions.openSubagentObserver('dm1', 'ivy');
+  const other = await sessions.openSubagentObserver('dm1', 'ivy', proof);
   const second = { transcript: new SubagentTranscript(responses[1]), onEvent: vi.fn(), onError: vi.fn() };
   const first = { onEvent: vi.fn(), onError: vi.fn(() => {
     socket.receive({ ...events[0], subscriptionId: 'second' });
@@ -320,6 +405,130 @@ it.each(['revoked', 'denied'])('keeps %s Unsubscribe local and applies the same 
   expect(() => sibling.transcript.snapshot()).toThrow(code);
 });
 
+it.each(['denied', 'revoked'])('withdraws a collapsed view and a new watch before callbacks on late %s', async code => {
+  vi.useFakeTimers();
+  const old = new SubagentTranscript(responses[1]);
+  old.mergeTail(responses[3]);
+  const watch = reader.subscribe('c7', { transcript: old, onError: vi.fn(), onEvent: vi.fn() });
+  socket.reply(responses[2]);
+  await watch;
+  const expired = reader.read('c7');
+  const stop = reader.unsubscribe('watch');
+  socket.reply(responses[5]);
+  await stop;
+  vi.advanceTimersByTime(10_000);
+  await expect(expired).rejects.toThrow('unavailable');
+  expect(old.snapshot().items).toHaveLength(2);
+  const current = new SubagentTranscript(responses[1]);
+  const onError = vi.fn(() => old.snapshot());
+  const next = reader.subscribe('c7', { transcript: current, onError, onEvent: vi.fn() });
+  socket.reply({ ...responses[2], subscriptionId: 'again' });
+  await next;
+  const tail = reader.tail('c7');
+  const sibling = reader.read('c8');
+  socket.reply({ type: 'subagentError', code }, 1);
+  socket.reply(responses[3], 4);
+  socket.reply({ ...responses[1], childId: 'c8' });
+  await expect(tail).rejects.toThrow(code);
+  await expect(sibling).resolves.toMatchObject({ childId: 'c8' });
+  expect(onError.mock.results[0]).toMatchObject({ type: 'throw', value: { code } });
+  expect(() => current.snapshot()).toThrow(code);
+  expect(() => old.snapshot()).toThrow(code);
+});
+
+it.each(['tail', 'list', 'close'])('withdraws the held view after successful unsubscribe on %s denial', async cause => {
+  const transcript = new SubagentTranscript(responses[1]);
+  const watch = reader.subscribe('c7', { transcript, onEvent: vi.fn(), onError: vi.fn() });
+  socket.reply(responses[2]);
+  await watch;
+  const stop = reader.unsubscribe('watch');
+  socket.reply(responses[5]);
+  await stop;
+  if (cause === 'close') socket.close(4403);
+  else {
+    const request = cause === 'list' ? reader.list() : reader.tail('c7');
+    socket.reply({ type: 'subagentError', code: 'denied' });
+    await expect(request).rejects.toThrow('denied');
+  }
+  expect(() => transcript.snapshot()).toThrow('denied');
+});
+
+it('keeps a late Unsubscribe denial local to the released view', async () => {
+  vi.useFakeTimers();
+  const first = new SubagentTranscript(responses[1]);
+  const second = new SubagentTranscript(responses[1]);
+  const start = reader.subscribe('c7', { transcript: first, onEvent: vi.fn(), onError: vi.fn() });
+  socket.reply(responses[2]);
+  await start;
+  const released = reader.unsubscribe('watch');
+  vi.advanceTimersByTime(10_000);
+  await expect(released).rejects.toThrow('unavailable');
+  const follow = reader.subscribe('c7', { transcript: second, onEvent: vi.fn(), onError: vi.fn() });
+  socket.reply({ ...responses[2], subscriptionId: 'again' });
+  await follow;
+  socket.reply({ type: 'subagentError', code: 'denied' }, 1);
+  expect(() => first.snapshot()).toThrow('denied');
+  expect(second.position).toBe('k3');
+});
+
+it('honors a late List denial for every child even when no watch remains', async () => {
+  vi.useFakeTimers();
+  const views = ['c7', 'c8'].map(childId => new SubagentTranscript({ ...responses[1], childId }));
+  for (const transcript of views) {
+    const subscriptionId = transcript.childId;
+    const watch = reader.subscribe(transcript.childId, { transcript, onEvent: vi.fn(), onError: vi.fn() });
+    socket.reply({ ...responses[2], subscriptionId });
+    await watch;
+    const stop = reader.unsubscribe(subscriptionId);
+    socket.reply({ ...responses[5], subscriptionId });
+    await stop;
+  }
+  const lost = reader.onAccessLost = vi.fn();
+  const list = reader.list();
+  vi.advanceTimersByTime(10_000);
+  await expect(list).rejects.toThrow('unavailable');
+  socket.reply({ type: 'subagentError', code: 'denied' });
+  expect(lost).toHaveBeenCalledExactlyOnceWith(undefined);
+  for (const view of views) expect(() => view.snapshot()).toThrow('denied');
+});
+
+it('releases a timed-out Subscribe even with a full set of later callers', async () => {
+  vi.useFakeTimers();
+  const first = reader.subscribe('c7', { onEvent: vi.fn(), onError: vi.fn() });
+  vi.advanceTimersByTime(10_000);
+  await expect(first).rejects.toThrow('unavailable');
+  const pending = Array.from({ length: 8 }, () => reader.read('c7'));
+  socket.reply(responses[2], 0);
+  const sent = socket.sent.at(-1);
+  for (let i = 1; i <= 8; i++) socket.reply(responses[1], i);
+  await Promise.all(pending);
+  expect(sent).toMatchObject({ type: 'subagentUnsubscribe', subscriptionId: 'watch' });
+  socket.reply(responses[5]);
+});
+
+it('keeps unresolved scopes bounded, retains the oldest and consumes a reply only once', async () => {
+  vi.useFakeTimers();
+  const view = new SubagentTranscript(responses[1]);
+  const first = reader.subscribe('c7', { transcript: view, onEvent: vi.fn(), onError: vi.fn() });
+  vi.advanceTimersByTime(10_000);
+  await expect(first).rejects.toThrow('unavailable');
+  for (let i = 1; i < 64; i++) {
+    const page = reader.read('c8');
+    vi.advanceTimersByTime(10_000);
+    await expect(page).rejects.toThrow('unavailable');
+  }
+  const excess = reader.list();
+  vi.advanceTimersByTime(10_000);
+  await expect(excess).rejects.toThrow('unavailable');
+  expect(socket.sent).toHaveLength(64);
+  socket.reply({ type: 'subagentError', code: 'denied' }, 0);
+  expect(() => view.snapshot()).toThrow('denied');
+  const fresh = reader.read('c7');
+  socket.reply({ type: 'subagentError', code: 'denied' }, 0);
+  socket.reply(responses[1]);
+  await expect(fresh).resolves.toMatchObject({ childId: 'c7' });
+});
+
 it('bounds events while Tail is in flight and forbids resume with an incomplete cache', async () => {
   const transcript = new SubagentTranscript(responses[1]);
   const onError = vi.fn();
@@ -343,7 +552,9 @@ it('never exposes unsafe live frames through a watch', async () => {
   unsafe.item.acp.params.update = unsafeUpdates[2];
   socket.receive(unsafe);
   expect(listener.onEvent).not.toHaveBeenCalled();
-  expect(listener.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'invalid_request' }));
+  expect(listener.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'resync_required' }));
+  expect(socket.sent.at(-1)).toMatchObject({ type: 'subagentUnsubscribe', subscriptionId: 'watch' });
+  socket.reply(responses[5]);
 });
 
 it.each(['gap', 'server', 'missing base', 'patch gap', 'conflicting sequence', 'wrong child'])('requests resync on %s', async mode => {

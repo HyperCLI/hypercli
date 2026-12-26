@@ -3,7 +3,7 @@ import type { RoomRecentActivity, SessionSubscribeOptions } from './sessions.js'
 
 const activityTimestamp = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 
-function validActivityTimestamp(value: unknown): boolean {
+export function validActivityTimestamp(value: unknown): boolean {
   const match = typeof value === 'string' && activityTimestamp.exec(value);
   if (!match) return false;
   // Round-trip the wall time without shifting by the offset. Date normalizes February 30 and 24:00.

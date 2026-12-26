@@ -1,3 +1,5 @@
+import { validActivityTimestamp } from './session-subscription.js';
+
 // Product display records only. Keep the allowlist aligned with rs-sdk/src/subagents.rs.
 // The producer is responsible for classifying the contents of allowed strings.
 export type SubagentErrorCode = 'invalid_request' | 'denied' | 'not_found' | 'unsupported' |
@@ -112,9 +114,13 @@ function row(v: unknown): v is SubagentRow {
     update(acp.params.update);
 }
 
-const details = ['startedAt', 'endedAt', 'activity', 'resultPreview', 'model', 'effort'];
+// The subagent contract additionally requires upper-case T/Z and years 0001–9999.
+const timestamp = (v: unknown) => absent(v) || (string(v) && !v.startsWith('0000') &&
+  v[10] === 'T' && !v.endsWith('z') && validActivityTimestamp(v));
+const details = ['activity', 'resultPreview', 'model', 'effort'];
 function run(v: unknown, extra: string[] = []) {
-  return object(v) && only(v, 'runId', 'revision', 'state', 'stopReason', ...details, ...extra) &&
+  return object(v) && only(v, 'runId', 'revision', 'state', 'stopReason', 'startedAt', 'endedAt', ...details, ...extra) &&
+    timestamp(v.startedAt) && timestamp(v.endedAt) &&
     id(v.runId) && number(v.revision) && oneOf(v.state, 'running', 'requires_action', 'idle', 'unknown') &&
     (absent(v.stopReason) || oneOf(v.stopReason, 'end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'error')) &&
     details.every(field => optional(v[field]));

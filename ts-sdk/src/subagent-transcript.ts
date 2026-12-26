@@ -70,13 +70,17 @@ export class SubagentTranscript {
   mergeRead(read: SubagentReadResult) {
     if (this.error) throw this.error;
     const { type: _type, requestId: _id, childId, asOf, previousRuns, hasMore: _more, nextCursor: _cursor, ...current } = read;
-    if (childId !== this.childId || asOf !== this.readPosition) resync();
+    if (childId !== this.childId || asOf !== this.readPosition) {
+      const error = new SubagentError('resync_required');
+      this.invalidate(error);
+      throw error;
+    }
     for (const run of [current, ...previousRuns]) this.recordRun(run);
   }
 
   private recordRun(run: SubagentRun) {
     const prior = this.runs.get(run.runId);
-    if (!prior || prior.revision < run.revision) this.runs.set(run.runId, run);
+    if (!prior || prior.revision < run.revision) this.runs.set(run.runId, { ...run });
   }
 
   private record(row: SubagentRow) {
@@ -101,7 +105,7 @@ export class SubagentTranscript {
       if (this.tailPosition && this.tailPosition !== page.asOf) resync();
       this.tailPosition = page.asOf;
       this.coverage = page.coverage;
-      for (const row of page.items) this.record(row);
+      for (const row of structuredClone(page.items)) this.record(row);
       // Older pages can prepend shared item bases. Rebuild in sequence order
       // only at page boundaries, preserving a logical item's first position.
       this.items.clear();
