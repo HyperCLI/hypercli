@@ -115,7 +115,7 @@ pub struct Child {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadResult {
     pub request_id: String,
     pub child_id: String,

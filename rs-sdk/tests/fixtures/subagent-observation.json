@@ -42,6 +42,7 @@
     {"sessionUpdate":"plan","entries":[]}
   ],
   "invalid": [
+    {"type":"subagentReadResult","requestId":"r","childId":"c7","runId":"r2","revision":1,"state":"running","asOf":"k3","previousRuns":[],"nextCursor":null,"hasMore":false,"rawOutput":{}},
     {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k4","position":"k5"},
     {"type":"subagentError","code":"revoked"},
     {"type":"subagentError","requestId":"r","subscriptionId":"watch","code":"revoked"},
