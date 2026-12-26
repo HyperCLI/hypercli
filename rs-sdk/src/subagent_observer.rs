@@ -605,6 +605,12 @@ impl State {
             && ["coverage", "arrivalChildId"]
                 .iter()
                 .any(|key| raw.get(*key).is_some_and(Value::is_null));
+        // A malformed change can still identify its watch, never via the payload.
+        let event_sid = if raw["type"] == "subagentEvent" && raw.get("requestId").is_none() {
+            raw["subscriptionId"].as_str().map(str::to_owned)
+        } else {
+            None
+        };
         let frame = serde_json::from_value::<Frame>(raw);
         if let Some(id) = rid {
             if let (
@@ -668,6 +674,14 @@ impl State {
                 }
             }
             return Ok(None);
+        }
+        if let (Err(_), Some(sid)) = (&frame, event_sid) {
+            id(&sid)?;
+            if self.retired.contains(&sid) {
+                return Ok(None);
+            }
+            self.retire(&sid, Resync).ok_or(Invalid)?;
+            return Ok(Some(sid));
         }
         let (sid, change) = match frame.map_err(|_| Invalid)? {
             Frame::SubagentEvent(event) => (event.subscription_id.clone(), Ok(event)),

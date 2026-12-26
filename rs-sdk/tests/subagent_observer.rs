@@ -38,9 +38,12 @@ async fn send(socket: &mut WebSocketStream<TcpStream>, frame: Value) {
 }
 
 async fn request(socket: &mut WebSocketStream<TcpStream>, index: usize) -> Value {
+    expect_request(socket, fixture()["requests"][index].clone()).await
+}
+
+async fn expect_request(socket: &mut WebSocketStream<TcpStream>, mut expected: Value) -> Value {
     let mut frame: Value =
         serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-    let mut expected = fixture()["requests"][index].clone();
     let id = frame.as_object_mut().unwrap().remove("requestId").unwrap();
     expected.as_object_mut().unwrap().remove("requestId");
     assert_eq!(frame, expected);
@@ -323,13 +326,7 @@ fn late_read_denial_after_both() {
     late_denial(true, true);
 }
 
-fn invalid_live(case: &str) {
-    let mut event = fixture()["events"][0].clone();
-    if case == "position" {
-        event["position"] = json!("");
-    } else {
-        event["status"]["startedAt"] = json!("not a timestamp");
-    }
+fn invalid_live(event: Value, expected: ErrorCode) {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
             let mut socket = peer(listener).await;
@@ -346,10 +343,10 @@ fn invalid_live(case: &str) {
             .subscribe("c7", Some(Position("k3".into())), None)
             .await
             .unwrap();
-        assert_eq!(
-            watch.next_event().await.err(),
-            Some(ErrorCode::ResyncRequired)
-        );
+        let received = tokio::time::timeout(std::time::Duration::from_secs(3), watch.next_event())
+            .await
+            .unwrap();
+        assert_eq!(received.unwrap_err(), expected);
         reader.close().await;
         task.await.unwrap();
     });
@@ -357,11 +354,89 @@ fn invalid_live(case: &str) {
 
 #[test]
 fn malformed_live_position() {
-    invalid_live("position");
+    let mut event = fixture()["events"][0].clone();
+    event["position"] = json!("");
+    invalid_live(event, ErrorCode::ResyncRequired);
 }
+
 #[test]
 fn malformed_live_timestamp() {
-    invalid_live("timestamp");
+    let mut event = fixture()["events"][0].clone();
+    event["status"]["startedAt"] = json!("not a timestamp");
+    invalid_live(event, ErrorCode::ResyncRequired);
+}
+
+#[test]
+fn malformed_events_require_unambiguous_watch_identity() {
+    invalid_live(fixture()["invalid"][1].clone(), ErrorCode::ResyncRequired);
+    let mut event = fixture()["invalid"][1].clone();
+    event["subscriptionId"] = json!("unrecognized");
+    invalid_live(event, ErrorCode::InvalidRequest);
+    let mut event = fixture()["invalid"][1].clone();
+    event["requestId"] = Value::Null;
+    invalid_live(event, ErrorCode::InvalidRequest);
+}
+
+#[test]
+fn undecodable_event_releases_only_its_watch() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            reply(&mut socket, 1).await;
+            reply(&mut socket, 2).await;
+            let mut subscribe = fixture()["requests"][2].clone();
+            subscribe["childId"] = json!("c8");
+            let mut ack = fixture()["responses"][2].clone();
+            ack["requestId"] = expect_request(&mut socket, subscribe).await;
+            ack["subscriptionId"] = json!("sibling");
+            send(&mut socket, ack).await;
+
+            let mut list = fixture()["responses"][0].clone();
+            list["requestId"] = request(&mut socket, 0).await;
+            let mut event = fixture()["events"][0].clone();
+            send(&mut socket, event.clone()).await;
+            let mut bad = event.clone();
+            bad["previousPosition"] = json!("k4");
+            bad["position"] = json!("k5");
+            bad["status"]["state"] = json!("bogus");
+            send(&mut socket, bad.clone()).await;
+            reply(&mut socket, 5).await;
+            send(&mut socket, bad).await; // Already retired. No second unsubscribe.
+            event["subscriptionId"] = json!("sibling");
+            send(&mut socket, event).await;
+            send(&mut socket, list).await;
+            reply(&mut socket, 0).await;
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
+        let mut watch = reader
+            .subscribe("c7", None, Some(view.clone()))
+            .await
+            .unwrap();
+        let mut sibling = reader
+            .subscribe("c8", Some(Position("k3".into())), None)
+            .await
+            .unwrap();
+        let pending = reader.list(None, None).await;
+        assert_eq!(
+            watch.next_event().await.unwrap_err(),
+            ErrorCode::ResyncRequired
+        );
+        assert_eq!(view.snapshot().unwrap_err(), ErrorCode::ResyncRequired);
+        assert!(!pending.unwrap().items.is_empty());
+        assert_eq!(
+            sibling.next_event().await.unwrap().position,
+            Position("k4".into())
+        );
+        assert!(!reader.list(None, None).await.unwrap().items.is_empty());
+        reader.close().await;
+        task.await.unwrap();
+    });
 }
 
 #[test]
