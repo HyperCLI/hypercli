@@ -382,6 +382,23 @@ impl HyperCliClient {
 }
 
 impl SessionsClient<'_> {
+    /// Dedicated product socket. Backend verifies this human sign-in JWT and
+    /// current access independently. The client's API key is never substituted.
+    pub async fn open_subagent_observer(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        login_token: &secrecy::SecretString,
+    ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
+        crate::SubagentObserver::connect(
+            self.client.api_base.as_str(),
+            session_id,
+            agent_id,
+            login_token,
+        )
+        .await
+    }
+
     /// Opaque adapter reference. It identifies a lookup, never an access grant.
     pub fn session_reference(&self, agent: &str, session: &str) -> Result<String, HyperCliError> {
         let base = format!("{}/", self.client.api_base.as_str().trim_end_matches('/'));

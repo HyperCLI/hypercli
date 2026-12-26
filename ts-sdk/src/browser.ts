@@ -16,6 +16,8 @@ import { VoiceAPI } from './voice.js';
 import { SessionsAPI } from './sessions.js';
 export * from './artifacts.js';
 export * from './sessions.js';
+export { SubagentError, SubagentTranscript } from './subagents.js';
+export type * from './subagents.js';
 export * from './chat-integrations.js';
 export { buildAdditionalMcpEnv } from './mcp.js';
 export { DEFAULT_RUNNER_CONTROL_URL, defaultRunnerControlUrl } from './agent-urls.js';

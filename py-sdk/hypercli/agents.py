@@ -37,6 +37,7 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 from typing_extensions import NotRequired, TypedDict
+from .subagents import SubagentObserver
 
 from .config import (
     get_agents_api_base_url,
@@ -4497,6 +4498,12 @@ class Deployments:
         return SessionMessagePage.from_dict(self._get(
             f"/sessions/{quote(session_id, safe='')}/messages", params=params,
         ))
+
+    async def open_subagent_observer(
+        self, session_id: str, agent_id: str, *, login_token: str,
+    ) -> SubagentObserver:
+        """Use an explicit human sign-in JWT. Backend also verifies current access."""
+        return await SubagentObserver.connect(self._agents_ws_url, session_id, agent_id, login_token)
 
     async def subscribe_session(
         self, session_id: str, handler: Callable[[SessionMessageEvent], Any], *,

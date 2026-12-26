@@ -9,6 +9,7 @@
 import type { HTTPClient } from './http.js';
 import { defaultAgentsWsUrl } from './agent-urls.js';
 import { subscribeSession } from './session-subscription.js';
+import { connectSubagentObserver, type SubagentObserver } from './subagents.js';
 import { checkRoomSettings, checkRoomText } from './room-prompt.js';
 import { personaResolutionFromData, type PersonaResolution } from './personas.js';
 import type { SessionSnapshot } from './acp.js';
@@ -1409,6 +1410,19 @@ export class SessionsAPI {
     return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}/revoke`);
   }
 
+  private observerUrl() {
+    if (!this.http.base || !this.http.credential) throw new Error('Session subscriptions require an authenticated HTTP client');
+    const url = new URL(this.wsUrl ?? defaultAgentsWsUrl(this.http.base));
+    url.searchParams.set('mode', 'observe');
+    url.searchParams.set('token', this.http.credential);
+    return url;
+  }
+
+  /** Open an independent, read-only product observer for one conversation and agent. */
+  async openSubagentObserver(sessionId: string, agentId: string, options: { signal?: AbortSignal } = {}): Promise<SubagentObserver> {
+    return connectSubagentObserver(this.observerUrl(), sessionId, agentId, options.signal);
+  }
+
   /** Observe committed public message DTOs. Reconnects resubscribe; no replay/gap-free guarantee.
    * Abort resolves the subscription. Protocol, subscription and callback errors reject it.
    */
@@ -1418,11 +1432,7 @@ export class SessionsAPI {
     // Public UUID references may omit hyphens or use uppercase hex. The
     // backend publishes canonical UUIDs; use that same identity on the wire.
     sessionId = canonicalUuid(sessionId) ?? sessionId;
-    if (!this.http.base || !this.http.credential) throw new Error('Session subscriptions require an authenticated HTTP client');
-    const url = new URL(this.wsUrl ?? defaultAgentsWsUrl(this.http.base));
-    url.searchParams.set('mode', 'observe');
-    url.searchParams.set('token', this.http.credential);
-    await subscribeSession(url, sessionId, async (frame) => {
+    await subscribeSession(this.observerUrl(), sessionId, async (frame) => {
       const row = frame.message as Record<string, unknown>;
       if (!row || typeof row !== 'object' || Array.isArray(row) || row.session_id !== sessionId ||
           !Number.isSafeInteger(row.seq) || (row.seq as number) < 1 ||

@@ -69,6 +69,10 @@ pub use session_files::{
 mod sessions;
 mod skills_catalog;
 pub mod subagents;
+mod subagent_observer;
+mod subagent_transcript;
+pub use subagent_observer::{SubagentList, SubagentObserver, SubagentTail, SubagentWatch};
+pub use subagent_transcript::{SubagentSnapshot, SubagentTranscript};
 /// Bound voice admission over the product Talk socket.
 pub mod talk;
 pub use talk::{TalkCause, TalkError, TalkEvent, TalkInput, TalkReceipt, TalkRole, TalkSession};

@@ -80,6 +80,10 @@ pub enum Frame {
     SubagentListResult {
         request_id: String,
         items: Vec<Child>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coverage: Option<Coverage>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arrival_child_id: Option<String>,
         next_cursor: Option<Cursor>,
         has_more: bool,
     },

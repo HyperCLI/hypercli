@@ -20,7 +20,9 @@
       {"seq":1,"runId":"r1","itemId":"i","revision":1,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Earlier timer","status":"completed"}}}}
     ],"nextCursor":null,"hasMore":false},
     {"type":"subagentUnsubscribed","requestId":"u","subscriptionId":"watch"},
-    {"type":"subagentTailResult","requestId":"h","asOf":"k9","coverage":"unavailable","items":[],"nextCursor":null,"hasMore":false}
+    {"type":"subagentTailResult","requestId":"h","asOf":"k9","coverage":"unavailable","items":[],"nextCursor":null,"hasMore":false},
+    {"type":"subagentListResult","requestId":"partial","coverage":"partial","items":[],"nextCursor":null,"hasMore":false},
+    {"type":"subagentListResult","requestId":"live","items":[{"childId":"c7","parentChildId":null,"name":"Timer"}],"arrivalChildId":"c7","nextCursor":null,"hasMore":false}
   ],
   "events": [
     {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k3","position":"k4","currentRunId":"r2","status":{"runId":"r2","revision":2,"state":"running","activity":"Finishing"}},

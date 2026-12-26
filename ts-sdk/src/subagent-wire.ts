@@ -1,0 +1,168 @@
+// Product display records only. Keep the allowlist aligned with rs-sdk/src/subagents.rs.
+// The producer is responsible for classifying the contents of allowed strings.
+export type SubagentErrorCode = 'invalid_request' | 'denied' | 'not_found' | 'unsupported' |
+  'unavailable' | 'resync_required' | 'revoked';
+
+export class SubagentError extends Error {
+  constructor(readonly code: SubagentErrorCode) {
+    super('Subagent observation: ' + code);
+    this.name = 'SubagentError';
+  }
+}
+
+export type SubagentRun = {
+  runId: string;
+  revision: number;
+  state: 'running' | 'requires_action' | 'idle' | 'unknown';
+  stopReason?: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled' | 'error' | null;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  activity?: string | null;
+  resultPreview?: string | null;
+  model?: string | null;
+  effort?: string | null;
+};
+
+type Text = { type: 'text'; text: string };
+type ToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+type PlanEntry = { content: string; priority: 'low' | 'medium' | 'high'; status: Exclude<ToolStatus, 'failed'> };
+export type SubagentUpdate =
+  | { sessionUpdate: 'agent_message_chunk'; messageId?: string | null; content: Text }
+  | { sessionUpdate: 'tool_call'; toolCallId: string; title: string; status?: ToolStatus | null }
+  | { sessionUpdate: 'tool_call_update'; toolCallId: string; title?: string | null; status?: ToolStatus | null }
+  | { sessionUpdate: 'session_message'; messageId: string; senderSessionId: string; recipientSessionId: string;
+      senderMessageId?: string | null; recipientMessageId?: string | null; content: Text[] }
+  | { sessionUpdate: 'session_message_chunk'; messageId: string; content: Text }
+  | { sessionUpdate: 'plan'; entries: PlanEntry[] };
+
+export interface SubagentRow {
+  seq: number;
+  runId: string;
+  itemId: string;
+  revision: number;
+  acp: { type: 'session/update'; params: { sessionId: string; update: SubagentUpdate } };
+}
+
+type Page = { requestId: string; nextCursor?: string | null; hasMore: boolean };
+export type SubagentListResult = Page & {
+  type: 'subagentListResult';
+  coverage?: 'complete' | 'partial' | 'unavailable';
+  /** One verified live launch, only on the page containing this child. */
+  arrivalChildId?: string;
+  items: { childId: string; parentChildId?: string | null; name?: string | null }[];
+};
+export type SubagentReadResult = Page & SubagentRun & {
+  type: 'subagentReadResult'; childId: string; asOf: string; previousRuns: SubagentRun[];
+};
+export type SubagentTailResult = Page & {
+  type: 'subagentTailResult'; asOf: string; items: SubagentRow[]; coverage: 'complete' | 'partial' | 'unavailable';
+};
+export type SubagentEvent = {
+  type: 'subagentEvent'; subscriptionId: string; previousPosition: string; position: string;
+} & ({ item: SubagentRow } | { currentRunId: string; status: SubagentRun });
+export type SubagentSubscribed = {
+  type: 'subagentSubscribed'; requestId: string; subscriptionId: string; position: string;
+};
+type Frame = SubagentListResult | SubagentReadResult | SubagentTailResult | SubagentSubscribed | SubagentEvent |
+  { type: 'subagentUnsubscribed'; requestId: string; subscriptionId: string } |
+  ({ type: 'subagentError'; code: SubagentErrorCode } & ({ requestId: string } | { subscriptionId: string }));
+
+type Dict = Record<string, unknown>;
+const object = (v: unknown): v is Dict => !!v && typeof v === 'object' && !Array.isArray(v);
+const string = (v: unknown): v is string => typeof v === 'string';
+const id = (v: unknown): v is string => string(v) && v.length > 0;
+const number = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const absent = (v: unknown) => v === null || v === undefined;
+const optional = (v: unknown) => absent(v) || string(v);
+const only = (v: Dict, ...keys: string[]) => Object.keys(v).every(key => keys.includes(key));
+const oneOf = (v: unknown, ...values: string[]) => string(v) && values.includes(v);
+const text = (v: unknown) => object(v) && only(v, 'type', 'text') && v.type === 'text' && string(v.text);
+
+function update(v: unknown) {
+  if (!object(v)) return false;
+  switch (v.sessionUpdate) {
+    case 'agent_message_chunk':
+    case 'session_message_chunk':
+      return only(v, 'sessionUpdate', 'messageId', 'content') && text(v.content) &&
+        (v.sessionUpdate === 'agent_message_chunk' ? optional(v.messageId) : id(v.messageId));
+    case 'tool_call':
+    case 'tool_call_update':
+      return only(v, 'sessionUpdate', 'toolCallId', 'title', 'status') && id(v.toolCallId) &&
+        (v.sessionUpdate === 'tool_call' ? string(v.title) : optional(v.title)) &&
+        (absent(v.status) || oneOf(v.status, 'pending', 'in_progress', 'completed', 'failed'));
+    case 'session_message':
+      return only(v, 'sessionUpdate', 'messageId', 'senderSessionId', 'recipientSessionId',
+        'senderMessageId', 'recipientMessageId', 'content') && id(v.messageId) &&
+        id(v.senderSessionId) && id(v.recipientSessionId) && optional(v.senderMessageId) &&
+        optional(v.recipientMessageId) && Array.isArray(v.content) && v.content.every(text);
+    case 'plan':
+      return only(v, 'sessionUpdate', 'entries') && Array.isArray(v.entries) && v.entries.every(entry =>
+        object(entry) && only(entry, 'content', 'priority', 'status') && string(entry.content) &&
+        oneOf(entry.priority, 'low', 'medium', 'high') && oneOf(entry.status, 'pending', 'in_progress', 'completed'));
+    default: return false;
+  }
+}
+
+function row(v: unknown): v is SubagentRow {
+  if (!object(v) || !only(v, 'seq', 'runId', 'itemId', 'revision', 'acp') ||
+      !number(v.seq) || !id(v.runId) || !id(v.itemId) || !number(v.revision)) return false;
+  const acp = v.acp;
+  return object(acp) && only(acp, 'type', 'params') && acp.type === 'session/update' &&
+    object(acp.params) && only(acp.params, 'sessionId', 'update') && id(acp.params.sessionId) &&
+    update(acp.params.update);
+}
+
+const details = ['startedAt', 'endedAt', 'activity', 'resultPreview', 'model', 'effort'];
+function run(v: unknown, extra: string[] = []) {
+  return object(v) && only(v, 'runId', 'revision', 'state', 'stopReason', ...details, ...extra) &&
+    id(v.runId) && number(v.revision) && oneOf(v.state, 'running', 'requires_action', 'idle', 'unknown') &&
+    (absent(v.stopReason) || oneOf(v.stopReason, 'end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'error')) &&
+    details.every(field => optional(v[field]));
+}
+
+const page = ['type', 'requestId', 'nextCursor', 'hasMore'];
+function valid(v: unknown): v is Frame {
+  if (!object(v)) return false;
+  if (v.type === 'subagentEvent') {
+    const keys = ['type', 'subscriptionId', 'previousPosition', 'position'];
+    return id(v.subscriptionId) && id(v.previousPosition) && id(v.position) &&
+      ((only(v, ...keys, 'item') && row(v.item)) ||
+       (only(v, ...keys, 'currentRunId', 'status') && id(v.currentRunId) && run(v.status)));
+  }
+  if (v.type === 'subagentError') {
+    return oneOf(v.code, 'invalid_request', 'denied', 'not_found', 'unsupported', 'unavailable', 'resync_required', 'revoked') &&
+      ((only(v, 'type', 'code', 'requestId') && id(v.requestId)) ||
+       (only(v, 'type', 'code', 'subscriptionId') && id(v.subscriptionId)));
+  }
+  if (!id(v.requestId)) return false;
+  if (v.type === 'subagentSubscribed') {
+    return only(v, 'type', 'requestId', 'subscriptionId', 'position') && id(v.subscriptionId) && id(v.position);
+  }
+  if (v.type === 'subagentUnsubscribed') {
+    return only(v, 'type', 'requestId', 'subscriptionId') && id(v.subscriptionId);
+  }
+  if (typeof v.hasMore !== 'boolean' || (v.hasMore ? !id(v.nextCursor) : !absent(v.nextCursor))) return false;
+  if (v.type === 'subagentReadResult') {
+    return run(v, [...page, 'childId', 'asOf', 'previousRuns']) && id(v.childId) && id(v.asOf) &&
+      Array.isArray(v.previousRuns) && v.previousRuns.every(item => run(item));
+  }
+  if (!Array.isArray(v.items)) return false;
+  if (v.type === 'subagentListResult') {
+    return only(v, ...page, 'items', 'coverage', 'arrivalChildId') &&
+      (v.coverage === undefined || oneOf(v.coverage, 'complete', 'partial', 'unavailable')) &&
+      (v.arrivalChildId === undefined ||
+        (id(v.arrivalChildId) && (v.coverage === undefined || v.coverage === 'complete') &&
+          v.items.some(child => object(child) && child.childId === v.arrivalChildId))) &&
+      v.items.every(child => object(child) &&
+      only(child, 'childId', 'parentChildId', 'name') && id(child.childId) && optional(child.name) &&
+      (absent(child.parentChildId) || id(child.parentChildId)));
+  }
+  return v.type === 'subagentTailResult' && only(v, ...page, 'items', 'asOf', 'coverage') && id(v.asOf) &&
+    oneOf(v.coverage, 'complete', 'partial', 'unavailable') && v.items.every(row) &&
+    v.items.every((item, index, items) => index === 0 || items[index - 1].seq > item.seq);
+}
+
+export function subagentFrame(value: unknown): Frame {
+  if (!valid(value)) throw new SubagentError('invalid_request');
+  return value;
+}

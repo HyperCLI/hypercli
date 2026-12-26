@@ -603,6 +603,8 @@ export {
   type RoomUser,
   type AcpSessionNativeConfig,
 } from './sessions.js';
+export { SubagentError, SubagentTranscript } from './subagents.js';
+export type * from './subagents.js';
 export {
   SessionFilesAPI,
   resolveSessionFileModifiedSince,

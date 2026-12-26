@@ -1,0 +1,406 @@
+use futures_util::{SinkExt, StreamExt};
+use hypercli_sdk::{subagents::*, ClientConfig, HyperCliClient, SubagentTranscript};
+use secrecy::SecretString;
+use serde_json::{json, Value};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        handshake::server::{Request as Handshake, Response},
+        Message,
+    },
+    WebSocketStream,
+};
+use url::Url;
+
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("fixtures/subagent-observation.json")).unwrap()
+}
+
+async fn peer(listener: TcpListener) -> WebSocketStream<TcpStream> {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut socket = accept_hdr_async(stream, |req: &Handshake, resp: Response| {
+        assert_eq!(req.uri().to_string(), "/ws?mode=observe");
+        assert_eq!(req.headers()["authorization"], "Bearer signed.in.human");
+        Ok(resp)
+    })
+    .await
+    .unwrap();
+    send(&mut socket, json!({"type":"ready"})).await;
+    socket
+}
+
+async fn send(socket: &mut WebSocketStream<TcpStream>, frame: Value) {
+    socket
+        .send(Message::Text(frame.to_string().into()))
+        .await
+        .unwrap();
+}
+
+async fn request(socket: &mut WebSocketStream<TcpStream>, index: usize) -> Value {
+    let mut frame: Value =
+        serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    let mut expected = fixture()["requests"][index].clone();
+    let id = frame.as_object_mut().unwrap().remove("requestId").unwrap();
+    expected.as_object_mut().unwrap().remove("requestId");
+    assert_eq!(frame, expected);
+    id
+}
+
+async fn reply(socket: &mut WebSocketStream<TcpStream>, index: usize) {
+    let mut response = fixture()["responses"][index].clone();
+    response["requestId"] = request(socket, index).await;
+    send(socket, response).await;
+}
+
+fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let base = Url::parse(&format!("http://{}/agents", listener.local_addr().unwrap())).unwrap();
+    let api = HyperCliClient::new(ClientConfig {
+        api_base: base,
+        api_key: SecretString::from("product-key"),
+        trace_file: None,
+        timeout: None,
+    })
+    .unwrap();
+    rt.block_on(test(&api, listener));
+}
+
+#[test]
+fn product_reader_replays_all_five_operations_and_withdraws_queued_events() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            for index in 0..=2 {
+                reply(&mut socket, index).await;
+            }
+            for event in fixture()["events"].as_array().unwrap() {
+                send(&mut socket, event.clone()).await;
+            }
+            for index in 3..=6 {
+                reply(&mut socket, index).await;
+            }
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        assert_eq!(
+            reader.list(None, None).await.unwrap().items[0].child_id,
+            "c7"
+        );
+        let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
+        let mut watch = reader
+            .subscribe("c7", None, Some(view.clone()))
+            .await
+            .unwrap();
+        view.merge_tail(reader.tail("c7", None, None, Some(20)).await.unwrap())
+            .unwrap();
+        view.merge_tail(
+            reader
+                .tail("c7", None, Some(Cursor("older".into())), None)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(view.snapshot().unwrap().position, Position("k9".into()));
+        assert_eq!(
+            watch.next_event().await.unwrap().position,
+            Position("k4".into())
+        );
+        reader.unsubscribe(&watch.subscription_id).await.unwrap();
+        assert!(watch.next_event().await.is_err());
+        assert_eq!(
+            reader
+                .tail("c7", Some("r0"), None, None)
+                .await
+                .unwrap()
+                .coverage,
+            Coverage::Unavailable
+        );
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn revoked_watch_fences_queued_changes_and_late_tail() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            reply(&mut socket, 1).await;
+            reply(&mut socket, 2).await;
+            let rid = request(&mut socket, 3).await;
+            send(&mut socket, fixture()["events"][0].clone()).await;
+            send(&mut socket, fixture()["errors"][2].clone()).await;
+            let mut tail = fixture()["responses"][3].clone();
+            tail["requestId"] = rid;
+            send(&mut socket, tail).await;
+            reply(&mut socket, 0).await;
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
+        let mut watch = reader
+            .subscribe("c7", None, Some(view.clone()))
+            .await
+            .unwrap();
+        assert_eq!(
+            reader.tail("c7", None, None, Some(20)).await.unwrap_err(),
+            ErrorCode::Revoked
+        );
+        assert_eq!(watch.next_event().await.unwrap_err(), ErrorCode::Revoked);
+        assert_eq!(view.snapshot().unwrap_err(), ErrorCode::Revoked);
+        assert!(!reader.list(None, None).await.unwrap().items.is_empty());
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn key_alone_is_rejected_and_legacy_refusal_is_unsupported() {
+    with_client(async |api, listener| {
+        assert!(matches!(
+            api.sessions()
+                .open_subagent_observer("dm1", "ivy", &SecretString::from("product-key"))
+                .await,
+            Err(ErrorCode::Denied)
+        ));
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            let rid = request(&mut socket, 0).await;
+            send(
+                &mut socket,
+                json!({"type":"sessionSubscriptionError","requestId":rid}),
+            )
+            .await;
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        assert_eq!(
+            reader.list(None, None).await.unwrap_err(),
+            ErrorCode::Unsupported
+        );
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn failed_acknowledgements_and_discontinuity_never_advance_the_cache() {
+    for case in ["gap", "mismatch", "early", "closed"] {
+        with_client(async |api, listener| {
+            let task = tokio::spawn(async move {
+                let mut socket = peer(listener).await;
+                reply(&mut socket, 1).await;
+                let id = request(&mut socket, 2).await;
+                if case == "closed" {
+                    return;
+                }
+                let mut ack = fixture()["responses"][2].clone();
+                ack["requestId"] = id;
+                if case == "mismatch" {
+                    ack["position"] = json!("k7");
+                }
+                if case != "early" {
+                    send(&mut socket, ack).await;
+                }
+                if case != "mismatch" {
+                    send(&mut socket, fixture()["events"][1].clone()).await;
+                }
+                if case != "early" {
+                    reply(&mut socket, 5).await;
+                }
+                let _ = socket.next().await;
+            });
+            let reader = api
+                .sessions()
+                .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+                .await
+                .unwrap();
+            let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
+            let watch = reader.subscribe("c7", None, Some(view.clone())).await;
+            let error = match watch {
+                Err(code) => code,
+                Ok(mut watch) => watch.next_event().await.unwrap_err(),
+            };
+            if case == "closed" {
+                assert_eq!(error, ErrorCode::Unavailable);
+            } else {
+                assert_eq!(error, ErrorCode::ResyncRequired);
+                assert_eq!(view.snapshot().unwrap_err(), ErrorCode::ResyncRequired);
+            }
+            reader.close().await;
+            task.await.unwrap();
+        });
+    }
+}
+
+fn late_denial(cancel: bool, unsubscribe: bool) {
+    with_client(async |api, listener| {
+        let (seen, arrived) = tokio::sync::oneshot::channel();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            reply(&mut socket, 1).await;
+            reply(&mut socket, 2).await;
+            let id = request(&mut socket, 1).await;
+            seen.send(()).unwrap();
+            if unsubscribe {
+                reply(&mut socket, 5).await;
+            }
+            wait.await.unwrap();
+            send(
+                &mut socket,
+                json!({"type":"subagentError","requestId":id,"code":"denied"}),
+            )
+            .await;
+            reply(&mut socket, 0).await;
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
+        let watch = reader
+            .subscribe("c7", None, Some(view.clone()))
+            .await
+            .unwrap();
+        {
+            let mut read = Box::pin(reader.read("c7", None, None));
+            tokio::select! {
+                _ = &mut read => panic!("read completed before denial"),
+                seen = arrived => seen.unwrap(),
+            }
+            let pending = if cancel {
+                drop(read);
+                None
+            } else {
+                Some(read)
+            };
+            if unsubscribe {
+                reader.unsubscribe(&watch.subscription_id).await.unwrap();
+            }
+            assert_eq!(view.snapshot().unwrap().position, Position("k3".into()));
+            release.send(()).unwrap();
+            if let Some(read) = pending {
+                assert_eq!(read.await.unwrap_err(), ErrorCode::Denied);
+            }
+        }
+        assert!(!reader.list(None, None).await.unwrap().items.is_empty());
+        assert_eq!(view.snapshot().err(), Some(ErrorCode::Denied));
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn late_read_denial_after_cancel() {
+    late_denial(true, false);
+}
+#[test]
+fn late_read_denial_after_unsubscribe() {
+    late_denial(false, true);
+}
+#[test]
+fn late_read_denial_after_both() {
+    late_denial(true, true);
+}
+
+fn invalid_live(case: &str) {
+    let mut event = fixture()["events"][0].clone();
+    if case == "position" {
+        event["position"] = json!("");
+    } else {
+        event["status"]["startedAt"] = json!("not a timestamp");
+    }
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            reply(&mut socket, 2).await;
+            send(&mut socket, event).await;
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        let mut watch = reader
+            .subscribe("c7", Some(Position("k3".into())), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            watch.next_event().await.err(),
+            Some(ErrorCode::ResyncRequired)
+        );
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn malformed_live_position() {
+    invalid_live("position");
+}
+#[test]
+fn malformed_live_timestamp() {
+    invalid_live("timestamp");
+}
+
+#[test]
+fn malformed_pages_and_wrong_child_are_not_exposed() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = peer(listener).await;
+            for (key, value) in [
+                ("hasMore", json!(true)),
+                ("arrivalChildId", json!("foreign")),
+                ("coverage", Value::Null),
+            ] {
+                let mut frame = fixture()["responses"][0].clone();
+                frame["requestId"] = request(&mut socket, 0).await;
+                frame[key] = value;
+                send(&mut socket, frame).await;
+            }
+            let mut frame = fixture()["responses"][3].clone();
+            frame["requestId"] = request(&mut socket, 3).await;
+            frame["items"][0]["acp"]["params"]["sessionId"] = json!("sibling");
+            send(&mut socket, frame).await;
+            let _ = socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                reader.list(None, None).await.unwrap_err(),
+                ErrorCode::InvalidRequest
+            );
+        }
+        assert_eq!(
+            reader.tail("c7", None, None, Some(20)).await.unwrap_err(),
+            ErrorCode::ResyncRequired
+        );
+        reader.close().await;
+        task.await.unwrap();
+    });
+}

@@ -1,5 +1,6 @@
 """HyperCLI SDK - Python client for HyperCLI API"""
 from .client import HyperCLI, SystemStatus
+from .subagents import SubagentError, SubagentObserver, SubagentTranscript, SubagentWatch
 from .chat_integrations import CHAT_INTEGRATIONS, build_chat_integration_config
 from .config import (
     configure,
@@ -254,6 +255,7 @@ from .session_opening import (
 )
 __version__ = "0.20.1"
 __all__ = [
+    "SubagentError", "SubagentObserver", "SubagentTranscript", "SubagentWatch",
     "ArtifactInteraction", "ArtifactOption", "ArtifactReceipt", "ArtifactResolutionRequest",
     "ArtifactResolutionEvent", "ArtifactRevision", "ChoiceInteraction", "SessionArtifact", "TextInteraction",
     "CHAT_INTEGRATIONS",

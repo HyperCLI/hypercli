@@ -1,0 +1,282 @@
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from websockets.asyncio.server import serve
+
+from hypercli import HyperCLI, SubagentError, SubagentTranscript
+from hypercli.subagents import decode_frame
+
+DATA = json.loads(
+    (Path(__file__).parents[2] / "rs-sdk/tests/fixtures/subagent-observation.json").read_text()
+)
+
+
+def test_shared_product_frames():
+    for frame in DATA["responses"] + DATA["events"] + DATA["errors"]:
+        assert (
+            decode_frame(frame).model_dump(by_alias=True, exclude_unset=True, mode="json") == frame
+        )
+    row = DATA["events"][1]["item"]
+    for update in DATA["updates"] + DATA["unsafeUpdates"]:
+        item = {
+            **row,
+            "acp": {"type": "session/update", "params": {"sessionId": "c7", "update": update}},
+        }
+        event = {**DATA["events"][1], "item": item}
+        if update in DATA["unsafeUpdates"]:
+            with pytest.raises(SubagentError, match="invalid_request"):
+                decode_frame(event)
+        else:
+            decode_frame(event)
+    for frame in DATA["invalid"]:
+        with pytest.raises(SubagentError, match="invalid_request"):
+            decode_frame(frame)
+
+
+async def open_reader(server):
+    port = server.sockets[0].getsockname()[1]
+    client = HyperCLI(
+        api_key="product",
+        agent_api_key="agent",
+        agents_ws_url=f"ws://127.0.0.1:{port}/ws?token=stale",
+    )
+    return await client.deployments.open_subagent_observer(
+        "dm1", "ivy", login_token="signed.in.human"
+    )
+
+
+async def ready(ws):
+    assert ws.request.path == "/ws?mode=observe"
+    assert ws.request.headers["Authorization"] == "Bearer signed.in.human"
+    await ws.send(json.dumps({"type": "ready"}))
+
+
+async def reply(ws, i):
+    frame = json.loads(await ws.recv())
+    assert frame == {**DATA["requests"][i], "requestId": frame["requestId"]}
+    await ws.send(json.dumps({**DATA["responses"][i], "requestId": frame["requestId"]}))
+
+
+@pytest.mark.asyncio
+async def test_isolated_observer_and_replay():
+    async def peer(ws):
+        await ready(ws)
+        for i in range(3):
+            await reply(ws, i)
+        for event in DATA["events"]:
+            await ws.send(json.dumps(event))
+        for i in range(3, 7):
+            await reply(ws, i)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        assert (await observer.list()).items[0].child_id == "c7"
+        view = SubagentTranscript(await observer.read("c7"))
+        watch = await observer.subscribe("c7", transcript=view)
+        view.merge_tail(await observer.tail("c7", limit=20))
+        view.merge_tail(await observer.tail("c7", cursor="older"))
+        state = view.snapshot()
+        assert state.position == "k9" and state.current_run_id == "r2"
+        assert state.runs["r1"].stop_reason == "error"
+        assert state.items[-1].acp.params.update.content.text == "Timer done."
+        assert (await watch.next_event()).position == "k4"
+        await observer.unsubscribe(watch.subscription_id)
+        with pytest.raises(SubagentError):
+            await watch.next_event()
+        assert (await observer.tail("c7", run_id="r0")).coverage == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_key_only_and_wrong_endpoint_never_dial():
+    api = HyperCLI(api_key="signed.in.human", agents_ws_url="ws://127.0.0.1:1/ws/acp")
+    with pytest.raises(SubagentError, match="denied"):
+        await api.deployments.open_subagent_observer("dm1", "ivy", login_token="product-key")
+    with pytest.raises(SubagentError, match="invalid_request"):
+        await api.deployments.open_subagent_observer("dm1", "ivy", login_token="signed.in.human")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["revoked", "denied"])
+async def test_withdrawal_fences_pending_tail_and_queued_events(code):
+    async def peer(ws):
+        await ready(ws)
+        await reply(ws, 1)
+        await reply(ws, 2)
+        query = json.loads(await ws.recv())
+        await ws.send(json.dumps(DATA["events"][0]))
+        await ws.send(
+            json.dumps({"type": "subagentError", "subscriptionId": "watch", "code": code})
+        )
+        await ws.send(json.dumps({**DATA["responses"][3], "requestId": query["requestId"]}))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        view = SubagentTranscript(await observer.read("c7"))
+        watch = await observer.subscribe("c7", transcript=view)
+        with pytest.raises(SubagentError, match=code):
+            await observer.tail("c7")
+        with pytest.raises(SubagentError, match=code):
+            view.snapshot()
+        with pytest.raises(SubagentError, match=code):
+            await watch.next_event()
+        assert (await observer.list()).items
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case", ["legacy", "close", "early", "wrong-position", "wrong-child", "gap"]
+)
+async def test_watch_failures_are_explicit(case):
+    async def peer(ws):
+        await ready(ws)
+        query = json.loads(await ws.recv())
+        ack = {**DATA["responses"][2], "requestId": query["requestId"]}
+        if case == "close":
+            return
+        if case == "legacy":
+            await ws.send(
+                json.dumps({"type": "sessionSubscriptionError", "requestId": query["requestId"]})
+            )
+        elif case == "early":
+            await ws.send(json.dumps(DATA["events"][0]))
+        elif case == "wrong-position":
+            await ws.send(json.dumps({**ack, "position": "k9"}))
+            await reply(ws, 5)
+        else:
+            await ws.send(json.dumps(ack))
+            event = json.loads(json.dumps(DATA["events"][1]))
+            if case == "wrong-child":
+                event["previousPosition"] = "k3"
+                event["item"]["acp"]["params"]["sessionId"] = "sibling"
+            await ws.send(json.dumps(event))
+            await reply(ws, 5)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        code = {"legacy": "unsupported", "close": "unavailable"}.get(case, "resync_required")
+        with pytest.raises(SubagentError, match=code):
+            watch = await observer.subscribe("c7", after="k3")
+            await asyncio.wait_for(watch.next_event(), 2)
+
+
+@pytest.mark.asyncio
+async def test_denial_of_one_watch_leaves_its_sibling_and_fences_old_pages():
+    async def peer(ws):
+        await ready(ws)
+        for child in ("a", "b"):
+            query = json.loads(await ws.recv())
+            assert query["childId"] == child
+            await ws.send(
+                json.dumps(
+                    {
+                        **DATA["responses"][2],
+                        "requestId": query["requestId"],
+                        "subscriptionId": child,
+                    }
+                )
+            )
+        query = json.loads(await ws.recv())
+        await ws.send(
+            json.dumps({"type": "subagentError", "requestId": query["requestId"], "code": "denied"})
+        )
+        for child in ("a", "b"):
+            await ws.send(json.dumps({**DATA["events"][0], "subscriptionId": child}))
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        first = await observer.subscribe("a")
+        other = await observer.subscribe("b")
+        with pytest.raises(SubagentError, match="denied"):
+            await observer.read("a", cursor="old")
+        with pytest.raises(SubagentError, match="denied"):
+            await first.next_event()
+        assert (await asyncio.wait_for(other.next_event(), 2)).position == "k4"
+
+
+def test_missing_base_and_pre_tail_buffer_overflow_withdraw_view():
+    view = SubagentTranscript(decode_frame(DATA["responses"][1]))
+    view.merge_tail(decode_frame({**DATA["responses"][3], "items": []}))
+    with pytest.raises(SubagentError, match="resync_required"):
+        view.apply(decode_frame({**DATA["events"][2], "previousPosition": "k3"}))
+    view = SubagentTranscript(decode_frame(DATA["responses"][1]))
+    with pytest.raises(SubagentError, match="resync_required"):
+        for i in range(3, 3 + 1025):
+            view.apply(
+                decode_frame(
+                    {**DATA["events"][0], "previousPosition": f"k{i}", "position": f"k{i + 1}"}
+                )
+            )
+    with pytest.raises(SubagentError, match="resync_required"):
+        view.snapshot()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["cancel", "unsubscribe", "both"])
+async def test_late_read_denial_after_cancellation_or_unsubscribe(case):
+    received = asyncio.Event()
+    release = asyncio.Event()
+
+    async def peer(ws):
+        await ready(ws)
+        await reply(ws, 1)
+        await reply(ws, 2)
+        query = json.loads(await ws.recv())
+        received.set()
+        if case != "cancel":
+            await reply(ws, 5)
+        await release.wait()
+        await ws.send(
+            json.dumps({"type": "subagentError", "requestId": query["requestId"], "code": "denied"})
+        )
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        view = SubagentTranscript(await observer.read("c7"))
+        watch = await observer.subscribe("c7", transcript=view)
+        pending = asyncio.create_task(observer.read("c7"))
+        await asyncio.wait_for(received.wait(), 2)
+        if case != "unsubscribe":
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        if case != "cancel":
+            await observer.unsubscribe(watch.subscription_id)
+        assert view.snapshot().position == "k3"
+        release.set()
+        if case == "unsubscribe":
+            with pytest.raises(SubagentError, match="denied"):
+                await pending
+        assert (await observer.list()).items
+        with pytest.raises(SubagentError, match="denied"):
+            view.snapshot()
+
+
+def test_offset_timestamps_and_conflicting_replay():
+    read = decode_frame({**DATA["responses"][1], "startedAt": "2026-01-03T17:23:02.321-05:30"})
+    assert read.started_at.utcoffset().total_seconds() == -19800
+    for stamp in ("2026-01-03T17:23:02", "2026-01-03T17:23:02+03:99"):
+        with pytest.raises(SubagentError):
+            decode_frame({**DATA["responses"][1], "startedAt": stamp})
+    view = SubagentTranscript(read)
+    view.merge_tail(decode_frame(DATA["responses"][3]))
+    view.apply(decode_frame(DATA["events"][0]))
+    conflict = {**DATA["events"][1], "item": {**DATA["events"][1]["item"], "itemId": "other"}}
+    with pytest.raises(SubagentError, match="resync_required"):
+        view.apply(decode_frame(conflict))
+    with pytest.raises(SubagentError, match="resync_required"):
+        view.snapshot()
+
+
+def test_incomplete_or_foreign_arrival_and_malformed_pages():
+    for frame in (
+        {**DATA["responses"][0], "arrivalChildId": "c8"},
+        {**DATA["responses"][0], "coverage": "partial", "arrivalChildId": "c7"},
+        {**DATA["responses"][0], "hasMore": True},
+        {**DATA["responses"][3], "items": list(reversed(DATA["responses"][3]["items"]))},
+    ):
+        with pytest.raises(SubagentError, match="invalid_request"):
+            decode_frame(frame)

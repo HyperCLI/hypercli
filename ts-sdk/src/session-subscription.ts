@@ -31,6 +31,17 @@ function recentActivity(item: unknown): item is RoomRecentActivity {
 const snapshotFingerprint = (value: unknown): value is string | null => value === null ||
   typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 
+/** Shared socket selection for independent product observer connections. */
+export async function observerSocket() {
+  let Socket = globalThis.WebSocket;
+  if (!Socket || Function.prototype.toString.call(Socket).startsWith('class _WebSocket')) {
+    // Keep the browser entry free of Node dependencies, as with voice sockets.
+    const moduleName = 'ws';
+    Socket = (await import(moduleName)).default as typeof WebSocket;
+  }
+  return Socket;
+}
+
 /** Dedicated product observer transport. Protocol/application failures are terminal. */
 export async function subscribeSession(
   url: URL,
@@ -38,12 +49,7 @@ export async function subscribeSession(
   handler: (frame: Record<string, unknown>) => void | Promise<void>,
   options: SessionSubscribeOptions,
 ): Promise<void> {
-  let Socket = globalThis.WebSocket;
-  if (!Socket || Function.prototype.toString.call(Socket).startsWith('class _WebSocket')) {
-    // Keep the browser entry free of Node dependencies, as with voice sockets.
-    const moduleName = 'ws';
-    Socket = (await import(moduleName)).default as typeof WebSocket;
-  }
+  const Socket = await observerSocket();
   let delay = 250;
   let request = 0;
   while (!options.signal?.aborted) {
