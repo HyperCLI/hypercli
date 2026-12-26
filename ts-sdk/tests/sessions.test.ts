@@ -1133,8 +1133,9 @@ describe('product session mode over HTTP', () => {
     const post = vi.fn().mockResolvedValue(row);
     const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(row), post });
     const leg = (await api.getSession('s/id')).participants[0];
+    if (!leg.roomPermission) throw new Error('Expected a Room permission for the owner');
     expect(leg.roomPermission).toEqual({ mode: 'ask', revision: 2, grantId: 'g' });
-    await api.setRoomPermission('s/id', 'a', 'n', leg.roomPermission!, 'none');
+    await api.setRoomPermission('s/id', 'a', 'n', leg.roomPermission, 'none');
     expect(post).toHaveBeenCalledExactlyOnceWith('/sessions/s%2Fid', {
       mode: 'none', agent_id: 'a', native_session_id: 'n', grant_id: 'g', expected_revision: 2,
     });

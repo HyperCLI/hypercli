@@ -126,6 +126,29 @@ class DeploymentPath(unittest.TestCase):
 
 
 class RoomContract(unittest.TestCase):
+    def test_participant_access_and_context_rosters(self):
+        snapshot = json.loads((Path(__file__).resolve().parents[1] / "docs/agents-openapi.json").read_text())
+        for path, schema in (
+            ("/agents/rooms/{room_id}/participants", "RoomAccessRoster"),
+            ("/agents/sessions/{session_id}/room/participant-access", "RoomAccessRoster"),
+            ("/agents/sessions/{session_id}/room/participants", "RoomParticipants"),
+        ):
+            with self.subTest(path=path):
+                response = snapshot["paths"][path]["get"]["responses"]["200"]
+                self.assertEqual(response["content"]["application/json"]["schema"]["$ref"],
+                                 f"#/components/schemas/{schema}")
+
+        schemas = snapshot["components"]["schemas"]
+        roster = schemas["RoomAccessRoster"]
+        self.assertIn("participants", roster["required"])
+        self.assertEqual(roster["properties"]["participants"]["items"]["$ref"],
+                         "#/components/schemas/RoomParticipantAccess")
+        for model, field in ((roster, "session_id"), (schemas["RoomParticipantAccess"], "session_grant_id")):
+            self.assertIn(field, model["required"])
+            self.assertCountEqual(model["properties"][field]["anyOf"], [
+                {"type": "string", "format": "uuid"}, {"type": "null"},
+            ])
+
     def test_permissions_and_child_projections(self):
         snapshot = json.loads((Path(__file__).resolve().parents[1] / "docs/agents-openapi.json").read_text())
         schemas = snapshot["components"]["schemas"]

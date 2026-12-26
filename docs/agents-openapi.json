@@ -9333,6 +9333,110 @@
           }
         }
       }
+    },
+    "/agents/rooms/{room_id}/participants": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "List Room Participants",
+        "operationId": "list_room_participants_agents_rooms__room_id__participants_get",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomAccessRoster"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/sessions/{session_id}/room/participant-access": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "List Room Session Participants",
+        "operationId": "list_room_session_participants_agents_sessions__session_id__room_participant_access_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomAccessRoster"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15859,6 +15963,142 @@
         ],
         "title": "AgentUiPebbleMeta",
         "description": "The three presentation choices saved together by the avatar picker."
+      },
+      "RoomAccessRoster": {
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Room Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "live",
+              "archived"
+            ],
+            "title": "Status"
+          },
+          "participants": {
+            "items": {
+              "$ref": "#/components/schemas/RoomParticipantAccess"
+            },
+            "type": "array",
+            "title": "Participants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "room_id",
+          "session_id",
+          "status",
+          "participants"
+        ],
+        "title": "RoomAccessRoster"
+      },
+      "RoomParticipantAccess": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent"
+            ],
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "handle": {
+            "type": "string",
+            "title": "Handle"
+          },
+          "room_role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ],
+            "title": "Room Role"
+          },
+          "room_grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Room Grant Id"
+          },
+          "admission_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Admission Id"
+          },
+          "session_grant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Grant Id"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "room",
+              "chat",
+              "observe"
+            ],
+            "title": "Access"
+          },
+          "can_read": {
+            "type": "boolean",
+            "title": "Can Read"
+          },
+          "can_post": {
+            "type": "boolean",
+            "title": "Can Post"
+          },
+          "can_list_grants": {
+            "type": "boolean",
+            "title": "Can List Grants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "handle",
+          "room_role",
+          "room_grant_id",
+          "admission_id",
+          "session_grant_id",
+          "access",
+          "can_read",
+          "can_post",
+          "can_list_grants"
+        ],
+        "title": "RoomParticipantAccess"
       }
     },
     "securitySchemes": {
