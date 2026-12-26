@@ -2,7 +2,9 @@
 //! All paths are relative to the configured agents API base. Reads never dial a runtime.
 
 use crate::reactions::SessionMessageMeta;
-use crate::session_observer::{RoomPermissionChannel, SessionObserverEvent, SessionObserverOptions};
+use crate::session_observer::{
+    RoomPermissionChannel, SessionObserverEvent, SessionObserverOptions,
+};
 use crate::{
     canonical_uuid, persona_resolution_from_value, HyperCliClient, HyperCliError, PersonaResolution,
 };
@@ -585,7 +587,10 @@ impl SessionsClient<'_> {
     ) -> Result<SessionRecord, HyperCliError> {
         let missing = || HyperCliError::InvalidResponse("Missing owned Room binding".into());
         let policy = participant.room_permission.as_ref().ok_or_else(missing)?;
-        let native = participant.internal_session_id.as_ref().ok_or_else(missing)?;
+        let native = participant
+            .internal_session_id
+            .as_ref()
+            .ok_or_else(missing)?;
         Self::read(self.request(Method::PATCH, &[session_id])?.json(&serde_json::json!({
             "agent_id": participant.participant_id, "native_session_id": native, "mode": mode,
             "grant_id": policy.grant_id, "expected_revision": policy.revision,
@@ -855,7 +860,8 @@ impl SessionsClient<'_> {
     where
         F: FnMut(SessionObserverEvent),
     {
-        self.subscribe_session_with_permissions(session_id, options, None, handler).await
+        self.subscribe_session_with_permissions(session_id, options, None, handler)
+            .await
     }
 
     /// Opt in to private Room permission requests on a separate channel.
@@ -925,7 +931,13 @@ where
     F: FnMut(crate::session_observer::SessionObserverEvent),
 {
     crate::session_observer::observe_session(
-        ws_url, credential, session_id, options, permissions, recent, handler,
+        ws_url,
+        credential,
+        session_id,
+        options,
+        permissions,
+        recent,
+        handler,
     )
     .await
 }

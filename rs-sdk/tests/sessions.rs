@@ -726,26 +726,37 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
     let server = tokio::spawn(async move {
         let connection = listener.accept().await.unwrap().0;
         let mut ws = tokio_tungstenite::accept_async(connection).await.unwrap();
-        ws.send(Message::Text(json!({"type":"ready"}).to_string().into())).await.unwrap();
+        ws.send(Message::Text(json!({"type":"ready"}).to_string().into()))
+            .await
+            .unwrap();
         let subscribe: serde_json::Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-        assert_eq!(subscribe, json!({"type":"sessionSubscribe","requestId":"1",
-            "sessionId":"s","roomRecentActivity":true}));
+        assert_eq!(
+            subscribe,
+            json!({"type":"sessionSubscribe","requestId":"1",
+            "sessionId":"s","roomRecentActivity":true})
+        );
         let mut ack = subscribe;
         ack["type"] = json!("sessionSubscribed");
         let decision = json!({"kind":"decision","agentId":"a","seq":1,"createdAt":"2026-12-01T00:00:00Z",
             "mode":"enforce","hold":true,"firstMessageArmed":true,"disposition":"proceed",
             "choice":"informational","score":0.1,"margin":0.7,"reason":"score"});
-        let mut frame = json!({"type":"roomRecentActivity","requestId":"1","sessionId":"s","event":decision});
+        let mut frame =
+            json!({"type":"roomRecentActivity","requestId":"1","sessionId":"s","event":decision});
         let mut wrong = frame.clone();
         wrong["requestId"] = json!("wrong");
         let mut invalid = frame.clone();
         invalid["event"]["score"] = json!(2);
         for item in [ack, wrong, invalid, frame.clone()] {
-            ws.send(Message::Text(item.to_string().into())).await.unwrap();
+            ws.send(Message::Text(item.to_string().into()))
+                .await
+                .unwrap();
         }
-        frame["event"] = json!({"kind":"turn","agentId":"a","seq":5,"createdAt":"2026-12-01T00:00:02Z"});
-        ws.send(Message::Text(frame.to_string().into())).await.unwrap();
+        frame["event"] =
+            json!({"kind":"turn","agentId":"a","seq":5,"createdAt":"2026-12-01T00:00:02Z"});
+        ws.send(Message::Text(frame.to_string().into()))
+            .await
+            .unwrap();
         ws.close(None).await.unwrap();
     });
     let config = ClientConfig {
@@ -755,11 +766,16 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         timeout: None,
     };
     let client = tokio::task::spawn_blocking(move || HyperCliClient::new(config).unwrap())
-        .await.unwrap();
+        .await
+        .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-    client.sessions().subscribe_session_with_observers(
-        "s", Default::default(), None, Some(tx), |_| panic!("unexpected chat or presence"),
-    ).await.unwrap();
+    client
+        .sessions()
+        .subscribe_session_with_observers("s", Default::default(), None, Some(tx), |_| {
+            panic!("unexpected chat or presence")
+        })
+        .await
+        .unwrap();
     server.await.unwrap();
     assert_eq!(rx.recv().await.unwrap()["kind"], "decision");
     assert_eq!(rx.recv().await.unwrap()["seq"], 5);
@@ -833,11 +849,15 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
             serde_json::json!({"type": "roomPermissionRequest", "requestId": "1",
                 "sessionId": "session-1", "permissionId": "p", "agentId": "a",
                 "options": [{"optionId": "yes"}]}),
-        ).await;
+        )
+        .await;
         let answer: serde_json::Value =
             serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-        assert_eq!(answer, serde_json::json!({"type": "roomPermissionResponse", "requestId": "1",
-                "sessionId": "session-1", "permissionId": "p", "optionId": "yes"}));
+        assert_eq!(
+            answer,
+            serde_json::json!({"type": "roomPermissionResponse", "requestId": "1",
+                "sessionId": "session-1", "permissionId": "p", "optionId": "yes"})
+        );
         // Committed message row with current reaction metadata: delivered typed.
         send(
             &mut socket,
@@ -922,7 +942,10 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
     tokio::spawn(async move {
         let request = received.recv().await.unwrap();
         assert_eq!(request["permissionId"], "p");
-        respond.send(("p".to_string(), Some("yes".to_string()))).await.unwrap();
+        respond
+            .send(("p".to_string(), Some("yes".to_string())))
+            .await
+            .unwrap();
         while received.recv().await.is_some() {}
     });
     let subscription = sessions.subscribe_session_with_permissions(
@@ -931,7 +954,10 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
             room_activity: true,
             typing: Some(typing_receiver),
         },
-        Some(RoomPermissionChannel { events: private, responses }),
+        Some(RoomPermissionChannel {
+            events: private,
+            responses,
+        }),
         move |event| captured.lock().unwrap().push(event),
     );
     tokio::pin!(subscription);

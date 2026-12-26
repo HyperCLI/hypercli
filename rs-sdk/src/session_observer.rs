@@ -188,7 +188,13 @@ where
     }
 
     observer_loop(
-        socket, session_id, wants_activity, options.typing, permissions, recent, handler,
+        socket,
+        session_id,
+        wants_activity,
+        options.typing,
+        permissions,
+        recent,
+        handler,
     )
     .await
 }
@@ -281,8 +287,12 @@ where
                     "roomPermissionRequest" | "roomPermissionWithdrawn" => {
                         if let Some(channel) = &permissions {
                             if frame.get("requestId").and_then(Value::as_str) == Some("1")
-                                && frame.get("sessionId").and_then(Value::as_str) == Some(session_id)
-                                && frame.get("permissionId").and_then(Value::as_str).is_some_and(|id| !id.is_empty())
+                                && frame.get("sessionId").and_then(Value::as_str)
+                                    == Some(session_id)
+                                && frame
+                                    .get("permissionId")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|id| !id.is_empty())
                             {
                                 if channel.events.send(Value::Object(frame)).is_err() {
                                     send_unsubscribe(&mut socket, session_id).await;
@@ -358,10 +368,23 @@ fn recent_activity_event<'a>(frame: &'a Map<String, Value>, session_id: &str) ->
             let reason = event["reason"].as_str()?;
             if !matches!(mode, "enforce" | "shadow")
                 || event["disposition"] != disposition
-                || !matches!(reason, "score" | "state_size" | "breaker" | "timeout" | "transport"
-                    | "http" | "response_size" | "json" | "answer")
-                || (!choice.is_null() && !matches!(choice.as_str()?,
-                    "answer_now" | "for_someone_else" | "informational" | "told_to_wait"))
+                || !matches!(
+                    reason,
+                    "score"
+                        | "state_size"
+                        | "breaker"
+                        | "timeout"
+                        | "transport"
+                        | "http"
+                        | "response_size"
+                        | "json"
+                        | "answer"
+                )
+                || (!choice.is_null()
+                    && !matches!(
+                        choice.as_str()?,
+                        "answer_now" | "for_someone_else" | "informational" | "told_to_wait"
+                    ))
                 || (reason == "score") == score.is_null()
                 || (score.is_null() && (hold || !choice.is_null() || !margin.is_null()))
             {
