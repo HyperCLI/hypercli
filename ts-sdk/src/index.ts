@@ -446,6 +446,7 @@ export {
   type AgentAvatarAudio,
   type AgentUiMeta,
   type AgentUiMetadataMeta,
+  type AgentUiPebbleMeta,
   type AgentUiRuntimeModelsMeta,
   type AgentUiUpdate,
   type CreateAgentOptions,

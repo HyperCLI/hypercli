@@ -50,6 +50,18 @@ describe('Deployments.update', () => {
     expect(patch).toHaveBeenCalledWith(`/deployments/${id}`, { ui: { description: null } });
     expect(agent.meta?.ui).toEqual({ description: null, avatar: { icon_index: 2 } });
   });
+  it('sends only Pebble traits and preserves the returned avatar and model preferences', async () => {
+    const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
+    const pebble = { shape: 'Cushion', finish: 'Silver', expression: 'Curious' } as const;
+    const meta = { ui: { avatar: { icon_index: 1 }, meta: { pebble, models: { opencode: { included: [] } } } } };
+    const patch = vi.fn().mockResolvedValue({ id, meta, avatar_url: 'https://example.test/portrait' });
+    const deployments = new Deployments({ patch } as unknown as HTTPClient, 'test', 'https://api.test/agents');
+    const agent = await deployments.update(id, { ui: { meta: { pebble } } });
+    expect(patch).toHaveBeenCalledExactlyOnceWith(`/deployments/${id}`, { ui: { meta: { pebble } } });
+    expect(agent.meta?.ui?.meta?.pebble).toEqual(pebble);
+    expect(agent.meta).toEqual(meta);
+    expect(agent.avatarUrl).toBe('https://example.test/portrait');
+  });
   it('passes exact per-runtime model UI choices through PATCH and preserves returned namespaces', async () => {
     const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
     const meta = {

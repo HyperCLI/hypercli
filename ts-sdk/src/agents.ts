@@ -1051,7 +1051,14 @@ export interface AgentUiRuntimeModelsMeta {
   included?: string[] | null;
 }
 
+export interface AgentUiPebbleMeta {
+  shape: 'Peak' | 'Cushion' | 'Drift' | 'Dome';
+  finish: 'Ivory' | 'Silver' | 'Opal' | 'Glacier' | 'Apricot' | 'Pistachio' | 'Graphite';
+  expression: 'Happy' | 'Curious' | 'Focused' | 'Delighted' | 'Thinking' | 'Surprised' | 'Sleepy' | 'Wink';
+}
+
 export interface AgentUiMetadataMeta {
+  pebble?: AgentUiPebbleMeta;
   /** UI model preferences keyed by the exact runtime identifier. */
   models?: Record<string, AgentUiRuntimeModelsMeta>;
 }

@@ -15592,6 +15592,9 @@
       },
       "AgentUiMetadataMeta": {
         "properties": {
+          "pebble": {
+            "$ref": "#/components/schemas/AgentUiPebbleMeta"
+          },
           "models": {
             "additionalProperties": {
               "$ref": "#/components/schemas/AgentUiRuntimeModelsMeta"
@@ -15745,6 +15748,56 @@
           "agent_id"
         ],
         "title": "ChatAgentRequest"
+      },
+      "AgentUiPebbleMeta": {
+        "properties": {
+          "shape": {
+            "type": "string",
+            "enum": [
+              "Peak",
+              "Cushion",
+              "Drift",
+              "Dome"
+            ],
+            "title": "Shape"
+          },
+          "finish": {
+            "type": "string",
+            "enum": [
+              "Ivory",
+              "Silver",
+              "Opal",
+              "Glacier",
+              "Apricot",
+              "Pistachio",
+              "Graphite"
+            ],
+            "title": "Finish"
+          },
+          "expression": {
+            "type": "string",
+            "enum": [
+              "Happy",
+              "Curious",
+              "Focused",
+              "Delighted",
+              "Thinking",
+              "Surprised",
+              "Sleepy",
+              "Wink"
+            ],
+            "title": "Expression"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "shape",
+          "finish",
+          "expression"
+        ],
+        "title": "AgentUiPebbleMeta",
+        "description": "The three presentation choices saved together by the avatar picker."
       }
     },
     "securitySchemes": {
