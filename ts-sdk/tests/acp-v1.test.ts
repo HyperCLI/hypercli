@@ -15,7 +15,7 @@ async function peer(clientCapabilities?: acp.ClientCapabilities) {
   await new Promise<void>(resolve => server.once('listening', resolve));
   cleanup.push(() => new Promise<void>(resolve => { server.clients.forEach(s => s.terminate()); server.close(() => resolve()); }));
   const pending: Array<(result: acp.PromptResponse) => void> = [];
-  let emit!: (update: acp.SessionUpdate) => Promise<void>;
+  let emit!: (update: acp.SessionUpdate, sessionId?: string) => Promise<void>;
   server.on('connection', socket => {
     const app = acp.agent({ name: 'native-v1-fixture' })
       .onRequest('initialize', () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true } }))
@@ -23,7 +23,7 @@ async function peer(clientCapabilities?: acp.ClientCapabilities) {
       .onRequest('session/resume', () => ({}))
       .onRequest('session/set_config_option', () => ({ configOptions: [] }))
       .onRequest('session/prompt', async ({ params, client }) => {
-        emit = update => client.notify('session/update', { sessionId: params.sessionId, update });
+        emit = (update, sessionId = params.sessionId) => client.notify('session/update', { sessionId, update });
         return new Promise<acp.PromptResponse>(resolve => pending.push(resolve));
       })
       .onNotification('session/cancel', () => { pending.shift()?.({ stopReason: 'cancelled' }); });
@@ -41,9 +41,33 @@ async function peer(clientCapabilities?: acp.ClientCapabilities) {
     { cwd: '/workspace', clientCapabilities, onUpdate: notification => updates.push(notification.update) });
   cleanup.push(() => client.close());
   return { client, frames, updates, pending,
-    emit: async (update: acp.SessionUpdate) => { await vi.waitFor(() => expect(emit).toBeDefined()); await emit(update); },
+    emit: async (update: acp.SessionUpdate, sessionId?: string) => { await vi.waitFor(() => expect(emit).toBeDefined()); await emit(update, sessionId); },
     finish: async () => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0)); pending.shift()!({ stopReason: 'end_turn' }); } };
 }
+
+it('keeps announced child updates scoped even after the parent turn ends', async () => {
+  const p = await peer({ subagents: {} });
+  expect(p.frames[0].params.clientCapabilities).toEqual({ subagents: {} });
+  const { sessionId } = await p.client.newSession();
+  const seen: acp.SessionNotification[] = [];
+  p.client.addUpdateListener(event => seen.push(event));
+  const turn = p.client.prompt(sessionId, 'test');
+  const child = 'opaque/child';
+  const events: acp.SessionNotification[] = [
+    { sessionId, update: { sessionUpdate: 'subagent_update', sessionId: child, title: 'Review', state: { state: 'running' } } },
+    { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Delegate', content: [{ type: 'session', sessionId: child }] } },
+    { sessionId: child, update: { sessionUpdate: 'session_message', messageId: 'm', senderSessionId: sessionId } },
+    { sessionId: child, update: { sessionUpdate: 'session_message_chunk', messageId: 'm', content: { type: 'text', text: 'request' } } },
+    { sessionId: child, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'result' } } },
+    { sessionId, update: { sessionUpdate: 'subagent_update', sessionId: child, title: null, state: { state: 'idle', stopReason: 'end_turn' } } },
+  ];
+  await p.emit(events[0].update);
+  await p.finish();
+  await turn;
+  for (const event of events.slice(1)) await p.emit(event.update, event.sessionId);
+  await vi.waitFor(() => expect(seen).toStrictEqual(events));
+  expect(p.frames.map(frame => frame.method)).toEqual(['initialize', 'session/new', 'session/prompt']);
+});
 
 it('opts into standard compaction without unrelated capabilities and preserves typed patches', async () => {
   const plain = await peer();

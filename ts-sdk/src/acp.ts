@@ -1,6 +1,7 @@
 /** Vanilla ACP v1. Platform history/receipts are separate from native turns. */
 import NodeWebSocket from 'ws';
 import * as acp from '@agentclientprotocol/sdk';
+import type { DisableProviderRequest, ForkSessionResponse, SetProviderRequest } from '@agentclientprotocol/sdk/unstable';
 import { createWebSocketStream, MemoryAcpCookieStore, type WebSocketConstructor, type WebSocketLike } from '@agentclientprotocol/sdk/experimental/ws-client';
 import { firstMessageMeta, type FirstMessageMetadata } from './first-message.js';
 
@@ -482,10 +483,10 @@ export class CodingAgentAcpClient {
   }
   async closeSession(sessionId: string): Promise<void> { await this.request('session/close', { sessionId }); this.sessions.delete(sessionId); this.sessionConfig.delete(sessionId); }
   async deleteSession(sessionId: string): Promise<void> { await this.request('session/delete', { sessionId }); this.sessions.delete(sessionId); this.sessionConfig.delete(sessionId); }
-  async unstableForkSession(sessionId: string, options: { cwd?: string; mcpServers?: acp.McpServer[] } = {}): Promise<acp.ForkSessionResponse> {
+  async unstableForkSession(sessionId: string, options: { cwd?: string; mcpServers?: acp.McpServer[] } = {}): Promise<ForkSessionResponse> {
     const cwd = options.cwd ?? await this.originalSessionCwd(sessionId);
     const mcpServers = structuredClone(options.mcpServers ?? this.sessions.get(sessionId)?.mcpServers ?? this.options.mcpServers ?? []);
-    const result = await this.request<acp.ForkSessionResponse>('session/fork', { sessionId, cwd, mcpServers });
+    const result = await this.request<ForkSessionResponse>('session/fork', { sessionId, cwd, mcpServers });
     this.sessions.set(result.sessionId, { cwd, mcpServers });
     return result;
   }
@@ -507,8 +508,8 @@ export class CodingAgentAcpClient {
     return this.setConfigOption(sessionId, option.id, modelId);
   }
   async unstableListProviders(): Promise<unknown> { return this.request('providers/list', {}); }
-  async unstableSetProvider(params: acp.SetProviderRequest): Promise<unknown> { return this.request('providers/set', params); }
-  async unstableDisableProvider(params: acp.DisableProviderRequest): Promise<unknown> { return this.request('providers/disable', params); }
+  async unstableSetProvider(params: SetProviderRequest): Promise<unknown> { return this.request('providers/set', params); }
+  async unstableDisableProvider(params: DisableProviderRequest): Promise<unknown> { return this.request('providers/disable', params); }
   async request<T = unknown>(method: string, params?: unknown): Promise<T> {
     // `context()` throws before any frame is issued; such failures are
     // classified as pre-send (retryable) exactly like rs `require_connection`.
@@ -537,7 +538,7 @@ export class CodingAgentAcpClient {
     }
   }
   notify(method: string, params?: unknown): Promise<void> { return this.context().notify(method, params); }
-  private context(): acp.AgentContext {
+  private context(): acp.ClientContext {
     if (!this.connection || this.closedFlag) throw this.terminalError ?? new CodingAgentAcpConnectionError('ACP connection unavailable');
     return this.connection.agent;
   }

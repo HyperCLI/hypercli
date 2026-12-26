@@ -948,7 +948,10 @@ Automatic memory indexing is off by default. Opt in with `memoryIndex: { onSessi
 ### ACP v1 conversation operations
 
 The Backend `/ws/acp` surface and native runtime leg use vanilla v1.
-The SDK uses `@agentclientprotocol/sdk` 1.5.0's v1 construction and types.
+The SDK uses the stable v1 entry point of `@agentclientprotocol/sdk` 2.16.1.
+Only the existing unstable fork and provider APIs import draft v1 types.
+Pass `clientCapabilities: { subagents: {} }` to receive announced child updates.
+Use the outer `sessionId` to distinguish each session on the same connection.
 
 ```typescript
 const acp = await agent.acpConnect({ onUpdate: handleSessionUpdate });

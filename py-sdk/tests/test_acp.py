@@ -377,6 +377,29 @@ async def test_mcp_setup_explicit_empty_and_omitted_preserve_standard_entries():
             assert "HYPER_ADDITIONAL_MCP_SERVERS" not in frame["params"]
 
 
+async def test_subagent_opt_in_preserves_parent_and_child_addresses():
+    async with server() as (peer, url), await ACPClient.connect(
+        url, client_capabilities={"subagents": {}}, on_update=peer.updates.append
+    ) as client:
+        assert peer.frames[0][1]["params"]["clientCapabilities"]["subagents"] == {}
+        parent = await client.new_session(cwd="/workspace")
+        child = "opaque/child"
+        events = [
+            (parent, {"sessionUpdate": "subagent_update", "sessionId": child, "state": {"state": "running"}}),
+            (parent, {"sessionUpdate": "tool_call", "toolCallId": "t", "title": "Delegate",
+                      "content": [{"type": "session", "sessionId": child}]}),
+            (child, {"sessionUpdate": "session_message", "messageId": "m", "senderSessionId": parent}),
+            (child, {"sessionUpdate": "session_message_chunk", "messageId": "m",
+                     "content": {"type": "text", "text": "request"}}),
+            (child, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "result"}}),
+            (parent, {"sessionUpdate": "subagent_update", "sessionId": child, "state": {"state": "idle"}}),
+        ]
+        for sid, update in events:
+            await peer.emit(sid, update)
+        await until(lambda: len(peer.updates) == len(events))
+        assert peer.updates == [{"sessionId": sid, "update": update} for sid, update in events]
+
+
 async def test_opaque_update_bypasses_typed_union_with_upstream_callback_correlation():
     async with server() as (peer, url), await ACPClient.connect(url, on_update=peer.updates.append) as client:
         sid = await client.new_session(cwd="/workspace")
