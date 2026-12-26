@@ -155,6 +155,46 @@ const PROMPT_METHOD: &str = "session/prompt";
 /// Stream of `session/update` notification params; see [`AcpClient::take_updates`].
 pub type AcpUpdateReceiver = mpsc::UnboundedReceiver<Value>;
 
+/// Optional capabilities for the first ACP v1 handshake on this connection.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AcpInitializeOptions {
+    /// Receive announced child sessions on the parent's existing update stream.
+    pub subagents: bool,
+}
+
+/// Borrowed view of a standard child announcement or patch. A tool reference
+/// or directed message does not establish a parent/child relationship.
+#[derive(Debug)]
+pub struct SubagentUpdate<'a> {
+    pub parent_session_id: &'a str,
+    pub child_session_id: &'a str,
+    /// Unmodified update, preserving absent fields, explicit nulls and extensions.
+    pub patch: &'a Value,
+}
+
+impl<'a> SubagentUpdate<'a> {
+    /// Inspect notification params from `take_updates`, or a full notification
+    /// from `take_update_frames`. This does not grant authority over the child.
+    pub fn from_update(value: &'a Value) -> Option<Self> {
+        let params = match value.get("method") {
+            None => value,
+            Some(method) if method == "session/update" && value.get("id").is_none() => {
+                value.get("params")?
+            }
+            _ => return None,
+        };
+        let patch = params.get("update")?;
+        if patch.get("sessionUpdate")? != "subagent_update" {
+            return None;
+        }
+        Some(Self {
+            parent_session_id: params.get("sessionId")?.as_str()?,
+            child_session_id: patch.get("sessionId")?.as_str()?,
+            patch,
+        })
+    }
+}
+
 /// A live ACP permission request. Dropping it declines the request. The
 /// response preserves the original JSON-RPC ID and only accepts offered IDs.
 pub struct PermissionRequest {
@@ -645,6 +685,18 @@ impl AcpClient {
         name: &str,
         version: &str,
     ) -> Result<Value, AcpError> {
+        self.initialize_with_options(name, version, AcpInitializeOptions::default())
+            .await
+    }
+
+    /// Initialize with application identity and explicit optional capabilities.
+    /// Repeated calls reuse the first handshake and never renegotiate it.
+    pub async fn initialize_with_options(
+        &self,
+        name: &str,
+        version: &str,
+        options: AcpInitializeOptions,
+    ) -> Result<Value, AcpError> {
         if self.initialize_started.swap(true, Ordering::SeqCst) {
             let response = self.initialize_response();
             return if response.is_null() {
@@ -655,12 +707,16 @@ impl AcpClient {
                 Ok(response)
             };
         }
+        let mut capabilities = json!({"session": {"configOptions": {"boolean": {}}}});
+        if options.subagents {
+            capabilities["subagents"] = json!({});
+        }
         let response = self
             .request(
                 "initialize",
                 json!({
                     "protocolVersion": ACP_PROTOCOL_VERSION,
-                    "clientCapabilities": {"session": {"configOptions": {"boolean": {}}}},
+                    "clientCapabilities": capabilities,
                     "clientInfo": {"name": name, "version": version},
                 }),
             )
@@ -3043,12 +3099,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subagents_preserve_nested_updates_and_late_permissions_on_the_parent_connection() {
+        let (url, server) = start_server(|mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            assert_eq!(
+                init["params"]["clientCapabilities"],
+                json!({
+                    "session":{"configOptions":{"boolean":{}}}, "subagents":{}
+                })
+            );
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            let prompt = read_frame(&mut socket).await;
+            assert_eq!(prompt["method"], "session/prompt");
+            for (parent, child) in [("root", "worker"), ("worker", "nested")] {
+                send_frame(
+                    &mut socket,
+                    json!({"jsonrpc":"2.0","method":"session/update",
+                    "params":{"sessionId":parent,"update":{"sessionUpdate":"subagent_update",
+                    "sessionId":child,"title":null,"state":{"state":"running"}}}}),
+                )
+                .await;
+            }
+            send_frame(
+                &mut socket,
+                respond(
+                    prompt["id"].as_u64().unwrap(),
+                    json!({"stopReason":"end_turn"}),
+                ),
+            )
+            .await;
+            send_frame(
+                &mut socket,
+                json!({"jsonrpc":"2.0","method":"session/update",
+                "params":{"sessionId":"nested","update":{"sessionUpdate":"session_message",
+                "messageId":"m","senderSessionId":"worker"}}}),
+            )
+            .await;
+            send_frame(
+                &mut socket,
+                json!({"jsonrpc":"2.0","method":"session/request_permission","id":"late",
+                "params":{"sessionId":"nested","toolCall":{"toolCallId":"t"},"options":[]}}),
+            )
+            .await;
+            let reply = read_frame(&mut socket).await;
+            assert_eq!(reply["id"], "late");
+            assert_eq!(reply["result"]["outcome"]["outcome"], "cancelled");
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        let mut frames = client.take_update_frames().unwrap();
+        client
+            .initialize_with_options("fixture", "1", AcpInitializeOptions { subagents: true })
+            .await
+            .unwrap();
+        client.initialize().await.unwrap();
+        client.prompt("root", "test").await.unwrap();
+        for (parent, child) in [("root", "worker"), ("worker", "nested")] {
+            let frame = frames.recv().await.unwrap();
+            let view = SubagentUpdate::from_update(&frame).unwrap();
+            assert_eq!(view.parent_session_id, parent);
+            assert_eq!(view.child_session_id, child);
+            assert_eq!(view.patch.get("title"), Some(&Value::Null));
+            assert_eq!(
+                SubagentUpdate::from_update(&frame["params"]).unwrap().patch,
+                view.patch
+            );
+        }
+        let message = frames.recv().await.unwrap();
+        assert_eq!(message["params"]["sessionId"], "nested");
+        assert!(SubagentUpdate::from_update(&message).is_none());
+        let request = frames.recv().await.unwrap();
+        assert_eq!(request["id"], "late");
+        assert!(SubagentUpdate::from_update(&request).is_none());
+        server.await.unwrap();
+        client.close();
+    }
+
+    #[tokio::test]
     async fn initialize_has_one_owner_and_reuses_success() {
         let (entered_tx, entered_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         let (url, server) = start_server(move |mut socket| async move {
             let init = read_frame(&mut socket).await;
             assert_eq!(init["method"], "initialize");
+            assert!(init["params"]["clientCapabilities"]
+                .get("subagents")
+                .is_none());
             entered_tx.send(()).unwrap();
             release_rx.await.unwrap();
             // Implementation info is opaque to this raw client.
