@@ -1,0 +1,61 @@
+{
+  "requests": [
+    {"type":"subagentList","requestId":"l","sessionId":"dm1","agentId":"ivy"},
+    {"type":"subagentRead","requestId":"r","sessionId":"dm1","agentId":"ivy","childId":"c7"},
+    {"type":"subagentSubscribe","requestId":"s","sessionId":"dm1","agentId":"ivy","childId":"c7","after":"k3"},
+    {"type":"subagentTail","requestId":"t","sessionId":"dm1","agentId":"ivy","childId":"c7","limit":20},
+    {"type":"subagentTail","requestId":"p","sessionId":"dm1","agentId":"ivy","childId":"c7","cursor":"older"},
+    {"type":"subagentUnsubscribe","requestId":"u","subscriptionId":"watch"},
+    {"type":"subagentTail","requestId":"h","sessionId":"dm1","agentId":"ivy","childId":"c7","runId":"r0"}
+  ],
+  "responses": [
+    {"type":"subagentListResult","requestId":"l","items":[{"childId":"c7","parentChildId":null,"name":"Timer"}],"nextCursor":null,"hasMore":false},
+    {"type":"subagentReadResult","requestId":"r","childId":"c7","runId":"r2","revision":1,"state":"running","activity":"Waiting","asOf":"k3","previousRuns":[{"runId":"r1","revision":1,"state":"unknown"},{"runId":"r0","revision":1,"state":"idle","stopReason":"cancelled"}],"nextCursor":null,"hasMore":false},
+    {"type":"subagentSubscribed","requestId":"s","subscriptionId":"watch","position":"k3"},
+    {"type":"subagentTailResult","requestId":"t","asOf":"k5","coverage":"partial","items":[
+      {"seq":3,"runId":"r2","itemId":"m","revision":1,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"Timer "}}}}},
+      {"seq":2,"runId":"r2","itemId":"i","revision":1,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Wait","status":"in_progress"}}}}
+    ],"nextCursor":"older","hasMore":true},
+    {"type":"subagentTailResult","requestId":"p","asOf":"k5","coverage":"partial","items":[
+      {"seq":1,"runId":"r1","itemId":"i","revision":1,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Earlier timer","status":"completed"}}}}
+    ],"nextCursor":null,"hasMore":false},
+    {"type":"subagentUnsubscribed","requestId":"u","subscriptionId":"watch"},
+    {"type":"subagentTailResult","requestId":"h","asOf":"k9","coverage":"unavailable","items":[],"nextCursor":null,"hasMore":false}
+  ],
+  "events": [
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k3","position":"k4","currentRunId":"r2","status":{"runId":"r2","revision":2,"state":"running","activity":"Finishing"}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k4","position":"k5","item":{"seq":3,"runId":"r2","itemId":"m","revision":1,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"Timer "}}}}}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k5","position":"k6","item":{"seq":4,"runId":"r2","itemId":"i","revision":2,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}}}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k6","position":"k7","item":{"seq":5,"runId":"r2","itemId":"m","revision":2,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"done."}}}}}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k7","position":"k8","currentRunId":"r2","status":{"runId":"r2","revision":3,"state":"idle","stopReason":"end_turn","resultPreview":"Timer done."}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k8","position":"k9","currentRunId":"r2","status":{"runId":"r1","revision":2,"state":"idle","stopReason":"error"}}
+  ],
+  "errors": [
+    {"type":"subagentError","requestId":"expired","code":"resync_required"},
+    {"type":"subagentError","subscriptionId":"watch","code":"resync_required"},
+    {"type":"subagentError","subscriptionId":"watch","code":"revoked"}
+  ],
+  "updates": [
+    {"sessionUpdate":"session_message","messageId":"a","senderSessionId":"c7","recipientSessionId":"c8","recipientMessageId":"b","content":[{"type":"text","text":"Ready"}]},
+    {"sessionUpdate":"session_message_chunk","messageId":"a","content":{"type":"text","text":"."}},
+    {"sessionUpdate":"plan","entries":[{"content":"Check timer","priority":"medium","status":"pending"}]},
+    {"sessionUpdate":"plan","entries":[]}
+  ],
+  "invalid": [
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k4","position":"k5"},
+    {"type":"subagentError","code":"revoked"},
+    {"type":"subagentError","requestId":"r","subscriptionId":"watch","code":"revoked"},
+    {"type":"subagentListResult","requestId":"l","items":[{"childId":"c7","name":"Timer","state":"idle"}],"nextCursor":null,"hasMore":false}
+  ],
+  "unsafeUpdates": [
+    {"sessionUpdate":"plan_update","plan":{"type":"items","planId":"p","entries":[]}},
+    {"sessionUpdate":"plan_removed","planId":"p"},
+    {"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"hidden"}},
+    {"sessionUpdate":"tool_call","toolCallId":"t1","title":"Wait","rawInput":{}},
+    {"sessionUpdate":"tool_call_update","toolCallId":"t1","rawOutput":{}},
+    {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"test","_meta":{}}},
+    {"sessionUpdate":"agent_message_chunk","content":{"type":"resource_link","uri":"file:///test"}},
+    {"sessionUpdate":"plan_update","plan":{"type":"file","planId":"p","uri":"file:///test"}},
+    {"sessionUpdate":"subagent_update","sessionId":"another"}
+  ]
+}
