@@ -34,6 +34,7 @@ async def subscribe_session(
     handler: Callable[[SessionMessageEvent], Any], *,
     stop_event: asyncio.Event | None = None, on_ready: Callable[[], Any] | None = None,
     on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+    on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
     on_typing_channel: Callable[[Callable[[bool], Awaitable[None]] | None], Any] | None = None,
 ) -> None:
     if not session_id:
@@ -70,6 +71,7 @@ async def subscribe_session(
                     request_id = str(request)
                     wants_activity = on_room_activity is not None or on_typing_channel is not None
                     await ws.send(json.dumps({"type": "sessionSubscribe", "requestId": request_id, "sessionId": session_id,
+                                              **({"roomPermissions": True} if on_room_permission is not None else {}),
                                               **({"roomActivity": True} if wants_activity else {})}))
                     ack = json.loads(await asyncio.wait_for(ws.recv(), 10))
                     if (not isinstance(ack, dict) or ack.get("requestId") != request_id
@@ -80,6 +82,7 @@ async def subscribe_session(
                     if ack.get("type") != "sessionSubscribed":
                         raise ValueError("Invalid session subscription acknowledgement")
                     enabled = wants_activity and ack.get("roomActivity") is True
+                    permissions = on_room_permission is not None and ack.get("roomPermissions") is True
                     retired = asyncio.Event()
                     clock = asyncio.get_running_loop().time
                     leases = []
@@ -107,6 +110,25 @@ async def subscribe_session(
                             frame = json.loads(data)
                             if not isinstance(frame, dict):
                                 raise ValueError("Invalid session observer event")
+                            if frame.get("type") in ("roomPermissionRequest", "roomPermissionWithdrawn"):
+                                pid = frame.get("permissionId")
+                                if (not permissions or frame.get("sessionId") != session_id or
+                                        frame.get("requestId") != request_id or not isinstance(pid, str) or not pid):
+                                    continue
+                                if frame["type"] == "roomPermissionWithdrawn":
+                                    await callback(on_room_permission, frame, None)
+                                    continue
+
+                                async def respond(option_id, *, _ws=ws, _retired=retired, _id=request_id, _pid=pid):
+                                    if not _retired.is_set() and _ws.state.name == "OPEN":
+                                        with suppress(ConnectionClosed):
+                                            await _ws.send(json.dumps({
+                                                "type": "roomPermissionResponse", "requestId": _id,
+                                                "sessionId": session_id, "permissionId": _pid, "optionId": option_id,
+                                            }))
+
+                                await callback(on_room_permission, frame, respond)
+                                continue
                             if enabled and frame.get("type") == "roomActivity":
                                 actors = frame.get("actors")
                                 if frame.get("sessionId") != session_id or not isinstance(actors, list) or not all(
@@ -139,6 +161,8 @@ async def subscribe_session(
                             await callback(handler, SessionMessageEvent("sessionMessage", session_id, message))
                     finally:
                         retired.set()
+                        if permissions:
+                            await callback(on_room_permission, None, None)
                         if enabled:
                             await callback(on_typing_channel, None)
                             await callback(on_room_activity, [])

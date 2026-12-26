@@ -202,7 +202,7 @@ pub use runtime_auth::{
     RuntimeLoginResult, RuntimeLoginSession, RuntimeShellToken,
 };
 pub use self_update::{ReleaseTag, SelfUpdateError, SelfUpdateReport, SelfUpdateSpec};
-pub use session_observer::{SessionObserverEvent, SessionObserverOptions, SessionRoomActor};
+pub use session_observer::{RoomPermissionChannel, SessionObserverEvent, SessionObserverOptions, SessionRoomActor};
 // Compatibility exports for callers using the original correlation API.
 pub use first_message::{
     first_message_meta as session_opening_meta, first_message_of as session_opening_of,
@@ -216,7 +216,7 @@ pub use first_message::{
 pub use sessions::{
     RoomParticipant, RoomParticipants, RoomReactionReceipt, SessionDiscoveryStatus,
     SessionImportOutcome, SessionListOptions, SessionMessage, SessionMessagePage,
-    SessionMessagesOptions, SessionMessagesWindow, SessionPage, SessionParticipant, SessionReceipt,
+    SessionMessagesOptions, SessionMessagesWindow, SessionPage, SessionParticipant, SessionReceipt, RoomPermission,
     SessionRecord, SessionSearchHit, SessionSearchOptions, SessionSetup, SessionSetupResponse,
     SessionUpdate, SessionsClient,
 };

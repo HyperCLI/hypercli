@@ -29,6 +29,7 @@ export async function subscribeSession(
       let subscribed = false;
       const wantsActivity = Boolean(options.onRoomActivity || options.onTypingChannel);
       let activityEnabled = false;
+      let permissionsEnabled = false;
       let expiry: ReturnType<typeof setTimeout> | undefined;
       let processing = Promise.resolve();
       const finish = (error?: unknown) => {
@@ -38,6 +39,9 @@ export async function subscribeSession(
         clearTimeout(timer);
         options.signal?.removeEventListener('abort', abort);
         if (ws.readyState < 2) ws.close();
+        if (permissionsEnabled) {
+          try { options.onRoomPermission?.(null); } catch (e) { error ??= e; }
+        }
         if (activityEnabled) {
           try {
             options.onTypingChannel?.(null);
@@ -80,7 +84,8 @@ export async function subscribeSession(
           if (!ready) {
             if (frame.type !== 'ready') throw new Error('Session observer did not send ready');
             ready = true;
-            ws.send(JSON.stringify({ type: 'sessionSubscribe', requestId, sessionId, ...(wantsActivity && { roomActivity: true }) }));
+            ws.send(JSON.stringify({ type: 'sessionSubscribe', requestId, sessionId,
+              ...(options.onRoomPermission && { roomPermissions: true }), ...(wantsActivity && { roomActivity: true }) }));
             return;
           }
           if (frame.type === 'sessionSubscriptionError') {
@@ -93,6 +98,7 @@ export async function subscribeSession(
             }
             subscribed = true;
             clearTimeout(timer);
+            permissionsEnabled = !!options.onRoomPermission && frame.roomPermissions === true;
             activityEnabled = wantsActivity && frame.roomActivity === true;
             if (activityEnabled) options.onTypingChannel?.(active => {
               if (!finished && ws.readyState === 1) {
@@ -102,6 +108,24 @@ export async function subscribeSession(
               }
             });
             await options.onReady?.();
+            return;
+          }
+          if (frame.type === 'roomPermissionRequest' || frame.type === 'roomPermissionWithdrawn') {
+            const { type, permissionId, agentId, toolCallId, title, options: choices } = frame;
+            if (!permissionsEnabled || frame.sessionId !== sessionId || frame.requestId !== requestId ||
+              typeof permissionId !== 'string' || !permissionId) return;
+            if (type === 'roomPermissionWithdrawn') {
+              options.onRoomPermission?.({ type, permissionId });
+            } else if (typeof agentId === 'string' && typeof toolCallId === 'string' && typeof title === 'string' &&
+              Array.isArray(choices) && choices.every(o => o && typeof o.name === 'string' &&
+                typeof o.kind === 'string' && typeof o.optionId === 'string')) {
+              options.onRoomPermission?.({ type, permissionId, agentId, toolCallId, title, child: frame.child === true,
+                options: choices, respond(optionId) {
+                  if (!finished && ws.readyState === 1) {
+                    ws.send(JSON.stringify({ type: 'roomPermissionResponse', requestId, sessionId, permissionId, optionId }));
+                  }
+                } });
+            }
             return;
           }
           if (activityEnabled && frame.type === 'roomActivity') {

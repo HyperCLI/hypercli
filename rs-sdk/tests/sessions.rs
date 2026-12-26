@@ -720,7 +720,7 @@ fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
 #[allow(clippy::result_large_err)]
 async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
     use futures_util::{SinkExt, StreamExt};
-    use hypercli_sdk::{SessionObserverEvent, SessionObserverOptions};
+    use hypercli_sdk::{RoomPermissionChannel, SessionObserverEvent, SessionObserverOptions};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::net::TcpListener;
@@ -767,17 +767,27 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
             subscribe,
             serde_json::json!({
                 "type": "sessionSubscribe", "requestId": "1",
-                "sessionId": "session-1", "roomActivity": true,
+                "sessionId": "session-1", "roomActivity": true, "roomPermissions": true,
             }),
         );
         send(
             &mut socket,
             serde_json::json!({
                 "type": "sessionSubscribed", "requestId": "1",
-                "sessionId": "session-1", "roomActivity": true,
+                "sessionId": "session-1", "roomActivity": true, "roomPermissions": true,
             }),
         )
         .await;
+        send(
+            &mut socket,
+            serde_json::json!({"type": "roomPermissionRequest", "requestId": "1",
+                "sessionId": "session-1", "permissionId": "p", "agentId": "a",
+                "options": [{"optionId": "yes"}]}),
+        ).await;
+        let answer: serde_json::Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(answer, serde_json::json!({"type": "roomPermissionResponse", "requestId": "1",
+                "sessionId": "session-1", "permissionId": "p", "optionId": "yes"}));
         // Committed message row with current reaction metadata: delivered typed.
         send(
             &mut socket,
@@ -857,12 +867,21 @@ async fn session_observer_subscribes_forwards_typing_and_ends_on_close() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&events);
     let sessions = client.sessions();
-    let subscription = sessions.subscribe_session(
+    let (private, mut received) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let (respond, responses) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let request = received.recv().await.unwrap();
+        assert_eq!(request["permissionId"], "p");
+        respond.send(("p".to_string(), Some("yes".to_string()))).await.unwrap();
+        while received.recv().await.is_some() {}
+    });
+    let subscription = sessions.subscribe_session_with_permissions(
         "session-1",
         SessionObserverOptions {
             room_activity: true,
             typing: Some(typing_receiver),
         },
+        Some(RoomPermissionChannel { events: private, responses }),
         move |event| captured.lock().unwrap().push(event),
     );
     tokio::pin!(subscription);

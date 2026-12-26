@@ -42,6 +42,15 @@ pub struct SessionRoomActor {
     pub expires_in_ms: u64,
 }
 
+/// Private requests and withdrawals live only for this registration.
+pub struct RoomPermissionChannel {
+    /// Each request has a permissionId. Clear cards when this sender closes.
+    pub events: tokio::sync::mpsc::UnboundedSender<Value>,
+    /// Reply with (permissionId, selected optionId), or None to cancel.
+    /// Dropping the response sender ends this opt-in subscription.
+    pub responses: tokio::sync::mpsc::Receiver<(String, Option<String>)>,
+}
+
 /// Tuning and opt-ins for [`observe_session`].
 #[derive(Default)]
 pub struct SessionObserverOptions {
@@ -65,6 +74,7 @@ pub(crate) async fn observe_session<F>(
     credential: &str,
     session_id: &str,
     options: SessionObserverOptions,
+    mut permissions: Option<RoomPermissionChannel>,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -114,6 +124,9 @@ where
     if wants_activity {
         subscribe["roomActivity"] = Value::Bool(true);
     }
+    if permissions.is_some() {
+        subscribe["roomPermissions"] = Value::Bool(true);
+    }
     if socket
         .send(Message::Text(subscribe.to_string().into()))
         .await
@@ -162,9 +175,12 @@ where
         // Presence is only enabled when the server confirms the opt-in.
         let observed_activity = ack.get("roomActivity") == Some(&Value::Bool(true));
         wants_activity &= observed_activity;
+        if ack.get("roomPermissions") != Some(&Value::Bool(true)) {
+            permissions = None;
+        }
     }
 
-    observer_loop(socket, session_id, wants_activity, options.typing, handler).await
+    observer_loop(socket, session_id, wants_activity, options.typing, permissions, handler).await
 }
 
 type ObserverSocket =
@@ -175,6 +191,7 @@ async fn observer_loop<F>(
     session_id: &str,
     wants_activity: bool,
     typing: Option<tokio::sync::mpsc::Receiver<bool>>,
+    mut permissions: Option<RoomPermissionChannel>,
     mut handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -184,35 +201,32 @@ where
     // retired (sender sends fail) and only message framing remains.
     let mut typing = wants_activity.then_some(typing).flatten();
     loop {
-        let message = match typing.as_mut() {
-            Some(receiver) => {
-                tokio::select! {
-                    active = receiver.recv() => match active {
-                        // Best-effort typing frame: a failed write or a sender
-                        // drop never fails the canonical observation.
-                        Some(active) => {
-                            send_frame(
-                                &mut socket,
-                                json!({
-                                    "type": "roomTyping", "requestId": "1",
-                                    "sessionId": session_id, "active": active,
-                                }),
-                            )
-                            .await;
-                            continue;
-                        }
-                        None => {
-                            typing = None;
-                            continue;
-                        }
-                    },
-                    message = socket.next() => match message {
-                        Some(Ok(message)) => message,
-                        Some(Err(_)) | None => return Ok(()),
-                    },
+        let message = tokio::select! {
+            active = async { typing.as_mut().unwrap().recv().await }, if typing.is_some() => {
+                if let Some(active) = active {
+                    send_frame(&mut socket, json!({
+                        "type": "roomTyping", "requestId": "1",
+                        "sessionId": session_id, "active": active,
+                    })).await;
+                } else {
+                    typing = None;
                 }
+                continue;
             }
-            None => match socket.next().await {
+            answer = async { permissions.as_mut().unwrap().responses.recv().await }, if permissions.is_some() => {
+                if let Some((id, option)) = answer {
+                    send_frame(&mut socket, json!({
+                        "type": "roomPermissionResponse", "requestId": "1",
+                        "sessionId": session_id, "permissionId": id, "optionId": option,
+                    })).await;
+                } else {
+                    // A receiver without its responder must retire outstanding cards.
+                    send_unsubscribe(&mut socket, session_id).await;
+                    return Ok(());
+                }
+                continue;
+            }
+            message = socket.next() => match message {
                 Some(Ok(message)) => message,
                 Some(Err(_)) | None => return Ok(()),
             },
@@ -253,6 +267,19 @@ where
                             return Err(error);
                         }
                     },
+                    "roomPermissionRequest" | "roomPermissionWithdrawn" => {
+                        if let Some(channel) = &permissions {
+                            if frame.get("requestId").and_then(Value::as_str) == Some("1")
+                                && frame.get("sessionId").and_then(Value::as_str) == Some(session_id)
+                                && frame.get("permissionId").and_then(Value::as_str).is_some_and(|id| !id.is_empty())
+                            {
+                                if channel.events.send(Value::Object(frame)).is_err() {
+                                    send_unsubscribe(&mut socket, session_id).await;
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
                     "roomActivity" if wants_activity => {
                         // Foreign or malformed hints cannot replace valid
                         // leases or interrupt canonical observation.

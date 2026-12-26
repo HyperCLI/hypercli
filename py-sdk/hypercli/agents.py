@@ -4502,6 +4502,7 @@ class Deployments:
         self, session_id: str, handler: Callable[[SessionMessageEvent], Any], *,
         stop_event: asyncio.Event | None = None, on_ready: Callable[[], Any] | None = None,
         on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+        on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
         on_typing_channel: Callable[[Callable[[bool], Awaitable[None]] | None], Any] | None = None,
     ) -> None:
         """Observe canonical messages until stopped/cancelled. Reconnects resubscribe.
@@ -4509,6 +4510,8 @@ class Deployments:
         on_ready runs after each subscribe ACK; no replay/gap-free guarantee.
         on_room_activity replaces transient actors; on_typing_channel receives
         an async send(active) function for this registration, or None on loss.
+        on_room_permission receives a private offer and async reply(option_id),
+        a withdrawal with no reply, or (None, None) on registration loss.
         Protocol, subscription and callback failures propagate to the caller.
         """
         from .session_subscription import subscribe_session
@@ -4518,7 +4521,8 @@ class Deployments:
             session_id = str(UUID(session_id))
         await subscribe_session(self._agents_ws_url, self._api_key, session_id, handler,
                                 stop_event=stop_event, on_ready=on_ready,
-                                on_room_activity=on_room_activity, on_typing_channel=on_typing_channel)
+                                on_room_activity=on_room_activity, on_typing_channel=on_typing_channel,
+                                on_room_permission=on_room_permission)
 
     def get_session(self, platform_session_id: str) -> SessionRecord:
         """Read stored metadata by platform session ID, never a runtime/leg ID.
@@ -5092,6 +5096,20 @@ class Deployments:
         Unsupported runtimes remain unsupported.
         """
         return self._post(f"/sessions/discovery?agent_id={quote(agent_id, safe='')}")
+
+    def set_room_permission(
+        self, platform_session_id: str, *, agent_id: str, native_session_id: str,
+        grant_id: str, expected_revision: int, mode: str,
+    ) -> SessionRecord:
+        """Change one owned Room agent using the current participant binding and revision."""
+        if mode not in ("ask", "auto", "none"):
+            raise ValueError("mode must be one of ask, auto, none")
+        return SessionRecord.from_dict(
+            self._patch(f"/sessions/{quote(platform_session_id, safe='')}", json={
+                "agent_id": agent_id, "native_session_id": native_session_id,
+                "grant_id": grant_id, "expected_revision": expected_revision, "mode": mode,
+            })
+        )
 
     def set_mode(self, platform_session_id: str, mode: str) -> SessionRecord:
         """Persist one product permission mode on a session.

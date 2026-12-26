@@ -562,6 +562,8 @@ export {
   type ArtifactRevision,
   type ArtifactResolutionRequest,
   type SessionSubscribeOptions,
+  type RoomPermission,
+  type RoomPermissionEvent,
   type SessionMessageMeta,
   type SessionReactionGroup,
   type SessionReactionOperation,

@@ -661,6 +661,39 @@ describe('session observer loopback', () => {
     }
   });
 
+  it('confines permission responses to the negotiated observer and withdraws by invocation', async () => {
+    const { wss, api, close } = await server();
+    const stop = new AbortController();
+    const commands: Record<string, unknown>[] = [];
+    wss.on('connection', ws => {
+      ws.send(JSON.stringify({ type: 'ready' }));
+      ws.on('message', bytes => {
+        const cmd = JSON.parse(String(bytes));
+        commands.push(cmd);
+        if (cmd.type === 'sessionSubscribe') {
+          ws.send(JSON.stringify({ ...cmd, type: 'sessionSubscribed' }));
+          ws.send(JSON.stringify({ type: 'roomPermissionRequest', sessionId: 's', requestId: cmd.requestId,
+            agentId: 'a', permissionId: 'call', toolCallId: 't', title: 'Review',
+            options: [{ kind: 'allow_once', name: 'OK', optionId: 'yes' }] }));
+        } else if (cmd.type === 'roomPermissionResponse') {
+          ws.send(JSON.stringify({ ...cmd, type: 'roomPermissionWithdrawn' }));
+        }
+      });
+    });
+    try {
+      await api.subscribe('s', () => { throw new Error('permission entered history'); }, {
+        signal: stop.signal,
+        onRoomPermission: request => {
+          if (request?.type === 'roomPermissionRequest') request.respond('yes');
+          if (request?.type === 'roomPermissionWithdrawn') stop.abort();
+        },
+      });
+      expect(commands[0].roomPermissions).toBe(true);
+      expect(commands[1]).toEqual({ type: 'roomPermissionResponse', sessionId: 's',
+        requestId: commands[0].requestId, permissionId: 'call', optionId: 'yes' });
+    } finally { stop.abort(); await close(); }
+  });
+
   it('negotiates typing and expires a snapshot even when the terminal hint is lost', async () => {
     const { wss, api, close } = await server();
     const stop = new AbortController();
@@ -1061,6 +1094,19 @@ describe('durable session import evidence', () => {
 });
 
 describe('product session mode over HTTP', () => {
+  it('keeps the exact owner policy and posts one grant, binding and revision', async () => {
+    const row = { id: 's/id', participants: [{ kind: 'agent', participant_id: 'a', internal_session_id: 'n',
+      room_permission: { mode: 'ask', grant_id: 'g', revision: 2 } }] };
+    const post = vi.fn().mockResolvedValue(row);
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(row), post });
+    const leg = (await api.getSession('s/id')).participants[0];
+    expect(leg.roomPermission).toEqual({ mode: 'ask', revision: 2, grantId: 'g' });
+    await api.setRoomPermission('s/id', 'a', 'n', leg.roomPermission!, 'none');
+    expect(post).toHaveBeenCalledExactlyOnceWith('/sessions/s%2Fid', {
+      mode: 'none', agent_id: 'a', native_session_id: 'n', grant_id: 'g', expected_revision: 2,
+    });
+  });
+
   it('preserves each public method’s read-only client error', async () => {
     const get = vi.fn();
     const api = new SessionsAPI({ get });

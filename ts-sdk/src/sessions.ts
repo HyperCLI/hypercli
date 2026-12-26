@@ -69,6 +69,19 @@ export interface AcpSessionNativeConfig {
   modes: SessionModeState | null;
 }
 
+/** Owner-only desired policy for one current Room binding. */
+export interface RoomPermission {
+  mode: 'ask' | 'none' | 'auto';
+  revision: number;
+  grantId: string;
+}
+
+export type RoomPermissionEvent =
+  | { type: 'roomPermissionRequest'; permissionId: string; agentId: string; toolCallId: string;
+      title: string; child: boolean; options: { name: string; kind: string; optionId: string }[];
+      respond: (optionId: string | null) => void }
+  | { type: 'roomPermissionWithdrawn'; permissionId: string };
+
 /** One `session_participants` row as embedded in the session catalog (backend `SessionParticipant`). */
 export interface AcpSessionParticipant {
   kind: 'user' | 'agent';
@@ -79,6 +92,7 @@ export interface AcpSessionParticipant {
   cursorPos: number;
   /** The agent leg's native-confirmed config evidence; null for user participants, unbound legs and older servers. */
   nativeConfig: AcpSessionNativeConfig | null;
+  roomPermission?: RoomPermission;
 }
 
 /** One `agent_sessions` row as the catalog sees it (backend `SessionListItem`). summaryText doubles as the display title. */
@@ -347,6 +361,8 @@ export function talkReceiptFromMessage(row: AcpSessionMessage): TalkReceipt | nu
 }
 
 export interface SessionSubscribeOptions {
+  /** Private opt-in for the agent owner. Null retires all calls on transport loss. */
+  onRoomPermission?: (event: RoomPermissionEvent | null) => void;
   signal?: AbortSignal;
   /** Opt in to transient room activity; an empty snapshot clears indicators. */
   onRoomActivity?: (actors: { kind: 'agent' | 'user'; id: string }[]) => void;
@@ -573,12 +589,17 @@ function nativeConfigFromWire(value: unknown): AcpSessionNativeConfig | null {
 function participantFromWire(row: Record<string, unknown>): AcpSessionParticipant {
   const kind = row.kind;
   const cursorPos = pick<unknown>(row, 'cursor_pos', 'cursorPos');
+  const permission = row.room_permission;
   return {
     kind: kind === 'user' ? 'user' : 'agent',
     participantId: String(pick<unknown>(row, 'participant_id', 'participantId') ?? ''),
     internalSessionId: pick<string>(row, 'internal_session_id', 'internalSessionId') ?? null,
     cursorPos: typeof cursorPos === 'number' ? cursorPos : Number(cursorPos ?? 0),
     nativeConfig: nativeConfigFromWire(pick<unknown>(row, 'native_config', 'nativeConfig')),
+    ...(artifactRecord(permission) && typeof permission.grant_id === 'string' && permission.grant_id &&
+      (permission.mode === 'ask' || permission.mode === 'none' || permission.mode === 'auto') &&
+      typeof permission.revision === 'number' && Number.isSafeInteger(permission.revision) && permission.revision >= 0
+      ? { roomPermission: { mode: permission.mode, revision: permission.revision, grantId: permission.grant_id } } : {}),
   };
 }
 
@@ -1429,6 +1450,15 @@ export class SessionsAPI {
       `/sessions/${encodeURIComponent(platformSessionId)}`,
     );
     return sessionStateFromWire(payload);
+  }
+
+  /** Set only the exact Room leg read in session detail. A 503 can follow persistence. */
+  async setRoomPermission(sessionId: string, agentId: string, nativeSessionId: string,
+    expected: RoomPermission, mode: RoomPermission['mode']): Promise<AcpSessionRecord> {
+    if (!this.http.post) throw new Error('Room permission updates require a writable HTTP client');
+    return sessionFromWire(await this.http.post<Record<string, unknown>>(
+      `/sessions/${encodeURIComponent(sessionId)}`, { mode, agent_id: agentId, native_session_id: nativeSessionId,
+        expected_revision: expected.revision, grant_id: expected.grantId }));
   }
 
   /** Persist product permission mode. A 503 can follow persistence; GET reads it back. */

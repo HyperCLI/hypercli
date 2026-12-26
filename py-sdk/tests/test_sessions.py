@@ -105,6 +105,41 @@ def test_authenticated_session_context(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_private_room_permission_responds_without_canonical_event():
+    stop = asyncio.Event()
+    frames, updates = [], []
+
+    async def peer(ws):
+        await ws.send(json.dumps({"type": "ready"}))
+        registration = json.loads(await ws.recv())
+        frames.append(registration)
+        await ws.send(json.dumps({**registration, "type": "sessionSubscribed"}))
+        for kind in ("roomPermissionRequest", "roomPermissionWithdrawn"):
+            await ws.send(json.dumps({"type": kind, "sessionId": "s", "requestId": registration["requestId"],
+                                      "permissionId": "p", "agentId": "a", "options": [{"optionId": "yes"}]}))
+            if kind == "roomPermissionRequest":
+                frames.append(json.loads(await ws.recv()))
+        await ws.wait_closed()
+
+    async def private(frame, respond):
+        updates.append(frame and frame["type"])
+        if respond:
+            await respond("yes")
+        elif frame:
+            stop.set()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = HyperCLI(api_key="test", agents_api_base_url=f"http://127.0.0.1:{port}/agents")
+        await asyncio.wait_for(client.deployments.subscribe_session("s", pytest.fail, stop_event=stop,
+                               on_room_permission=private), 3)
+    assert frames[0]["roomPermissions"] is True
+    assert frames[1] == {"type": "roomPermissionResponse", "sessionId": "s", "permissionId": "p",
+                         "requestId": frames[0]["requestId"], "optionId": "yes"}
+    assert updates == ["roomPermissionRequest", "roomPermissionWithdrawn", None]
+
+
+@pytest.mark.asyncio
 async def test_room_activity_opt_in_typing_and_independent_expiry():
     stop = asyncio.Event()
     frames, snapshots, channels = [], [], []

@@ -2,7 +2,7 @@
 //! All paths are relative to the configured agents API base. Reads never dial a runtime.
 
 use crate::reactions::SessionMessageMeta;
-use crate::session_observer::{SessionObserverEvent, SessionObserverOptions};
+use crate::session_observer::{RoomPermissionChannel, SessionObserverEvent, SessionObserverOptions};
 use crate::{
     canonical_uuid, persona_resolution_from_value, HyperCliClient, HyperCliError, PersonaResolution,
 };
@@ -159,7 +159,16 @@ where
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
+pub struct RoomPermission {
+    pub mode: String,
+    pub revision: u64,
+    pub grant_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 pub struct SessionParticipant {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_permission: Option<RoomPermission>,
     pub kind: String,
     pub participant_id: String,
     pub internal_session_id: Option<String>,
@@ -567,6 +576,22 @@ impl SessionsClient<'_> {
         .await
     }
 
+    /// Change one owned Room agent using the participant's current binding and revision.
+    pub async fn set_room_permission(
+        &self,
+        session_id: &str,
+        participant: &SessionParticipant,
+        mode: &str,
+    ) -> Result<SessionRecord, HyperCliError> {
+        let missing = || HyperCliError::InvalidResponse("Missing owned Room binding".into());
+        let policy = participant.room_permission.as_ref().ok_or_else(missing)?;
+        let native = participant.internal_session_id.as_ref().ok_or_else(missing)?;
+        Self::read(self.request(Method::PATCH, &[session_id])?.json(&serde_json::json!({
+            "agent_id": participant.participant_id, "native_session_id": native, "mode": mode,
+            "grant_id": policy.grant_id, "expected_revision": policy.revision,
+        }))).await
+    }
+
     pub async fn update_session(
         &self,
         session_id: &str,
@@ -830,6 +855,20 @@ impl SessionsClient<'_> {
     where
         F: FnMut(SessionObserverEvent),
     {
+        self.subscribe_session_with_permissions(session_id, options, None, handler).await
+    }
+
+    /// Opt in to private Room permission requests on a separate channel.
+    pub async fn subscribe_session_with_permissions<F>(
+        &self,
+        session_id: &str,
+        options: SessionObserverOptions,
+        permissions: Option<RoomPermissionChannel>,
+        handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(SessionObserverEvent),
+    {
         if session_id.is_empty() {
             return Err(HyperCliError::InvalidResponse(
                 "sessionId is required".into(),
@@ -843,6 +882,7 @@ impl SessionsClient<'_> {
             self.client.api_key.expose_secret(),
             session_id,
             options,
+            permissions,
             handler,
         )
         .await
@@ -858,10 +898,11 @@ async fn subscribe_session_observer<F>(
     credential: &str,
     session_id: &str,
     options: crate::session_observer::SessionObserverOptions,
+    permissions: Option<RoomPermissionChannel>,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
     F: FnMut(crate::session_observer::SessionObserverEvent),
 {
-    crate::session_observer::observe_session(ws_url, credential, session_id, options, handler).await
+    crate::session_observer::observe_session(ws_url, credential, session_id, options, permissions, handler).await
 }
