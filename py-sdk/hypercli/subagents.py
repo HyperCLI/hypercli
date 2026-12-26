@@ -211,7 +211,11 @@ class SubagentObserver:
             "requestId": rid,
             **{k: v for k, v in fields.items() if v is not None},
         }
-        if kind != "subagentUnsubscribe":
+        if kind == "subagentUnsubscribe":
+            # Fence delivery only once the request is admitted. A full queue
+            # must leave the watch available for an explicit retry.
+            self._retire(command["subscriptionId"], "unavailable")
+        else:
             command.update(self._scope)
             # Correlate late denials even when the awaiting task is cancelled.
             # Refuse excess work rather than evict an unresolved authorization.
@@ -270,7 +274,6 @@ class SubagentObserver:
     async def unsubscribe(self, subscription_id: str) -> None:
         _check(_identifier(subscription_id) and subscription_id in self._watches)
         view = self._watches[subscription_id]._transcript
-        self._retire(subscription_id, "unavailable")
         await self._request("subagentUnsubscribe", view, subscriptionId=subscription_id)
 
     async def _release(self, sid):
@@ -304,6 +307,20 @@ class SubagentObserver:
                     frame = decode_frame(raw)
                     await self._dispatch(frame)
                 except SubagentError as exc:
+                    # A malformed change on one known watch breaks only its
+                    # continuity. Never infer scope from child display data.
+                    sid = raw.get("subscriptionId")
+                    if (
+                        exc.code == "invalid_request"
+                        and raw.get("type") == "subagentEvent"
+                        and "requestId" not in raw
+                        and _identifier(sid)
+                    ):
+                        if sid in self._retired:
+                            continue
+                        if sid in self._watches:
+                            await self._release(sid)
+                            continue
                     self._scopes.pop(rid, None)
                     if rid not in self._pending:
                         raise

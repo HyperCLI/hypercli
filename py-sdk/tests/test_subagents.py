@@ -255,6 +255,81 @@ async def test_late_read_denial_after_cancellation_or_unsubscribe(case):
             view.snapshot()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["empty-position", "bad-timestamp", "overflow"])
+async def test_bad_live_change_releases_only_its_watch(case):
+    async def peer(ws):
+        await ready(ws)
+        await reply(ws, 1)
+        await reply(ws, 2)
+        other = json.loads(await ws.recv())
+        assert other["childId"] == "c8"
+        await ws.send(
+            json.dumps(
+                {**DATA["responses"][2], "requestId": other["requestId"], "subscriptionId": "b"}
+            )
+        )
+        event = DATA["events"][0]
+        if case == "overflow":
+            for i in range(3, 3 + 1025):
+                await ws.send(
+                    json.dumps({**event, "previousPosition": f"k{i}", "position": f"k{i + 1}"})
+                )
+        else:
+            broken = (
+                {**event, "position": ""}
+                if case == "empty-position"
+                else {**event, "status": {**event["status"], "startedAt": "invalid"}}
+            )
+            await ws.send(json.dumps(broken))
+        await reply(ws, 5)
+        if case != "overflow":
+            await ws.send(json.dumps(broken))  # Retired id: ignore queued frames.
+        await ws.send(json.dumps({**event, "subscriptionId": "b"}))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        view = SubagentTranscript(await observer.read("c7"))
+        first = await observer.subscribe("c7", transcript=view)
+        sibling = await observer.subscribe("c8", after="k3")
+        assert (await asyncio.wait_for(sibling.next_event(), 3)).position == "k4"
+        with pytest.raises(SubagentError, match="resync_required"):
+            await first.next_event()
+        with pytest.raises(SubagentError, match="resync_required"):
+            view.snapshot()
+        assert (await observer.list()).items
+
+
+@pytest.mark.asyncio
+async def test_saturated_observer_does_not_orphan_a_watch():
+    full = asyncio.Event()
+    drain = asyncio.Event()
+
+    async def peer(ws):
+        await ready(ws)
+        await reply(ws, 2)
+        pending = [json.loads(await ws.recv()) for _ in range(8)]
+        full.set()
+        await drain.wait()
+        for request in pending:
+            await ws.send(json.dumps({**DATA["responses"][0], "requestId": request["requestId"]}))
+        await reply(ws, 5)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        watch = await observer.subscribe("c7", after="k3")
+        calls = [asyncio.create_task(observer.list()) for _ in range(8)]
+        await asyncio.wait_for(full.wait(), 2)
+        try:
+            with pytest.raises(SubagentError, match="unavailable"):
+                await observer.unsubscribe(watch.subscription_id)
+        finally:
+            drain.set()
+        await asyncio.gather(*calls)
+        await observer.unsubscribe(watch.subscription_id)
+
+
 def test_offset_timestamps_and_conflicting_replay():
     read = decode_frame({**DATA["responses"][1], "startedAt": "2026-01-03T17:23:02.321-05:30"})
     assert read.started_at.utcoffset().total_seconds() == -19800
