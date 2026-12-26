@@ -7,7 +7,7 @@
  * so nothing here touches the network.
  */
 
-import { chmodSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1270,6 +1270,8 @@ describe('hyper agents cp', () => {
     });
     const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
     try {
+      // Windows chmod controls writability only, so the file may report a different mode.
+      const expectedMode = process.platform === 'win32' ? (statSync(local).mode & 0o777).toString(8) : '640';
       await agents.run(ctx, ['cp', local, `aa:/home/node/.claude/.credentials.json`]);
 
       expect(d.cpTo).not.toHaveBeenCalled();
@@ -1279,7 +1281,7 @@ describe('hyper agents cp', () => {
       expect(writer[1]).toBe('-c');
       expect(writer[2]).toContain(`printf %s '${body.toString('base64')}'`);
       expect(writer[2]).toContain(`base64 -d > '/home/node/.claude/.credentials.json'`);
-      expect(execCalls[2]).toEqual(['chmod', '640', '/home/node/.claude/.credentials.json']);
+      expect(execCalls[2]).toEqual(['chmod', expectedMode, '/home/node/.claude/.credentials.json']);
       expect(stdout()).toContain('copied');
     } finally {
       rmSync(tmp, { recursive: true, force: true });
