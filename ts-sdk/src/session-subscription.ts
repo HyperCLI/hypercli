@@ -1,5 +1,21 @@
 import type { SessionSnapshot } from './acp.js';
-import type { SessionSubscribeOptions } from './sessions.js';
+import type { RoomRecentActivity, SessionSubscribeOptions } from './sessions.js';
+
+function recentActivity(item: unknown): item is RoomRecentActivity {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const { kind, seq, agentId, createdAt, mode, choice, score, margin, reason, hold, firstMessageArmed, disposition } =
+    item as Record<string, unknown>;
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || typeof agentId !== 'string' || !agentId ||
+      typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) return false;
+  if (kind === 'turn') return Object.keys(item).length === 4;
+  return kind === 'decision' && Object.keys(item).length === 12 &&
+    (mode === 'enforce' || mode === 'shadow') && typeof hold === 'boolean' && typeof firstMessageArmed === 'boolean' &&
+    disposition === (mode === 'enforce' && hold && !firstMessageArmed ? 'held' : 'proceed') &&
+    (choice === null || typeof choice === 'string' && ['answer_now', 'for_someone_else', 'informational', 'told_to_wait'].includes(choice)) &&
+    typeof reason === 'string' && ['score', 'state_size', 'breaker', 'timeout', 'transport', 'http', 'response_size', 'json', 'answer'].includes(reason) &&
+    [score, margin].every(p => p === null || typeof p === 'number' && p >= 0 && p <= 1) &&
+    (reason === 'score' ? score !== null : !hold && choice === null && score === null && margin === null);
+}
 
 const snapshotFingerprint = (value: unknown): value is string | null => value === null ||
   typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
@@ -29,6 +45,7 @@ export async function subscribeSession(
       let subscribed = false;
       const wantsActivity = Boolean(options.onRoomActivity || options.onTypingChannel);
       let activityEnabled = false;
+      let recentEnabled = false;
       let permissionsEnabled = false;
       let expiry: ReturnType<typeof setTimeout> | undefined;
       let processing = Promise.resolve();
@@ -39,6 +56,9 @@ export async function subscribeSession(
         clearTimeout(timer);
         options.signal?.removeEventListener('abort', abort);
         if (ws.readyState < 2) ws.close();
+        if (recentEnabled) {
+          try { options.onRoomRecentActivity?.(null); } catch (e) { error ??= e; }
+        }
         if (permissionsEnabled) {
           try { options.onRoomPermission?.(null); } catch (e) { error ??= e; }
         }
@@ -85,6 +105,7 @@ export async function subscribeSession(
             if (frame.type !== 'ready') throw new Error('Session observer did not send ready');
             ready = true;
             ws.send(JSON.stringify({ type: 'sessionSubscribe', requestId, sessionId,
+              ...(options.onRoomRecentActivity && { roomRecentActivity: true }),
               ...(options.onRoomPermission && { roomPermissions: true }), ...(wantsActivity && { roomActivity: true }) }));
             return;
           }
@@ -99,6 +120,7 @@ export async function subscribeSession(
             subscribed = true;
             clearTimeout(timer);
             permissionsEnabled = !!options.onRoomPermission && frame.roomPermissions === true;
+            recentEnabled = !!options.onRoomRecentActivity && frame.roomRecentActivity === true;
             activityEnabled = wantsActivity && frame.roomActivity === true;
             if (activityEnabled) options.onTypingChannel?.(active => {
               if (!finished && ws.readyState === 1) {
@@ -125,6 +147,12 @@ export async function subscribeSession(
                     ws.send(JSON.stringify({ type: 'roomPermissionResponse', requestId, sessionId, permissionId, optionId }));
                   }
                 } });
+            }
+            return;
+          }
+          if (frame.type === 'roomRecentActivity') {
+            if (recentEnabled && frame.sessionId === sessionId && frame.requestId === requestId && recentActivity(frame.event)) {
+              options.onRoomRecentActivity?.(frame.event);
             }
             return;
           }

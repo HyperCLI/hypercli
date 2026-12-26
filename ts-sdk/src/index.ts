@@ -564,6 +564,7 @@ export {
   type SessionSubscribeOptions,
   type RoomPermission,
   type RoomPermissionEvent,
+  type RoomRecentActivity,
   type SessionMessageMeta,
   type SessionReactionGroup,
   type SessionReactionOperation,

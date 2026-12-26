@@ -360,7 +360,25 @@ export function talkReceiptFromMessage(row: AcpSessionMessage): TalkReceipt | nu
   return { streamId: talk.streamId, seq: talk.seq, cause, messageId, committedSeq: row.seq };
 }
 
+/** A decision's seq names the trigger, a turn's seq names the durable completion. */
+export type RoomRecentActivity = { agentId: string; createdAt: string; seq: number } & (
+  | { kind: 'turn' }
+  | {
+    kind: 'decision';
+    mode: 'enforce' | 'shadow';
+    choice: 'answer_now' | 'for_someone_else' | 'informational' | 'told_to_wait' | null;
+    score: number | null;
+    margin: number | null;
+    reason: 'score' | 'state_size' | 'breaker' | 'timeout' | 'transport' | 'http' | 'response_size' | 'json' | 'answer';
+    hold: boolean;
+    firstMessageArmed: boolean;
+    disposition: 'held' | 'proceed';
+  }
+);
+
 export interface SessionSubscribeOptions {
+  /** Live Room decisions and completed turns. Null retires transient rows on disconnect. */
+  onRoomRecentActivity?: (event: RoomRecentActivity | null) => void;
   /** Private opt-in for the agent owner. Null retires all calls on transport loss. */
   onRoomPermission?: (event: RoomPermissionEvent | null) => void;
   signal?: AbortSignal;

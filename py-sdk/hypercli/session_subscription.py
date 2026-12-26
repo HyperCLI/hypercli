@@ -5,6 +5,7 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -12,6 +13,34 @@ import websockets
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from .sessions import SessionMessage, SessionMessageEvent
+
+
+def _recent_activity(item) -> bool:
+    if (not isinstance(item, dict) or type(item.get("seq")) is not int or not 0 < item["seq"] < 2**53
+            or not isinstance(item.get("agentId"), str) or not item["agentId"]
+            or not isinstance(item.get("createdAt"), str)):
+        return False
+    try:
+        datetime.fromisoformat(item["createdAt"])
+    except ValueError:
+        return False
+    if item.get("kind") == "turn":
+        return len(item) == 4
+    if item.get("kind") != "decision" or set(item) != {
+        "agentId", "seq", "createdAt", "kind", "mode", "choice", "score", "margin",
+        "reason", "hold", "firstMessageArmed", "disposition",
+    }:
+        return False
+    mode, hold, armed = item["mode"], item["hold"], item["firstMessageArmed"]
+    score, margin, choice = item["score"], item["margin"], item["choice"]
+    return (mode in ("enforce", "shadow") and type(hold) is bool and type(armed) is bool
+            and item["disposition"] == ("held" if mode == "enforce" and hold and not armed else "proceed")
+            and choice in (None, "answer_now", "for_someone_else", "informational", "told_to_wait")
+            and item["reason"] in ("score", "state_size", "breaker", "timeout", "transport", "http",
+                                   "response_size", "json", "answer")
+            and all(p is None or (type(p) in (float, int) and 0 <= p <= 1) for p in (score, margin))
+            and (score is not None if item["reason"] == "score"
+                 else not hold and choice is None and score is None and margin is None))
 
 
 class _ObserverConnect(websockets.connect):
@@ -34,6 +63,7 @@ async def subscribe_session(
     handler: Callable[[SessionMessageEvent], Any], *,
     stop_event: asyncio.Event | None = None, on_ready: Callable[[], Any] | None = None,
     on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+    on_room_recent_activity: Callable[[dict[str, Any] | None], Any] | None = None,
     on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
     on_typing_channel: Callable[[Callable[[bool], Awaitable[None]] | None], Any] | None = None,
 ) -> None:
@@ -72,6 +102,7 @@ async def subscribe_session(
                     wants_activity = on_room_activity is not None or on_typing_channel is not None
                     await ws.send(json.dumps({"type": "sessionSubscribe", "requestId": request_id, "sessionId": session_id,
                                               **({"roomPermissions": True} if on_room_permission is not None else {}),
+                                              **({"roomRecentActivity": True} if on_room_recent_activity is not None else {}),
                                               **({"roomActivity": True} if wants_activity else {})}))
                     ack = json.loads(await asyncio.wait_for(ws.recv(), 10))
                     if (not isinstance(ack, dict) or ack.get("requestId") != request_id
@@ -82,6 +113,7 @@ async def subscribe_session(
                     if ack.get("type") != "sessionSubscribed":
                         raise ValueError("Invalid session subscription acknowledgement")
                     enabled = wants_activity and ack.get("roomActivity") is True
+                    recent = on_room_recent_activity is not None and ack.get("roomRecentActivity") is True
                     permissions = on_room_permission is not None and ack.get("roomPermissions") is True
                     retired = asyncio.Event()
                     clock = asyncio.get_running_loop().time
@@ -129,6 +161,11 @@ async def subscribe_session(
 
                                 await callback(on_room_permission, frame, respond)
                                 continue
+                            if frame.get("type") == "roomRecentActivity":
+                                if (recent and frame.get("sessionId") == session_id and frame.get("requestId") == request_id
+                                        and _recent_activity(frame.get("event"))):
+                                    await callback(on_room_recent_activity, frame["event"])
+                                continue
                             if enabled and frame.get("type") == "roomActivity":
                                 actors = frame.get("actors")
                                 if frame.get("sessionId") != session_id or not isinstance(actors, list) or not all(
@@ -161,6 +198,8 @@ async def subscribe_session(
                             await callback(handler, SessionMessageEvent("sessionMessage", session_id, message))
                     finally:
                         retired.set()
+                        if recent:
+                            await callback(on_room_recent_activity, None)
                         if permissions:
                             await callback(on_room_permission, None, None)
                         if enabled:

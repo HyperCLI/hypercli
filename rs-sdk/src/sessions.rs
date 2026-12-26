@@ -869,6 +869,24 @@ impl SessionsClient<'_> {
     where
         F: FnMut(SessionObserverEvent),
     {
+        self.subscribe_session_with_observers(session_id, options, permissions, None, handler)
+            .await
+    }
+
+    /// Independently opt into a Room's live decisions and committed turns.
+    /// The bounded recent channel receives validated decision/turn objects.
+    /// Clear transient decisions on channel closure and recover turns via Room events.
+    pub async fn subscribe_session_with_observers<F>(
+        &self,
+        session_id: &str,
+        options: SessionObserverOptions,
+        permissions: Option<RoomPermissionChannel>,
+        recent: Option<tokio::sync::mpsc::Sender<Value>>,
+        handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(SessionObserverEvent),
+    {
         if session_id.is_empty() {
             return Err(HyperCliError::InvalidResponse(
                 "sessionId is required".into(),
@@ -883,6 +901,7 @@ impl SessionsClient<'_> {
             session_id,
             options,
             permissions,
+            recent,
             handler,
         )
         .await
@@ -899,10 +918,14 @@ async fn subscribe_session_observer<F>(
     session_id: &str,
     options: crate::session_observer::SessionObserverOptions,
     permissions: Option<RoomPermissionChannel>,
+    recent: Option<tokio::sync::mpsc::Sender<Value>>,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
     F: FnMut(crate::session_observer::SessionObserverEvent),
 {
-    crate::session_observer::observe_session(ws_url, credential, session_id, options, permissions, handler).await
+    crate::session_observer::observe_session(
+        ws_url, credential, session_id, options, permissions, recent, handler,
+    )
+    .await
 }

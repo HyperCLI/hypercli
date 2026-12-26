@@ -140,6 +140,39 @@ async def test_private_room_permission_responds_without_canonical_event():
 
 
 @pytest.mark.asyncio
+async def test_recent_room_activity_is_independently_negotiated_and_scoped():
+    stop = asyncio.Event()
+    updates = []
+    decision = dict(kind="decision", agentId="a", seq=1, createdAt="2026-12-01T00:00:00Z",
+                    hold=True, firstMessageArmed=False, mode="enforce", choice="informational",
+                    score=0.1, margin=0.7, reason="score", disposition="held")
+    turn = dict(kind="turn", agentId="a", seq=4, createdAt="2026-12-01T00:00:02Z")
+
+    async def peer(ws):
+        await ws.send(json.dumps({"type": "ready"}))
+        registration = json.loads(await ws.recv())
+        assert registration == dict(type="sessionSubscribe", roomRecentActivity=True, requestId="1", sessionId="s")
+        await ws.send(json.dumps({**registration, "type": "sessionSubscribed"}))
+        frame = dict(type="roomRecentActivity", requestId="1", sessionId="s", event=decision)
+        for item in [dict(frame, sessionId="other"), dict(frame, requestId="0"),
+                     dict(frame, event=dict(decision, score=-1)), frame, dict(frame, event=turn)]:
+            await ws.send(json.dumps(item))
+        await ws.wait_closed()
+
+    def recent(event):
+        updates.append(event)
+        if event == turn:
+            stop.set()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = HyperCLI(api_key="test", agents_api_base_url=f"http://127.0.0.1:{port}/agents")
+        await asyncio.wait_for(client.deployments.subscribe_session("s", pytest.fail, stop_event=stop,
+                               on_room_recent_activity=recent), 3)
+    assert updates == [decision, turn, None]
+
+
+@pytest.mark.asyncio
 async def test_room_activity_opt_in_typing_and_independent_expiry():
     stop = asyncio.Event()
     frames, snapshots, channels = [], [], []

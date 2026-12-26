@@ -694,6 +694,39 @@ describe('session observer loopback', () => {
     } finally { stop.abort(); await close(); }
   });
 
+  it.each([true, false])('receives only negotiated, correlated recent Room activity (enabled %s)', async enabled => {
+    const { wss, api, close } = await server();
+    const stop = new AbortController();
+    const events: unknown[] = [];
+    const decision = { kind: 'decision', seq: 3, agentId: 'a', createdAt: '2026-12-01T10:00:00Z',
+      choice: 'answer_now', score: 0.4, margin: 0.02, mode: 'shadow', reason: 'score',
+      hold: true, firstMessageArmed: false, disposition: 'proceed' };
+    const turn = { kind: 'turn', seq: 5, agentId: 'a', createdAt: '2026-12-01T10:01:00Z' };
+    let requested;
+    wss.on('connection', ws => {
+      ws.send(JSON.stringify({ type: 'ready' }));
+      ws.on('message', bytes => {
+        const cmd = JSON.parse(String(bytes));
+        if (cmd.type !== 'sessionSubscribe') return;
+        requested = cmd;
+        const activity = { type: 'roomRecentActivity', sessionId: 's', requestId: cmd.requestId, event: decision };
+        for (const frame of [{ type: 'sessionSubscribed', sessionId: 's', requestId: cmd.requestId, roomRecentActivity: enabled },
+          { ...activity, requestId: 'wrong' }, { ...activity, sessionId: 'wrong' },
+          { ...activity, event: { ...decision, score: -3 } }, { ...activity, event: { ...decision, choice: 'free text' } },
+          activity, { ...activity, event: turn }, { type: 'sessionMessage', sessionId: 's', message: row }]) {
+          ws.send(JSON.stringify(frame));
+        }
+      });
+    });
+    try {
+      await api.subscribe('s', () => { stop.abort(); }, {
+        signal: stop.signal, onRoomRecentActivity: event => events.push(event),
+      });
+      expect(requested).toEqual({ type: 'sessionSubscribe', sessionId: 's', requestId: '1', roomRecentActivity: true });
+      expect(events).toEqual(enabled ? [decision, turn, null] : []);
+    } finally { stop.abort(); await close(); }
+  });
+
   it('negotiates typing and expires a snapshot even when the terminal hint is lost', async () => {
     const { wss, api, close } = await server();
     const stop = new AbortController();

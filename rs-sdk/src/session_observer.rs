@@ -75,6 +75,7 @@ pub(crate) async fn observe_session<F>(
     session_id: &str,
     options: SessionObserverOptions,
     mut permissions: Option<RoomPermissionChannel>,
+    mut recent: Option<tokio::sync::mpsc::Sender<Value>>,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -123,6 +124,9 @@ where
     });
     if wants_activity {
         subscribe["roomActivity"] = Value::Bool(true);
+    }
+    if recent.is_some() {
+        subscribe["roomRecentActivity"] = Value::Bool(true);
     }
     if permissions.is_some() {
         subscribe["roomPermissions"] = Value::Bool(true);
@@ -175,12 +179,18 @@ where
         // Presence is only enabled when the server confirms the opt-in.
         let observed_activity = ack.get("roomActivity") == Some(&Value::Bool(true));
         wants_activity &= observed_activity;
+        if ack.get("roomRecentActivity") != Some(&Value::Bool(true)) {
+            recent = None;
+        }
         if ack.get("roomPermissions") != Some(&Value::Bool(true)) {
             permissions = None;
         }
     }
 
-    observer_loop(socket, session_id, wants_activity, options.typing, permissions, handler).await
+    observer_loop(
+        socket, session_id, wants_activity, options.typing, permissions, recent, handler,
+    )
+    .await
 }
 
 type ObserverSocket =
@@ -192,6 +202,7 @@ async fn observer_loop<F>(
     wants_activity: bool,
     typing: Option<tokio::sync::mpsc::Receiver<bool>>,
     mut permissions: Option<RoomPermissionChannel>,
+    recent: Option<tokio::sync::mpsc::Sender<Value>>,
     mut handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -280,6 +291,13 @@ where
                             }
                         }
                     }
+                    "roomRecentActivity" => {
+                        if let Some(channel) = &recent {
+                            if let Some(event) = recent_activity_event(&frame, session_id) {
+                                let _ = channel.try_send(event.clone());
+                            }
+                        }
+                    }
                     "roomActivity" if wants_activity => {
                         // Foreign or malformed hints cannot replace valid
                         // leases or interrupt canonical observation.
@@ -309,6 +327,54 @@ where
             }
             _ => {}
         }
+    }
+}
+
+fn recent_activity_event<'a>(frame: &'a Map<String, Value>, session_id: &str) -> Option<&'a Value> {
+    let event = frame.get("event")?;
+    let fields = event.as_object()?;
+    if frame.get("sessionId")?.as_str()? != session_id
+        || frame.get("requestId")?.as_str()? != "1"
+        || event["agentId"].as_str()?.is_empty()
+        || !(1..(1 << 53)).contains(&event["seq"].as_u64()?)
+        || chrono::DateTime::parse_from_rfc3339(event["createdAt"].as_str()?).is_err()
+    {
+        return None;
+    }
+    match event["kind"].as_str()? {
+        "turn" if fields.len() == 4 => Some(event),
+        "decision" if fields.len() == 12 => {
+            let mode = event["mode"].as_str()?;
+            let hold = event["hold"].as_bool()?;
+            let armed = event["firstMessageArmed"].as_bool()?;
+            let disposition = if mode == "enforce" && hold && !armed {
+                "held"
+            } else {
+                "proceed"
+            };
+            let choice = fields.get("choice")?;
+            let score = fields.get("score")?;
+            let margin = fields.get("margin")?;
+            let reason = event["reason"].as_str()?;
+            if !matches!(mode, "enforce" | "shadow")
+                || event["disposition"] != disposition
+                || !matches!(reason, "score" | "state_size" | "breaker" | "timeout" | "transport"
+                    | "http" | "response_size" | "json" | "answer")
+                || (!choice.is_null() && !matches!(choice.as_str()?,
+                    "answer_now" | "for_someone_else" | "informational" | "told_to_wait"))
+                || (reason == "score") == score.is_null()
+                || (score.is_null() && (hold || !choice.is_null() || !margin.is_null()))
+            {
+                return None;
+            }
+            for p in [score, margin] {
+                if !p.is_null() && !(0.0..=1.0).contains(&p.as_f64()?) {
+                    return None;
+                }
+            }
+            Some(event)
+        }
+        _ => None,
     }
 }
 
