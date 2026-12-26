@@ -86,7 +86,7 @@ export class CodingAgentSessionStartupError extends Error {
   isAmbiguousDelivery(): boolean { return false; }
 }
 
-// SDK 1.5.0 has no public single-waiter rejection API. Reuse its owned waiter
+// The SDK has no public single-waiter rejection API. Reuse its owned waiter
 // and cleanup rather than inventing an ACP response or a second pending map.
 function rejectStartup(connection: acp.ClientConnection, requestId: string | number, message: string): void {
   const context = connection.agent as unknown as {

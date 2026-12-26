@@ -47,7 +47,12 @@ class VersionContract(unittest.TestCase):
             self.assertEqual(package["version"], "0.9.1")
             self.assertIn("'0.9.1'", (self.root / name / "src/version.ts").read_text())
         self.assertIn('version = "0.9.1"', (self.root / "Cargo.toml").read_text())
-        self.assertIn('"@agentclientprotocol/sdk": "1.5.0"', (self.root / "ts-sdk/package.json").read_text())
+        # Release synchronization must leave the external ACP dependency alone.
+        manifest = Path("ts-sdk/package.json")
+        original = json.loads(before[str(manifest)])
+        updated = json.loads((self.root / manifest).read_text())
+        self.assertEqual(updated["dependencies"]["@agentclientprotocol/sdk"],
+                         original["dependencies"]["@agentclientprotocol/sdk"])
 
     def test_check_detects_drift_without_mutation(self):
         for name, old, new in (
