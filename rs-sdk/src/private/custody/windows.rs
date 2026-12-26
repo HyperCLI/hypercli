@@ -492,6 +492,16 @@ impl Directory {
         name: &OsStr,
         replace: bool,
     ) -> io::Result<()> {
+        self.rename(file, name, nt::FileRenameInformation, u32::from(replace))
+    }
+
+    fn rename(
+        &self,
+        file: &File,
+        name: &OsStr,
+        class: nt::FILE_INFORMATION_CLASS,
+        flags: u32,
+    ) -> io::Result<()> {
         let wide = component(name)?;
         let len = wide.len() * 2;
         let size = size_of::<nt::FILE_RENAME_INFORMATION>() + len;
@@ -499,7 +509,7 @@ impl Directory {
         let mut data = vec![0usize; size.div_ceil(size_of::<usize>())];
         let info = data.as_mut_ptr().cast::<nt::FILE_RENAME_INFORMATION>();
         unsafe {
-            (*info).Anonymous.ReplaceIfExists = replace;
+            (*info).Anonymous.Flags = flags;
             (*info).RootDirectory = self.handle.as_raw_handle();
             (*info).FileNameLength = len.try_into().map_err(|_| refused())?;
             let dest = info
@@ -511,7 +521,7 @@ impl Directory {
                 &mut IO_STATUS_BLOCK::default(),
                 info.cast(),
                 size.try_into().map_err(|_| refused())?,
-                nt::FileRenameInformation,
+                class,
             ))
         }
     }
@@ -578,7 +588,14 @@ impl PrivateAppendFile {
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
             Err(error) => return Err(error),
         }
-        self.dir.commit(&self.name, &self.file, &previous, true)?;
+        // A tail reader can still hold the previous generation. Replace the
+        // directory entry while leaving that reader on its original file.
+        self.dir.rename(
+            &self.file,
+            &previous,
+            nt::FileRenameInformationEx,
+            nt::FILE_RENAME_REPLACE_IF_EXISTS | nt::FILE_RENAME_POSIX_SEMANTICS,
+        )?;
         let file = self.dir.child(
             &self.name,
             Kind::Append,
@@ -680,17 +697,29 @@ mod tests {
         let mut reader = open_private_reader(&path).unwrap();
         writer.rotate().unwrap();
         writer.writer().write_all(b"second").unwrap();
+        let previous = parent.join("log.1");
+        let mut previous_reader = open_private_reader(&previous).unwrap();
+        writer.rotate().unwrap();
+        writer.writer().write_all(b"third").unwrap();
+        assert_eq!(std::fs::read(&previous).unwrap(), b"second");
+        writer.rotate().unwrap();
+        writer.writer().write_all(b"fourth").unwrap();
+        assert_eq!(std::fs::read(&previous).unwrap(), b"third");
         drop(writer);
         assert_protected(&path);
-        assert_protected(&parent.join("log.1"));
+        assert_protected(&previous);
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"first");
+        bytes.clear();
+        previous_reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"first");
+        drop(previous_reader);
         drop(reader);
         let writer = PrivateAppendFile::open(&path).unwrap();
         writer.writer().write_all(b"+").unwrap();
         drop(writer);
-        assert_eq!(std::fs::read(&path).unwrap(), b"second+");
+        assert_eq!(std::fs::read(&path).unwrap(), b"fourth+");
         let link = root.path().join("link");
         std::fs::hard_link(&path, &link).unwrap();
         assert!(PrivateAppendFile::open(&path).is_err());
