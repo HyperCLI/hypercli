@@ -47,11 +47,15 @@ fn session_goal_control_uses_product_rest() {
         .match_body(Matcher::Json(json!({"goal":"check","goal_active":true})))
         .with_body(state.to_string())
         .create();
-    let pause = server.mock("PUT", "/agents/sessions/s/goal")
+    let pause = server
+        .mock("PUT", "/agents/sessions/s/goal")
         .match_body(Matcher::Json(json!({"goal":"check","goal_active":false,
             "expected":{"goal":"check","goal_active":true}})))
-        .with_body(json!({"sessionId":"s","goal":"check","goalActive":false,
-            "private":false,"stale":false,"canEdit":true}).to_string())
+        .with_body(
+            json!({"sessionId":"s","goal":"check","goalActive":false,
+            "private":false,"stale":false,"canEdit":true})
+            .to_string(),
+        )
         .create();
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -60,7 +64,10 @@ fn session_goal_control_uses_product_rest() {
         let saved = api.set_session_goal("s", Some(&objective), true).await.unwrap();
         assert!(saved.goal_active && saved.goal == Some(objective));
         assert!(saved == api.get_session_goal("s").await.unwrap());
-        let paused = api.set_session_goal_if_current(&saved, saved.goal.as_ref(), false).await.unwrap();
+        let paused = api
+            .set_session_goal_if_current(&saved, saved.goal.as_ref(), false)
+            .await
+            .unwrap();
         assert!(!paused.goal_active && paused.goal == saved.goal);
     });
     get.assert();

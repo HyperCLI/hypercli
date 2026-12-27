@@ -625,12 +625,14 @@ impl SessionsClient<'_> {
         goal: Option<&SessionObjective>,
         active: bool,
     ) -> Result<SessionGoal, HyperCliError> {
-        Self::read(self.request(Method::PUT, &[&expected.session_id, "goal"])?.json(
-            &serde_json::json!({
-                "goal": goal, "goal_active": active,
-                "expected": {"goal": expected.goal, "goal_active": expected.goal_active},
-            }),
-        )).await
+        Self::read(
+            self.request(Method::PUT, &[&expected.session_id, "goal"])?
+                .json(&serde_json::json!({
+                    "goal": goal, "goal_active": active,
+                    "expected": {"goal": expected.goal, "goal_active": expected.goal_active},
+                })),
+        )
+        .await
     }
 
     /// Detail reads best-effort advance the caller's user read receipt to the head.
