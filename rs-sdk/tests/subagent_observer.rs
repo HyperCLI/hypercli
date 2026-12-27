@@ -24,7 +24,7 @@ async fn peer(listener: TcpListener) -> WebSocketStream<TcpStream> {
 async fn authenticated_peer(listener: TcpListener, token: &str) -> WebSocketStream<TcpStream> {
     let (stream, _) = listener.accept().await.unwrap();
     let mut socket = accept_hdr_async(stream, |req: &Handshake, resp: Response| {
-        assert_eq!(req.uri().to_string(), "/ws?mode=observe");
+        assert_eq!(req.uri().to_string(), "/ws?mode=observe&subagentStream=1");
         assert_eq!(req.headers()["authorization"], format!("Bearer {token}"));
         Ok(resp)
     })
@@ -511,6 +511,40 @@ fn malformed_pages_and_wrong_child_are_not_exposed() {
             reader.tail("c7", None, None, Some(20)).await.unwrap_err(),
             ErrorCode::ResyncRequired
         );
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn roster_is_negotiated_and_separate_from_child_detail() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            send(&mut socket, json!({"type":"ready", "subagentStream":1})).await;
+            let rid = expect_request(
+                &mut socket,
+                json!({"type":"subagentRoster", "sessionId":"dm1", "agentId":"ivy"}),
+            )
+            .await;
+            let mut ack = fixture()["responses"][2].clone();
+            ack["requestId"] = rid;
+            send(&mut socket, ack).await;
+            send(&mut socket, fixture()["roster"].clone()).await;
+            socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .subagent_observer("dm1", "ivy")
+            .await
+            .unwrap();
+        let mut watch = reader.subscribe_roster().await.unwrap();
+        let Change::Roster { roster, .. } = watch.next_event().await.unwrap().change else {
+            panic!()
+        };
+        assert_eq!(roster[0].state, State::Running);
+        assert_eq!(roster[1].stop_reason, Some(StopReason::EndTurn));
         reader.close().await;
         task.await.unwrap();
     });

@@ -48,7 +48,7 @@ async def open_reader(server):
 
 
 async def ready(ws):
-    assert ws.request.path == "/ws?mode=observe"
+    assert ws.request.path == "/ws?mode=observe&subagentStream=1"
     assert ws.request.headers["Authorization"] == "Bearer signed.in.human"
     await ws.send(json.dumps({"type": "ready"}))
 
@@ -90,11 +90,12 @@ async def test_isolated_observer_and_replay():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "configured,override", [("agent-key", None), ("signed.in.user", None), ("agent-key", "other-key")]
+    "configured,override",
+    [("agent-key", None), ("signed.in.user", None), ("agent-key", "other-key")],
 )
 async def test_observer_uses_session_credential_or_explicit_override(configured, override):
     async def peer(ws):
-        assert ws.request.path == "/ws?mode=observe"
+        assert ws.request.path == "/ws?mode=observe&subagentStream=1"
         assert ws.request.headers["Authorization"] == f"Bearer {override or configured}"
         await ws.send(json.dumps({"type": "ready"}))
         await reply(ws, 0)
@@ -108,7 +109,9 @@ async def test_observer_uses_session_credential_or_explicit_override(configured,
             agents_ws_url=f"ws://127.0.0.1:{port}/ws?token=stale",
         )
         options = {} if override is None else {"login_token": override}
-        async with await api.deployments.open_subagent_observer("dm1", "ivy", **options) as observer:
+        async with await api.deployments.open_subagent_observer(
+            "dm1", "ivy", **options
+        ) as observer:
             assert (await observer.list()).items
 
 
@@ -380,3 +383,27 @@ def test_incomplete_or_foreign_arrival_and_malformed_pages():
     ):
         with pytest.raises(SubagentError, match="invalid_request"):
             decode_frame(frame)
+
+
+@pytest.mark.asyncio
+async def test_roster_is_negotiated_and_separate_from_child_detail():
+    async def peer(ws):
+        await ws.send(json.dumps({"type": "ready", "subagentStream": 1}))
+        request = json.loads(await ws.recv())
+        assert request == {
+            "type": "subagentRoster",
+            "sessionId": "dm1",
+            "agentId": "ivy",
+            "requestId": "1",
+        }
+        await ws.send(json.dumps({**DATA["responses"][2], "requestId": "1"}))
+        await ws.send(json.dumps(DATA["roster"]))
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        watch = await observer.subscribe_roster()
+        event = await watch.next_event()
+        assert event.roster[1].stop_reason == "end_turn"
+        assert event.roster[0].activity == "Waiting"
+        with pytest.raises(SubagentError):
+            decode_frame({**DATA["roster"], "roster": list(reversed(DATA["roster"]["roster"]))})

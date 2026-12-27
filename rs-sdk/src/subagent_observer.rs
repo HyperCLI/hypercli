@@ -64,7 +64,7 @@ impl SubagentWatch {
 }
 
 struct Watch {
-    child: String,
+    child: Option<String>,
     position: Position,
     events: mpsc::Sender<Event>,
     error: Arc<Mutex<Option<ErrorCode>>>,
@@ -88,8 +88,47 @@ impl Watch {
         if self.position != event.previous_position || self.events.capacity() == 0 {
             return Err(Resync);
         }
+        if self.child.is_none() != matches!(&event.change, Change::Roster { .. }) {
+            return Err(Resync);
+        }
         match &event.change {
-            Change::Item { item } => validate_row(item, &self.child, None)?,
+            Change::Roster {
+                roster,
+                coverage,
+                arrival_child_id,
+            } => {
+                if roster.len() > 256 || *coverage == Coverage::Unavailable {
+                    return Err(Invalid);
+                }
+                let mut known = HashSet::new();
+                for child in roster {
+                    id(&child.child_id)?;
+                    if child
+                        .parent_child_id
+                        .as_ref()
+                        .is_some_and(|p| !known.contains(p))
+                        || !known.insert(&child.child_id)
+                        || child.stop_reason.as_ref().is_some_and(|reason| {
+                            child.state != crate::subagents::State::Idle
+                                || !matches!(
+                                    reason,
+                                    StopReason::EndTurn | StopReason::Cancelled | StopReason::Error
+                                )
+                        })
+                    {
+                        return Err(Invalid);
+                    }
+                }
+                if arrival_child_id
+                    .as_ref()
+                    .is_some_and(|id| *coverage != Coverage::Complete || !known.contains(id))
+                {
+                    return Err(Invalid);
+                }
+            }
+            Change::Item { item } => {
+                validate_row(item, self.child.as_deref().ok_or(Invalid)?, None)?
+            }
             Change::Status {
                 current_run_id,
                 status,
@@ -218,8 +257,9 @@ impl Pending {
 }
 
 /// One socket bound to a single human conversation and agent. Close or drop it
-/// when switching accounts. Only Subscribe registers a watch.
+/// when switching accounts. Subscribe and Roster register watches.
 pub struct SubagentObserver {
+    stream: bool,
     session_id: String,
     agent_id: String,
     commands: mpsc::Sender<Pending>,
@@ -243,7 +283,7 @@ impl SubagentObserver {
         if !url.path().ends_with("/ws") || !url.username().is_empty() || url.password().is_some() {
             return Err(Invalid);
         }
-        url.set_query(Some("mode=observe"));
+        url.set_query(Some("mode=observe&subagentStream=1"));
         let mut req = url.as_str().into_client_request().map_err(|_| Invalid)?;
         let mut bearer =
             tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&format!("Bearer {token}"))
@@ -275,6 +315,7 @@ impl SubagentObserver {
             let _ = timeout(TIMEOUT, socket.close(None)).await;
         });
         Ok(Self {
+            stream: ready["subagentStream"] == 1,
             session_id: session.into(),
             agent_id: agent.into(),
             commands,
@@ -377,6 +418,22 @@ impl SubagentObserver {
             .await?
         {
             Reply::Tail(result) => Ok(result),
+            _ => Err(Invalid),
+        }
+    }
+
+    /// Follow the DM's bounded, parent-first tree. The first event is the baseline.
+    pub async fn subscribe_roster(&self) -> Result<SubagentWatch> {
+        if !self.stream {
+            return Err(ErrorCode::Unsupported);
+        }
+        let request = Request::SubagentRoster {
+            request_id: String::new(),
+            session_id: self.session_id.clone(),
+            agent_id: self.agent_id.clone(),
+        };
+        match self.request(request, None).await? {
+            Reply::Watch(result) => Ok(result),
             _ => Err(Invalid),
         }
     }
@@ -511,7 +568,7 @@ impl State {
         }
         for (sid, watch) in self
             .watches
-            .extract_if(|_, w| child.is_none_or(|id| id == w.child))
+            .extract_if(|_, w| child.is_none() || child == w.child.as_deref())
         {
             self.retired.insert(sid);
             watch.end(code.clone());
@@ -559,6 +616,7 @@ impl State {
             | Request::SubagentRead { request_id, .. }
             | Request::SubagentTail { request_id, .. }
             | Request::SubagentSubscribe { request_id, .. }
+            | Request::SubagentRoster { request_id, .. }
             | Request::SubagentUnsubscribe { request_id, .. } => *request_id = rid.clone(),
         }
         send(socket, &pending.request).await?;
@@ -695,7 +753,7 @@ impl State {
         match change {
             Err(code @ (Denied | ErrorCode::Revoked)) => {
                 let child = watch.child.clone();
-                self.withdraw(Some(&child), code);
+                self.withdraw(child.as_deref(), code);
             }
             Err(code) => {
                 self.retire(&sid, code);
@@ -788,9 +846,7 @@ impl State {
                 }))
             }
             (
-                Request::SubagentSubscribe {
-                    child_id, after, ..
-                },
+                Request::SubagentSubscribe { .. } | Request::SubagentRoster { .. },
                 Frame::SubagentSubscribed {
                     subscription_id,
                     position,
@@ -804,15 +860,17 @@ impl State {
                 {
                     return Err(Invalid);
                 }
-                if after.as_ref().is_some_and(|p| p != &position) {
+                if matches!(&pending.request, Request::SubagentSubscribe { after: Some(after), .. } if after != &position)
+                {
                     return Err(Resync);
                 }
-                let (events, receiver) = mpsc::channel(1024);
+                let (events, receiver) =
+                    mpsc::channel(if pending.child().is_none() { 8 } else { 1024 });
                 let error = Arc::new(Mutex::new(None));
                 self.watches.insert(
                     subscription_id.clone(),
                     Watch {
-                        child: child_id.clone(),
+                        child: pending.child().map(str::to_owned),
                         position: position.clone(),
                         events,
                         error: error.clone(),

@@ -19,6 +19,7 @@ from .subagent_wire import (
     ListResult,
     ReadResult,
     RequestError,
+    RosterEvent,
     StatusEvent,
     SubagentError,
     Subscribed,
@@ -55,15 +56,17 @@ def _transport_error(exc):
 class SubagentWatch:
     """Connection-local watch. Call observer.unsubscribe(subscription_id) to release."""
 
-    def __init__(self, ack: Subscribed, child: str, transcript: SubagentTranscript | None):
+    def __init__(self, ack: Subscribed, child: str | None, transcript: SubagentTranscript | None):
         self.subscription_id = ack.subscription_id
         self.position = ack.position
         self.child_id = child
         self._transcript = transcript
-        self._events: asyncio.Queue[Event | None] = asyncio.Queue(1024)
+        self._events: asyncio.Queue[Event | RosterEvent | None] = asyncio.Queue(
+            8 if child is None else 1024
+        )
         self._error: ErrorCode | None = None
 
-    async def next_event(self) -> Event:
+    async def next_event(self) -> Event | RosterEvent:
         """Receive a validated change. On withdrawal even queued changes are inaccessible."""
         if self._error:
             raise SubagentError(self._error)
@@ -80,17 +83,18 @@ class SubagentWatch:
             self._events.get_nowait()
         self._events.put_nowait(None)
 
-    def _deliver(self, event: Event):
+    def _deliver(self, event: Event | RosterEvent):
         if self.position == event.position:
             return
         if (
             event.previous_position != self.position
+            or isinstance(event, RosterEvent) != (self.child_id is None)
             or self._events.full()
             or isinstance(event, ItemEvent)
             and event.item.acp.params.session_id != self.child_id
         ):
             raise SubagentError("resync_required")
-        if self._transcript:
+        if self._transcript and not isinstance(event, RosterEvent):
             self._transcript.apply(event.model_copy(deep=True))
         self._events.put_nowait(event)
         self.position = event.position
@@ -126,6 +130,7 @@ class SubagentObserver:
         query = dict(parse_qsl(parts.query))
         query.pop("token", None)
         query["mode"] = "observe"
+        query["subagentStream"] = "1"
         url = urlunsplit(parts._replace(query=urlencode(query)))
         ws = None
         try:
@@ -134,7 +139,8 @@ class SubagentObserver:
             )
             ready = json.loads(await asyncio.wait_for(ws.recv(), 10))
             _check(isinstance(ready, dict) and ready.get("type") == "ready")
-            return cls(ws, session_id, agent_id)
+            version = ready.get("subagentStream")
+            return cls(ws, session_id, agent_id, type(version) is int and version == 1)
         except (SubagentError, asyncio.CancelledError):
             if ws is not None:
                 await ws.close()
@@ -144,7 +150,8 @@ class SubagentObserver:
                 await ws.close()
             raise SubagentError(_transport_error(exc)) from None
 
-    def __init__(self, ws, session_id, agent_id):
+    def __init__(self, ws, session_id, agent_id, stream=False):
+        self._stream = stream
         self._ws = ws
         self._scope = {"sessionId": session_id, "agentId": agent_id}
         self._pending: dict[str, _Pending] = {}
@@ -257,6 +264,12 @@ class SubagentObserver:
             "subagentTail", childId=child_id, runId=run_id, **_page(cursor, limit)
         )
 
+    async def subscribe_roster(self) -> SubagentWatch:
+        """Follow one DM's roster. The first event is its bounded baseline."""
+        if not self._stream:
+            raise SubagentError("unsupported")
+        return await self._request("subagentRoster")
+
     async def subscribe(
         self,
         child_id: str,
@@ -335,7 +348,7 @@ class SubagentObserver:
             await self._ws.close()
 
     async def _dispatch(self, frame):
-        if isinstance(frame, (ItemEvent, StatusEvent, WatchError)):
+        if isinstance(frame, (ItemEvent, StatusEvent, RosterEvent, WatchError)):
             sid = frame.subscription_id
             if sid in self._retired:
                 return
@@ -379,7 +392,7 @@ class SubagentObserver:
         if isinstance(frame, Subscribed):
             sid = frame.subscription_id
             _check(
-                kind == "subagentSubscribe"
+                kind in ("subagentSubscribe", "subagentRoster")
                 and sid not in self._watches
                 and sid not in self._retired
             )

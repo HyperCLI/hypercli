@@ -226,6 +226,33 @@ class _Event(_Record):
     position: Id
 
 
+class Summary(Child):
+    state: Literal["running", "requires_action", "idle", "unknown"]
+    activity: str | None = None
+    stop_reason: Literal["end_turn", "error", "cancelled"] | None = None
+
+
+class RosterEvent(_Event):
+    roster: list[Summary] = Field(max_length=256)
+    coverage: Literal["complete", "partial"]
+    arrival_child_id: Id | None = None
+
+    @model_validator(mode="after")
+    def _tree(self):
+        known = set()
+        for row in self.roster:
+            if row.child_id in known or (row.parent_child_id and row.parent_child_id not in known):
+                raise ValueError
+            if row.stop_reason and row.state != "idle":
+                raise ValueError
+            known.add(row.child_id)
+        if self.arrival_child_id and (
+            self.coverage != "complete" or self.arrival_child_id not in known
+        ):
+            raise ValueError
+        return self
+
+
 class ItemEvent(_Event):
     item: Row
 
@@ -255,6 +282,7 @@ Frame = (
     | Subscribed
     | Unsubscribed
     | Event
+    | RosterEvent
     | RequestError
     | WatchError
 )

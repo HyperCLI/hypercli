@@ -14,7 +14,7 @@ pub struct Cursor(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Position(pub String);
 
-/// Only Subscribe creates a watch. Unsubscribe names a watch on this connection.
+/// Subscribe and Roster create watches. Unsubscribe names a watch on this connection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -53,6 +53,11 @@ pub enum Request {
         cursor: Option<Cursor>,
         #[serde(skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
+    },
+    SubagentRoster {
+        request_id: String,
+        session_id: String,
+        agent_id: String,
     },
     SubagentSubscribe {
         request_id: String,
@@ -116,6 +121,19 @@ pub struct Child {
     pub child_id: String,
     pub parent_child_id: Option<String>,
     pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Summary {
+    pub child_id: String,
+    pub parent_child_id: Option<String>,
+    pub name: Option<String>,
+    pub state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<StopReason>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +215,13 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Change {
+    /// Complete replacement for the visible roster. No child transcript content.
+    Roster {
+        roster: Vec<Summary>,
+        coverage: Coverage,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arrival_child_id: Option<String>,
+    },
     Item {
         item: Row,
     },

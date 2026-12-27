@@ -201,6 +201,7 @@ impl Transcript {
             return Ok(());
         }
         match event.change {
+            Change::Roster { .. } => return Err(Resync),
             Change::Status {
                 current_run_id,
                 status,

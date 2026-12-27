@@ -2,7 +2,7 @@ import { observerSocket } from './session-subscription.js';
 import { SubagentTranscript } from './subagent-transcript.js';
 import {
   SubagentError, subagentFrame, type SubagentEvent, type SubagentListResult,
-  type SubagentReadResult, type SubagentSubscribed, type SubagentTailResult,
+  type SubagentReadResult, type SubagentRosterEvent, type SubagentSubscribed, type SubagentTailResult,
 } from './subagent-wire.js';
 
 export { SubagentError, SubagentTranscript };
@@ -18,8 +18,13 @@ export interface SubagentWatchOptions {
   onError: (error: SubagentError) => void;
 }
 
+export interface SubagentRosterOptions {
+  onEvent: (event: SubagentRosterEvent) => void;
+  onError: (error: SubagentError) => void;
+}
+
 /** One connection per authorized conversation/agent. List, Read and Tail are
- * independent pages. Only Subscribe creates a watch. On loss, reopen explicitly
+ * independent pages. Subscribe and Roster create watches. On loss, reopen explicitly
  * with a fresh Read or a matching retained transcript, never a blind retry.
  */
 export interface SubagentObserver {
@@ -28,15 +33,20 @@ export interface SubagentObserver {
   list(options?: SubagentPageOptions): Promise<SubagentListResult>;
   read(childId: string, options?: SubagentPageOptions): Promise<SubagentReadResult>;
   tail(childId: string, options?: SubagentPageOptions & { runId?: string }): Promise<SubagentTailResult>;
+  /** The first event replaces the visible tree. Older peers return unsupported locally. */
+  subscribeRoster(options: SubagentRosterOptions): Promise<SubagentSubscribed>;
   subscribe(childId: string, options: SubagentWatchOptions): Promise<SubagentSubscribed>;
   unsubscribe(subscriptionId: string): Promise<void>;
   close(): void;
 }
 
 type Frame = ReturnType<typeof subagentFrame>;
-type Reply = Exclude<Frame, SubagentEvent | { type: 'subagentError' }>;
+type Reply = Exclude<Frame, SubagentEvent | SubagentRosterEvent | { type: 'subagentError' }>;
 type Pending = { childId?: string; receive: (reply: Reply) => void; fail: (error: SubagentError) => void };
-type Watch = SubagentWatchOptions & { childId: string; position: string };
+type Watch = { position: string } & (
+  (SubagentWatchOptions & { childId: string }) |
+  (SubagentRosterOptions & { childId?: undefined; transcript?: undefined })
+);
 const invalid = () => new SubagentError('invalid_request');
 const unavailable = () => new SubagentError('unavailable');
 const resync = () => new SubagentError('resync_required');
@@ -58,6 +68,8 @@ export async function connectSubagentObserver(
       !['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.hash) throw invalid();
   const Socket = await observerSocket();
   if (signal?.aborted) throw unavailable();
+  url.searchParams.set('subagentStream', '1');
+  let stream = false;
   let socket: WebSocket;
   try { socket = new Socket(url.toString()); } catch { throw unavailable(); }
   const scope = { sessionId, agentId };
@@ -173,13 +185,18 @@ export async function connectSubagentObserver(
     catch { /* best effort, already retired locally */ }
   }
 
-  function event(frame: SubagentEvent, watch: Watch) {
+  function event(frame: SubagentEvent | SubagentRosterEvent, watch: Watch) {
     if (frame.position === watch.position) return;
     try {
-      if (frame.previousPosition !== watch.position ||
-          ('item' in frame && frame.item.acp.params.sessionId !== watch.childId)) throw resync();
-      watch.transcript?.apply(frame);
-      watch.onEvent(watch.transcript ? structuredClone(frame) : frame);
+      if (frame.previousPosition !== watch.position) throw resync();
+      if ('roster' in frame) {
+        if (watch.childId !== undefined) throw resync();
+        watch.onEvent(frame);
+      } else {
+        if (watch.childId === undefined || ('item' in frame && frame.item.acp.params.sessionId !== watch.childId)) throw resync();
+        watch.transcript?.apply(frame);
+        watch.onEvent(watch.transcript ? structuredClone(frame) : frame);
+      }
       watch.position = frame.position;
     } catch {
       if (!watches.has(frame.subscriptionId)) return;
@@ -223,6 +240,14 @@ export async function connectSubagentObserver(
           return reply;
         });
       },
+      async subscribeRoster({ onEvent, onError }) {
+        if (!stream) throw new SubagentError('unsupported');
+        return request({ type: 'subagentRoster', ...scope }, reply => {
+          if (reply.type !== 'subagentSubscribed' || watches.has(reply.subscriptionId) || retired.has(reply.subscriptionId)) throw invalid();
+          watches.set(reply.subscriptionId, { onEvent, onError, position: reply.position });
+          return reply;
+        });
+      },
       async subscribe(childId, options) {
         const after = options.transcript?.position ?? options.after;
         if (!identifier(childId) || (options.transcript && options.transcript.childId !== childId) ||
@@ -259,6 +284,7 @@ export async function connectSubagentObserver(
       try { raw = JSON.parse(String(data)); } catch { return finish(invalid()); }
       if (!ready) {
         if (raw?.type !== 'ready') return finish(invalid());
+        stream = raw.subagentStream === 1;
         ready = true;
         clearTimeout(deadline);
         resolve(observer);

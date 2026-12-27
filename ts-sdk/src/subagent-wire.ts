@@ -62,10 +62,18 @@ export type SubagentTailResult = Page & {
 export type SubagentEvent = {
   type: 'subagentEvent'; subscriptionId: string; previousPosition: string; position: string;
 } & ({ item: SubagentRow } | { currentRunId: string; status: SubagentRun });
+export type SubagentSummary = {
+  childId: string; parentChildId?: string | null; name?: string | null;
+  state: SubagentRun['state']; activity?: string | null; stopReason?: 'end_turn' | 'error' | 'cancelled' | null;
+};
+export type SubagentRosterEvent = {
+  type: 'subagentEvent'; subscriptionId: string; previousPosition: string; position: string;
+  roster: SubagentSummary[]; coverage: 'complete' | 'partial'; arrivalChildId?: string | null;
+};
 export type SubagentSubscribed = {
   type: 'subagentSubscribed'; requestId: string; subscriptionId: string; position: string;
 };
-type Frame = SubagentListResult | SubagentReadResult | SubagentTailResult | SubagentSubscribed | SubagentEvent |
+type Frame = SubagentListResult | SubagentReadResult | SubagentTailResult | SubagentSubscribed | SubagentEvent | SubagentRosterEvent |
   { type: 'subagentUnsubscribed'; requestId: string; subscriptionId: string } |
   ({ type: 'subagentError'; code: SubagentErrorCode } & ({ requestId: string } | { subscriptionId: string }));
 
@@ -126,13 +134,29 @@ function run(v: unknown, extra: string[] = []) {
     details.every(field => optional(v[field]));
 }
 
+function roster(v: Dict) {
+  if (!Array.isArray(v.roster) || v.roster.length > 256 || !oneOf(v.coverage, 'partial', 'complete')) return false;
+  const known = new Set<string>();
+  for (const child of v.roster) {
+    if (!object(child) || !only(child, 'childId', 'parentChildId', 'name', 'state', 'activity', 'stopReason') ||
+        !id(child.childId) || known.has(child.childId) ||
+        (!absent(child.parentChildId) && (!id(child.parentChildId) || !known.has(child.parentChildId))) ||
+        !optional(child.name) || !optional(child.activity) ||
+        !oneOf(child.state, 'running', 'requires_action', 'idle', 'unknown') ||
+        (!absent(child.stopReason) && (child.state !== 'idle' || !oneOf(child.stopReason, 'end_turn', 'error', 'cancelled')))) return false;
+    known.add(child.childId);
+  }
+  return absent(v.arrivalChildId) || (v.coverage === 'complete' && id(v.arrivalChildId) && known.has(v.arrivalChildId));
+}
+
 const page = ['type', 'requestId', 'nextCursor', 'hasMore'];
 function valid(v: unknown): v is Frame {
   if (!object(v)) return false;
   if (v.type === 'subagentEvent') {
     const keys = ['type', 'subscriptionId', 'previousPosition', 'position'];
     return id(v.subscriptionId) && id(v.previousPosition) && id(v.position) &&
-      ((only(v, ...keys, 'item') && row(v.item)) ||
+      ((only(v, ...keys, 'roster', 'coverage', 'arrivalChildId') && roster(v)) ||
+       (only(v, ...keys, 'item') && row(v.item)) ||
        (only(v, ...keys, 'currentRunId', 'status') && id(v.currentRunId) && run(v.status)));
   }
   if (v.type === 'subagentError') {

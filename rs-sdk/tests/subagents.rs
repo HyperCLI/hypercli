@@ -112,6 +112,7 @@ fn replay(data: &Value) -> Result<(), &'static str> {
             return Err("resync_required");
         }
         match event.change {
+            Change::Roster { .. } => return Err("wrong subscription"),
             Change::Status {
                 current_run_id,
                 status,

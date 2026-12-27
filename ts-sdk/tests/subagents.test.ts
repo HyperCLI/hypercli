@@ -10,13 +10,14 @@ const http = { base: 'https://control.example/prefix/agents', credential: 'fixtu
 const sessions = new SessionsAPI(http);
 const proof = { loginToken: 'signed.in.human' };
 
+let stream = false;
 class Socket extends globalThis.EventTarget {
   readyState = 1;
   sent: Record<string, unknown>[] = [];
   constructor(readonly url: string) {
     super();
     sockets.push(this);
-    queueMicrotask(() => this.receive({ type: 'ready' }));
+    queueMicrotask(() => this.receive({ type: 'ready', ...(stream ? { subagentStream: 1 } : {}) }));
   }
   send(payload: string) { this.sent.push(JSON.parse(payload)); }
   receive(frame: unknown) {
@@ -40,6 +41,7 @@ beforeEach(async () => {
   socket = sockets[0];
 });
 afterEach(() => {
+  stream = false;
   reader?.close();
   sockets.length = 0;
   vi.useRealTimers();
@@ -191,7 +193,7 @@ it('rejects an out-of-scope Tail and refuses to mix historical snapshots', async
 });
 
 it('uses only five product operations and preserves k4 status while merging k5 Tail, live and older pages', async () => {
-  expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=signed.in.human');
+  expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=signed.in.human&subagentStream=1');
   expect(socket.sent).toEqual([]);
   const list = reader.list();
   const read = reader.read('c7');
@@ -606,4 +608,27 @@ it('retains directed endpoints and replaces a newer plan', async () => {
   expect(view.snapshot().items.map(row => row.acp.params.update)).toEqual([
     { ...updates[0], content: [{ type: 'text', text: 'Ready' }, { type: 'text', text: '.' }] }, updates[3],
   ]);
+});
+
+it('negotiates a bounded roster independently from selected history and fences gaps', async () => {
+  const handlers = { onEvent: vi.fn(), onError: vi.fn() };
+  await expect(reader.subscribeRoster(handlers)).rejects.toThrow('unsupported');
+  expect(socket.sent).toHaveLength(0);
+  reader.close();
+  stream = true;
+  reader = await sessions.openSubagentObserver('dm1', 'ivy', proof);
+  socket = sockets.at(-1)!;
+  const watching = reader.subscribeRoster(handlers);
+  expect(socket.sent[0]).toMatchObject({ type: 'subagentRoster', sessionId: 'dm1', agentId: 'ivy' });
+  socket.reply(responses[2]);
+  socket.receive(fixture.roster);
+  await watching;
+  expect(handlers.onEvent).toHaveBeenCalledWith(fixture.roster);
+  socket.receive({ ...fixture.roster, previousPosition: 'missing', position: 'k6' });
+  expect(handlers.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'resync_required' }));
+  expect(socket.sent.at(-1)?.type).toBe('subagentUnsubscribe');
+  for (const roster of [[...fixture.roster.roster].reverse(), [...fixture.roster.roster, ...fixture.roster.roster],
+    [{ ...fixture.roster.roster[0], raw: {} }]]) {
+    expect(() => subagentFrame({ ...fixture.roster, roster })).toThrow('invalid_request');
+  }
 });
