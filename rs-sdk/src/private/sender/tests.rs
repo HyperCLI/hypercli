@@ -3,14 +3,29 @@
 use super::*;
 use crate::private::{aad::IdentityHalf, keys, ops, receiver::ReceiverState, record};
 
-fn home() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+struct SenderHome {
+    _root: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl SenderHome {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn home() -> SenderHome {
+    let root = tempfile::tempdir().unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    dir
+    // On Windows a raw temp directory can inherit a different owner. Let
+    // custody create the sender directory with its native owner-only policy.
+    let path = root.path().join("sender");
+    custody::ensure_private_directory(&path).unwrap();
+    SenderHome { _root: root, path }
 }
 
 #[test]
