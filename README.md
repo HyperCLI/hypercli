@@ -23,9 +23,10 @@ the full method surface.
 
 The agent owner can set [native session import](docs/cli/commands/agents.mdx#native-session-import)
 on create or update. Choose `all` (default), `none`, or `hypercli` for verified
-HyperCLI-created sessions only. Both restricted modes skip native catalog
-discovery. Stored conversations remain available. Omitting the field on
-update keeps the current setting.
+HyperCLI-created sessions only. Non-private sessions remain discoverable in
+every mode. Tightening the policy removes disallowed imported history and its
+search data. Native sessions and live HyperCLI messages remain intact.
+Omitting the field on update keeps the current setting.
 
 | SDK | Create or update option | Returned agent field |
 |---|---|---|
