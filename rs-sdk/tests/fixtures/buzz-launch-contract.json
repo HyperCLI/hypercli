@@ -34,9 +34,7 @@
         ".config/opencode",
         ".local/share/opencode",
         ".local/state/opencode",
-        ".cache/opencode",
-        ".hypercli/skills",
-        ".hypercli/personas"
+        ".cache/opencode"
       ],
       "image": "ghcr.io/hypercli/hypercli-opencode:prod",
       "stock_agent_command": "opencode",
@@ -46,7 +44,7 @@
       "env": {}
     },
     "codex": {
-      "sync_include": [".codex", ".hypercli/skills", ".hypercli/personas"],
+      "sync_include": [".codex"],
       "image": "ghcr.io/hypercli/hypercli-codex:prod",
       "stock_agent_command": "codex",
       "agent_command": "/opt/hypercli/bin/codex",
@@ -55,7 +53,7 @@
       "env": {}
     },
     "claude-code": {
-      "sync_include": [".claude", ".claude.json", ".hypercli/skills", ".hypercli/personas"],
+      "sync_include": [".claude", ".claude.json"],
       "image": "ghcr.io/hypercli/hypercli-claude:prod",
       "stock_agent_command": "claude",
       "agent_command": "/opt/hypercli/bin/claude",
@@ -64,7 +62,7 @@
       "env": {}
     },
     "goose": {
-      "sync_include": [".goose", ".hypercli/skills", ".hypercli/personas"],
+      "sync_include": [".goose"],
       "image": "ghcr.io/hypercli/hypercli-goose:prod",
       "stock_agent_command": "goose",
       "agent_command": "/usr/local/bin/goose",
@@ -73,7 +71,7 @@
       "env": {}
     },
     "pi": {
-      "sync_include": [".pi", ".hypercli/skills", ".hypercli/personas"],
+      "sync_include": [".pi"],
       "image": "ghcr.io/hypercli/hypercli-pi:prod",
       "stock_agent_command": "pi-acp",
       "agent_command": "/opt/hypercli/bin/pi-acp",
@@ -82,7 +80,7 @@
       "env": {}
     },
     "kimi-code": {
-      "sync_include": [".kimi-code", ".hypercli/skills", ".hypercli/personas"],
+      "sync_include": [".kimi-code"],
       "image": "ghcr.io/hypercli/hypercli-kimi-code:prod",
       "stock_agent_command": "kimi",
       "agent_command": "/opt/hypercli/bin/kimi",

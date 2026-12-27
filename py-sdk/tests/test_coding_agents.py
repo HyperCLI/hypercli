@@ -481,8 +481,6 @@ class TestCreateAgentCodingRuntimes:
             ".local/share/opencode",
             ".local/state/opencode",
             ".cache/opencode",
-            ".hypercli/skills",
-            ".hypercli/personas",
         ]
 
     def test_pi_runtime_home_is_runtime_owned_and_caller_env_wins(self, monkeypatch):

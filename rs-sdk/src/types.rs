@@ -58,19 +58,12 @@ impl ManagedRuntime {
                 ".local/share/opencode",
                 ".local/state/opencode",
                 ".cache/opencode",
-                ".hypercli/skills",
-                ".hypercli/personas",
             ]),
-            Self::Codex => Some(&[".codex", ".hypercli/skills", ".hypercli/personas"]),
-            Self::ClaudeCode => Some(&[
-                ".claude",
-                ".claude.json",
-                ".hypercli/skills",
-                ".hypercli/personas",
-            ]),
-            Self::Goose => Some(&[".goose", ".hypercli/skills", ".hypercli/personas"]),
-            Self::KimiCode => Some(&[".kimi-code", ".hypercli/skills", ".hypercli/personas"]),
-            Self::Pi => Some(&[".pi", ".hypercli/skills", ".hypercli/personas"]),
+            Self::Codex => Some(&[".codex"]),
+            Self::ClaudeCode => Some(&[".claude", ".claude.json"]),
+            Self::Goose => Some(&[".goose"]),
+            Self::KimiCode => Some(&[".kimi-code"]),
+            Self::Pi => Some(&[".pi"]),
             Self::Generic
             | Self::Openclaw
             | Self::HermesAgent
@@ -3982,35 +3975,13 @@ mod tests {
                     ".local/share/opencode",
                     ".local/state/opencode",
                     ".cache/opencode",
-                    ".hypercli/skills",
-                    ".hypercli/personas",
                 ],
             ),
-            (
-                ManagedRuntime::Codex,
-                vec![".codex", ".hypercli/skills", ".hypercli/personas"],
-            ),
-            (
-                ManagedRuntime::ClaudeCode,
-                vec![
-                    ".claude",
-                    ".claude.json",
-                    ".hypercli/skills",
-                    ".hypercli/personas",
-                ],
-            ),
-            (
-                ManagedRuntime::Goose,
-                vec![".goose", ".hypercli/skills", ".hypercli/personas"],
-            ),
-            (
-                ManagedRuntime::KimiCode,
-                vec![".kimi-code", ".hypercli/skills", ".hypercli/personas"],
-            ),
-            (
-                ManagedRuntime::Pi,
-                vec![".pi", ".hypercli/skills", ".hypercli/personas"],
-            ),
+            (ManagedRuntime::Codex, vec![".codex"]),
+            (ManagedRuntime::ClaudeCode, vec![".claude", ".claude.json"]),
+            (ManagedRuntime::Goose, vec![".goose"]),
+            (ManagedRuntime::KimiCode, vec![".kimi-code"]),
+            (ManagedRuntime::Pi, vec![".pi"]),
         ] {
             let mut request = CreateDeploymentRequest::new(runtime);
             BuzzLaunchConfig::new("nsec1test", "wss://buzz.example.test")

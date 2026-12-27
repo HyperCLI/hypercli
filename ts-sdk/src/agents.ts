@@ -148,15 +148,13 @@ export const DEFAULT_CODING_AGENT_SYNC_INCLUDES: Readonly<Record<CodingAgentRunt
     '.local/share/opencode',
     '.local/state/opencode',
     '.cache/opencode',
-    '.hypercli/skills',
-    '.hypercli/personas',
   ],
-  codex: ['.codex', '.hypercli/skills', '.hypercli/personas'],
-  'claude-code': ['.claude', '.claude.json', '.hypercli/skills', '.hypercli/personas'],
-  goose: ['.goose', '.hypercli/skills', '.hypercli/personas'],
-  'kimi-code': ['.kimi-code', '.hypercli/skills', '.hypercli/personas'],
+  codex: ['.codex'],
+  'claude-code': ['.claude', '.claude.json'],
+  goose: ['.goose'],
+  'kimi-code': ['.kimi-code'],
   // Native agent state and pi-acp metadata (~/.pi/pi-acp).
-  pi: ['.pi', '.hypercli/skills', '.hypercli/personas'],
+  pi: ['.pi'],
 };
 const BUZZ_RUNTIME_COMMANDS: Record<CodingAgentRuntime, {
   command: string;
