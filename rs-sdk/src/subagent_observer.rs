@@ -231,15 +231,12 @@ impl SubagentObserver {
         base: &str,
         session: &str,
         agent: &str,
-        proof: &SecretString,
+        credential: &SecretString,
     ) -> Result<Self> {
         id(session)?;
         id(agent)?;
-        let token = proof.expose_secret();
-        if token.split('.').count() != 3
-            || token.split('.').any(str::is_empty)
-            || token.chars().any(char::is_whitespace)
-        {
+        let token = credential.expose_secret();
+        if token.is_empty() || token.chars().any(char::is_whitespace) {
             return Err(Denied);
         }
         let mut url = crate::agents_ws_url_from_product_base(base).map_err(|_| Invalid)?;

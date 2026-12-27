@@ -18,10 +18,14 @@ fn fixture() -> Value {
 }
 
 async fn peer(listener: TcpListener) -> WebSocketStream<TcpStream> {
+    authenticated_peer(listener, "signed.in.human").await
+}
+
+async fn authenticated_peer(listener: TcpListener, token: &str) -> WebSocketStream<TcpStream> {
     let (stream, _) = listener.accept().await.unwrap();
     let mut socket = accept_hdr_async(stream, |req: &Handshake, resp: Response| {
         assert_eq!(req.uri().to_string(), "/ws?mode=observe");
-        assert_eq!(req.headers()["authorization"], "Bearer signed.in.human");
+        assert_eq!(req.headers()["authorization"], format!("Bearer {token}"));
         Ok(resp)
     })
     .await
@@ -71,6 +75,38 @@ fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
     })
     .unwrap();
     rt.block_on(test(&api, listener));
+}
+
+#[test]
+fn observer_uses_configured_or_explicit_api_key() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = authenticated_peer(listener, "product-key").await;
+            reply(&mut socket, 0).await;
+        });
+        let reader = api
+            .sessions()
+            .subagent_observer("dm1", "ivy")
+            .await
+            .unwrap();
+        assert!(!reader.list(None, None).await.unwrap().items.is_empty());
+        reader.close().await;
+        task.await.unwrap();
+    });
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut socket = authenticated_peer(listener, "explicit-key").await;
+            reply(&mut socket, 0).await;
+        });
+        let reader = api
+            .sessions()
+            .open_subagent_observer("dm1", "ivy", &SecretString::from("explicit-key"))
+            .await
+            .unwrap();
+        assert!(!reader.list(None, None).await.unwrap().items.is_empty());
+        reader.close().await;
+        task.await.unwrap();
+    });
 }
 
 #[test]
@@ -171,11 +207,11 @@ fn revoked_watch_fences_queued_changes_and_late_tail() {
 }
 
 #[test]
-fn key_alone_is_rejected_and_legacy_refusal_is_unsupported() {
+fn empty_credential_is_rejected_and_legacy_refusal_is_unsupported() {
     with_client(async |api, listener| {
         assert!(matches!(
             api.sessions()
-                .open_subagent_observer("dm1", "ivy", &SecretString::from("product-key"))
+                .open_subagent_observer("dm1", "ivy", &SecretString::from(""))
                 .await,
             Err(ErrorCode::Denied)
         ));

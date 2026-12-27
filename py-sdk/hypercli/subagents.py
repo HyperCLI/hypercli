@@ -111,8 +111,7 @@ class SubagentObserver:
         _check(_identifier(session_id) and _identifier(agent_id))
         if (
             not isinstance(login_token, str)
-            or len(login_token.split(".")) != 3
-            or not all(login_token.split("."))
+            or not login_token
             or any(c.isspace() for c in login_token)
         ):
             raise SubagentError("denied")

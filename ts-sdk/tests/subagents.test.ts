@@ -66,24 +66,25 @@ it('does not send observer commands to a configured ACP endpoint', async () => {
   expect(sockets).toHaveLength(1);
 });
 
-it('requires a separate login proof before dialing even if ordinary credentials are present', async () => {
-  await expect(Reflect.apply(sessions.openSubagentObserver, sessions, ['dm1', 'ivy'])).rejects.toThrow('denied');
-  for (const loginToken of ['', 'machine', 'x..y', 'a.b.c.d', 'a. b.c', 'a.b.c\n']) {
+it('rejects empty or malformed credentials without substituting another credential', async () => {
+  for (const loginToken of ['', 'a. b.c', 'a.b.c\n']) {
     await expect(sessions.openSubagentObserver('dm1', 'ivy', { loginToken })).rejects.toThrow('denied');
   }
   expect(sockets).toHaveLength(1);
 });
 
-it('uses only the supplied sign-in on both Node and browser observers, leaving ordinary auth alone', async () => {
+it('uses the session credential by default and respects explicit credentials on Node and browser', async () => {
   const options = { apiUrl: 'https://control.example', agentsApiBaseUrl: http.base, agentApiKey: 'agent-key' };
   const node = new HyperCLI({ ...options, apiKey: 'machine', agentsWsUrl: 'wss://control.example/prefix/ws?token=stale' });
   const browser = new BrowserHyperCLI({ ...options, token: 'browser' });
   for (const [client, normal] of [[node, 'machine'], [browser, 'agent-key']] as const) {
-    const observer = await client.sessions.openSubagentObserver('dm1', 'ivy', proof);
-    const url = new URL(sockets[sockets.length - 1].url);
-    expect(url.searchParams.getAll('token')).toEqual([proof.loginToken]);
-    expect(url.searchParams.get('mode')).toBe('observe');
-    observer.close();
+    for (const options of [undefined, { signal: new AbortController().signal }, proof, { loginToken: 'explicit-key' }]) {
+      const observer = await client.sessions.openSubagentObserver('dm1', 'ivy', options);
+      const url = new URL(sockets[sockets.length - 1].url);
+      expect(url.searchParams.getAll('token')).toEqual([options?.loginToken ?? normal]);
+      expect(url.searchParams.get('mode')).toBe('observe');
+      observer.close();
+    }
     const controller = new AbortController();
     const sub = client.sessions.subscribe('dm1', vi.fn(), { signal: controller.signal });
     await vi.waitFor(() => expect(sockets.at(-1)?.sent[0]?.type).toBe('sessionSubscribe'));

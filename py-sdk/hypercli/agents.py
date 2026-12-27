@@ -4500,10 +4500,11 @@ class Deployments:
         ))
 
     async def open_subagent_observer(
-        self, session_id: str, agent_id: str, *, login_token: str,
+        self, session_id: str, agent_id: str, *, login_token: str | None = None,
     ) -> SubagentObserver:
-        """Use an explicit human sign-in JWT. Backend also verifies current access."""
-        return await SubagentObserver.connect(self._agents_ws_url, session_id, agent_id, login_token)
+        """Use the session credential unless an explicit API key or JWT is supplied."""
+        credential = self._api_key if login_token is None else login_token
+        return await SubagentObserver.connect(self._agents_ws_url, session_id, agent_id, credential)
 
     async def subscribe_session(
         self, session_id: str, handler: Callable[[SessionMessageEvent], Any], *,

@@ -89,10 +89,35 @@ async def test_isolated_observer_and_replay():
 
 
 @pytest.mark.asyncio
-async def test_key_only_and_wrong_endpoint_never_dial():
+@pytest.mark.parametrize(
+    "configured,override", [("agent-key", None), ("signed.in.user", None), ("agent-key", "other-key")]
+)
+async def test_observer_uses_session_credential_or_explicit_override(configured, override):
+    async def peer(ws):
+        assert ws.request.path == "/ws?mode=observe"
+        assert ws.request.headers["Authorization"] == f"Bearer {override or configured}"
+        await ws.send(json.dumps({"type": "ready"}))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        api = HyperCLI(
+            api_key="product",
+            agent_api_key=configured,
+            agents_ws_url=f"ws://127.0.0.1:{port}/ws?token=stale",
+        )
+        options = {} if override is None else {"login_token": override}
+        async with await api.deployments.open_subagent_observer("dm1", "ivy", **options) as observer:
+            assert (await observer.list()).items
+
+
+@pytest.mark.asyncio
+async def test_empty_credential_and_wrong_endpoint_never_dial():
     api = HyperCLI(api_key="signed.in.human", agents_ws_url="ws://127.0.0.1:1/ws/acp")
-    with pytest.raises(SubagentError, match="denied"):
-        await api.deployments.open_subagent_observer("dm1", "ivy", login_token="product-key")
+    for token in ("", "a b", "a\nb"):
+        with pytest.raises(SubagentError, match="denied"):
+            await api.deployments.open_subagent_observer("dm1", "ivy", login_token=token)
     with pytest.raises(SubagentError, match="invalid_request"):
         await api.deployments.open_subagent_observer("dm1", "ivy", login_token="signed.in.human")
 

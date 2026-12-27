@@ -1418,10 +1418,10 @@ export class SessionsAPI {
     return url;
   }
 
-  /** Backend verifies the supplied human sign-in JWT and current access independently of the client's API key. */
-  async openSubagentObserver(sessionId: string, agentId: string, options: { loginToken: string; signal?: AbortSignal }): Promise<SubagentObserver> {
-    const token = options?.loginToken;
-    if (typeof token !== 'string' || !/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(token)) throw new SubagentError('denied');
+  /** Use the session credential unless an explicit API key or JWT is supplied. */
+  async openSubagentObserver(sessionId: string, agentId: string, options: { loginToken?: string; signal?: AbortSignal } = {}): Promise<SubagentObserver> {
+    const token = options.loginToken === undefined ? this.http.credential : options.loginToken;
+    if (typeof token !== 'string' || !token || /\s/.test(token)) throw new SubagentError('denied');
     return connectSubagentObserver(this.observerUrl(token), sessionId, agentId, options.signal);
   }
 

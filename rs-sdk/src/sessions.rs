@@ -382,19 +382,28 @@ impl HyperCliClient {
 }
 
 impl SessionsClient<'_> {
-    /// Dedicated product socket. Backend verifies this human sign-in JWT and
-    /// current access independently. The client's API key is never substituted.
+    /// Observe an owned DM with the same credential as session reads.
+    pub async fn subagent_observer(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+    ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
+        self.open_subagent_observer(session_id, agent_id, &self.client.api_key)
+            .await
+    }
+
+    /// Open a dedicated product socket using an explicit API key or JWT.
     pub async fn open_subagent_observer(
         &self,
         session_id: &str,
         agent_id: &str,
-        login_token: &secrecy::SecretString,
+        credential: &secrecy::SecretString,
     ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
         crate::SubagentObserver::connect(
             self.client.api_base.as_str(),
             session_id,
             agent_id,
-            login_token,
+            credential,
         )
         .await
     }
