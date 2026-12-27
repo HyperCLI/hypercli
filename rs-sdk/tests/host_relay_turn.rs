@@ -42,6 +42,14 @@ async fn packaged_helper_connect_exec_and_revocation() {
         .expect("helper disconnect timed out");
 }
 
+async fn assert_forward_closed(forward: Forward) {
+    // Join the task that owns this listener. Another listener can reuse its address immediately.
+    assert!(matches!(
+        forward.closed().await,
+        Err(HostError::Transport(_))
+    ));
+}
+
 async fn assert_stream_closed(socket: &mut TcpStream) {
     // Closing a live socket can deliver FIN or reset, depending on the OS.
     match timeout(Duration::from_secs(2), socket.read(&mut [0]))
@@ -118,18 +126,15 @@ async fn disconnect(helper: bool) {
     // Drop the control owner while all publication handles are still live.
     // No withdraw frame, remote PID inspection, or acknowledgement.
     drop(owner);
-    let old_address = forward.address;
-    assert!(matches!(
-        forward.closed().await,
-        Err(HostError::Transport(_))
-    ));
+    let old_id = forward.id;
+    assert_forward_closed(forward).await;
     assert!(matches!(
         exec.await.unwrap(),
         Err(HostError::Transport(_)) | Ok(ExecResult::Failed(ExecFailure::Unknown {}))
     ));
     assert_stream_closed(&mut witness).await;
     assert_stream_closed(&mut local).await;
-    assert!(TcpStream::connect(old_address).await.is_err());
+    assert_stream_closed(&mut peer).await;
     assert!(matches!(
         rt.connect(req.clone()).await,
         Err(HostError::Unavailable)
@@ -147,8 +152,8 @@ async fn disconnect(helper: bool) {
         .publish(agent, Resource::Connect { port })
         .await
         .unwrap();
-    assert!(TcpStream::connect(old_address).await.is_err());
     let new_forward = rt.connect(req).await.unwrap();
+    assert_ne!(new_forward.id, old_id);
     let mut local = TcpStream::connect(new_forward.address).await.unwrap();
     let (mut peer, _) = service.accept().await.unwrap();
     peer.write_all(b"N").await.unwrap();
@@ -301,21 +306,21 @@ sys.exit(7)"#;
     local.write_all(b"X").await.unwrap();
     assert_eq!(peer.read_u8().await.unwrap(), b'X');
     tcp_offer.close().await.unwrap();
-    let address = forward.address;
-    let _ = forward.closed().await;
+    assert_forward_closed(forward).await;
     assert_stream_closed(&mut peer).await;
     assert_stream_closed(&mut local).await;
-    assert!(TcpStream::connect(address).await.is_err());
     assert!(matches!(
         intended.connect(req.clone()).await,
         Err(HostError::Unavailable)
     ));
     let idle_offer = owner.publish(agent, port_resource.clone()).await.unwrap();
     let idle_listener = intended.connect(req.clone()).await.unwrap();
-    let address = idle_listener.address;
     idle_offer.close().await.unwrap();
-    let _ = idle_listener.closed().await;
-    assert!(TcpStream::connect(address).await.is_err());
+    assert_forward_closed(idle_listener).await;
+    assert!(matches!(
+        intended.connect(req.clone()).await,
+        Err(HostError::Unavailable)
+    ));
 
     // A claim consumes its offer even if the requested local port is busy.
     // Compare the platform's bind error: the SDK must never substitute another port.
