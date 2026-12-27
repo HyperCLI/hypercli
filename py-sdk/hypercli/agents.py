@@ -206,6 +206,7 @@ class GrantPeriod(TypedDict):
 
 
 AGENTS_API_PREFIX = "/deployments"
+# Public production aliases for callers that explicitly choose a pin.
 DEFAULT_OPENCLAW_IMAGE = "ghcr.io/hypercli/hypercli-openclaw:prod"
 DEFAULT_HERMES_AGENT_IMAGE = "ghcr.io/hypercli/hypercli-hermes:prod"
 DEFAULT_OPENCODE_IMAGE = "ghcr.io/hypercli/hypercli-opencode:prod"
@@ -801,9 +802,8 @@ def _normalize_docker_launch(docker: dict | None) -> dict | None:
     return {"volumes": list(volumes)}
 
 
-def _apply_managed_launch_defaults(launch: dict, image: str, agent_command: tuple[str, ...]) -> None:
+def _apply_process_defaults(launch: dict, agent_command: tuple[str, ...]) -> None:
     if launch["executor"] != "process":
-        launch["image"] = launch["image"] or image
         return
     if launch["image"] is not None:
         raise ValueError("image requires the docker executor")
@@ -3155,7 +3155,8 @@ class Deployments:
     ) -> Agent:
         """Create a managed agent for a runtime in one call.
 
-        ``runtime`` selects the per-runtime launch defaults (image, sync root
+        Backend selects the managed container image unless ``image`` is supplied.
+        ``runtime`` selects the remaining launch defaults (sync root
         and include/exclude presets, uid/gid, env presets, routes, boot
         command) from the SDK's data tables; the folded options read the knobs
         each runtime family understands and ignore the rest. ``create()``
@@ -3167,8 +3168,7 @@ class Deployments:
 
         - ``openclaw_acp``: OpenClaw ACP launch
           with cron and memory defaults.
-        - ``hermes_acp``: Hermes ACP launch with the hermes
-          image, sync-root, and cron defaults.
+        - ``hermes_acp``: Hermes ACP launch with sync-root and cron defaults.
         - ``buzz-agent``/``opencode``/``codex``/``claude-code``/``goose``/
           ``kimi-code``/``pi``: the shared ACP coding-agent launch contract.
 
@@ -3252,7 +3252,7 @@ class Deployments:
         }
         if launch["routes"] is None:
             launch["routes"] = {}
-        _apply_managed_launch_defaults(launch, DEFAULT_OPENCLAW_IMAGE, ("openclaw", "acp"))
+        _apply_process_defaults(launch, ("openclaw", "acp"))
         if launch["sync_root"] is None:
             launch["sync_root"] = DEFAULT_CODING_AGENT_SYNC_ROOT
         # An explicit None include/exclude opts out of the default into
@@ -3268,7 +3268,7 @@ class Deployments:
             # are image-owned; caller env is the only per-launch override.
             **dict(launch["env"] or {}),
         }
-        _apply_managed_launch_defaults(launch, DEFAULT_HERMES_AGENT_IMAGE, ("hermes-acp",))
+        _apply_process_defaults(launch, ("hermes-acp",))
         if launch["sync_root"] is None:
             launch["sync_root"] = DEFAULT_HERMES_AGENT_SYNC_ROOT
         if launch["sync_include"] is _UNSET and launch["sync_exclude"] is _UNSET and DEFAULT_HERMES_AGENT_SYNC_EXCLUDE:
@@ -3316,9 +3316,7 @@ class Deployments:
         launch["env"] = effective_env
         launch["secrets"] = effective_secrets
         launch["routes"] = {} if launch["routes"] is None else launch["routes"]
-        _apply_managed_launch_defaults(
-            launch, DEFAULT_CODING_AGENT_IMAGES[runtime], RuntimeAuthClient._COMMANDS[runtime]["agent"]
-        )
+        _apply_process_defaults(launch, RuntimeAuthClient._COMMANDS[runtime]["agent"])
         launch["command"] = (
             list(launch["command"])
             if launch["command"] is not None

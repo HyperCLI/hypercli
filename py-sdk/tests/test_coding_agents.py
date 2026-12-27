@@ -16,7 +16,6 @@ from hypercli.agents import (
     DEFAULT_CODING_AGENT_IMAGES,
     DEFAULT_CODEX_IMAGE,
     DEFAULT_GOOSE_IMAGE,
-    DEFAULT_HERMES_AGENT_IMAGE,
     DEFAULT_KIMI_CODE_IMAGE,
     DEFAULT_OPENCLAW_IMAGE,
     DEFAULT_OPENCLAW_SYNC_EXCLUDE,
@@ -436,8 +435,16 @@ def test_managed_docker_keeps_hosted_defaults(monkeypatch, runtime):
     deployments.create_agent(runtime)
     deployments.create_agent(runtime, executor="docker", runner={"tags": ["local"]})
     hosted, docker = (body for _, body in posts)
-    assert docker["image"] == hosted["image"]
+    assert "image" not in docker and "image" not in hosted
     assert docker.get("command") == hosted.get("command")
+
+
+@pytest.mark.parametrize("runtime", _PROCESS_RUNTIMES)
+def test_managed_create_keeps_explicit_image(monkeypatch, runtime):
+    deployments, posts = _capture_create(monkeypatch, runtime)
+    for pin in (DEFAULT_OPENCLAW_IMAGE, "registry.example.test/custom:release"):
+        deployments.create_agent(runtime, image=pin)
+        assert posts[-1][1]["image"] == pin
 
 
 class TestCreateAgentCodingRuntimes:
@@ -458,7 +465,7 @@ class TestCreateAgentCodingRuntimes:
         assert posts[0][0] == "/deployments"
         body = posts[0][1]
         assert body["runtime"] == runtime
-        assert body["image"] == DEFAULT_CODING_AGENT_IMAGES[runtime]
+        assert "image" not in body
         assert body["command"] == ["/usr/local/bin/hyper-acp"]
         assert body["sync_root"] == "/home/node"
         assert body["sync_uid"] == 1000
@@ -652,7 +659,7 @@ class TestCreateAgentOpenClawRuntimes:
         assert type(agent) is Agent
         body = posts[0][1]
         assert body["runtime"] == "openclaw_acp"
-        assert body["image"] == DEFAULT_OPENCLAW_IMAGE
+        assert "image" not in body
         assert body["sync_root"] == "/home/node"
         assert body["routes"] == {}
         assert "config" not in body
@@ -681,7 +688,7 @@ class TestCreateAgentOpenClawRuntimes:
         )
 
         body = posts[0][1]
-        assert body["image"] == DEFAULT_OPENCLAW_IMAGE
+        assert "image" not in body
         assert body["env"]["HYPER_DESKTOP_ENABLED"] == "1"
         assert body["routes"] == {"desktop": {"port": 3000, "auth": True, "prefix": "desktop"}}
 
@@ -775,7 +782,7 @@ class TestCreateAgentHermesRuntimes:
         assert type(agent) is Agent
         body = posts[0][1]
         assert body["runtime"] == "hermes_acp"
-        assert body["image"] == DEFAULT_HERMES_AGENT_IMAGE
+        assert "image" not in body
         assert body["sync_root"] == "/home/hermes"
         assert body["sync_uid"] == 10000
         assert body["sync_gid"] == 10000

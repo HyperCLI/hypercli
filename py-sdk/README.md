@@ -158,11 +158,10 @@ File paths are relative to `sync_root`, and
 `files_list("")` lists the complete root, including dot-directories.
 `build_openclaw_desktop_route()` builds the protected `desktop` route for pro
 launches; there is no public `openclaw` gateway route (the pod gateway binds
-loopback with auth mode `none` as an ACP hop only). The canonical images are
-`ghcr.io/hypercli/hypercli-openclaw:prod` for regular OpenClaw and
-the same image for desktop-enabled OpenClaw — pass
-the image, `sync_root`, and exclusion choices explicitly in the launch config.
-`create_agent` instead injects the runtime-specific include defaults documented in
+loopback with auth mode `none` as an ACP hop only). Backend selects the managed container image for
+regular and desktop-enabled OpenClaw. Supply `image` only for an explicit
+override. See [runtime images](../docs/agents/images.mdx).
+`create_agent` injects the runtime-specific include defaults documented in
 [`coding-runtimes.mdx`](../docs/agents/coding-runtimes.mdx); pass an explicit
 nullable policy at create time to select the whole root.
 `build_openclaw_trusted_proxies_env([...])` builds the comma-separated
