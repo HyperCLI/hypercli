@@ -44,7 +44,8 @@ export function parseGoalCommand(text: string): GoalCommand | undefined {
 
 /** A clear or pause need not open the private envelope. */
 export async function goalChange(current: SessionGoal, command: GoalCommand,
-  seal: (objective: string) => Promise<Exclude<SessionObjective, string>>) {
+  seal: (objective: string) => Promise<Exclude<SessionObjective, string>>,
+  open?: (record: Exclude<SessionObjective, string>) => string | Promise<string>) {
   if (command.action === 'show') return;
   if (!current.canEdit) throw new Error('Only the DM owner or a Room owner or admin can change this goal.');
   if (command.action === 'clear' || command.action === 'stop') return { goal: null, active: false };
@@ -52,5 +53,10 @@ export async function goalChange(current: SessionGoal, command: GoalCommand,
     goal: current.private ? await seal(command.objective) : command.objective, active: true,
   };
   if (current.goal === null) throw new Error('Set a goal first.');
+  if (command.action === 'resume' && current.private) {
+    if (!open || typeof current.goal === 'string' || !await open(current.goal)) {
+      throw new Error('Verify the private goal before resuming.');
+    }
+  }
   return { goal: current.goal, active: command.action === 'resume' };
 }

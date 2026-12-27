@@ -618,6 +618,21 @@ impl SessionsClient<'_> {
         )).await
     }
 
+    /// Apply a control only if the observed objective and active flag are unchanged.
+    pub async fn set_session_goal_if_current(
+        &self,
+        expected: &SessionGoal,
+        goal: Option<&SessionObjective>,
+        active: bool,
+    ) -> Result<SessionGoal, HyperCliError> {
+        Self::read(self.request(Method::PUT, &[&expected.session_id, "goal"])?.json(
+            &serde_json::json!({
+                "goal": goal, "goal_active": active,
+                "expected": {"goal": expected.goal, "goal_active": expected.goal_active},
+            }),
+        )).await
+    }
+
     /// Detail reads best-effort advance the caller's user read receipt to the head.
     pub async fn get_session(&self, session_id: &str) -> Result<SessionRecord, HyperCliError> {
         Self::read(self.request(Method::GET, &[session_id])?).await

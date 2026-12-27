@@ -4568,10 +4568,14 @@ class Deployments:
         return SessionGoal.from_dict(self._get(f"/sessions/{quote(session_id, safe='')}/goal"))
 
     def set_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
-                         *, active: bool | None = None) -> SessionGoal:
-        """Set, pause, resume, or pass None to clear the shared goal."""
-        return SessionGoal.from_dict(self._put(f"/sessions/{quote(session_id, safe='')}/goal",
-            {"goal": goal, "goal_active": goal is not None if active is None else active}))
+                         *, active: bool | None = None, expected: SessionGoal | None = None) -> SessionGoal:
+        """Pass the last read state as expected for conditional pause, resume or clear."""
+        body = {"goal": goal, "goal_active": goal is not None if active is None else active}
+        if expected is not None:
+            if expected.session_id != session_id:
+                raise ValueError("Goal belongs to another conversation")
+            body["expected"] = {"goal": expected.goal, "goal_active": expected.goal_active}
+        return SessionGoal.from_dict(self._put(f"/sessions/{quote(session_id, safe='')}/goal", body))
 
     def get_session(self, platform_session_id: str) -> SessionRecord:
         """Read stored metadata by platform session ID, never a runtime/leg ID.

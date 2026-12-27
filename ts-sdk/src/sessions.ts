@@ -1489,10 +1489,13 @@ export class SessionsAPI {
     return sessionGoalFromWire(id, await this.http.get(`/sessions/${encodeURIComponent(id)}/goal`));
   }
 
-  async setSessionGoal(id: string, goal: SessionObjective | null, active = goal !== null): Promise<SessionGoal> {
+  async setSessionGoal(id: string, goal: SessionObjective | null, active = goal !== null,
+    expected?: SessionGoal): Promise<SessionGoal> {
+    if (expected && expected.sessionId !== id) throw new Error('Goal belongs to another conversation');
     if (!this.http.put) throw new Error('Goal changes require a writable HTTP client');
     return sessionGoalFromWire(id, await this.http.put(`/sessions/${encodeURIComponent(id)}/goal`,
-      { goal, goal_active: active }));
+      { goal, goal_active: active,
+        ...(expected && { expected: { goal: expected.goal, goal_active: expected.goalActive } }) }));
   }
 
   /** Set only the exact Room leg read in session detail. A 503 can follow persistence. */

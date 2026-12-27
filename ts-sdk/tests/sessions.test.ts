@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { HyperCLI, APIError, parseGoalCommand, type AcpSessionRecord } from '../src/index.js';
+import { HyperCLI, APIError, goalChange, parseGoalCommand, type AcpSessionRecord } from '../src/index.js';
 import { SessionsAPI, artifactRevisionFromSessionEvent, type AcpSessionState, type ArtifactResolutionRequest, type SessionDiscoveryStatus, type SessionImportOutcome, type SessionMessageEvent } from '../src/sessions.js';
 import { Deployments } from '../src/agents.js';
 import { HTTPClient } from '../src/http.js';
@@ -701,6 +701,19 @@ describe('session observer loopback', () => {
     expect(parseGoalCommand('/goal Check 文  \n')).toEqual({ action: 'set', objective: 'Check 文' });
   });
 
+  it('requires a current private verification before resume and leaves pause and clear available', async () => {
+    const goal = { leg: { v: 2 as const, epoch: 1, sender: 'kid', n: 'nonce', idx: 1 }, ciphertext: 'record' };
+    const state = { sessionId: 's', goal, goalActive: false, canEdit: true, private: true, stale: false };
+    const resume = { action: 'resume' } as const;
+    const verify = vi.fn().mockRejectedValueOnce(new Error('invalid')).mockResolvedValue('work');
+    await expect(goalChange(state, resume, vi.fn())).rejects.toThrow();
+    await expect(goalChange(state, resume, vi.fn(), verify)).rejects.toThrow('invalid');
+    await expect(goalChange(state, resume, vi.fn(), verify)).resolves.toEqual({ goal, active: true });
+    expect(verify).toHaveBeenCalledWith(goal);
+    await expect(goalChange(state, { action: 'pause' }, vi.fn())).resolves.toEqual({ goal, active: false });
+    await expect(goalChange(state, { action: 'clear' }, vi.fn())).resolves.toEqual({ goal: null, active: false });
+  });
+
   it('reads and writes the conversation objective separately from history', async () => {
     const state = { sessionId: 's', goal: 'build', goalActive: true, canEdit: true, private: false, stale: false };
     const get = vi.fn().mockResolvedValue(state);
@@ -710,6 +723,11 @@ describe('session observer loopback', () => {
     expect(get).toHaveBeenCalledWith('/sessions/s/goal');
     expect((await api.setSessionGoal('s', null)).goal).toBeNull();
     expect(put).toHaveBeenCalledWith('/sessions/s/goal', { goal: null, goal_active: false });
+    await api.setSessionGoal('s', null, false, state);
+    expect(put).toHaveBeenLastCalledWith('/sessions/s/goal', {
+      goal: null, goal_active: false, expected: { goal: 'build', goal_active: true },
+    });
+    await expect(api.setSessionGoal('other', null, false, state)).rejects.toThrow();
   });
 
   it.each([true, false])('delivers only negotiated same-session goals (enabled %s)', async enabled => {

@@ -35,8 +35,12 @@ def test_session_goal_read_pause_and_clear(monkeypatch):
     api._get.assert_called_once_with("/sessions/s/goal")
     assert not api.set_session_goal("s", "build", active=False).goal_active
     api._put.assert_called_once_with("/sessions/s/goal", {"goal": "build", "goal_active": False})
-    assert api.set_session_goal("s", None).goal is None
-    api._put.assert_called_with("/sessions/s/goal", {"goal": None, "goal_active": False})
+    expected = SessionGoal("s", "build", False, False, False, True)
+    with pytest.raises(ValueError):
+        api.set_session_goal("other", None, expected=expected)
+    assert api.set_session_goal("s", None, expected=expected).goal is None
+    api._put.assert_called_with("/sessions/s/goal", {"goal": None, "goal_active": False,
+        "expected": {"goal": "build", "goal_active": False}})
 
 
 def test_shared_session_context_dtos(monkeypatch):
