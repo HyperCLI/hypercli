@@ -1,6 +1,7 @@
 import type { KeychainKeybag } from '../keychain.js';
 import type { EncryptedSessionAttachment, SessionAttachment } from '../acp.js';
 import type { AcpSessionMessage, AcpSessionMessagePage } from '../sessions.js';
+import { validActivityTimestamp } from '../session-subscription.js';
 import { validAgentBinding } from './agent-binding.js';
 import { b64decode, hexToBytes } from './b64.js';
 import { confirmEpochKey, UnrecognizedWrapError, unwrapSessionKey, verifyStanza } from './bag.js';
@@ -31,6 +32,16 @@ export interface HistoryPage extends AcpSessionMessagePage {
 type ObjectRow = Record<string, unknown>;
 function object(value: unknown): value is ObjectRow {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Only bare activity stamps may carry session info outside the encrypted leg. */
+export function privateBookkeeping(update: unknown): boolean {
+  if (!object(update) || 'enc' in update) return false;
+  if (update.sessionUpdate !== 'session_info_update') {
+    return update.sessionUpdate === 'config_option_update' || update.sessionUpdate === 'current_mode_update';
+  }
+  return Object.keys(update).length === 2 && typeof update.updatedAt === 'string' &&
+    !update.updatedAt.startsWith('0000') && validActivityTimestamp(update.updatedAt);
 }
 
 /** A missing legacy session marker must not hide an encrypted frame. */
@@ -235,11 +246,8 @@ export function openHistoryPage(page: AcpSessionMessagePage, context: HistoryCon
       const frame = row.acp;
       if (!object(frame._meta) || !(LEG_META_KEY in frame._meta)) {
         const update = object(frame.params) && object(frame.params.update) ? frame.params.update : {};
-        const bookkeeping = update.sessionUpdate === 'config_option_update' ||
-          update.sessionUpdate === 'current_mode_update' ||
-          (update.sessionUpdate === 'session_info_update' && update.title == null);
         if (hasPrivateCarriage(frame) || frame.type === 'user_message' || frame.type === 'attachment' ||
-            (frame.type === 'session/update' && !bookkeeping)) throw new Error('Missing private message leg');
+            (frame.type === 'session/update' && !privateBookkeeping(update))) throw new Error('Missing private message leg');
         return row;
       }
       const leg = legRecord(frame._meta[LEG_META_KEY]);

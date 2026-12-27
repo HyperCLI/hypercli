@@ -9,6 +9,28 @@ use super::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
+/// The only plaintext private updates are mode, configuration and bare activity.
+/// Check the exact shape before parsing the timestamp. Native metadata is content.
+pub fn is_bookkeeping_update(update: &Value) -> bool {
+    if update.get("enc").is_some() {
+        return false;
+    }
+    match update["sessionUpdate"].as_str() {
+        Some("config_option_update" | "current_mode_update") => true,
+        Some("session_info_update") if update.as_object().is_some_and(|o| o.len() == 2) => {
+            update["updatedAt"].as_str().is_some_and(|stamp| {
+                // Chrono also permits year zero, leap seconds, spaces and Unicode minus.
+                stamp.is_ascii()
+                    && !stamp.starts_with("0000")
+                    && matches!(stamp.get(10..11), Some("T" | "t"))
+                    && stamp.get(17..19) != Some("60")
+                    && chrono::DateTime::parse_from_rfc3339(stamp).is_ok()
+            })
+        }
+        _ => false,
+    }
+}
+
 pub struct Reader<'a> {
     key: &'a EpochKey,
     context: &'a SessionContext,
@@ -115,15 +137,10 @@ impl<'a> Reader<'a> {
         let user = frame["type"] == "user_message";
         let attachment = frame["type"] == "attachment";
         let Some(meta) = frame["_meta"].get(LEG_META_KEY) else {
-            let bookkeeping = matches!(
-                update["sessionUpdate"].as_str(),
-                Some("config_option_update" | "current_mode_update")
-            ) || (update["sessionUpdate"] == "session_info_update"
-                && update["title"].is_null());
             if user
                 || attachment
                 || frame.get("enc").is_some()
-                || (frame["type"] == "session/update" && !bookkeeping)
+                || (frame["type"] == "session/update" && !is_bookkeeping_update(update))
                 || update.get("enc").is_some()
                 || params["_meta"].get(LEG_META_KEY).is_some()
             {

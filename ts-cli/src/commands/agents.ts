@@ -2015,7 +2015,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
                 process.stderr.write(`Private update: ${!opened.signed ? 'unsigned' : opened.sender?.revoked ? 'verified-revoked' : 'verified'}\n`);
               }
               update = opened.content as typeof update;
-            } else if (update.enc !== undefined || update.sessionUpdate === 'agent_message_chunk') {
+            } else if (!private_.privateBookkeeping(update)) {
               // P4: a stripped leg record is undecryptable, never plaintext.
               stop(new CliError('chat: a private session/update arrived without its leg record; it is undecryptable, never rendered as plaintext'));
               return;

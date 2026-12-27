@@ -114,6 +114,22 @@ it('opens a current page without changing ACP, order, metadata or the caller’s
   expect(p.openHistoryPage(page, context).items[1].privateContent?.signature).toBe('verified-revoked');
 });
 
+it('allows only a bare activity timestamp on unsealed session info', () => {
+  const { page, context } = fixture();
+  const stamp = '2026-01-02T03:04:05.321+01:00';
+  const open = (fields: Record<string, unknown>) => {
+    const update = { sessionUpdate: 'session_info_update', ...fields };
+    const acp = { type: 'session/update', params: { sessionId, update } };
+    return p.openHistoryPage({ ...page, items: [{ ...page.items[0], acp }] }, context);
+  };
+  expect(open({ updatedAt: stamp }).items[0].privateContent).toBeUndefined();
+  for (const fields of [
+    { _meta: { vendor: 'private' } }, { updatedAt: stamp, future: 'private' },
+    { updatedAt: stamp, title: null }, { updatedAt: '2026-02-29T03:04:05Z' },
+    { updatedAt: 'private' }, { updatedAt: null }, {},
+  ]) expect(() => open(fields)).toThrow('Missing private message leg');
+});
+
 it('keeps unsealed bookkeeping separate from authenticated content', () => {
   const { page, context } = fixture();
   const acp = { type: 'session/update', params: { sessionId, update: { sessionUpdate: 'current_mode_update' } } };

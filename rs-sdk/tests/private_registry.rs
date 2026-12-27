@@ -194,6 +194,20 @@ fn session_grants_and_history_use_independent_authorization() {
     assert!(verified.values().all(|v| v["signature"] == "verified"));
     assert!(history::open_epochs(&page, id, 2, &mut readers).is_err());
     let mut reader = history::Reader::new(&key, &context, &audit);
+    let activity = |update: Value| json!({"type":"session/update","params":{"update":update}});
+    let stamp = "2026-01-02T03:04:05.321+01:00";
+    for update in [
+        json!({"sessionUpdate":"session_info_update"}),
+        json!({"sessionUpdate":"session_info_update","_meta":{"vendor":"private"}}),
+        json!({"sessionUpdate":"session_info_update","updatedAt":stamp,"title":null}),
+        json!({"sessionUpdate":"session_info_update","updatedAt":stamp,"future":"private"}),
+        json!({"sessionUpdate":"session_info_update","updatedAt":"2026-02-29T03:04:05Z"}),
+        json!({"sessionUpdate":"session_info_update","updatedAt":"private"}),
+    ] {
+        assert!(reader.open(3, &activity(update)).is_err());
+    }
+    let bare = activity(json!({"sessionUpdate":"session_info_update","updatedAt":stamp}));
+    assert!(reader.open(3, &bare).unwrap().is_none());
     assert_eq!(
         reader.open(1, &frame).unwrap().unwrap()["signature"],
         "verified"

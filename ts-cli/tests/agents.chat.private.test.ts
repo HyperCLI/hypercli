@@ -71,7 +71,7 @@ interface Exercise {
 }
 
 async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'creation' | 'stanza-missing' | 'no-custody' | 'resume' = 'admitted',
-                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration' | 'unsigned' | 'pristine'): Promise<Exercise> {
+                        fault?: 'missing' | 'mismatch' | 'unstored' | 'foreign' | 'changed-key' | 'changed-epoch' | 'wrong-registration' | 'unsigned' | 'pristine' | 'rich-activity'): Promise<Exercise> {
   let registered = false;
   const home = await mkdtemp(join(tmpdir(), 'hyper-chat-private-'));
   const frames: any[] = [];
@@ -182,6 +182,9 @@ async function exercise(args: string[], mode: 'admitted' | 'key-missing' | 'crea
           sk: private_.unwrapSessionKey(firstWrap.stanzas[0], cliKeys, SESSION_UUID, 1),
         } : EPOCH_KEY;
         const sealed = sealChunk('Secret reply', 1, key);
+        send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: SID,
+          update: { sessionUpdate: 'session_info_update', updatedAt: '2026-01-01T00:00:00Z',
+            ...(fault === 'rich-activity' ? { _meta: { vendor: 'private marker' } } : {}) } } });
         send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: SID,
           update: { sessionUpdate: 'agent_message_chunk', enc: sealed.ciphertext } },
           _meta: { [LEG_META_KEY]: sealed.leg } });
@@ -313,6 +316,13 @@ describe('agents chat private lane (087)', { timeout: CHILD_DEADLINE_MS }, () =>
     const prompt = run.frames[0];
     const leg = prompt.params._meta[LEG_META_KEY];
     expect(leg.v).toBe(2);
+  });
+
+  it('refuses unsealed rich activity without printing the contents', async () => {
+    const run = await exercise([], 'admitted', 'rich-activity');
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('without its leg record');
+    expect(run.stdout + run.stderr).not.toContain('private marker');
   });
 
   it('refuses a roster-only wrapper before sending a prompt', async () => {
