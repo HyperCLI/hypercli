@@ -446,6 +446,33 @@ fn parse_config_options(container: &Value) -> Vec<SessionConfigOption> {
         .unwrap_or_default()
 }
 
+/// A session's last notification supersedes only replies that were already
+/// outstanding for that session. The response itself remains peer-authored.
+#[derive(Default)]
+struct ConfigCatalog {
+    revision: u64,
+    sessions: HashMap<String, (u64, Vec<SessionConfigOption>)>,
+}
+
+impl ConfigCatalog {
+    fn observed(&mut self, session_id: &str, options: Vec<SessionConfigOption>) {
+        self.revision += 1;
+        self.sessions
+            .insert(session_id.to_owned(), (self.revision, options));
+    }
+
+    fn reply(&mut self, session_id: &str, started: u64, options: Vec<SessionConfigOption>) {
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if entry.0 <= started {
+            entry.1 = options;
+        }
+    }
+
+    fn get(&self, session_id: &str) -> Option<&Vec<SessionConfigOption>> {
+        self.sessions.get(session_id).map(|(_, options)| options)
+    }
+}
+
 struct Pending {
     method: String,
     tx: oneshot::Sender<Result<(Value, Vec<Value>), AcpError>>,
@@ -546,7 +573,7 @@ pub struct AcpClient {
     /// `config_option_update` notifications (mirrors the sibling SDKs).
     /// Shared with the reader so notification folds land here too;
     /// `set_room_model`'s resolution reads it.
-    session_config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
+    session_config_options: Arc<Mutex<ConfigCatalog>>,
     setup_context: Option<crate::sessions::SessionSetupContext>,
     updates: Mutex<Option<AcpUpdateReceiver>>,
     reader: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -643,7 +670,7 @@ impl AcpClient {
         let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
         let (updates_tx, updates_rx) = mpsc::unbounded_channel();
         let (sink, stream) = socket.split();
-        let session_config_options = Arc::new(Mutex::new(HashMap::new()));
+        let session_config_options = Arc::new(Mutex::new(ConfigCatalog::default()));
         tokio::spawn(write_loop(outbound_rx, sink, Arc::clone(&state)));
         let reader = tokio::spawn(read_loop(
             stream,
@@ -883,6 +910,7 @@ impl AcpClient {
             crate::first_message::merge_first_message_meta(map, metadata);
         }
         let preamble = first_message.map(|text| json!({"type": "firstMessage", "text": text}));
+        let started = self.session_config_options.lock().unwrap().revision;
         let result = self
             .request_with_preamble("session/new", params, preamble)
             .await?;
@@ -899,7 +927,11 @@ impl AcpClient {
             .unwrap()
             .insert(session_id.clone(), (cwd.to_owned(), mcp_servers.to_vec()));
         if let Some(options) = result.get("configOptions") {
-            self.retain_config_options(&session_id, parse_config_options(options));
+            self.session_config_options.lock().unwrap().reply(
+                &session_id,
+                started,
+                parse_config_options(options),
+            );
         }
         Ok(session_id)
     }
@@ -950,20 +982,25 @@ impl AcpClient {
         self.require_connection()?;
         let servers = self.session_mcp_servers(session_id, mcp_servers).await?;
         let params = json!({"sessionId":session_id, "cwd":cwd, "mcpServers":servers});
+        let started = self.session_config_options.lock().unwrap().revision;
         let response = self.request("session/resume", params).await?;
         if let Some(options) = response.get("configOptions") {
-            self.retain_config_options(session_id, parse_config_options(options));
-        } else if !self
-            .session_config_options
-            .lock()
-            .unwrap()
-            .contains_key(session_id)
-        {
+            self.session_config_options.lock().unwrap().reply(
+                session_id,
+                started,
+                parse_config_options(options),
+            );
+        } else {
             // `configOptions` is schema-optional on session/resume: retain an
             // empty-catalog marker so a session read once never re-dials the
             // resume on every later model lookup (the marker reads as "this
             // connection has read the session; no catalog evidence").
-            self.retain_config_options(session_id, Vec::new());
+            self.session_config_options
+                .lock()
+                .unwrap()
+                .sessions
+                .entry(session_id.to_owned())
+                .or_default();
         }
         self.session_setups
             .lock()
@@ -1078,17 +1115,9 @@ impl AcpClient {
         self.session_config_options
             .lock()
             .unwrap()
+            .sessions
             .remove(session_id);
         Ok(response)
-    }
-
-    /// Retain one session's latest known config options — the connection's
-    /// retained catalog, `set_room_model`'s resolution input.
-    fn retain_config_options(&self, session_id: &str, options: Vec<SessionConfigOption>) {
-        self.session_config_options
-            .lock()
-            .unwrap()
-            .insert(session_id.to_owned(), options);
     }
 
     /// Set one session configuration option to a value id through the pinned
@@ -1110,11 +1139,15 @@ impl AcpClient {
             "configId": config_id,
             "value": value_id,
         });
+        let started = self.session_config_options.lock().unwrap().revision;
         let result = self.request("session/set_config_option", params).await?;
         // The pinned response carries a required `configOptions`; a malformed
         // or absent container reads as no options (schema default-on-error).
         let options = parse_config_options(result.get("configOptions").unwrap_or(&Value::Null));
-        self.retain_config_options(session_id, options.clone());
+        self.session_config_options
+            .lock()
+            .unwrap()
+            .reply(session_id, started, options.clone());
         Ok(options)
     }
 
@@ -1585,7 +1618,7 @@ async fn read_loop<S: AsyncRead + AsyncWrite + Unpin>(
     state: Arc<ConnState>,
     outbound: mpsc::UnboundedSender<Outbound>,
     updates: mpsc::UnboundedSender<Value>,
-    config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
+    config_options: Arc<Mutex<ConfigCatalog>>,
 ) {
     let failure = loop {
         match stream.next().await {
@@ -1635,7 +1668,7 @@ fn dispatch_message(
     state: &ConnState,
     outbound: &mpsc::UnboundedSender<Outbound>,
     updates: &mpsc::UnboundedSender<Value>,
-    config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
+    config_options: &Arc<Mutex<ConfigCatalog>>,
 ) {
     let frames = match message {
         Value::Array(frames) => frames.as_slice(),
@@ -1667,7 +1700,7 @@ fn dispatch_frame(
     state: &ConnState,
     outbound: &mpsc::UnboundedSender<Outbound>,
     updates: &mpsc::UnboundedSender<Value>,
-    config_options: &Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>>,
+    config_options: &Arc<Mutex<ConfigCatalog>>,
 ) {
     if frame["type"] == "attachment" && frame.get("jsonrpc").is_none() {
         if state.chat_frames.load(Ordering::Acquire) {
@@ -1763,7 +1796,7 @@ fn dispatch_frame(
                         config_options
                             .lock()
                             .unwrap()
-                            .insert(session_id.to_owned(), parse_config_options(options));
+                            .observed(session_id, parse_config_options(options));
                     }
                 }
             }
@@ -2335,7 +2368,7 @@ mod tests {
         };
         let (outbound, mut received) = mpsc::unbounded_channel();
         let (updates, _) = mpsc::unbounded_channel();
-        let config_options = Arc::new(Mutex::new(HashMap::new()));
+        let config_options = Arc::new(Mutex::new(ConfigCatalog::default()));
         for id in [json!("permission-1"), json!(-17), Value::Null, json!(4)] {
             dispatch_frame(
                 &json!({"jsonrpc":"2.0", "id":id,
@@ -2400,7 +2433,7 @@ mod tests {
         };
         let (outbound, mut received) = mpsc::unbounded_channel();
         let (updates, _) = mpsc::unbounded_channel();
-        let config_options = Arc::new(Mutex::new(HashMap::new()));
+        let config_options = Arc::new(Mutex::new(ConfigCatalog::default()));
         dispatch_message(
             &json!([{"jsonrpc":"2.0","method":"unknown"}]),
             &state,
@@ -4109,8 +4142,7 @@ mod tests {
         };
         let (outbound, _) = mpsc::unbounded_channel();
         let (updates, _) = mpsc::unbounded_channel();
-        let config_options: Arc<Mutex<HashMap<String, Vec<SessionConfigOption>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let config_options = Arc::new(Mutex::new(ConfigCatalog::default()));
         dispatch_frame(
             &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
                 "update":{"sessionUpdate":"config_option_update","configOptions":[
@@ -4135,6 +4167,67 @@ mod tests {
             &config_options,
         );
         assert_eq!(config_options.lock().unwrap().get("s").unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn config_notification_wins_over_delayed_resume_and_set_replies() {
+        let (url, server) = start_server(move |mut socket| async move {
+            let init = read_frame(&mut socket).await;
+            send_frame(
+                &mut socket,
+                respond(init["id"].as_u64().unwrap(), initialize_result(false)),
+            )
+            .await;
+            for method in ["session/resume", "session/set_config_option"] {
+                let frame = read_frame(&mut socket).await;
+                assert_eq!(frame["method"], method);
+                send_frame(
+                    &mut socket,
+                    json!({
+                        "jsonrpc": "2.0", "method": "session/update",
+                        "params": {"sessionId": "room-child", "update": {
+                            "sessionUpdate": "config_option_update",
+                            "configOptions": room_resume_detail("new-model")["configOptions"]}}
+                    }),
+                )
+                .await;
+                send_frame(
+                    &mut socket,
+                    respond(
+                        frame["id"].as_u64().unwrap(),
+                        room_resume_detail("old-model"),
+                    ),
+                )
+                .await;
+            }
+        })
+        .await;
+        let client = AcpClient::connect(&url, "").await.unwrap();
+        client.initialize().await.unwrap();
+        let raw = client.resume_session("/room", "room-child").await.unwrap();
+        assert_eq!(raw, room_resume_detail("old-model"));
+        assert_eq!(
+            client
+                .get_room_model("room-child")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("new-model")
+        );
+        let options = client
+            .set_config_option("room-child", "model-picker", "old-model")
+            .await
+            .unwrap();
+        assert_eq!(options[0].current_value_id(), Some("old-model"));
+        assert_eq!(
+            client
+                .get_room_model("room-child")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("new-model")
+        );
+        server.await.unwrap();
     }
 
     #[tokio::test]

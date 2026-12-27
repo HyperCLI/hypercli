@@ -24,7 +24,11 @@ it.each([
     if (frame.method === method) {
       socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
         sessionId: 'native-session', update: { sessionUpdate: 'config_option_update', configOptions: options } } }));
-      result = method === 'session/list' ? { sessions: [] } : {};
+      result = method === 'session/list' ? { sessions: [] } : { configOptions: [] };
+    }
+    if (frame.method === 'session/set_config_option') {
+      socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+        sessionId: 'native-session', update: { sessionUpdate: 'config_option_update', configOptions: [] } } }));
     }
     socket.send(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result }));
   }));
@@ -32,8 +36,10 @@ it.each([
   try {
     if (warm) await client.newSession();
     if (method === 'session/list') await client.listSessions();
-    else await client.resumeSession('native-session');
-    await client.setModel('native-session', 'next');
+    else expect((await client.resumeSession('native-session')).configOptions).toEqual([]);
+    expect(client.sessionConfigOptions('native-session')).toEqual(options);
+    expect((await client.setModel('native-session', 'next')).configOptions).toEqual(options);
+    expect(client.sessionConfigOptions('native-session')).toEqual([]);
     expect(requests.at(-1).params).toEqual({ sessionId: 'native-session', configId: 'native-model-option', value: 'next' });
   } finally {
     client.close();

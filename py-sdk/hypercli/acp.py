@@ -215,7 +215,8 @@ class ACPClient:
         self._permission_handler = on_permission_request
         self._elicitation_handler = on_elicitation_request
         self._session_setups: dict[str, dict[str, Any]] = {}
-        self._session_config_options: dict[str, list[dict[str, Any]]] = {}
+        self._config_revision = 0
+        self._session_config_options: dict[str, tuple[int, list[dict[str, Any]]]] = {}
         self._pending_first_messages: dict[int, str] = {}
         self._transport = _Transport(transport, self)
         self._connection = Connection(self._handle_message, self._transport)
@@ -403,7 +404,9 @@ class ACPClient:
             if method == "session/update":
                 update = params.get("update", {})
                 if update.get("sessionUpdate") == "config_option_update":
-                    self._session_config_options[params["sessionId"]] = deepcopy(update["configOptions"])
+                    self._config_revision += 1
+                    self._session_config_options[params["sessionId"]] = (
+                        self._config_revision, deepcopy(update["configOptions"]))
                 for listener in list(self._update_listeners):
                     try:
                         result = listener(params)
@@ -448,18 +451,24 @@ class ACPClient:
         if first_message is not None:
             self._pending_first_messages[id(params)] = first_message
         try:
+            started = self._config_revision
             result = await self.request("session/new", params)
         finally:
             self._pending_first_messages.pop(id(params), None)
         session_id = schema.NewSessionResponse.model_validate(result).session_id
         self._session_setups[session_id] = setup
         if "configOptions" in result:
-            self._session_config_options[session_id] = deepcopy(result["configOptions"] or [])
+            self._retain_config_reply(session_id, result["configOptions"] or [], started)
         return session_id
+
+    def _retain_config_reply(self, session_id, options, started):
+        observed, _ = self._session_config_options.get(session_id, (0, []))
+        if observed <= started:
+            self._session_config_options[session_id] = (observed, deepcopy(options))
 
     def session_config_options(self, session_id):
         """Latest native configuration; a copy so callers cannot mutate the cache."""
-        return deepcopy(self._session_config_options.get(session_id, []))
+        return deepcopy(self._session_config_options.get(session_id, (0, []))[1])
 
     async def list_sessions(self, *, cwd=None, cursor=None):
         """List the peer's standard native ACP session catalog.
@@ -488,11 +497,12 @@ class ACPClient:
         return response
 
     async def set_config_option(self, session_id, config_id, value):
+        started = self._config_revision
         result = await self.request("session/set_config_option", {
             "sessionId": session_id, "configId": config_id, "value": value,
             **({"type": "boolean"} if isinstance(value, bool) else {}),
         })
-        self._session_config_options[session_id] = deepcopy(result["configOptions"])
+        self._retain_config_reply(session_id, result["configOptions"], started)
         return result
 
     async def _original_session_cwd(self, session_id):
@@ -533,10 +543,11 @@ class ACPClient:
             cwd = previous["cwd"] if previous else await self._original_session_cwd(session_id)
         setup = {"cwd": cwd, "mcpServers": deepcopy(mcp_servers if mcp_servers is not None else previous.get("mcpServers", []))}
         params = {"sessionId": session_id, **setup}
+        started = self._config_revision
         result = await self.request("session/resume", params)
         self._session_setups[session_id] = setup
         if "configOptions" in result:
-            self._session_config_options[session_id] = deepcopy(result["configOptions"] or [])
+            self._retain_config_reply(session_id, result["configOptions"] or [], started)
         return result
 
     async def submit_prompt(self, session_id, prompt, *, timeout=None, first_message_metadata=None, session_opening=None) -> schema.PromptResponse:

@@ -260,7 +260,8 @@ export class CodingAgentAcpClient {
   private pendingConnection: acp.ClientConnection | null = null;
   private initializeValue: acp.InitializeResponse | null = null;
   private readonly sessions = new Map<string, Session>();
-  private readonly sessionConfig = new Map<string, acp.SessionConfigOption[]>();
+  private configRevision = 0;
+  private readonly sessionConfig = new Map<string, { observed: number; options: acp.SessionConfigOption[] }>();
   private ready = false;
   private readonly connectedWaiters = new Set<Deferred>();
   private readonly pendingPrompts = new Set<{ sessionId: string; controller: AbortController }>();
@@ -314,7 +315,12 @@ export class CodingAgentAcpClient {
   get sessionIds(): string[] { return [...this.sessions.keys()]; }
   /** Latest native configuration advertised for an attached session. */
   sessionConfigOptions(sessionId: string): readonly acp.SessionConfigOption[] {
-    return this.sessionConfig.get(sessionId) ?? [];
+    return this.sessionConfig.get(sessionId)?.options ?? [];
+  }
+  // Only a notification for this session supersedes an outstanding reply.
+  private retainConfigReply(sessionId: string, options: acp.SessionConfigOption[], started: number) {
+    const observed = this.sessionConfig.get(sessionId)?.observed ?? 0;
+    if (!this.closedFlag && observed <= started) this.sessionConfig.set(sessionId, { observed, options });
   }
   addUpdateListener(listener: (notification: acp.SessionNotification, legMeta?: unknown) => void): () => void {
     this.updateListeners.add(listener); return () => { this.updateListeners.delete(listener); };
@@ -399,9 +405,10 @@ export class CodingAgentAcpClient {
       cwd, mcpServers, ...correlation(options),
     };
     if (options.firstMessage !== undefined) this.pendingFirstMessages.set(params, options.firstMessage);
+    const started = this.configRevision;
     const result = await this.observe('new', () => this.request<acp.NewSessionResponse>('session/new', params));
     this.sessions.set(result.sessionId, { cwd, mcpServers });
-    if (result.configOptions) this.sessionConfig.set(result.sessionId, result.configOptions);
+    if (result.configOptions) this.retainConfigReply(result.sessionId, result.configOptions, started);
     return result;
   }
   async listSessions(options: { cwd?: string | null; cursor?: string | null } = {}): Promise<acp.ListSessionsResponse> {
@@ -451,10 +458,11 @@ export class CodingAgentAcpClient {
     const cwd = await this.observe('cwd', () => options.cwd !== undefined ? Promise.resolve(options.cwd)
       : recovered ? Promise.resolve(recovered.cwd) : this.originalSessionCwd(sessionId));
     const connection = this.connection, generation = this.generation;
+    const started = this.configRevision;
     const result = await this.observe('resume', () => this.request<acp.ResumeSessionResponse>('session/resume', { sessionId, cwd, mcpServers }));
     if (connection !== this.connection || generation !== this.generation || this.closedFlag) throw new CodingAgentAcpConnectionError('ACP attachment interrupted');
     this.sessions.set(sessionId, { cwd, mcpServers });
-    if (result.configOptions) this.sessionConfig.set(sessionId, result.configOptions);
+    if (result.configOptions) this.retainConfigReply(sessionId, result.configOptions, started);
     return result;
   }
   async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[],
@@ -498,12 +506,13 @@ export class CodingAgentAcpClient {
       sessionId: args[0], configId: args[1], value: args[2],
       ...(typeof args[2] === 'boolean' ? { type: 'boolean' as const } : {}),
     };
+    const started = this.configRevision;
     const result = await this.request<acp.SetSessionConfigOptionResponse>('session/set_config_option', params);
-    this.sessionConfig.set(params.sessionId, result.configOptions);
+    this.retainConfigReply(params.sessionId, result.configOptions, started);
     return result;
   }
   async setModel(sessionId: string, modelId: string): Promise<acp.SetSessionConfigOptionResponse> {
-    const option = this.sessionConfig.get(sessionId)?.find(o => o.category === 'model');
+    const option = this.sessionConfigOptions(sessionId).find(o => o.category === 'model');
     if (!option) throw new CodingAgentAcpUnavailableError('session/set_config_option', 'no model configuration advertised');
     return this.setConfigOption(sessionId, option.id, modelId);
   }
@@ -624,7 +633,7 @@ export class CodingAgentAcpClient {
     const sessionUpdate = (notification: acp.SessionNotification, legMeta?: unknown) => {
       if (this.closedFlag || generation !== this.generation) return;
       if (notification.update.sessionUpdate === 'config_option_update') {
-        this.sessionConfig.set(notification.sessionId, notification.update.configOptions);
+        this.sessionConfig.set(notification.sessionId, { observed: ++this.configRevision, options: notification.update.configOptions });
       }
       for (const listener of [this.options.onUpdate, ...this.updateListeners]) {
         callObserver(listener, notification, legMeta);

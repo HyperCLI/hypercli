@@ -166,6 +166,26 @@ async def server():
             await asyncio.gather(*peer.tasks, return_exceptions=True)
 
 
+@pytest.mark.parametrize("session", ["target", "sibling"])
+async def test_config_notification_wins_only_its_own_inflight_replies(monkeypatch, session):
+    async with server() as (_, url), await ACPClient.connect(url) as client:
+        incoming = [{"type": "boolean", "id": "auto", "name": "Auto", "currentValue": True}]
+
+        async def respond(method, params):
+            await client._handle_message("session/update", {
+                "sessionId": session,
+                "update": {"sessionUpdate": "config_option_update", "configOptions": incoming},
+            }, True)
+            return {"configOptions": []}
+
+        monkeypatch.setattr(client, "request", respond)
+        assert await client.resume_session("target", cwd="/room") == {"configOptions": []}
+        assert client.session_config_options("target") == (incoming if session == "target" else [])
+        assert await client.set_config_option("target", "auto", False) == {"configOptions": []}
+        assert client.session_config_options("target") == (incoming if session == "target" else [])
+        assert client.session_config_options(session) == incoming
+
+
 @pytest.mark.parametrize("state", [
     "active", "full",
     *(["graceful", "immediate"] if hasattr(asyncio.Queue, "shutdown") else []),
