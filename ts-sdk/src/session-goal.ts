@@ -37,7 +37,14 @@ export function parseGoalCommand(text: string): GoalCommand | undefined {
   if (!match) return;
   const objective = match[1];
   if (!objective) return { action: 'show' };
-  if (objective === 'clear' || objective === 'pause' || objective === 'resume') return { action: objective };
+  // OpenCode recognizes controls after removing one matching quote pair.
+  // Keep the original argument intact for genuine setters.
+  const quotes: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’' };
+  const token = objective.length >= 2 && quotes[objective[0]] === objective.at(-1)
+    ? objective.slice(1, -1).trim() : objective;
+  const action = token.toLowerCase();
+  if (!action) return { action: 'show' };
+  if (action === 'clear' || action === 'pause' || action === 'resume') return { action };
   if (objective.length > 4000 || objective.includes('\0')) throw new Error('A goal can contain up to 4000 UTF-16 units and no NUL.');
   return { action: 'set', objective };
 }

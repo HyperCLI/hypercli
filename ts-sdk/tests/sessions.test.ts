@@ -701,6 +701,20 @@ describe('session observer loopback', () => {
     expect(parseGoalCommand('/goal Check 文  \n')).toEqual({ action: 'set', objective: 'Check 文' });
   });
 
+  it('recognizes whole OpenCode controls without rewriting other objectives', () => {
+    for (const [argument, action] of [
+      ['Clear', 'clear'], ['"clear"', 'clear'], ['PAUSE', 'pause'], ["' pause '", 'pause'],
+      ['“ REsUmE ”', 'resume'], ['‘clear’', 'clear'], ['""', 'show'], ['“  ”', 'show'],
+    ]) {
+      expect(parseGoalCommand('/goal ' + argument)).toEqual({ action });
+    }
+    for (const objective of ['clear later', '"Clear the deck"', '“clear’', '"\'pause\'"', 'PAUSE\nthen ship', 'stop']) {
+      expect(parseGoalCommand('/goal ' + objective)).toEqual({ action: 'set', objective });
+    }
+    expect(parseGoalCommand('"/goal clear"')).toBeUndefined();
+    expect(parseGoalCommand('/STOP')).toBeUndefined();
+  });
+
   it('requires a current private verification before resume and leaves pause and clear available', async () => {
     const goal = { leg: { v: 2 as const, epoch: 1, sender: 'kid', n: 'nonce', idx: 1 }, ciphertext: 'record' };
     const state = { sessionId: 's', goal, goalActive: false, canEdit: true, private: true, stale: false };
