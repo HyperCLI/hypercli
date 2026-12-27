@@ -190,23 +190,30 @@ fn create_file(
     Ok(())
 }
 
-/// Prepare the exact stopped hosted Agent before START. Run on a blocking worker.
+/// Prepare hosted custody before START only when stopped. Run on a blocking worker.
 /// The caller's local custody directory stores only the generated public pin.
 pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<()> {
     let agent = Uuid::parse_str(&row.id).map_err(|_| Error::RefusedKeySet)?;
     let config = row.launch_config.as_map();
-    let home = match row.runtime {
-        Some(ManagedRuntime::HermesAcp | ManagedRuntime::HermesAgent) => "/home/hermes",
-        _ => "/home/node",
-    };
     if !row.private
         || row.kind != PlacementKind::Agent
         || row.runner.is_some()
         || config.get("executor").is_some_and(|v| !v.is_null())
-        || row.state != "STOPPED"
         || row.id != agent.to_string()
-        || config.get("sync_root").and_then(serde_json::Value::as_str) != Some(home)
+        || row.state.is_empty()
     {
+        return Err(Error::RefusedKeySet);
+    }
+    // START may already have landed. Backend owns convergence and refusals,
+    // including CREATING's storage provisioning response.
+    if row.state != "STOPPED" {
+        return Ok(());
+    }
+    let home = match row.runtime {
+        Some(ManagedRuntime::HermesAcp | ManagedRuntime::HermesAgent) => "/home/hermes",
+        _ => "/home/node",
+    };
+    if config.get("sync_root").and_then(serde_json::Value::as_str) != Some(home) {
         return Err(Error::Custody(
             "expected a stopped hosted private agent with a persistent home".into(),
         ));
@@ -262,6 +269,36 @@ mod tests {
             "generations":[{"uid":account,"generation":1,"invalidated_at":null}],
             "pairing_admissions":[]}))
         .unwrap()
+    }
+
+    #[test]
+    fn start_preflight_leaves_convergence_and_rejection_to_backend() {
+        let client = HyperCliClient::new_with_product_api_base(
+            crate::ClientConfig {
+                api_base: "http://127.0.0.1:1/agents".parse().unwrap(),
+                api_key: "fixture".into(),
+                trace_file: None,
+                timeout: None,
+            },
+            "http://127.0.0.1:1".parse().unwrap(),
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut row = Deployment {
+            id: Uuid::new_v4().to_string(),
+            private: true,
+            kind: PlacementKind::Agent,
+            ..Default::default()
+        };
+        // A retry or a native re-read can observe a different state. Only
+        // STOPPED needs a persistent home and may proceed to Files.
+        for state in ["STARTING", "RUNNING", "CREATING", "STOPPING"] {
+            row.state = state.into();
+            prepare(&client, dir.path(), &row).unwrap();
+        }
+        row.state = "STOPPED".into();
+        assert!(prepare(&client, dir.path(), &row).is_err());
+        assert!(dir.path().read_dir().unwrap().next().is_none());
     }
 
     #[test]
