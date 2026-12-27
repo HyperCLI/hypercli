@@ -10,7 +10,7 @@ use crate::{
     client::{bounded_file_body, file_json},
     Deployment, DeploymentFileWriteResponse, HyperCliClient, ManagedRuntime, PlacementKind,
 };
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
@@ -71,11 +71,27 @@ fn pin_path(dir: &Path, account: Uuid, agent: Uuid) -> PathBuf {
         .join(format!("{account}-{agent}.json"))
 }
 
-/// Local evidence of provisioning. A registry row alone never authorizes a grant.
-pub fn pinned(dir: &Path, account: Uuid, agent: Uuid) -> Result<Option<KeySetPublic>> {
-    custody::read_if_present(&pin_path(dir, account, agent))?
+// A confirmed pin retains the original public-only file format. Pending
+// evidence must never parse as a confirmed identity, including on older clients.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Pin {
+    Pending { pending: KeySetPublic },
+    Confirmed(KeySetPublic),
+}
+
+fn read_pin(path: &Path) -> Result<Option<Pin>> {
+    custody::read_if_present(path)?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(Error::from))
         .transpose()
+}
+
+/// Local evidence of provisioning. A registry row alone never authorizes a grant.
+pub fn pinned(dir: &Path, account: Uuid, agent: Uuid) -> Result<Option<KeySetPublic>> {
+    Ok(match read_pin(&pin_path(dir, account, agent))? {
+        Some(Pin::Confirmed(public)) => Some(public),
+        _ => None,
+    })
 }
 
 /// Verify both public halves against the one live recipient on the current generation.
@@ -92,7 +108,13 @@ fn provision(
     agent: Uuid,
     mut files: impl FnMut(Option<Vec<u8>>) -> Result<Option<Vec<u8>>>,
 ) -> Result<()> {
-    let expected = pinned(dir, audit.account, agent)?;
+    let path = pin_path(dir, audit.account, agent);
+    // Serialize pending evidence on this device. Reef arbitrates across devices.
+    let busy = || Error::Custody("cannot lock hosted agent identity".into());
+    let _lock = custody::open_lock_file(&path.with_extension("lock")).map_err(|_| busy())?;
+    #[cfg(unix)]
+    _lock.file.try_lock().map_err(|_| busy())?;
+    let expected = read_pin(&path)?;
     let id = agent.to_string();
     let registered = audit
         .key_sets
@@ -100,36 +122,72 @@ fn provision(
         .any(|row| row.agent_id.as_ref() == Some(&id));
     if let Some(bytes) = files(None)? {
         let public = decode(&bytes, agent)?.public();
-        if expected.as_ref().is_some_and(|pin| pin != &public) {
-            return Err(Error::RefusedKeySet);
-        }
         if registered {
             confirm(audit, agent, &public)?;
         }
-        // A different device can restart an existing agent but does not
-        // acquire automatic approval by reading its file.
-        return Ok(());
+        return match expected {
+            Some(Pin::Pending { pending }) if pending == public => {
+                custody::write_secret_bytes(&path, &serde_json::to_vec(&public)?)
+            }
+            Some(Pin::Confirmed(pin)) if pin == public => Ok(()),
+            Some(_) => Err(Error::RefusedKeySet),
+            // Reading an existing volume never grants automatic approval.
+            None => Ok(()),
+        };
     }
-    if expected.is_some() || registered {
+    if matches!(expected, Some(Pin::Confirmed(_))) || registered {
         return Err(Error::Custody(
             "hosted identity missing; review the existing agent key".into(),
         ));
     }
     let bytes = mint(agent)?;
     let public = decode(&bytes, agent)?.public();
-    let receipt = files(Some(bytes));
-    // A lost write acknowledgement is not permission to replay the PUT.
-    let Some(observed) = files(None)? else {
-        receipt?;
-        return Err(Error::RefusedKeySet);
-    };
+    // Keep only public evidence across an interrupted upload or readback.
+    let pending = serde_json::to_vec(&Pin::Pending {
+        pending: public.clone(),
+    })?;
+    custody::publish(&path, expected.is_some(), |file| file.write_all(&pending))?;
+    files(Some(bytes))?;
+    let observed = files(None)?.ok_or(Error::RefusedKeySet)?;
     if decode(&observed, agent)?.public() != public {
         return Err(Error::RefusedKeySet);
     }
-    let bytes = serde_json::to_vec(&public)?;
-    custody::publish(&pin_path(dir, audit.account, agent), false, |f| {
-        f.write_all(&bytes)
-    })
+    custody::write_secret_bytes(&path, &serde_json::to_vec(&public)?)
+}
+
+fn create_file(
+    http: &reqwest::blocking::Client,
+    url: url::Url,
+    token: &SecretString,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    let size = bytes.len() as u64;
+    // Legacy Reef accepts unconditional PUT even with If-None-Match.
+    // POST is create-only on new servers and rejected by older ones.
+    let receipt: DeploymentFileWriteResponse = file_json(
+        http.post(url)
+            .bearer_auth(token.expose_secret())
+            .header(reqwest::header::IF_NONE_MATCH, "*")
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes),
+        16_384,
+    )
+    .map_err(|error| {
+        let detail = match error.status() {
+            Some(reqwest::StatusCode::METHOD_NOT_ALLOWED) => {
+                "Reef does not support create-only writes"
+            }
+            Some(reqwest::StatusCode::PRECONDITION_FAILED) => {
+                "another writer created the hosted identity"
+            }
+            _ => "cannot create hosted identity without replacement",
+        };
+        Error::Custody(detail.into())
+    })?;
+    if receipt.path != KEY_PATH || receipt.status != "ok" || receipt.size != size {
+        return Err(Error::RefusedKeySet);
+    }
+    Ok(())
 }
 
 /// Prepare the exact stopped hosted Agent before START. Run on a blocking worker.
@@ -168,20 +226,7 @@ pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<
     let (url, token) = client.hosted_key_target(&row.id).map_err(unavailable)?;
     provision(dir, &audit, agent, |body| {
         if let Some(bytes) = body {
-            let size = bytes.len() as u64;
-            let receipt: DeploymentFileWriteResponse = file_json(
-                client
-                    .http
-                    .put(url.clone())
-                    .bearer_auth(token.expose_secret())
-                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-                    .body(bytes),
-                16_384,
-            )
-            .map_err(unavailable)?;
-            if receipt.path != KEY_PATH || receipt.status != "ok" || receipt.size != size {
-                return Err(Error::RefusedKeySet);
-            }
+            create_file(&client.http, url.clone(), &token, bytes)?;
             return Ok(None);
         }
         let response = client
@@ -224,7 +269,7 @@ mod tests {
         let account = Uuid::new_v4();
         let agent = Uuid::new_v4();
         let home = tempfile::tempdir().unwrap();
-        let owner = home.path().join("private-keys.json");
+        let owner = home.path().join("device").join("private-keys.json");
         let (holder, _) = custody::mint_device_key_set(&owner).unwrap();
         let roster = audit(account, json!([]));
         let mut disk = None;
@@ -285,6 +330,115 @@ mod tests {
         assert!(confirm(&live, Uuid::new_v4(), &public).is_err());
         assert!(confirm(&live, agent, &holder.public()).is_err());
         assert!(confirm(&audit(account, json!([row, row])), agent, &public).is_err());
+    }
+
+    #[test]
+    fn create_only_never_falls_back_to_replacing_an_existing_file() {
+        let mut server = mockito::Server::new();
+        let path = format!("/_reef/files/{KEY_PATH}");
+        let url: url::Url = format!("{}{path}", server.url()).parse().unwrap();
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let token = SecretString::from("fixture");
+        let no_replace = server.mock("PUT", path.as_str()).expect(0).create();
+        for status in [405, 412, 200] {
+            let post = server
+                .mock("POST", path.as_str())
+                .match_header("if-none-match", "*")
+                .match_header("authorization", "Bearer fixture")
+                .match_body("bytes")
+                .with_status(status)
+                .with_body(json!({"path":KEY_PATH,"status":"ok","size":5}).to_string())
+                .expect(1)
+                .create();
+            let result = create_file(&client, url.clone(), &token, b"bytes".to_vec());
+            assert_eq!(result.is_ok(), status == 200);
+            post.assert();
+            post.remove();
+        }
+        no_replace.assert();
+    }
+
+    #[test]
+    fn only_the_winning_device_can_pin_a_concurrent_creation() {
+        use std::sync::{Barrier, OnceLock};
+        let disk = OnceLock::<Vec<u8>>::new();
+        let ready = Barrier::new(2);
+        let agent = Uuid::new_v4();
+        let account = Uuid::new_v4();
+        let devices = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let results = std::thread::scope(|scope| {
+            devices
+                .each_ref()
+                .map(|device| {
+                    scope.spawn(|| {
+                        let mut first_read = true;
+                        provision(device.path(), &audit(account, json!([])), agent, |body| {
+                            if let Some(bytes) = body {
+                                disk.set(bytes).map_err(|_| Error::RefusedKeySet)?;
+                                return Ok(None);
+                            }
+                            if first_read {
+                                first_read = false;
+                                ready.wait();
+                                return Ok(None);
+                            }
+                            Ok(disk.get().cloned())
+                        })
+                    })
+                })
+                .map(|thread| thread.join().unwrap())
+        });
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        let public = decode(disk.get().unwrap(), agent).unwrap().public();
+        for (device, result) in devices.iter().zip(results) {
+            let pin = pinned(device.path(), account, agent).unwrap();
+            assert_eq!(pin.as_ref(), result.is_ok().then_some(&public));
+        }
+    }
+
+    #[test]
+    fn interrupted_readback_promotes_only_the_original_public_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let agent = Uuid::new_v4();
+        let account = Uuid::new_v4();
+        let roster = audit(account, json!([]));
+        let mut disk = None;
+        let interrupted = provision(home.path(), &roster, agent, |body| {
+            if let Some(data) = body {
+                disk = Some(data);
+            } else if disk.is_some() {
+                return Err(Error::Custody("readback interrupted".into()));
+            }
+            Ok(None)
+        });
+        assert!(interrupted.is_err());
+        assert!(pinned(home.path(), account, agent).unwrap().is_none());
+        let original = disk.unwrap();
+        let public = decode(&original, agent).unwrap().public();
+        let pending = custody::read_if_present(&pin_path(home.path(), account, agent))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&pending).unwrap(),
+            json!({"pending":public})
+        );
+        assert!(serde_json::from_slice::<KeySetPublic>(&pending).is_err());
+        let other = mint(agent).unwrap();
+        assert!(provision(home.path(), &roster, agent, |body| {
+            assert!(body.is_none());
+            Ok(Some(other.clone()))
+        })
+        .is_err());
+        assert!(pinned(home.path(), account, agent).unwrap().is_none());
+        provision(home.path(), &roster, agent, |body| {
+            assert!(body.is_none());
+            Ok(Some(original.clone()))
+        })
+        .unwrap();
+        assert_eq!(pinned(home.path(), account, agent).unwrap(), Some(public));
     }
 
     #[test]
