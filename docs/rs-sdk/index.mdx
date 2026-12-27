@@ -118,8 +118,9 @@ Tokio runtime; its async session API shares the configured HTTP transport.
 command published on the owner's machine. See [host access](/cli/commands/host)
 for how this differs from running a command inside a deployment.
 
-- `create_deployment` accepts `CreateDeploymentRequest`; set an explicit
-  `image`, since Rust does not choose runtime images.
+- `create_deployment` accepts `CreateDeploymentRequest`. Omit `image` for
+  Backend to select the managed runtime image. Generic containers need an
+  explicit image.
 - `start_deployment` uses stored launch configuration. Update it through
   `UpdateDeploymentRequest::launch_config` before starting when needed.
 - `wait_deployment_state` and `wait_deployment_running` are async state waiters.

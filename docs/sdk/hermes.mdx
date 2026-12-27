@@ -4,8 +4,8 @@ description: Python SDK helpers for creating, starting, and calling Hermes Agent
 ---
 
 Use `client.deployments.create_agent("hermes_acp", ...)` for the managed
-Hermes runtime. The helper selects the [Hermes image family](/agents/images)
-and UID/GID `10000`. New deployments sync all of `/home/hermes` by default.
+Hermes runtime. Backend selects the [Hermes image](/agents/images).
+The helper sets UID/GID `10000`. New deployments sync all of `/home/hermes` by default.
 Use `sync_include` or `sync_exclude` to select which paths to sync.
 
 ## Create

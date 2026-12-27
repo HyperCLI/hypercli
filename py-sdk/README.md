@@ -264,9 +264,10 @@ HyperCLI-model Codex Responses E2E remains unvalidated, so that path is not yet
 advertised as supported. See the
 [runtime and persistence matrix](../docs/agents/coding-runtimes.mdx).
 
-All coding runtimes share one launch contract, `create_agent(runtime, ...)`;
-`runtime` selects the default image, sync includes, and harness env. Permission
-policy is native session configuration; no allow-all preset is injected. A
+All coding runtimes use `create_agent(runtime, ...)`. The SDK sets sync
+includes and harness environment for that runtime. Backend selects the
+managed image unless you supply `image`. Permission policy is native session
+configuration. The SDK injects no allow-all preset. A
 caller's standard `session/request_permission` handler may present the offered
 choices or select `allow_once` per request without changing runtime modes.
 The accepted runtimes are `buzz-agent`, `opencode`,

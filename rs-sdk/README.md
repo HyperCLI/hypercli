@@ -4,10 +4,9 @@
 deployments. Executable integrations belong in their own top-level packages;
 the Buzz provider lives in `acp/buzz-backend-provider/` in the private monorepo.
 
-The Rust SDK does not choose runtime images. Generic callers set
-`CreateDeploymentRequest.image` themselves, while the Buzz provider owns its
-dedicated `hypercli-buzz-*` default catalog. This keeps reusable launch
-rendering separate from provider image policy.
+Backend selects the [managed runtime image](../docs/agents/images.mdx),
+including for Buzz launches. Set `CreateDeploymentRequest.image` for an
+explicit override or a generic container.
 
 The repository root is the Cargo workspace. Run Rust gates from there:
 

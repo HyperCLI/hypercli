@@ -131,8 +131,8 @@ is invalid; use an omitted policy or an empty exclude list for whole-root sync.
 
 ## Container families
 
-Coding-agent helpers select the supported public image for the requested
-runtime. Buzz-managed launches use the same runtime images and select Buzz mode
+Backend selects the managed image for the requested runtime. Buzz-managed
+launches use the same runtime images and select Buzz mode
 with `/usr/local/bin/hyper-acp` plus `BUZZ_ACP_*` environment. Only
 native Buzz Agent uses the `hypercli-buzz-agent` image family. An explicit
 `image` override still wins.

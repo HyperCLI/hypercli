@@ -17,7 +17,8 @@ npm install @hypercli.com/sdk
 Use `DEFAULT_CODING_AGENT_IMAGES` in place of `DEFAULT_BUZZ_CODING_AGENT_IMAGES`.
 For `OPENCODE`, `CODEX`, `CLAUDE_CODE`, `GOOSE`, and `KIMI_CODE`, drop `BUZZ_`
 from the image constant name (for example, `DEFAULT_CODEX_IMAGE`).
-`DEFAULT_BUZZ_AGENT_IMAGE` still selects the Buzz runtime.
+These constants expose production aliases for explicit image overrides.
+Use the runtime label `buzz-agent` to select native Buzz Agent.
 
 The `./agents` entry point no longer exports `flattenLaunchConfig` or
 `LaunchConfigFlatMap`. For individual paths, import `getLaunchConfigValue`
@@ -1046,9 +1047,8 @@ the typed `buzz` object to derive the canonical child command, arguments,
 native harness and Buzz-owned environment. `buzzEnabled`
 remains as a deprecated raw-environment compatibility path. Both forms are
 mutually exclusive with an explicit `command`.
-Buzz launches keep the runtime's normal default image; only native Buzz
-Agent's runtime image is already `hypercli-buzz-agent`. An explicit `image`
-continues to override the default.
+Backend selects the coding runtime's managed image for Buzz launches
+unless you supply `image`. Only native Buzz Agent uses `hypercli-buzz-agent`.
 
 Buzz launches keep `/home/node` as the persistent Files API and credential
 root and run

@@ -598,8 +598,9 @@ Buzz launches keep `sync_root=/home/node` and run from the image-managed
 `/home/node/.buzz` nest.
 The nest is reconciled after the persistent home mount. The plugin sends ordinary
 ACP turns; native runtime configuration supplies instructions, not a compiled
-Buzz prompt. `DEFAULT_CODING_AGENT_IMAGES["buzz-agent"]` gives the default
-Buzz image. An explicit `image=` overrides it.
+Buzz prompt. Backend selects the managed image by default.
+`DEFAULT_CODING_AGENT_IMAGES["buzz-agent"]` provides the production alias
+for an explicit `image=` override.
 
 Set Goose-specific provider environment explicitly when needed. Use
 authenticated HyperCLI lifecycle APIs to stop or delete deployments.
