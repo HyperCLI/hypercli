@@ -2065,6 +2065,9 @@ impl fmt::Debug for DeploymentRouteMap {
 #[serde(remote = "Self")]
 pub struct Deployment {
     pub id: String,
+    /// A preview can describe a future STARTING state without a launch.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dry_run: bool,
     #[serde(default)]
     pub session_import: SessionImportPolicy,
     #[serde(default)]

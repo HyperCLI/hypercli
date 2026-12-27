@@ -191,11 +191,14 @@ fn create_file(
 }
 
 /// Prepare hosted custody before START only when stopped. Run on a blocking worker.
+/// Only `true` permits a real START. On `false`, callers may check Backend's
+/// current projection or refusal with a dry run, never launch unprepared.
 /// The caller's local custody directory stores only the generated public pin.
-pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<()> {
+pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<bool> {
     let agent = Uuid::parse_str(&row.id).map_err(|_| Error::RefusedKeySet)?;
     let config = row.launch_config.as_map();
-    if !row.private
+    if row.dry_run
+        || !row.private
         || row.kind != PlacementKind::Agent
         || row.runner.is_some()
         || config.get("executor").is_some_and(|v| !v.is_null())
@@ -207,7 +210,7 @@ pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<
     // START may already have landed. Backend owns convergence and refusals,
     // including CREATING's storage provisioning response.
     if row.state != "STOPPED" {
-        return Ok(());
+        return Ok(false);
     }
     let home = match row.runtime {
         Some(ManagedRuntime::HermesAcp | ManagedRuntime::HermesAgent) => "/home/hermes",
@@ -256,7 +259,8 @@ pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<
         bounded_file_body(response, LIMIT)
             .map(Some)
             .map_err(unavailable)
-    })
+    })?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -292,10 +296,16 @@ mod tests {
         };
         // A retry or a native re-read can observe a different state. Only
         // STOPPED needs a persistent home and may proceed to Files.
-        for state in ["STARTING", "RUNNING", "CREATING", "STOPPING"] {
+        for state in ["STARTING", "RUNNING", "CREATING", "STOPPING", "RESTORING"] {
             row.state = state.into();
-            prepare(&client, dir.path(), &row).unwrap();
+            assert!(!prepare(&client, dir.path(), &row).unwrap());
         }
+        let preview: Deployment = serde_json::from_value(json!({
+            "id":row.id,"private":true,"kind":"agent","state":"STARTING","dry_run":true
+        }))
+        .unwrap();
+        assert!(preview.dry_run);
+        assert!(prepare(&client, dir.path(), &preview).is_err());
         row.state = "STOPPED".into();
         assert!(prepare(&client, dir.path(), &row).is_err());
         assert!(dir.path().read_dir().unwrap().next().is_none());
