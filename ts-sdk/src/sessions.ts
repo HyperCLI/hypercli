@@ -363,10 +363,12 @@ export function talkReceiptFromMessage(row: AcpSessionMessage): TalkReceipt | nu
 }
 
 /** A decision's seq names the trigger, a turn's seq names the durable completion. */
-export type RoomRecentActivity = { agentId: string; createdAt: string; seq: number } & (
-  | { kind: 'turn' }
+export type RoomRecentActivity = { agentId: string; createdAt: string } & (
+  | { kind: 'compaction'; occurrenceId: string; status: 'in_progress' | 'completed' | 'failed' | 'cancelled' }
+  | { kind: 'turn'; seq: number }
   | {
     kind: 'decision';
+    seq: number;
     mode: 'enforce' | 'shadow';
     choice: 'answer_now' | 'for_someone_else' | 'informational' | 'told_to_wait' | null;
     score: number | null;

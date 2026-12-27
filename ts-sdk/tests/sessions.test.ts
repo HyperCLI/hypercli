@@ -761,6 +761,8 @@ describe('session observer loopback', () => {
       choice: 'answer_now', score: 0.4, margin: 0.02, mode: 'shadow', reason: 'score',
       hold: true, firstMessageArmed: false, disposition: 'proceed' };
     const turn = { kind: 'turn', seq: 5, agentId: 'a', createdAt: '2026-12-01T10:01:00.123456+00:00' };
+    const notice = { kind: 'compaction', agentId: 'a', createdAt: turn.createdAt,
+      occurrenceId: 'a304c400-e0ee-4622-bbb7-0b2172580055', status: 'completed' };
     const messages: number[] = [];
     let requested;
     wss.on('connection', ws => {
@@ -777,7 +779,11 @@ describe('session observer loopback', () => {
             { ...activity, event: { ...decision, createdAt, mode: 'enforce', disposition: 'held' } },
             { ...activity, event: { ...turn, createdAt } },
           ]),
-          activity, { ...activity, event: turn }, { type: 'sessionMessage', sessionId: 's', message: row }]) {
+          { ...activity, event: { ...notice, summary: 'private' } },
+          { ...activity, event: { ...notice, status: 'unknown' } },
+          { ...activity, event: { ...notice, occurrenceId: 'not-an-id' } },
+          activity, { ...activity, event: notice }, { ...activity, event: turn },
+          { type: 'sessionMessage', sessionId: 's', message: row }]) {
           ws.send(JSON.stringify(frame));
         }
       });
@@ -788,7 +794,7 @@ describe('session observer loopback', () => {
       });
       expect(messages).toEqual([row.seq]);
       expect(requested).toEqual({ type: 'sessionSubscribe', sessionId: 's', requestId: '1', roomRecentActivity: true });
-      expect(events).toEqual(enabled ? [decision, turn, null] : []);
+      expect(events).toEqual(enabled ? [decision, notice, turn, null] : []);
     } finally { stop.abort(); await close(); }
   });
 

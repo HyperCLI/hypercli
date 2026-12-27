@@ -17,8 +17,14 @@ function recentActivity(item: unknown): item is RoomRecentActivity {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
   const { kind, seq, agentId, createdAt, mode, choice, score, margin, reason, hold, firstMessageArmed, disposition } =
     item as Record<string, unknown>;
-  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || typeof agentId !== 'string' || !agentId ||
-      !validActivityTimestamp(createdAt)) return false;
+  if (typeof agentId !== 'string' || !agentId || !validActivityTimestamp(createdAt)) return false;
+  if (kind === 'compaction') {
+    const { occurrenceId, status } = item as Record<string, unknown>;
+    return Object.keys(item).length === 5 && typeof occurrenceId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(occurrenceId) &&
+      typeof status === 'string' && ['in_progress', 'completed', 'failed', 'cancelled'].includes(status);
+  }
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return false;
   if (kind === 'turn') return Object.keys(item).length === 4;
   return kind === 'decision' && Object.keys(item).length === 12 &&
     (mode === 'enforce' || mode === 'shadow') && typeof hold === 'boolean' && typeof firstMessageArmed === 'boolean' &&
