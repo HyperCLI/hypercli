@@ -407,3 +407,36 @@ async def test_roster_is_negotiated_and_separate_from_child_detail():
         assert event.roster[0].activity == "Waiting"
         with pytest.raises(SubagentError):
             decode_frame({**DATA["roster"], "roster": list(reversed(DATA["roster"]["roster"]))})
+
+
+@pytest.mark.asyncio
+async def test_denial_fences_queued_roster_and_descendant_but_keeps_verified_sibling():
+    async def peer(ws):
+        await ws.send(json.dumps({"type": "ready", "subagentStream": 1}))
+        for sid in ("watch", "c8", "c9"):
+            request = json.loads(await ws.recv())
+            ack = {**DATA["responses"][2], "requestId": request["requestId"], "subscriptionId": sid}
+            await ws.send(json.dumps(ack))
+            if sid == "watch":
+                rows = [*DATA["roster"]["roster"], {"childId": "c9", "state": "running"}]
+                await ws.send(json.dumps({**DATA["roster"], "roster": rows}))
+            else:
+                await ws.send(json.dumps({**DATA["events"][0], "subscriptionId": sid}))
+        request = json.loads(await ws.recv())
+        await ws.send(
+            json.dumps(
+                {"type": "subagentError", "requestId": request["requestId"], "code": "revoked"}
+            )
+        )
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        roster = await observer.subscribe_roster()
+        child = await observer.subscribe("c8")
+        sibling = await observer.subscribe("c9")
+        with pytest.raises(SubagentError, match="revoked"):
+            await observer.read("c7")
+        for watch in (roster, child):
+            with pytest.raises(SubagentError, match="revoked"):
+                await watch.next_event()
+        assert (await sibling.next_event()).position == "k4"

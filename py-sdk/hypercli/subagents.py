@@ -152,6 +152,7 @@ class SubagentObserver:
 
     def __init__(self, ws, session_id, agent_id, stream=False):
         self._stream = stream
+        self._parents: dict[str, str | None] | None = None
         self._ws = ws
         self._scope = {"sessionId": session_id, "agentId": agent_id}
         self._pending: dict[str, _Pending] = {}
@@ -193,16 +194,31 @@ class SubagentObserver:
             pending.result.set_exception(SubagentError(code))
 
     def _withdraw(self, code, child):
+        def affected(target):
+            if child is None or child == target:
+                return True
+            if self._parents is None:
+                return False
+            # Roster watches span every branch. Unknown ancestry cannot
+            # establish independence while a new baseline is in flight.
+            if target not in self._parents:
+                return True
+            while target is not None:
+                if target == child:
+                    return True
+                target = self._parents[target]
+            return False
+
         if code in ("denied", "revoked"):
             for view, owner in list(self._views.items()):
-                if child is None or child == owner:
+                if affected(owner):
                     view.invalidate(code)
                     del self._views[view]
         for rid, pending in list(self._pending.items()):
-            if child is None or pending.command.get("childId") == child:
+            if affected(pending.command.get("childId")):
                 self._fail(rid, code)
         for sid, watch in list(self._watches.items()):
-            if child is None or watch.child_id == child:
+            if affected(watch.child_id):
                 self._retire(sid, code)
 
     async def _request(self, kind, transcript=None, **fields):
@@ -268,6 +284,8 @@ class SubagentObserver:
         """Follow one DM's roster. The first event is its bounded baseline."""
         if not self._stream:
             raise SubagentError("unsupported")
+        if self._parents is None:
+            self._parents = {}
         return await self._request("subagentRoster")
 
     async def subscribe(
@@ -362,7 +380,11 @@ class SubagentObserver:
                     self._retire(sid, frame.code)
             else:
                 try:
-                    watch._deliver(frame)
+                    if isinstance(frame, RosterEvent) and watch.position != frame.position:
+                        watch._deliver(frame)
+                        self._parents = {row.child_id: row.parent_child_id for row in frame.roster}
+                    else:
+                        watch._deliver(frame)
                 except SubagentError:
                     await self._release(sid)
             return

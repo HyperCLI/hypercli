@@ -531,6 +531,7 @@ struct State {
     scopes: HashMap<String, Option<String>>,
     views: Vec<(String, ViewRef)>,
     watches: HashMap<String, Watch>,
+    parents: Option<HashMap<String, Option<String>>>,
     retired: HashSet<String>,
 }
 
@@ -548,28 +549,43 @@ impl State {
     }
 
     fn withdraw(&mut self, child: Option<&str>, code: ErrorCode) {
+        let affected = |target: Option<&str>| {
+            if child.is_none() || child == target {
+                return true;
+            }
+            let Some(parents) = &self.parents else {
+                return false;
+            };
+            // A roster spans every child. Only a verified path to the
+            // root proves that a detail watch is independent.
+            let mut cursor = target;
+            while let Some(id) = cursor {
+                if Some(id) == child {
+                    return true;
+                }
+                let Some(parent) = parents.get(id) else {
+                    return true;
+                };
+                cursor = parent.as_deref();
+            }
+            target.is_none()
+        };
         if matches!(code, Denied | ErrorCode::Revoked) {
             self.views.retain(|(owner, reference)| {
                 let Some(view) = reference.upgrade() else {
                     return false;
                 };
-                if child.is_none_or(|id| id == owner) {
+                if affected(Some(owner)) {
                     view.invalidate(code.clone());
                     return false;
                 }
                 true
             });
         }
-        for (_, pending) in self
-            .pending
-            .extract_if(|_, p| child.is_none() || child == p.child())
-        {
+        for (_, pending) in self.pending.extract_if(|_, p| affected(p.child())) {
             pending.fail(code.clone());
         }
-        for (sid, watch) in self
-            .watches
-            .extract_if(|_, w| child.is_none() || child == w.child.as_deref())
-        {
+        for (sid, watch) in self.watches.extract_if(|_, w| affected(w.child.as_deref())) {
             self.retired.insert(sid);
             watch.end(code.clone());
         }
@@ -594,6 +610,9 @@ impl State {
             pending.transcript = watch.transcript;
         }
         let rid = self.next_id();
+        if matches!(pending.request, Request::SubagentRoster { .. }) {
+            self.parents.get_or_insert_with(HashMap::new);
+        }
         if !matches!(pending.request, Request::SubagentUnsubscribe { .. }) {
             if self.scopes.len() >= 64 {
                 pending.fail(Unavailable);
@@ -759,9 +778,21 @@ impl State {
                 self.retire(&sid, code);
             }
             Ok(event) => {
+                let parents = match &event.change {
+                    Change::Roster { roster, .. } if event.position != watch.position => Some(
+                        roster
+                            .iter()
+                            .map(|row| (row.child_id.clone(), row.parent_child_id.clone()))
+                            .collect(),
+                    ),
+                    _ => None,
+                };
                 if watch.deliver(event).is_err() {
                     self.retire(&sid, Resync);
                     return Ok(Some(sid));
+                }
+                if let Some(parents) = parents {
+                    self.parents = Some(parents);
                 }
             }
         }

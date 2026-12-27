@@ -632,3 +632,44 @@ it('negotiates a bounded roster independently from selected history and fences g
     expect(() => subagentFrame({ ...fixture.roster, roster })).toThrow('invalid_request');
   }
 });
+
+it.each(['pending', 'empty', 'live', 'released'])('fences the %s roster and descendant watches on child denial', async stage => {
+  reader.close();
+  stream = true;
+  reader = await sessions.openSubagentObserver('dm1', 'ivy', proof);
+  socket = sockets.at(-1)!;
+  const roster = { onEvent: vi.fn(), onError: vi.fn() };
+  const branch = { onEvent: vi.fn(), onError: vi.fn() };
+  const independent = { onEvent: vi.fn(), onError: vi.fn() };
+  const baseline = { ...fixture.roster, roster: [...fixture.roster.roster, { childId: 'c9', state: 'idle' }] };
+  const pending = reader.subscribeRoster(roster);
+  if (stage !== 'pending') {
+    socket.reply(responses[2]);
+    await pending;
+    if (stage !== 'empty') socket.receive(baseline);
+    if (stage === 'released') {
+      const release = reader.unsubscribe('watch');
+      socket.reply(responses[5]);
+      await release;
+    }
+  }
+  for (const [id, handler] of [['c8', branch], ['c9', independent]] as const) {
+    const ack = reader.subscribe(id, handler);
+    socket.reply({ ...responses[2], subscriptionId: id });
+    await ack;
+  }
+  const refusal = reader.read('c7');
+  socket.reply({ type: 'subagentError', code: 'denied' });
+  await expect(refusal).rejects.toThrow('denied');
+  if (stage === 'pending') {
+    await expect(pending).rejects.toThrow('denied');
+    socket.reply(responses[2], 0);
+  }
+  roster.onEvent.mockClear();
+  socket.receive({ ...baseline, previousPosition: 'k4', position: 'k5' });
+  for (const id of ['c8', 'c9']) socket.receive({ ...events[0], subscriptionId: id });
+  expect(roster.onEvent).not.toHaveBeenCalled();
+  expect(branch.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'denied' }));
+  expect(branch.onEvent).not.toHaveBeenCalled();
+  expect(independent.onEvent).toHaveBeenCalledTimes(['live', 'released'].includes(stage) ? 1 : 0);
+});

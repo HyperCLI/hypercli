@@ -79,6 +79,9 @@ export async function connectSubagentObserver(
   const scopes = new Map<string, { childId?: string; released?: WeakRef<SubagentTranscript> }>();
   const views = new Set<WeakRef<SubagentTranscript>>();
   const watches = new Map<string, Watch>();
+  // Keep only verified ancestry, including after a roster watch ends. Until
+  // its first baseline, no detail watch can prove it is outside a denied branch.
+  let parents: Map<string, string | undefined> | undefined;
   const retired = new Set<string>();
   let sequence = 0;
   let closed: SubagentError | undefined;
@@ -99,21 +102,30 @@ export async function connectSubagentObserver(
   }
 
   function failScope(error: SubagentError, childId?: string) {
+    const affectedByDenial = (target?: string) => {
+      if (childId === undefined || childId === target) return true;
+      if (!parents) return false;
+      if (!target || !parents.has(target)) return true;
+      for (let parent = parents.get(target); parent; parent = parents.get(parent)) {
+        if (parent === childId) return true;
+      }
+      return false;
+    };
     if (revoked(error)) {
       for (const reference of views) {
         const view = reference.deref();
-        if (view && childId !== undefined && view.childId !== childId) continue;
+        if (view && !affectedByDenial(view.childId)) continue;
         views.delete(reference);
         view?.invalidate(error);
       }
     }
     for (const waiting of pending.values()) {
-      if (childId === undefined || waiting.childId === childId) waiting.fail(error);
+      if (affectedByDenial(waiting.childId)) waiting.fail(error);
     }
     // A listener can access another view synchronously. Withdraw all of them first.
     const affected: Watch[] = [];
     for (const [id, watch] of watches) {
-      if (childId !== undefined && watch.childId !== childId) continue;
+      if (!affectedByDenial(watch.childId)) continue;
       retire(id);
       if (discardView(error)) watch.transcript?.invalidate(error);
       affected.push(watch);
@@ -191,6 +203,7 @@ export async function connectSubagentObserver(
       if (frame.previousPosition !== watch.position) throw resync();
       if ('roster' in frame) {
         if (watch.childId !== undefined) throw resync();
+        parents = new Map(frame.roster.map(row => [row.childId, row.parentChildId ?? undefined]));
         watch.onEvent(frame);
       } else {
         if (watch.childId === undefined || ('item' in frame && frame.item.acp.params.sessionId !== watch.childId)) throw resync();
@@ -242,6 +255,7 @@ export async function connectSubagentObserver(
       },
       async subscribeRoster({ onEvent, onError }) {
         if (!stream) throw new SubagentError('unsupported');
+        parents ??= new Map();
         return request({ type: 'subagentRoster', ...scope }, reply => {
           if (reply.type !== 'subagentSubscribed' || watches.has(reply.subscriptionId) || retired.has(reply.subscriptionId)) throw invalid();
           watches.set(reply.subscriptionId, { onEvent, onError, position: reply.position });

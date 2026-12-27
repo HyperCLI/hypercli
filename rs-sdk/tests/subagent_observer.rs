@@ -549,3 +549,64 @@ fn roster_is_negotiated_and_separate_from_child_detail() {
         task.await.unwrap();
     });
 }
+
+#[test]
+fn denial_fences_queued_roster_and_descendant() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            send(&mut socket, json!({"type":"ready", "subagentStream":1})).await;
+            for (index, sid) in ["watch", "c8", "c9"].iter().enumerate() {
+                let mut expected =
+                    json!({"type":"subagentRoster", "sessionId":"dm1", "agentId":"ivy"});
+                if index > 0 {
+                    expected["type"] = json!("subagentSubscribe");
+                    expected["childId"] = json!(sid);
+                }
+                let rid = expect_request(&mut socket, expected).await;
+                let mut ack = fixture()["responses"][2].clone();
+                ack["requestId"] = rid;
+                ack["subscriptionId"] = json!(sid);
+                send(&mut socket, ack).await;
+                let mut event = if index == 0 {
+                    fixture()["roster"].clone()
+                } else {
+                    fixture()["events"][0].clone()
+                };
+                if index == 0 {
+                    event["roster"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"childId":"c9","state":"idle"}));
+                }
+                event["subscriptionId"] = json!(sid);
+                send(&mut socket, event).await;
+            }
+            let rid = request(&mut socket, 1).await;
+            send(
+                &mut socket,
+                json!({"type":"subagentError","requestId":rid,"code":"denied"}),
+            )
+            .await;
+            socket.next().await;
+        });
+        let reader = api
+            .sessions()
+            .subagent_observer("dm1", "ivy")
+            .await
+            .unwrap();
+        let mut roster = reader.subscribe_roster().await.unwrap();
+        let mut branch = reader.subscribe("c8", None, None).await.unwrap();
+        let mut sibling = reader.subscribe("c9", None, None).await.unwrap();
+        assert_eq!(
+            reader.read("c7", None, None).await.unwrap_err(),
+            ErrorCode::Denied
+        );
+        assert_eq!(roster.next_event().await.unwrap_err(), ErrorCode::Denied);
+        assert_eq!(branch.next_event().await.unwrap_err(), ErrorCode::Denied);
+        assert_eq!(sibling.next_event().await.unwrap().position.0, "k4");
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
