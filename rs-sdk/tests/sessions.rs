@@ -11,16 +11,20 @@ use serde_json::json;
 use url::Url;
 
 fn client(server: &mockito::ServerGuard) -> HyperCliClient {
+    client_at(&server.url())
+}
+
+fn client_at(origin: &str) -> HyperCliClient {
     let mut headers = HeaderMap::new();
     headers.insert("x-caller-transport", HeaderValue::from_static("injected"));
     HyperCliClient::with_http_builders(
         ClientConfig {
-            api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+            api_base: Url::parse(&format!("{origin}/agents")).unwrap(),
             api_key: SecretString::from("test-key"),
             trace_file: None,
             timeout: None,
         },
-        Url::parse(&server.url()).unwrap(),
+        Url::parse(origin).unwrap(),
         reqwest::blocking::Client::builder().no_proxy(),
         reqwest::Client::builder()
             .no_proxy()
@@ -739,6 +743,253 @@ fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
             other => panic!("unexpected error for receipt {index}: {other:?}"),
         }
         mock.assert();
+    }
+}
+
+mod goal_observation {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use hypercli_sdk::{HyperCliError, SessionGoal, SessionObserverEvent};
+    use serde_json::Value;
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::{TcpListener, TcpStream},
+        sync::{mpsc, watch},
+        time::timeout,
+    };
+    use tokio_tungstenite::{accept_async, tungstenite::Message, WebSocketStream};
+
+    struct Peer {
+        listener: TcpListener,
+        socket: WebSocketStream<TcpStream>,
+        goals: watch::Receiver<Option<SessionGoal>>,
+        messages: mpsc::UnboundedReceiver<u64>,
+    }
+
+    fn ack() -> Value {
+        json!({"type":"sessionSubscribed","requestId":"1","sessionId":"s","sessionGoal":true})
+    }
+
+    fn state(text: &str) -> Value {
+        json!({"sessionId":"s","goal":text,"goalActive":true,
+            "private":false,"stale":false,"canEdit":false})
+    }
+
+    fn push(text: &str) -> Value {
+        let mut frame = state(text);
+        frame["type"] = json!("sessionGoal");
+        frame
+    }
+
+    impl Peer {
+        async fn send(&mut self, frame: Value) {
+            self.socket
+                .send(Message::text(frame.to_string()))
+                .await
+                .unwrap();
+        }
+
+        async fn goal_request(&self) -> TcpStream {
+            let (stream, _) = timeout(Duration::from_secs(2), self.listener.accept())
+                .await
+                .expect("missing GET /agents/sessions/s/goal after negotiated ACK")
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+            }
+            assert!(headers.starts_with("GET /agents/sessions/s/goal HTTP/1.1\r\n"));
+            let headers = headers.to_ascii_lowercase();
+            assert!(headers.contains("\r\nauthorization: bearer test-key\r\n"));
+            assert!(headers.contains("\r\nx-caller-transport: injected\r\n"));
+            reader.into_inner()
+        }
+
+        async fn expect_goal(&mut self, expected: Value) {
+            self.goals.changed().await.unwrap();
+            assert_eq!(
+                serde_json::to_value(&*self.goals.borrow()).unwrap(),
+                expected
+            );
+        }
+
+        async fn check_message(&mut self) {
+            self.send(json!({"type":"sessionMessage","sessionId":"s",
+                "message":{"session_id":"s","seq":6,"role":"assistant","acp":{}}}))
+                .await;
+            assert_eq!(self.messages.recv().await, Some(6));
+        }
+    }
+
+    async fn respond(mut stream: TcpStream, status: &str, body: Value) {
+        let text = body.to_string();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    }
+
+    fn observe(requested: bool, test: impl AsyncFnOnce(&mut Peer)) -> Result<(), HyperCliError> {
+        observe_with_sender(requested, watch::channel(None).0, test)
+    }
+
+    fn observe_with_sender(
+        requested: bool,
+        tx: watch::Sender<Option<SessionGoal>>,
+        test: impl AsyncFnOnce(&mut Peer),
+    ) -> Result<(), HyperCliError> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        let client = client_at(&format!("http://{}", listener.local_addr().unwrap()));
+        let goals = tx.subscribe();
+        let (rows, messages) = mpsc::unbounded_channel();
+        rt.block_on(async {
+            let api = client.sessions();
+            let subscription = api.subscribe_session_with_goals(
+                "s",
+                Default::default(),
+                None,
+                None,
+                requested.then_some(tx),
+                |event| {
+                    if let SessionObserverEvent::Message(row) = event {
+                        rows.send(row.seq).unwrap();
+                    }
+                },
+            );
+            let server = async {
+                let socket = accept_async(listener.accept().await.unwrap().0)
+                    .await
+                    .unwrap();
+                let mut peer = Peer {
+                    listener,
+                    socket,
+                    goals,
+                    messages,
+                };
+                peer.send(json!({"type":"ready"})).await;
+                let frame = peer.socket.next().await.unwrap().unwrap();
+                let subscribe: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+                assert_eq!(subscribe["type"], "sessionSubscribe");
+                assert_eq!(
+                    subscribe.get("sessionGoal"),
+                    requested.then_some(&Value::Bool(true))
+                );
+                test(&mut peer).await;
+                assert!(
+                    timeout(Duration::from_millis(100), peer.listener.accept())
+                        .await
+                        .is_err(),
+                    "unexpected additional HTTP request"
+                );
+                assert!(!peer.goals.borrow().has_changed());
+                let _ = peer.socket.close(None).await;
+            };
+            timeout(Duration::from_secs(5), async {
+                tokio::join!(subscription, server)
+            })
+            .await
+            .expect("observer stalled")
+            .0
+        })
+    }
+
+    #[test]
+    fn quiet_session_recovers_after_negotiated_ack() {
+        let (tx, _) = watch::channel(None);
+        for value in ["saved", "changed while disconnected"] {
+            observe_with_sender(true, tx.clone(), async |peer| {
+                assert!(
+                    timeout(Duration::from_millis(100), peer.listener.accept())
+                        .await
+                        .is_err(),
+                    "read before ACK"
+                );
+                peer.send(ack()).await;
+                respond(peer.goal_request().await, "200 OK", state(value)).await;
+                peer.expect_goal(state(value)).await;
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn slow_read_does_not_block_messages_or_overwrite_a_live_goal() {
+        observe(true, async |peer| {
+            peer.send(ack()).await;
+            let pending = peer.goal_request().await;
+            peer.check_message().await;
+            peer.send(push("new")).await;
+            peer.expect_goal(state("new")).await;
+            respond(pending, "200 OK", state("old")).await;
+            peer.check_message().await;
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn foreign_and_invalid_pushes_do_not_suppress_recovery() {
+        observe(true, async |peer| {
+            peer.send(ack()).await;
+            let pending = peer.goal_request().await;
+            let mut foreign = push("other");
+            foreign["sessionId"] = json!("other");
+            peer.send(foreign).await;
+            peer.send(json!({"type":"sessionGoal","sessionId":"s"}))
+                .await;
+            peer.check_message().await;
+            assert!(peer.goals.borrow().is_none());
+            respond(pending, "200 OK", state("saved")).await;
+            peer.expect_goal(state("saved")).await;
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn failed_or_foreign_reads_leave_the_observer_running() {
+        let mut foreign = state("other");
+        foreign["sessionId"] = json!("other");
+        for (status, body) in [
+            ("403 Forbidden", state("denied")),
+            ("200 OK", foreign),
+            ("200 OK", json!({})),
+        ] {
+            observe(true, async |peer| {
+                peer.send(ack()).await;
+                respond(peer.goal_request().await, status, body).await;
+                peer.check_message().await;
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn only_a_requested_and_correlated_goal_ack_allows_reads_or_pushes() {
+        let mut legacy = ack();
+        legacy.as_object_mut().unwrap().remove("sessionGoal");
+        let mut declined = ack();
+        declined["sessionGoal"] = json!(false);
+        for (requested, reply) in [(true, legacy), (true, declined), (false, ack())] {
+            observe(requested, async |peer| {
+                peer.send(reply).await;
+                peer.send(push("ignored")).await;
+                peer.check_message().await;
+                assert!(peer.goals.borrow().is_none());
+            })
+            .unwrap();
+        }
+        for field in ["requestId", "sessionId"] {
+            let mut wrong = ack();
+            wrong[field] = json!("wrong");
+            let result = observe(true, async |peer| peer.send(wrong).await);
+            assert!(matches!(result, Err(HyperCliError::InvalidResponse(_))));
+        }
     }
 }
 

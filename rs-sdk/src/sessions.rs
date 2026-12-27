@@ -959,6 +959,8 @@ impl SessionsClient<'_> {
     }
 
     /// A negotiated, latest-value goal channel for this subscription.
+    /// After ACK, read the current goal alongside live events. A matching push
+    /// takes precedence over that read. A failed read leaves the channel unchanged.
     pub async fn subscribe_session_with_goals<F>(
         &self,
         session_id: &str,
@@ -981,7 +983,7 @@ impl SessionsClient<'_> {
         ws_url.query_pairs_mut().append_pair("mode", "observe");
         subscribe_session_observer(
             ws_url,
-            self.client.api_key.expose_secret(),
+            self.client,
             session_id,
             options,
             permissions,
@@ -999,7 +1001,7 @@ impl SessionsClient<'_> {
 /// or the future is dropped.
 async fn subscribe_session_observer<F>(
     ws_url: url::Url,
-    credential: &str,
+    client: &HyperCliClient,
     session_id: &str,
     options: crate::session_observer::SessionObserverOptions,
     permissions: Option<RoomPermissionChannel>,
@@ -1012,7 +1014,7 @@ where
 {
     crate::session_observer::observe_session(
         ws_url,
-        credential,
+        client,
         session_id,
         options,
         permissions,

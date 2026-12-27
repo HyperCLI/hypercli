@@ -9,11 +9,12 @@
 
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{future::FusedFuture, FutureExt, SinkExt, StreamExt};
+use secrecy::ExposeSecret;
 use serde_json::{json, Map, Value};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::sessions::SessionMessage;
+use crate::sessions::{SessionMessage, SessionsClient};
 use crate::HyperCliError;
 
 /// Explicit authorization or policy rejections: terminal, not transport noise.
@@ -71,7 +72,7 @@ pub struct SessionObserverOptions {
 /// message-history REST reads remain authoritative for gaps.
 pub(crate) async fn observe_session<F>(
     ws_url: url::Url,
-    credential: &str,
+    client: &crate::HyperCliClient,
     session_id: &str,
     options: SessionObserverOptions,
     mut permissions: Option<RoomPermissionChannel>,
@@ -87,7 +88,7 @@ where
             "sessionId is required".into(),
         ));
     }
-    let request = observer_request(&ws_url, credential)?;
+    let request = observer_request(&ws_url, client.api_key.expose_secret())?;
     let (mut socket, _) = tokio::time::timeout(
         SESSION_OBSERVER_TIMEOUT,
         tokio_tungstenite::connect_async(request),
@@ -196,6 +197,7 @@ where
 
     observer_loop(
         socket,
+        client.sessions(),
         session_id,
         wants_activity,
         options.typing,
@@ -212,6 +214,7 @@ type ObserverSocket =
 
 async fn observer_loop<F>(
     mut socket: ObserverSocket,
+    sessions: SessionsClient<'_>,
     session_id: &str,
     wants_activity: bool,
     typing: Option<tokio::sync::mpsc::Receiver<bool>>,
@@ -226,8 +229,21 @@ where
     // Without the confirmed activity opt-in, the typing registration is
     // retired (sender sends fail) and only message framing remains.
     let mut typing = wants_activity.then_some(typing).flatten();
+    // Poll one read only for a negotiated goal subscription. Keep it in the
+    // observer so slow HTTP never blocks the socket or outlives this call.
+    let snapshot = sessions.get_session_goal(session_id).fuse();
+    tokio::pin!(snapshot);
+    let mut goal_pushed = false;
     loop {
         let message = tokio::select! {
+            result = &mut snapshot, if goals.is_some() && !snapshot.is_terminated() => {
+                if let (Some(channel), Ok(state)) = (&goals, result) {
+                    if !goal_pushed && state.session_id == session_id {
+                        channel.send_replace(Some(state));
+                    }
+                }
+                continue;
+            }
             active = async { typing.as_mut().unwrap().recv().await }, if typing.is_some() => {
                 if let Some(active) = active {
                     send_frame(&mut socket, json!({
@@ -312,8 +328,11 @@ where
                     }
                     "sessionGoal" => {
                         if let Some(channel) = &goals {
-                            if let Ok(state) = serde_json::from_value::<crate::SessionGoal>(Value::Object(frame)) {
+                            if let Ok(state) =
+                                serde_json::from_value::<crate::SessionGoal>(Value::Object(frame))
+                            {
                                 if state.session_id == session_id {
+                                    goal_pushed = true;
                                     channel.send_replace(Some(state));
                                 }
                             }
