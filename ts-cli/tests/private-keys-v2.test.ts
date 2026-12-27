@@ -14,6 +14,7 @@ import {
   PrivateNotAdmittedError,
   sessionUuidBytes,
 } from '../src/core/private-sessions.js';
+import { conversationGoal } from '../src/core/goals.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
 import { audit } from './private-audit.js';
@@ -209,6 +210,30 @@ describe('admission guidance', () => {
     expect(message).not.toContain('never admits itself');
     expect(message).toMatch(/create|creation|first/i);
   });
+});
+
+it('checks the exact signed private objective before sending a resume', async () => {
+  const { custody } = ensurePrivateCustody(custodyPath());
+  const rows = [{ ...custody.public, key_set_id: peerId, kind: 'cli', label: 'local', revoked_at: null }];
+  const key = private_.mintEpochKey();
+  const stanza = private_.wrapSessionKey(custody.keySet, custody.public.sig_kid, custody.public,
+    sessionUuidBytes(SESSION), 1, key.sk, 1_700_000_000);
+  const lane = PrivateChatLane.open(SESSION, custody, {
+    sessionId: SESSION, epoch: 1, enc_v: 2, enc_pk: private_.b64encode(key.pk), stanzas: [stanza],
+  }, rows);
+  const goal = lane.sealGoal('ship', 0);
+  const state = { sessionId: SESSION, goal, goalActive: false, private: true, stale: false, canEdit: true };
+  const getSessionGoal = vi.fn().mockResolvedValue(state);
+  const setSessionGoal = vi.fn().mockResolvedValue({ ...state, goalActive: true });
+  const client = { sessions: { getSessionGoal, setSessionGoal } } as unknown as HyperCLI;
+  for (const invalid of [{ ...goal, leg: { ...goal.leg, epoch: 2 } }, lane.sealPrompt('ship', 1)]) {
+    getSessionGoal.mockResolvedValueOnce({ ...state, goal: invalid });
+    await expect(conversationGoal(client, SESSION, { action: 'resume' }, lane)).rejects.toThrow();
+    expect(setSessionGoal).not.toHaveBeenCalled();
+  }
+  const result = await conversationGoal(client, SESSION, { action: 'resume' }, lane);
+  expect(setSessionGoal).toHaveBeenCalledWith(SESSION, goal, true, state);
+  expect(result.payload).toEqual({ session_id: SESSION, goal: 'ship', status: 'active' });
 });
 
 describe('sender verification against the served roster', () => {
