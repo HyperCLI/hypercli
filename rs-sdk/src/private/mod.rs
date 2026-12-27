@@ -13,6 +13,7 @@ pub mod custody;
 pub mod error;
 pub mod goal;
 pub mod history;
+pub mod hosted;
 pub mod hpke;
 pub mod keys;
 pub mod leg;

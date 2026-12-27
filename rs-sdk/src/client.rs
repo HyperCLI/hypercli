@@ -592,7 +592,7 @@ fn native_file_path(path: &str) -> Result<(), HyperCliError> {
     Ok(())
 }
 
-fn bounded_file_body(
+pub(crate) fn bounded_file_body(
     response: reqwest::blocking::Response,
     limit: usize,
 ) -> Result<Vec<u8>, HyperCliError> {
@@ -643,7 +643,7 @@ fn bounded_file_body(
 }
 
 /// File operations never replay requests or include content/credentials in traces/errors.
-fn file_json<T: DeserializeOwned>(
+pub(crate) fn file_json<T: DeserializeOwned>(
     builder: RequestBuilder,
     limit: usize,
 ) -> Result<T, HyperCliError> {
@@ -3017,6 +3017,16 @@ impl HyperCliClient {
             }
         }
         Ok(access)
+    }
+
+    #[cfg(feature = "private-sessions")]
+    pub(crate) fn hosted_key_target(
+        &self,
+        agent: &str,
+    ) -> Result<(Url, secrecy::SecretString), HyperCliError> {
+        let token = self.deployment_file_token(agent)?.reef()?;
+        let (url, _) = reef_file_url(&token, crate::private::hosted::KEY_PATH)?;
+        Ok((url, token.token.into()))
     }
 
     /// List one sync-root-relative directory through the agent's retained Reef

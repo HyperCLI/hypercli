@@ -273,7 +273,7 @@ impl Drop for Pending<'_> {
     }
 }
 
-fn publish(
+pub(super) fn publish(
     path: &Path,
     replace: bool,
     write: impl FnOnce(&mut File) -> io::Result<()>,
