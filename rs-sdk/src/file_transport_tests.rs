@@ -16,11 +16,15 @@ fn fixture_bytes(hex: &Value) -> Vec<u8> {
 }
 
 fn client(base: &str) -> HyperCliClient {
+    client_with_timeout(base, Duration::from_secs(2))
+}
+
+fn client_with_timeout(base: &str, timeout: Duration) -> HyperCliClient {
     HyperCliClient::new(ClientConfig {
         api_base: Url::parse(&format!("{base}/agents")).unwrap(),
         api_key: SecretString::from("api-secret"),
         trace_file: None,
-        timeout: Some(Duration::from_secs(2)),
+        timeout: Some(timeout),
     })
     .unwrap()
 }
@@ -483,7 +487,8 @@ fn native_readiness_accepts_missing_file_but_not_missing_agent() {
 #[test]
 fn native_maximum_bytes_and_zero_read_budget() {
     let mut server = Server::new();
-    let sdk = client(&server.url());
+    // The full 50 MiB transfer can exceed the short fixture timeout on busy CI hosts.
+    let sdk = client_with_timeout(&server.url(), DEFAULT_REQUEST_TIMEOUT);
     let mut negotiated = native();
     negotiated["chunk_bytes"] = json!(262144);
     let discovery = token(&mut server, negotiated).expect(3);
