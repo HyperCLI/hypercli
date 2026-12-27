@@ -1196,7 +1196,21 @@ export interface RunnerTargetOptions {
   runnerId?: string | null;
 }
 
+export type SessionImportPolicy = 'all' | 'none' | 'hypercli';
+
+function sessionImportPolicy(value: unknown): SessionImportPolicy {
+  if (value === 'all' || value === 'none' || value === 'hypercli') return value;
+  throw new Error('Invalid session_import policy');
+}
+
+function confirmSessionImport(data: AgentHydrationData, requested?: SessionImportPolicy): void {
+  if (requested !== undefined && data.session_import !== requested) {
+    throw new Error('Deployment did not confirm the requested session_import policy');
+  }
+}
+
 export interface CreateAgentOptions extends BuildAgentConfigOptions {
+  sessionImport?: SessionImportPolicy;
   name?: string;
   handle?: string | null;
   size?: string;
@@ -1251,6 +1265,8 @@ export interface AgentUiUpdate {
 }
 
 export interface UpdateAgentOptions {
+  /** Owner-only native history policy. Omit to keep the current value. */
+  sessionImport?: SessionImportPolicy;
   /** Backend requires agents:* owner access; runtime self-writes are denied. Null clears. */
   soul?: string | null;
   /** Exact live persona selector; null selects canonical SOUL. Same owner permission as soul. */
@@ -1866,6 +1882,7 @@ export interface AgentStateFields {
    */
   private: boolean;
   kind: 'host' | 'agent';
+  sessionImport?: SessionImportPolicy;
   hostname?: string | null;
   tags?: string[];
   jwtToken?: string | null;
@@ -1899,6 +1916,7 @@ export interface AgentStateFields {
 }
 
 export interface AgentHydrationData {
+  session_import?: unknown;
   id?: string;
   user_id?: string;
   state?: AgentState;
@@ -2384,6 +2402,7 @@ function agentStateFromDict(data: AgentHydrationData): AgentStateFields {
     // Absent on an older Backend: only an explicit true is private.
     private: data.private === true,
     kind: placementKind(data),
+    sessionImport: sessionImportPolicy('session_import' in data ? data.session_import : 'all'),
     hostname: data.hostname ?? null,
     tags: Array.isArray(data.tags) ? data.tags : [],
     jwtToken: data.jwt_token ?? null,
@@ -2858,6 +2877,7 @@ export class Agent {
   /** Private sessions (087): the creation-only marker; false on an older Backend. */
   public readonly private: boolean;
   public readonly kind: 'host' | 'agent';
+  public readonly sessionImport: SessionImportPolicy;
   public readonly hostname: string | null;
   public readonly tags: string[];
   public jwtToken: string | null;
@@ -2905,6 +2925,7 @@ export class Agent {
     this.slotType = fields.slotType ?? null;
     this.private = fields.private;
     this.kind = placementKind(fields);
+    this.sessionImport = fields.sessionImport ?? 'all';
     this.hostname = fields.hostname ?? null;
     this.tags = [...(fields.tags ?? [])];
     this.jwtToken = fields.jwtToken ?? null;
@@ -3999,6 +4020,7 @@ export class Deployments {
     // The creation-only private marker (087): rides the create body exactly
     // once at creation; a public create sends nothing (the Backend default).
     if (options.private === true) body.private = true;
+    if (options.sessionImport !== undefined) body.session_import = sessionImportPolicy(options.sessionImport);
     const expected = placementKind(options);
     if ('kind' in options) body.kind = expected;
     if (body.private && Boolean(body.runner) !== (body.executor != null)) {
@@ -4013,6 +4035,7 @@ export class Deployments {
       body,
       { retries: 1 },
     );
+    confirmSessionImport(data, options.sessionImport);
     if (placementKind(data) !== expected || (body.private === true) !== (data.private === true) ||
         (body.private && (!('kind' in data) || Boolean(body.runner) !== Boolean(data.runner) ||
           (body.runner && data.launch_config?.executor !== body.executor) ||
@@ -4845,9 +4868,10 @@ export class Deployments {
   async update(agentIdOrName: string, options: UpdateAgentOptions = {}): Promise<Agent> {
     rejectReservedSize(options.size, options.launchConfig);
     // Only fields the backend UpdateAgentRequest accepts (it is extra="forbid"):
-    // soul, persona, role, name, handle, size, launch_config, runtime, reset_image, ui, integrations.
+    // soul, persona, role, name, handle, size, launch_config, runtime, reset_image, ui, integrations, session_import.
     // refresh_from_lagoon/error are rejected.
     const body: Record<string, any> = {};
+    if (options.sessionImport !== undefined) body.session_import = sessionImportPolicy(options.sessionImport);
     if (options.soul !== undefined) body.soul = options.soul;
     if (options.persona !== undefined) body.persona = options.persona;
     if (options.role !== undefined) body.role = options.role;
@@ -4861,6 +4885,7 @@ export class Deployments {
     if (options.integrations !== undefined) body.integrations = options.integrations;
     const agentId = await this.resolveAgentId(agentIdOrName);
     const data = await this.agentHttp.patch<AgentHydrationData>(`${DEPLOYMENTS_API_PREFIX}/${agentId}`, body);
+    confirmSessionImport(data, options.sessionImport);
     return this.hydrateAgent(data);
   }
 

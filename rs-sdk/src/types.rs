@@ -1660,8 +1660,20 @@ impl PlacementKind {
     }
 }
 
+/// Owner-controlled import of existing native sessions and history.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionImportPolicy {
+    #[default]
+    All,
+    None,
+    Hypercli,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CreateDeploymentRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_import: Option<SessionImportPolicy>,
     #[serde(default, skip_serializing_if = "PlacementKind::is_host")]
     pub kind: PlacementKind,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1707,6 +1719,7 @@ impl std::ops::DerefMut for CreateDeploymentRequest {
 impl CreateDeploymentRequest {
     pub fn new(runtime: ManagedRuntime) -> Self {
         Self {
+            session_import: None,
             private: false,
             kind: PlacementKind::Host,
             executor: None,
@@ -2054,6 +2067,8 @@ impl fmt::Debug for DeploymentRouteMap {
 #[serde(remote = "Self")]
 pub struct Deployment {
     pub id: String,
+    #[serde(default)]
+    pub session_import: SessionImportPolicy,
     #[serde(default)]
     pub kind: PlacementKind,
     /// Creation-bound privacy selection returned by deployment hydration.
@@ -2803,6 +2818,8 @@ impl From<Nullable<bool>> for IntegrationOverride {
 /// Secrets are persisted independently and are unaffected by this request.
 #[derive(Clone, Default, Serialize)]
 pub struct UpdateDeploymentRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_import: Option<SessionImportPolicy>,
     /// Identifying personality fields accepted by the backend's closed
     /// update model. Omit to preserve or send null to clear.
     #[serde(skip_serializing_if = "Option::is_none")]

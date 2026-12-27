@@ -19,6 +19,23 @@ the full method surface.
 | [`py-sdk/`](py-sdk) | `hypercli-sdk` | Python | Jobs, instances, renders/ComfyUI, deployments |
 | [`rs-sdk/`](rs-sdk) | `hypercli-sdk` | Rust | Core product API, optional [encrypted sessions](rs-sdk/README.md#encrypted-sessions) |
 
+### Native session import
+
+The agent owner can set [native session import](docs/cli/commands/agents.mdx#native-session-import)
+on create or update. Choose `all` (default), `none`, or `hypercli` for verified
+HyperCLI-created sessions only. Both restricted modes skip native catalog
+discovery. Stored conversations remain available. Omitting the field on
+update keeps the current setting.
+
+| SDK | Create or update option | Returned agent field |
+|---|---|---|
+| TypeScript | `{ sessionImport: 'hypercli' }` | `agent.sessionImport` |
+| Python | `session_import="hypercli"` | `agent.session_import` |
+| Rust | `session_import: Some(SessionImportPolicy::Hypercli)` | `deployment.session_import` |
+
+The SDKs read older responses without the field as `all`. An explicit write
+requires the Backend to confirm the requested policy in its response.
+
 ### GPU workload credentials
 
 The SDKs use the account credential for platform requests, including job

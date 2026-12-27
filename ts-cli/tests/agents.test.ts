@@ -89,6 +89,7 @@ describe('local action previews', () => {
     ['agents archive', ['name'], 'name'],
     ['agents restore', ['name'], 'name'],
     ['agents set runtime', ['name', 'generic'], 'name', { runtime: 'generic', reset_launch_image_on_change: true }],
+    ['agents set session-import', ['name', 'none'], 'name', { session_import: 'none' }],
     ['agents chat', ['name', 'canary', '--first-message', 'canary', '--mcp-servers', '/missing/canary'], 'name', { start_if_needed: true }],
     ['agents exec', ['name', '--', 'canary', '--json', '--dry-run'], 'name', { argument_count: 3, timeout_seconds: 30 }],
     ['agents exec', ['name', 'canary'], 'name', { argument_count: 1 }],
@@ -694,6 +695,21 @@ describe('hyper agents wait', () => {
 
     expect(err).toBeInstanceOf(CliError);
     expect((err as Error).message).toContain('FAILED');
+  });
+});
+
+describe('session import', () => {
+  it('passes policy through create and update and rejects invalid values', async () => {
+    const d = createMockDeploymentsApi([agentFixture({ runtime: 'generic', state: 'RUNNING' })]);
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+    await agents.run(ctx, ['create', 'px', '--runtime', 'codex', '--session-import', 'hypercli']);
+    expect(d.createAgent).toHaveBeenCalledWith('codex', expect.objectContaining({ sessionImport: 'hypercli' }));
+    await agents.run(ctx, ['set', 'session-import', ID_A, 'none']);
+    expect(d.update).toHaveBeenCalledWith(ID_A, { sessionImport: 'none' });
+    expect(await runErr(ctx, ['set', 'session-import', ID_A, 'bad'])).toBeInstanceOf(UsageError);
+    expect(await runErr(ctx, ['create', 'px', '--runtime', 'codex', '--session-import', 'bad'])).toBeInstanceOf(UsageError);
+    expect(d.createAgent).toHaveBeenCalledTimes(1);
+    expect(d.update).toHaveBeenCalledTimes(1);
   });
 });
 

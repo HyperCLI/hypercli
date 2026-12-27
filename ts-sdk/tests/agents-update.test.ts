@@ -3,6 +3,24 @@ import { Deployments, buildAgentConfig, canonicalSoul } from '../src/agents.js';
 import type { HTTPClient } from '../src/http.js';
 
 describe('Deployments.update', () => {
+  it('round-trips the top-level import policy and refuses unconfirmed writes', async () => {
+    const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
+    const post = vi.fn().mockResolvedValueOnce({ id, runtime: 'opencode', session_import: 'hypercli' }).mockResolvedValue({ id });
+    const patch = vi.fn().mockResolvedValueOnce({ id, session_import: 'none' }).mockResolvedValue({ id });
+    const deployments = new Deployments({ post, patch } as unknown as HTTPClient, 'test', 'https://api.test/agents');
+    const agent = await deployments.createAgent('opencode', { sessionImport: 'hypercli' });
+    expect(post.mock.calls[0][1].session_import).toBe('hypercli');
+    expect(agent.sessionImport).toBe('hypercli');
+    expect((await agent.update({ sessionImport: 'none' })).sessionImport).toBe('none');
+    expect(patch).toHaveBeenCalledWith(`/deployments/${id}`, { session_import: 'none' });
+    expect((await deployments.create()).sessionImport).toBe('all');
+    expect(post.mock.calls[1][1]).not.toHaveProperty('session_import');
+    await expect(deployments.update(id, { sessionImport: 'all' })).rejects.toThrow('did not confirm');
+    await expect(deployments.create({ sessionImport: 'none' })).rejects.toThrow('did not confirm');
+    await expect(deployments.update(id, { sessionImport: 'bad' as never })).rejects.toThrow('Invalid');
+    expect(patch).toHaveBeenCalledTimes(2);
+  });
+
   it('sends persona selection/clear through PATCH without replacing canonical SOUL', async () => {
     const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
     const patch = vi.fn().mockResolvedValue({ id, meta: { soul: 'canonical', persona: 'researcher' } });

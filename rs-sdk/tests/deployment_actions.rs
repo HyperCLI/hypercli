@@ -5,6 +5,38 @@ use serde_json::{json, Value};
 use url::Url;
 
 #[test]
+fn session_import_is_a_typed_top_level_deployment_field() {
+    use hypercli_sdk::{Deployment, SessionImportPolicy, UpdateDeploymentRequest};
+
+    let mut create = CreateDeploymentRequest::new(ManagedRuntime::Codex);
+    assert!(json!(create).get("session_import").is_none());
+    assert!(json!(UpdateDeploymentRequest::default())
+        .get("session_import")
+        .is_none());
+    let mut row = json!({"id":"a","state":"RUNNING"});
+    let legacy: Deployment = serde_json::from_value(row.clone()).unwrap();
+    assert_eq!(legacy.session_import, SessionImportPolicy::All);
+    for (mode, wire) in [
+        (SessionImportPolicy::All, "all"),
+        (SessionImportPolicy::None, "none"),
+        (SessionImportPolicy::Hypercli, "hypercli"),
+    ] {
+        create.session_import = Some(mode);
+        assert_eq!(json!(create)["session_import"], wire);
+        let patch = UpdateDeploymentRequest {
+            session_import: Some(mode),
+            ..Default::default()
+        };
+        assert_eq!(json!(patch), json!({"session_import":wire}));
+        row["session_import"] = json!(wire);
+        let agent: Deployment = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(agent.session_import, mode);
+    }
+    row["session_import"] = json!("invalid");
+    assert!(serde_json::from_value::<Deployment>(row).is_err());
+}
+
+#[test]
 fn opt_in_acp_frames_keep_metadata_and_report_permission_abstention() {
     use futures_util::{SinkExt, StreamExt};
     use hypercli_sdk::AcpClient;

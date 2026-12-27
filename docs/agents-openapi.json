@@ -10576,6 +10576,16 @@
           "meta": {
             "$ref": "#/components/schemas/AgentMeta"
           },
+          "session_import": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none",
+              "hypercli"
+            ],
+            "title": "Session Import",
+            "default": "all"
+          },
           "runner": {
             "anyOf": [
               {
@@ -11834,7 +11844,8 @@
               "running",
               "complete",
               "error",
-              "unsupported"
+              "unsupported",
+              "disabled"
             ],
             "title": "Status"
           },
@@ -13313,6 +13324,16 @@
       },
       "UpdateAgentRequest": {
         "properties": {
+          "session_import": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none",
+              "hypercli"
+            ],
+            "title": "Session Import",
+            "default": "all"
+          },
           "soul": {
             "anyOf": [
               {

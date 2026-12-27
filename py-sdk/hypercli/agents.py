@@ -377,6 +377,20 @@ def _run_sync(
     return asyncio.run(operation())
 
 
+SessionImportPolicy = Literal["all", "none", "hypercli"]
+
+
+def _session_import_policy(value: object) -> SessionImportPolicy:
+    if value not in ("all", "none", "hypercli"):
+        raise ValueError("Invalid session_import policy")
+    return cast(SessionImportPolicy, value)
+
+
+def _confirm_session_import(data: dict, requested: object) -> None:
+    if requested is not _UNSET and data.get("session_import") != requested:
+        raise ValueError("Deployment did not confirm the requested session_import policy")
+
+
 # Canonical runtime labels only: the legacy wire spellings (``openclaw``,
 # ``hermes-agent``) are folded to their *_acp successors by the Backend at
 # create/patch (launch_contract.py LEGACY_RUNTIME_MIGRATIONS) and are
@@ -1166,6 +1180,7 @@ def _agent_kwargs_from_dict(data: dict) -> dict[str, Any]:
     return {
         "id": data.get("id", ""),
         "private": data.get("private", False),
+        "session_import": _session_import_policy(data.get("session_import", "all")),
         "kind": _placement_kind(data.get("kind", "host"), data.get("private", False)),
         "user_id": data.get("user_id", ""),
         "state": data.get("state", "unknown"),
@@ -2020,6 +2035,7 @@ class Agent:
     entrypoint: list[str] = field(default_factory=list)
     dry_run: bool = False
     _deployments: Any = field(default=None, repr=False, compare=False)
+    session_import: SessionImportPolicy = "all"
 
     @classmethod
     def from_dict(cls, data: dict) -> "Agent":
@@ -2216,9 +2232,11 @@ class Agent:
         persona: str | None | object = _UNSET,
         role: str | None | object = _UNSET,
         ui: dict | None = None,
+        session_import: SessionImportPolicy = cast(SessionImportPolicy, _UNSET),
     ) -> "Agent":
         agent = self._require_deployments().update(
             self.id,
+            session_import=session_import,
             name=name,
             size=size,
             launch_config=launch_config,
@@ -3006,6 +3024,7 @@ class Deployments:
         dry_run: bool = False,
         private: bool = False,
         kind: str | object = _UNSET,
+        session_import: SessionImportPolicy = cast(SessionImportPolicy, _UNSET),
     ) -> Agent:
         """Submit provisioning for a new agent and return its admission snapshot.
 
@@ -3075,6 +3094,8 @@ class Deployments:
         expected = _placement_kind("host" if kind is _UNSET else kind, private)
         if kind is not _UNSET:
             body["kind"] = expected
+        if session_import is not _UNSET:
+            body["session_import"] = _session_import_policy(session_import)
         if private:
             body["private"] = True
             if (runner is None) != (executor is None):
@@ -3083,6 +3104,7 @@ class Deployments:
                 raise ValueError("Private host placement requires a process Runner")
         data = self._post(AGENTS_API_PREFIX, json=body)
         agent = self._hydrate_agent(data)
+        _confirm_session_import(data, session_import)
         if (agent.kind != expected or agent.private != private
                 or (private and ("kind" not in data or (runner is None) != (agent.runner is None)
                                  or (agent.launch_config or {}).get("executor") != executor))
@@ -3128,6 +3150,7 @@ class Deployments:
         trusted_proxies: list[str] | tuple[str, ...] | None = None,
         private: bool = False,
         kind: str | object = _UNSET,
+        session_import: SessionImportPolicy = cast(SessionImportPolicy, _UNSET),
     ) -> Agent:
         """Create a managed agent for a runtime in one call.
 
@@ -3184,6 +3207,7 @@ class Deployments:
             "dry_run": dry_run,
             "private": private,
             "kind": kind,
+            "session_import": session_import,
         }
         if runtime == "generic":
             return self.create(**launch)
@@ -3923,12 +3947,17 @@ class Deployments:
         persona: str | None | object = _UNSET,
         role: str | None | object = _UNSET,
         ui: dict | None = None,
+        session_import: SessionImportPolicy = cast(SessionImportPolicy, _UNSET),
     ) -> Agent:
-        """Update metadata. Backend requires agents:* owner access for
-        soul/persona; runtime self-writes are denied. Omit to preserve; None clears.
+        """Update agent fields. SOUL, persona and session_import require owner access.
+
+        Omit a field to preserve it. None clears SOUL or persona. Native import
+        accepts only "all", "none" or "hypercli".
         """
         _reject_reserved_size(size, launch_config)
         body: dict[str, Any] = {}
+        if session_import is not _UNSET:
+            body["session_import"] = _session_import_policy(session_import)
         if persona is not _UNSET:
             body["persona"] = persona
         if soul is not _UNSET:
@@ -3951,6 +3980,7 @@ class Deployments:
             body["reset_image"] = bool(reset_image)
         resolved_agent_id = self.resolve_agent_id(agent_id)
         data = self._patch(f"{AGENTS_API_PREFIX}/{resolved_agent_id}", json=body)
+        _confirm_session_import(data, session_import)
         return self._hydrate_agent(data)
 
     def resize(

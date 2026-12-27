@@ -26,7 +26,7 @@ export interface AcpSessionSetup {
 
 /** Native catalog discovery, independent of active conversation/turn state. */
 export interface SessionDiscoveryStatus {
-  status: 'pending' | 'running' | 'complete' | 'error' | 'unsupported';
+  status: 'pending' | 'running' | 'complete' | 'error' | 'unsupported' | 'disabled';
   /** Catalog enumeration may succeed even when the runtime cannot replay history. */
   history_status?: 'unknown' | 'supported' | 'unsupported';
   error_code: 'runtime_unavailable' | 'discovery_failed' | 'catalog_unsupported' | null;

@@ -451,6 +451,7 @@ export {
   type AgentUiUpdate,
   type CreateAgentOptions,
   type UpdateAgentOptions,
+  type SessionImportPolicy,
   type StartAgentOptions,
   type LifecycleActionOptions,
   type AgentExecOptions,

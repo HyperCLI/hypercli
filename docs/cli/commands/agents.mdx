@@ -30,6 +30,7 @@ Every command is `hyper agents <command>`.
 | `stop <id> [--yes]` | Stop the runtime. Record and synced files stay. | Frees the slot at `STOPPED` | Yes |
 | `delete <id> [--yes]` | Delete the runtime and the record. | Destructive | Yes |
 | `set runtime <id> <runtime>` | Change the runtime of an agent at rest. | Resets the launch image | Yes |
+| `set session-import <id> <mode>` | Control native discovery and history import. | Owner only, including while running | Yes |
 | `chat <id> <prompt...> [flags]` | Send one prompt, print the reply. | Spends a turn | Yes |
 | `messages <session-id> [flags]` | Read a session's history. | Read | Yes |
 | `login <id> [flags]` | Change the agent's sign-in state. | Writes credentials there | Yes |
@@ -87,6 +88,7 @@ Pass credentials as `--secret KEY=VALUE`: their values are not returned by
 | Flags | Effect | Notes |
 | --- | --- | --- |
 | `--runtime R` | Runtime family. | Required. |
+| `--session-import MODE` | Control native session discovery and history import. | `all` (default), `none`, or `hypercli`. |
 | `--size S` | Size preset. | Default when omitted. See [sizes](/agents/index#size-presets). |
 | `--plan P` | Label. | Stored as the tag `plan:<P>`. |
 | `--model M` | Model for the runtime's configuration. | Refused at create for `openclaw`. |
@@ -100,6 +102,26 @@ Pass credentials as `--secret KEY=VALUE`: their values are not returned by
 | `--runner-tags a,b`, `--runner-id UUID`, `--executor process` or `docker`, `--cwd PATH` | Self-hosted runner placement: tags that all must match, a pinned runner, its executor, and its working directory. | See [runners](/agents/runners#create-and-start-an-agent). |
 | `--private` | Private sessions (087): the agent's turns are end-to-end encrypted; the platform never holds the key. | Creation-only and immutable; no post-creation switch in either direction. |
 | `--dry-run` | Print the request and call nothing. | No key needed. |
+
+### Native session import
+
+Choose which native histories the agent can import. This matters when its
+runtime can see conversations from other tools on the same machine.
+
+```bash
+hyper agents create docs-demo --runtime opencode --session-import hypercli
+hyper agents set session-import docs-demo none
+hyper agents status docs-demo
+```
+
+- `all` enables discovery and authorized history imports. Existing agents keep this default.
+- `hypercli` skips catalog discovery and imports only sessions that HyperCLI can verify it created for this agent. Some older chats lack a creation record.
+- `none` disables discovery and native history imports.
+
+Owners can change this while the agent runs. Existing chats and messages stay
+available. Switching back to `all` allows the next normal discovery or import.
+In the App, use **Native session import** under **Advanced** when creating an
+agent, or in the agent's **Session history** settings.
 
 ## Start, wait, and stop
 

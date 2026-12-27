@@ -282,6 +282,20 @@ fn mint_buzz_bridge_env(
     Ok(())
 }
 
+fn confirmed_deployment(
+    value: Value,
+    requested: Option<crate::SessionImportPolicy>,
+) -> Result<Deployment, HyperCliError> {
+    let missing_policy = value.get("session_import").is_none();
+    let row: Deployment = decode_response(value).map_err(HyperCliError::InvalidResponse)?;
+    if requested.is_some_and(|mode| missing_policy || row.session_import != mode) {
+        return Err(HyperCliError::InvalidResponse(
+            "unconfirmed session_import policy".into(),
+        ));
+    }
+    Ok(row)
+}
+
 fn deployment_request_body<T: Serialize>(request: &T) -> Result<Value, HyperCliError> {
     let mut body = serde_json::to_value(request)
         .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
@@ -2610,7 +2624,7 @@ impl HyperCliClient {
         let headers = trace_headers(&response);
         let result = decode_json::<Value>(response).and_then(|value| {
             let missing_kind = value.get("kind").is_none();
-            let row: Deployment = decode_response(value).map_err(HyperCliError::InvalidResponse)?;
+            let row = confirmed_deployment(value, request.session_import)?;
             let executor = row
                 .launch_config
                 .as_map()
@@ -2664,7 +2678,8 @@ impl HyperCliClient {
             .patch(&url)
             .bearer_auth(self.api_key.expose_secret())
             .json(request);
-        self.send_json("update_deployment", "PATCH", &url, None, builder)
+        let value: Value = self.send_json("update_deployment", "PATCH", &url, None, builder)?;
+        confirmed_deployment(value, request.session_import)
     }
 
     /// Resize a deployment to one exact size; a thin convenience over

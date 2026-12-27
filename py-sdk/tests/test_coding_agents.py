@@ -370,6 +370,31 @@ def _capture_create(monkeypatch, runtime: str = "opencode", **receipt):
     return deployments, posts
 
 
+def test_session_import_round_trip(monkeypatch):
+    deployments, posts = _capture_create(monkeypatch, session_import="hypercli")
+    agent = deployments.create_agent("opencode", session_import="hypercli")
+    assert agent.session_import == "hypercli"
+    assert posts[0][1]["session_import"] == "hypercli"
+    monkeypatch.setattr(deployments, "resolve_agent_id", lambda agent_id: agent_id)
+    patch = Mock(return_value={**_created_agent_payload("opencode"), "session_import": "none"})
+    monkeypatch.setattr(deployments, "_patch", patch)
+    assert agent.update(session_import="none").session_import == "none"
+    patch.assert_called_once_with("/deployments/agent-1", json={"session_import": "none"})
+    with pytest.raises(ValueError, match="did not confirm"):
+        deployments.update(agent.id, session_import="all")
+    with pytest.raises(ValueError, match="Invalid"):
+        deployments.update(agent.id, session_import=None)
+    assert patch.call_count == 2
+
+
+def test_session_import_legacy_receipt(monkeypatch):
+    deployments, posts = _capture_create(monkeypatch)
+    assert deployments.create_agent("opencode").session_import == "all"
+    assert "session_import" not in posts[0][1]
+    with pytest.raises(ValueError, match="did not confirm"):
+        deployments.create_agent("opencode", session_import="none")
+
+
 _PROCESS_RUNTIMES = json.loads(
     (Path(__file__).parents[2] / "rs-sdk/tests/fixtures/runtime-agent-commands.json").read_text()
 )["runtimes"]

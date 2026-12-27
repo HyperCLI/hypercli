@@ -41,6 +41,7 @@ import {
   type AgentInferenceTargetInput,
   type AgentInferenceTargetListResponse,
   type ManagedAgentRuntime,
+  type SessionImportPolicy,
   type Routine,
   type RoutineCreateOptions,
   type RoutineUpdateOptions,
@@ -69,9 +70,10 @@ export const usage = [
   'hyper agents ls [--state X]',
   'hyper agents status <id> [--verbose]',
   'hyper agents wait <id> [--state X] [--timeout S] [--interval S]',
-  'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--private] [--kind host|agent] [--dry-run] [-- CMD [ARGS...]]',
+  'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--session-import all|none|hypercli] [--private] [--kind host|agent] [--dry-run] [-- CMD [ARGS...]]',
   'hyper agents start <id> [--dry-run]',
   'hyper agents set runtime <id> <runtime> [--dry-run]  (resets the launch image to the runtime default)',
+  'hyper agents set session-import <id> <all|none|hypercli> [--dry-run]',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream] [--dry-run]',
   'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
   'hyper agents stop <id> [--yes] [--dry-run]',
@@ -196,6 +198,7 @@ function recordJsonRecord(agent: Agent, dashboard?: string): Record<string, unkn
     display_name: agent.displayName,
     handle: agent.handle,
     runtime: agent.runtime,
+    session_import: agent.sessionImport,
     state: agent.state,
     hostname: agent.hostname,
     dashboard: dashboard ?? null,
@@ -439,6 +442,7 @@ async function cmdStatus(ctx: CommandContext, args: string[]): Promise<void> {
     ['name', agent.displayName ?? agent.name ?? ''],
     ['handle', agent.handle ?? ''],
     ['runtime', agent.runtime ?? ''],
+    ['session_import', agent.sessionImport],
     ['state', agent.state],
     ['dashboard', dashboard],
     ['hostname', agent.hostname ?? ''],
@@ -583,6 +587,11 @@ function maskCreatePayloadSecrets(payload: Record<string, unknown>): Record<stri
 }
 
 /** Runner create accepts --cwd PATH as an absolute path on the Runner host. */
+function parseSessionImport(mode: string | undefined): SessionImportPolicy {
+  if (mode === 'all' || mode === 'none' || mode === 'hypercli') return mode;
+  throw new UsageError('session-import must be all, none or hypercli');
+}
+
 async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseCommandArgs(args, {
     runtime: { type: 'string' },
@@ -608,6 +617,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     cwd: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
     private: { type: 'boolean', default: false },
+    'session-import': { type: 'string' },
     kind: { type: 'string' },
   });
   if (parsed.help) return printHelp();
@@ -697,6 +707,8 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
     ...(executor ? { executor } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
     ...(privateAgent ? { private: true } : {}),
+    ...(parsed.values['session-import'] !== undefined
+      ? { sessionImport: parseSessionImport(str(parsed, 'session-import')) } : {}),
     ...(kind ? { kind } : {}),
     ...launch,
     ...(Object.keys(mergedEnv).length > 0 ? { env: mergedEnv } : {}),
@@ -720,6 +732,7 @@ async function cmdCreate(ctx: CommandContext, args: string[]): Promise<void> {
       ['created', shortId(created.id)],
       ['name', created.displayName ?? created.name ?? ''],
       ['runtime', created.runtime ?? runtime],
+      ['session_import', created.sessionImport],
       ['state', created.state],
       ...(created.private ? ([['private', 'true']] as const) : []),
     ]),
@@ -777,8 +790,24 @@ function runtimeChangeRecovery(id: string, runtime: string): string {
 async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
   const [field, ...rest] = args;
   if (!field || field === '--help' || field === '-h') return printHelp();
+  if (field === 'session-import') {
+    const parsed = parseAction(rest);
+    if (parsed.help) return printHelp();
+    if (parsed.positionals.length !== 2) throw new UsageError('expected an agent id and session-import mode');
+    const [ref, input] = parsed.positionals;
+    const sessionImport = parseSessionImport(input);
+    if (parsed.dryRun) return preview(ctx, 'agents set session-import', ref, 'change native session import', {
+      session_import: sessionImport,
+    });
+    const { d } = await adopt(ctx);
+    const id = await resolveAgentRef(d, ref);
+    const updated = await api('update agent', () => d.update(id, { sessionImport }));
+    ctx.output.result(recordJsonRecord(updated, `${dashboardBase()}/agents/${id}`),
+      `updated ${shortId(id)} session_import=${updated.sessionImport}`);
+    return;
+  }
   if (field !== 'runtime') {
-    throw new UsageError(`unknown agents set field '${field}' (expected: runtime)`);
+    throw new UsageError(`unknown agents set field '${field}' (expected: runtime, session-import)`);
   }
   const parsed = parseAction(rest);
   if (parsed.help) return printHelp();
