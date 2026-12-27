@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { HyperCLI, APIError, type AcpSessionRecord } from '../src/index.js';
+import { HyperCLI, APIError, parseGoalCommand, type AcpSessionRecord } from '../src/index.js';
 import { SessionsAPI, artifactRevisionFromSessionEvent, type AcpSessionState, type ArtifactResolutionRequest, type SessionDiscoveryStatus, type SessionImportOutcome, type SessionMessageEvent } from '../src/sessions.js';
 import { Deployments } from '../src/agents.js';
 import { HTTPClient } from '../src/http.js';
@@ -693,6 +693,12 @@ describe('session observer loopback', () => {
       expect(commands[1]).toEqual({ type: 'roomPermissionResponse', sessionId: 's',
         requestId: commands[0].requestId, permissionId: 'call', optionId: 'yes' });
     } finally { stop.abort(); await close(); }
+  });
+
+  it('keeps indented and embedded slash commands as ordinary user text', () => {
+    expect(parseGoalCommand('  /goal Check 文  \n')).toBeUndefined();
+    expect(parseGoalCommand('text /stop')).toBeUndefined();
+    expect(parseGoalCommand('/goal Check 文  \n')).toEqual({ action: 'set', objective: 'Check 文' });
   });
 
   it('reads and writes the conversation objective separately from history', async () => {

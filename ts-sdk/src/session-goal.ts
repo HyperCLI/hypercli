@@ -30,7 +30,8 @@ export type GoalCommand = { action: 'set'; objective: string }
 
 /** Call only for direct human composer input. Never parse history or agent output. */
 export function parseGoalCommand(text: string): GoalCommand | undefined {
-  const line = text.trim();
+  // A quoted or indented slash is ordinary user text.
+  const line = text.trimEnd();
   if (line === '/stop') return { action: 'stop' };
   const match = /^\/goal(?:\s+([\s\S]+))?$/.exec(line);
   if (!match) return;

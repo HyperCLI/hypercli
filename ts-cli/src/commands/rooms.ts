@@ -224,9 +224,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const sessionId = resolveSessionId(parsed.values, positional ? rest[0] : undefined);
     const replyTo = optionalText(parsed.values['reply-to']);
     const client = await ctx.client();
-    const control = parseGoalCommand(body);
+    const control = replyTo === undefined && parseGoalCommand(body);
     if (control) {
-      if (replyTo) throw new UsageError('A conversation goal cannot be a reply.');
       const goal = await conversationGoal(client, sessionId, control);
       ctx.output.result(goal.payload, goal.label);
       return;
