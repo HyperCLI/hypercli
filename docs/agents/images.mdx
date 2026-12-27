@@ -3,9 +3,8 @@ title: Runtime Images
 description: Managed runtime image families and explicit image overrides.
 ---
 
-Python and TypeScript managed-runtime helpers select image and storage settings
-for each runtime. Prefer choosing the runtime rather than copying an image
-default from an older example.
+Choose the runtime when creating an agent. The Python, TypeScript and Rust
+SDKs leave managed image selection to Backend unless you supply an `image`.
 
 ## Image families
 
@@ -24,22 +23,25 @@ All image names below are under `ghcr.io/hypercli/`.
 | Pi | `pi` | `hypercli-pi` |
 
 OpenClaw desktop uses the same image with explicit environment and routes.
-Buzz configuration retains the chosen coding runtime's image. Generic
-deployments and Rust requests require an explicit image selection.
+Buzz uses the selected coding runtime's image. Generic containers require
+your own image. Runner process deployments use a command without an image.
 
 ## Tags and overrides
 
-The production channel is `:prod`; `:latest` is the development channel.
-These are mutable tags, not release-version or immutable build identifiers.
-Managed runtime defaults use `:prod` in Backend and the SDKs. Defaults do not
-change with the API environment. Pass an explicit `image` option to use
-`:latest` for development or select another image. Existing agents retain
-their stored image configuration.
+Backend selects `:dev` in development and the bare release version from
+`VERSION` in production. The mutable `:prod` alias is available as an explicit
+override. Check `launch_config.image` in the deployment response for the
+stored reference. Starting an existing agent keeps that reference.
+
+Changing the runtime or resetting launch defaults on a stopped managed
+agent selects the current default. A runtime change with an explicit
+image in the same request uses that image. A full reset also clears other
+launch overrides.
 
 ```ts
 const agent = await client.deployments.createAgent("opencode", {
   name: "custom-image",
-  image: "ghcr.io/hypercli/hypercli-opencode:prod",
+  image: "registry.example.com/team/opencode:custom",
 });
 ```
 

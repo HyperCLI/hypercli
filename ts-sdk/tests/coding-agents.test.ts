@@ -41,7 +41,6 @@ const buzzGolden = JSON.parse(readFileSync(
   common_env: Record<string, string>;
   runtimes: Record<string, {
     sync_include: string[];
-    image: string;
     agent_command: string;
     agent_args: string;
     env: Record<string, string>;
@@ -82,7 +81,7 @@ describe('coding agents', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes the default image for each coding runtime', () => {
+  it('keeps the production image aliases available for explicit pins', () => {
     expect(DEFAULT_CODING_AGENT_IMAGES).toEqual({
       'buzz-agent': DEFAULT_BUZZ_AGENT_IMAGE,
       opencode: DEFAULT_OPENCODE_IMAGE,
@@ -95,19 +94,19 @@ describe('coding agents', () => {
   });
 
   it.each([
-    ['buzz-agent', DEFAULT_BUZZ_AGENT_IMAGE, undefined, []],
-    ['opencode', DEFAULT_OPENCODE_IMAGE, [
+    ['buzz-agent', undefined, []],
+    ['opencode', [
       '.config/opencode',
       '.local/share/opencode',
       '.local/state/opencode',
       '.cache/opencode',
     ], undefined],
-    ['codex', DEFAULT_CODEX_IMAGE, ['.codex'], undefined],
-    ['claude-code', DEFAULT_CLAUDE_CODE_IMAGE, ['.claude', '.claude.json'], undefined],
-    ['goose', DEFAULT_GOOSE_IMAGE, ['.goose'], undefined],
-    ['kimi-code', DEFAULT_KIMI_CODE_IMAGE, ['.kimi-code'], undefined],
-    ['pi', DEFAULT_PI_IMAGE, ['.pi'], undefined],
-  ] as const)('creates %s with the managed runtime contract', async (runtime, image, syncInclude, syncExclude) => {
+    ['codex', ['.codex'], undefined],
+    ['claude-code', ['.claude', '.claude.json'], undefined],
+    ['goose', ['.goose'], undefined],
+    ['kimi-code', ['.kimi-code'], undefined],
+    ['pi', ['.pi'], undefined],
+  ] as const)('creates %s with the managed runtime contract', async (runtime, syncInclude, syncExclude) => {
     const post = vi.fn().mockResolvedValue(response(runtime));
     const deployments = new Deployments(
       { post } as unknown as HTTPClient,
@@ -118,9 +117,9 @@ describe('coding agents', () => {
 
     expect(agent).toBeInstanceOf(Agent);
     expect(agent.runtime).toBe(runtime);
+    expect(post.mock.calls[0][1]).not.toHaveProperty('image');
     expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
       runtime,
-      image,
       sync_root: '/home/node',
       sync_uid: 1000,
       sync_gid: 1000,
@@ -323,7 +322,6 @@ describe('coding agents', () => {
 
     expect(post.mock.calls[0][1]).toMatchObject({
       runtime: 'codex',
-      image: DEFAULT_CODEX_IMAGE,
       command: ['/usr/local/bin/hyper-acp'],
       restart: false,
       env: {
@@ -339,13 +337,8 @@ describe('coding agents', () => {
   });
 
   it.each([
-    ['buzz-agent', DEFAULT_BUZZ_AGENT_IMAGE],
-    ['opencode', DEFAULT_OPENCODE_IMAGE],
-    ['codex', DEFAULT_CODEX_IMAGE],
-    ['claude-code', DEFAULT_CLAUDE_CODE_IMAGE],
-    ['goose', DEFAULT_GOOSE_IMAGE],
-    ['kimi-code', DEFAULT_KIMI_CODE_IMAGE],
-  ] as const)('uses the runtime default image for Buzz launch %s', async (runtime, image) => {
+    'buzz-agent', 'opencode', 'codex', 'claude-code', 'goose', 'kimi-code', 'pi',
+  ] as const)('leaves the Buzz image choice to Backend for %s', async (runtime) => {
     const post = vi.fn().mockResolvedValue(response(runtime));
     const deployments = new Deployments(
       { post } as unknown as HTTPClient,
@@ -355,9 +348,9 @@ describe('coding agents', () => {
 
     await deployments.createAgent(runtime, { buzzEnabled: true });
 
+    expect(post.mock.calls[0][1]).not.toHaveProperty('image');
     expect(post.mock.calls[0][1]).toMatchObject({
       runtime,
-      image,
       command: ['/usr/local/bin/hyper-acp'],
     });
   });
@@ -369,6 +362,7 @@ describe('coding agents', () => {
     'claude-code',
     'goose',
     'kimi-code',
+    'pi',
   ] as const)('matches the shared cross-language Buzz golden for %s', async (runtime) => {
     const post = vi.fn().mockResolvedValue(response(runtime));
     const deployments = new Deployments(
@@ -392,7 +386,7 @@ describe('coding agents', () => {
     expect(payload.runtime).toBe(runtime);
     expect(payload.meta.integrations.buzz).toEqual({ enabled: true });
     expect(payload.runtime_scopes).toEqual(buzzGolden.runtime_scopes);
-    expect(payload.image).toBe(expectedRuntime.image);
+    expect(payload).not.toHaveProperty('image');
     expect(payload.sync_include).toEqual(expectedRuntime.sync_include);
     expect(payload.env.BUZZ_ACP_AGENT_COMMAND).toBe(expectedRuntime.agent_command);
     expect(payload.env.BUZZ_ACP_AGENT_ARGS).toBe(expectedRuntime.agent_args);
@@ -467,7 +461,6 @@ describe('coding agents', () => {
 
     expect(post.mock.calls[0][1]).toMatchObject({
       size: 'large',
-      image: DEFAULT_OPENCODE_IMAGE,
       routes: {},
       command: ['/usr/local/bin/hyper-acp'],
       restart: false,
@@ -690,7 +683,6 @@ describe('coding agents', () => {
 
     await deployments.createAgent('pi');
     expect(post.mock.calls[0][1]).toMatchObject({
-      image: 'ghcr.io/hypercli/hypercli-pi:prod',
       command: ['/usr/local/bin/hyper-acp'],
       sync_root: '/home/node',
       sync_include: ['.pi'],
@@ -984,7 +976,23 @@ describe('runner process executor', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('keeps the hosted create body unchanged (image pinned, no executor/runner keys)', async () => {
+  it.each([
+    ['openclaw_acp', DEFAULT_OPENCLAW_IMAGE],
+    ['hermes_acp', DEFAULT_HERMES_AGENT_IMAGE],
+    ['opencode', DEFAULT_OPENCODE_IMAGE],
+  ] as const)('omits the managed image and honors an explicit pin for %s', async (runtime, image) => {
+    const post = vi.fn().mockResolvedValue({ ...response('opencode'), runtime });
+    const deployments = runnerDeployments(post);
+    const placement = { runner: { tags: ['local'] }, executor: 'docker' as const };
+
+    await deployments.createAgent(runtime, placement);
+    await deployments.createAgent(runtime, { ...placement, image });
+
+    expect(post.mock.calls[0][1]).not.toHaveProperty('image');
+    expect(post.mock.calls[1][1].image).toBe(image);
+  });
+
+  it('leaves the hosted image choice to Backend without executor/runner keys', async () => {
     const post = vi.fn().mockResolvedValue(response('opencode'));
 
     await runnerDeployments(post).createAgent('opencode');
@@ -992,9 +1000,9 @@ describe('runner process executor', () => {
     const body = post.mock.calls[0][1];
     expect(body).toMatchObject({
       runtime: 'opencode',
-      image: DEFAULT_OPENCODE_IMAGE,
       command: ['/usr/local/bin/hyper-acp'],
     });
+    expect(body).not.toHaveProperty('image');
     expect(body).not.toHaveProperty('executor');
     expect(body).not.toHaveProperty('runner');
   });

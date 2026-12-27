@@ -208,8 +208,8 @@ describe('HyperClaw agents SDK', () => {
 
     await deployments.createAgent('openclaw_acp', { name: 'test-agent', dryRun: true });
 
+    expect(post.mock.calls[0][1]).not.toHaveProperty('image');
     expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
-      image: DEFAULT_OPENCLAW_IMAGE,
       sync_root: '/home/node',
       sync_exclude: expect.arrayContaining([
         '.openclaw/npm/**/node_modules/**',
@@ -245,8 +245,8 @@ describe('HyperClaw agents SDK', () => {
 
     await deployments.createAgent('openclaw_acp', { name: 'test-agent', routes: {}, dryRun: true });
 
+    expect(post.mock.calls[0][1]).not.toHaveProperty('image');
     expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
-      image: DEFAULT_OPENCLAW_IMAGE,
       sync_root: '/home/node',
       sync_exclude: expect.arrayContaining([
         '.openclaw/npm/**/node_modules/**',
@@ -287,9 +287,9 @@ describe('HyperClaw agents SDK', () => {
       openClawRoutes: { includeDesktop: true },
     });
 
+    expect(post.mock.calls[0][1]).not.toHaveProperty('image');
     expect(post).toHaveBeenCalledWith('/deployments', expect.objectContaining({
       runtime: 'openclaw_acp',
-      image: DEFAULT_OPENCLAW_IMAGE,
       sync_root: '/home/node',
       sync_exclude: expect.arrayContaining([
         '.openclaw/npm/**/node_modules/**',

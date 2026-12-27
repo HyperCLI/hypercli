@@ -1,6 +1,6 @@
 //! Launch contract for hosted OpenClaw agents.
 //!
-//! Centralizes the image, routes, storage policy, and runtime scopes that the
+//! Centralizes the routes, storage policy, and runtime scopes that the
 //! TypeScript and Python SDKs apply in their `createOpenClaw` helpers so Rust
 //! callers (desktop app, providers) build identical deployments. Nostr/Buzz
 //! identity is deliberately absent here: Buzz launch wiring stays with the
@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::{AgentSize, CreateDeploymentRequest, ManagedRuntime, RouteConfig};
 
+/// Production alias for callers explicitly selecting the OpenClaw image.
 pub const OPENCLAW_IMAGE: &str = "ghcr.io/hypercli/hypercli-openclaw:prod";
 pub const OPENCLAW_SYNC_ROOT: &str = "/home/node";
 pub const OPENCLAW_DESKTOP_PORT: u16 = 3000;
@@ -147,9 +148,6 @@ impl OpenClawLaunchConfig {
     /// win; only unset fields are filled in.
     pub fn apply_to_create(&self, request: &mut CreateDeploymentRequest) {
         request.runtime = ManagedRuntime::Openclaw;
-        if request.image.is_none() {
-            request.image = Some(OPENCLAW_IMAGE.to_owned());
-        }
         if self.desktop {
             request
                 .env
@@ -239,7 +237,7 @@ mod tests {
         );
         assert_eq!(request.runtime, ManagedRuntime::Openclaw);
         assert_eq!(request.name.as_deref(), Some("test-agent"));
-        assert_eq!(request.image.as_deref(), Some(OPENCLAW_IMAGE));
+        assert!(request.image.is_none());
         // Model env is image-owned (baked as image ENV by CI/Pulumi build
         // args); the SDK never injects HYPER_MODELS / HYPER_EMBEDDING_MODELS.
         assert!(!request.env.contains_key("HYPER_MODELS"));
@@ -294,7 +292,7 @@ mod tests {
     fn openclaw_desktop_adds_route_and_env() {
         let request = CreateDeploymentRequest::openclaw(None, None, true);
         assert_eq!(request.runtime, ManagedRuntime::Openclaw);
-        assert_eq!(request.image.as_deref(), Some(OPENCLAW_IMAGE));
+        assert!(request.image.is_none());
         let desktop = request.routes.get("desktop").expect("desktop route");
         assert_eq!(desktop.port, OPENCLAW_DESKTOP_PORT);
         assert!(desktop.auth);

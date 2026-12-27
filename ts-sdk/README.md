@@ -796,12 +796,12 @@ Per-file writes are limited to 100 MiB (`AGENT_FILE_WRITE_MAX_BYTES`, the
 Cloudflare edge request-body cap on the agent hostname); split larger data
 across files or sync it via the agent's own tooling. File
 paths are relative to `syncRoot`, and `filesList("")` lists the complete root, including
-dot-directories. The OpenClaw helpers add concrete
-image, `syncRoot: "/home/node"`, and cache/Workspace exclusions by default;
-there is no public `openclaw` route (the pod gateway binds loopback with auth
-mode `none` as an ACP hop only; desktop configuration adds the protected route).
-Regular OpenClaw defaults to `ghcr.io/hypercli/hypercli-openclaw:prod`;
+dot-directories. The OpenClaw helpers add `syncRoot: "/home/node"` and
+cache/Workspace exclusions by default. There is no public `openclaw` route
+(the pod gateway binds loopback with auth mode `none` as an ACP hop only).
 Desktop support uses the same OpenClaw image with explicit environment and routes.
+Backend selects the managed container image unless you supply `image`.
+See [runtime images](../docs/agents/images.mdx).
 Coding helpers instead inject the runtime-specific include defaults
 documented in
 [`coding-runtimes.mdx`](../docs/agents/coding-runtimes.mdx); pass an explicit

@@ -28,7 +28,7 @@ pub enum ManagedRuntime {
 }
 
 impl ManagedRuntime {
-    /// Container image owned by HyperCLI for a hosted coding runtime.
+    /// Production alias for callers explicitly selecting a coding runtime image.
     pub const fn default_buzz_image(self) -> Option<&'static str> {
         match self {
             Self::BuzzAgent => Some("ghcr.io/hypercli/hypercli-buzz-agent:prod"),
@@ -1406,9 +1406,6 @@ impl BuzzLaunchConfig {
         // Buzz is selected by its credentials in env, not by a subcommand; the
         // explicit binary preserves the image entrypoint.
         request.command = vec!["/usr/local/bin/hyper-acp".to_owned()];
-        if request.image.is_none() {
-            request.image = request.runtime.default_buzz_image().map(str::to_owned);
-        }
         request.routes.clear();
         request.sync_root = Some("/home/node".to_owned());
         if request.sync_include.is_none() && request.sync_exclude.is_none() {
@@ -1535,6 +1532,7 @@ fn default_runtime_scopes() -> Vec<String> {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CompleteDeploymentLaunchConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
     pub env: BTreeMap<String, String>,
     pub secrets: BTreeMap<String, String>,
@@ -3934,7 +3932,10 @@ mod tests {
                 .unwrap();
 
             assert_eq!(serde_json::to_value(runtime).unwrap(), runtime_name);
-            assert_eq!(request.image.as_deref(), contract["image"].as_str());
+            assert!(serde_json::to_value(&request)
+                .unwrap()
+                .get("image")
+                .is_none());
             assert_eq!(
                 request.env["BUZZ_ACP_AGENT_COMMAND"],
                 contract["agent_command"]

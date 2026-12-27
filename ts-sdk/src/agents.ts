@@ -95,6 +95,7 @@ import { APIError } from './errors.js';
 import { HTTPClient, type RequestOverrides } from './http.js';
 import { normalizeSlackRelayBaseUrl } from './slack-relay.js';
 const DEPLOYMENTS_API_PREFIX = '/deployments';
+// Production aliases remain available for explicit overrides.
 export const DEFAULT_OPENCLAW_IMAGE = 'ghcr.io/hypercli/hypercli-openclaw:prod';
 export const DEFAULT_HERMES_AGENT_IMAGE = 'ghcr.io/hypercli/hypercli-hermes:prod';
 export const DEFAULT_OPENCODE_IMAGE = 'ghcr.io/hypercli/hypercli-opencode:prod';
@@ -3627,7 +3628,6 @@ export class RuntimeAuthClient {
  * is absent by design — it launches raw through {@link Deployments.create}.
  */
 interface AcpRuntimeRow {
-  image: string;
   syncRoot: string;
   syncUid: number;
   syncGid: number;
@@ -3655,7 +3655,6 @@ interface AcpRuntimeRow {
   openclawMemoryIndex?: boolean;
 }
 const OPENCLAW_ACP_ROW: AcpRuntimeRow = {
-  image: DEFAULT_OPENCLAW_IMAGE,
   syncRoot: DEFAULT_OPENCLAW_SYNC_ROOT,
   syncUid: 1000,
   syncGid: 1000,
@@ -3680,7 +3679,6 @@ const OPENCLAW_ACP_ROW: AcpRuntimeRow = {
 const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRuntimeRow> = {
   openclaw_acp: OPENCLAW_ACP_ROW,
   hermes_acp: {
-    image: DEFAULT_HERMES_AGENT_IMAGE,
     syncRoot: DEFAULT_HERMES_AGENT_SYNC_ROOT,
     syncUid: DEFAULT_HERMES_AGENT_SYNC_UID,
     syncGid: DEFAULT_HERMES_AGENT_SYNC_GID,
@@ -3691,7 +3689,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     syncExclude: DEFAULT_HERMES_AGENT_SYNC_EXCLUDE,
   },
   'buzz-agent': {
-    image: DEFAULT_BUZZ_AGENT_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -3700,7 +3697,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     codingHarness: true,
   },
   opencode: {
-    image: DEFAULT_OPENCODE_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -3708,7 +3704,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     codingHarness: true,
   },
   codex: {
-    image: DEFAULT_CODEX_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -3716,7 +3711,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     codingHarness: true,
   },
   'claude-code': {
-    image: DEFAULT_CLAUDE_CODE_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -3724,7 +3718,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     codingHarness: true,
   },
   goose: {
-    image: DEFAULT_GOOSE_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -3732,7 +3725,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     codingHarness: true,
   },
   'kimi-code': {
-    image: DEFAULT_KIMI_CODE_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -3740,7 +3732,6 @@ const ACP_RUNTIME_TABLE: Record<Exclude<ManagedAgentRuntime, 'generic'>, AcpRunt
     codingHarness: true,
   },
   pi: {
-    image: DEFAULT_PI_IMAGE,
     syncRoot: DEFAULT_CODING_AGENT_SYNC_ROOT,
     syncUid: 1000,
     syncGid: 1000,
@@ -4048,7 +4039,8 @@ export class Deployments {
   /**
    * Create a managed agent for a runtime in one call.
    *
-   * `runtime` selects the launch defaults (image, sync root and
+   * Backend selects the managed image unless the caller supplies `image`.
+   * `runtime` selects the remaining launch defaults (sync root and
    * include/exclude presets, uid/gid, env presets, routes, boot command) from
    * the ACP_RUNTIME_TABLE data table; `options` folds the old per-runtime
    * facade option types — each runtime reads the knobs it understands and
@@ -4126,7 +4118,6 @@ export class Deployments {
     // The process executor has no image: the runner host runs `command`,
     // resolving the bare hyper-acp binary via the host's PATH. Hosted/docker
     // launches keep the container path.
-    const resolvedImage = processExecutor ? undefined : options.image ?? family.image;
     const hyperAcpBinary = processExecutor ? 'hyper-acp' : '/usr/local/bin/hyper-acp';
     const buzzConfig = buzzLaunch ? buildBuzzLaunchConfig(runtime as CodingAgentRuntime,
       options.buzz ?? null, this.apiBase, { env: effectiveEnv, secrets: effectiveSecrets,
@@ -4163,7 +4154,6 @@ export class Deployments {
       env: buzzConfig?.env ?? effectiveEnv,
       secrets: buzzConfig?.secrets ?? effectiveSecrets,
       routes: buzzConfig?.routes ?? options.routes ?? defaultRoutes,
-      image: resolvedImage,
       command: options.buzzEnabled || options.buzz
         ? buzzConfig!.command
         // Runner-verbatim-spawn contract: the runner spawns

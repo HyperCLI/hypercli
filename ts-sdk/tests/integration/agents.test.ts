@@ -5,14 +5,6 @@ import {
 } from "./helpers.js";
 import { HyperCLI } from "../../src/client.js";
 import { APIError } from "../../src/errors.js";
-import {
-  type CodingAgentRuntime,
-  DEFAULT_CLAUDE_CODE_IMAGE,
-  DEFAULT_CODEX_IMAGE,
-  DEFAULT_GOOSE_IMAGE,
-  DEFAULT_KIMI_CODE_IMAGE,
-  DEFAULT_OPENCODE_IMAGE,
-} from "../../src/agents.js";
 
 describe("TS SDK integration: agents", () => {
   if (!process.env.TEST_AGENT_API_KEY) {
@@ -31,16 +23,16 @@ describe("TS SDK integration: agents", () => {
   });
 
   agentsIt.each([
-    ["opencode", DEFAULT_OPENCODE_IMAGE],
-    ["codex", DEFAULT_CODEX_IMAGE],
-    ["claude-code", DEFAULT_CLAUDE_CODE_IMAGE],
-    ["goose", DEFAULT_GOOSE_IMAGE],
-    ["kimi-code", DEFAULT_KIMI_CODE_IMAGE],
+    ["opencode", "opencode"],
+    ["codex", "codex"],
+    ["claude-code", "claude"],
+    ["goose", "goose"],
+    ["kimi-code", "kimi-code"],
   ] as const)(
     "validates the %s hosted runtime through the live dry-run API",
-    async (runtime, image) => {
+    async (runtime, repository) => {
       const client = createIntegrationClient();
-      const preview = await client.deployments.createAgent(runtime as CodingAgentRuntime, {
+      const preview = await client.deployments.createAgent(runtime, {
         name: `ts-${runtime}-dry-${Math.random().toString(16).slice(2, 10)}`,
         dryRun: true,
       });
@@ -49,7 +41,7 @@ describe("TS SDK integration: agents", () => {
       expect(preview.runtime).toBe(runtime);
       expect(preview.dryRun).toBe(true);
       expect(preview.launchConfig).toMatchObject({
-        image,
+        image: expect.stringMatching(new RegExp(`^ghcr[.]io/hypercli/hypercli-${repository}:(dev|[0-9]+[.][0-9]+[.][0-9]+)$`)),
         routes: {},
         sync_root: "/home/node",
         sync_uid: 1000,

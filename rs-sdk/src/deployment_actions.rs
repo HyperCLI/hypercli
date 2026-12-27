@@ -105,7 +105,7 @@ impl CreateDeploymentRequest {
         req.sync_uid = Some(owner);
         req.sync_gid = Some(owner);
         req.sync_root = Some(if hermes { "/home/hermes" } else { "/home/node" }.into());
-        let image = match runtime {
+        match runtime {
             Openclaw | OpenclawAcp => {
                 req.env.insert("OPENCLAW_CRON_ENABLED".into(), "1".into());
                 req.env
@@ -115,11 +115,9 @@ impl CreateDeploymentRequest {
                         .map(String::from)
                         .to_vec(),
                 );
-                Some(crate::openclaw::OPENCLAW_IMAGE)
             }
             HermesAgent | HermesAcp => {
                 req.env.insert("HERMES_CRON_ENABLED".into(), "1".into());
-                Some("ghcr.io/hypercli/hypercli-hermes:prod")
             }
             _ => {
                 req.sync_include = runtime
@@ -128,16 +126,13 @@ impl CreateDeploymentRequest {
                 if !process {
                     req.command = vec!["/usr/local/bin/hyper-acp".into()];
                 }
-                runtime.default_buzz_image()
             }
-        };
+        }
         if process {
             req.command = vec!["hyper-acp".into(), "--agent-command".into(), argv[0].into()];
             for arg in &argv[1..] {
                 req.command.extend(["--agent-arg".into(), arg.to_string()]);
             }
-        } else {
-            req.image = image.map(String::from);
         }
         req
     }

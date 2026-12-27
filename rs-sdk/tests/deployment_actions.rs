@@ -92,7 +92,12 @@ fn managed_creation_matches_shared_process_contract() {
         assert!(json!(request).get("private").is_none());
         let hosted = CreateDeploymentRequest::managed(runtime, false);
         assert!(!hosted.env.contains_key("HYPER_WORKSPACES_DIR"), "{name}");
-        assert!(hosted.image.is_some());
+        assert!(json!(hosted).get("image").is_none(), "{name}");
+        let mut docker = hosted.clone();
+        docker.executor = Some("docker".into());
+        assert!(json!(docker).get("image").is_none(), "{name}");
+        docker.image = Some("registry.example.test/agent:prod".into());
+        assert_eq!(json!(docker)["image"], "registry.example.test/agent:prod");
         assert!(hosted.executor.is_none());
         assert!(hosted.sync_include.is_none() || hosted.sync_exclude.is_none());
         if runtime.default_buzz_image().is_some() {
