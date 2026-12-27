@@ -604,6 +604,7 @@ export {
   type RoomUser,
   type AcpSessionNativeConfig,
 } from './sessions.js';
+export * from './session-goal.js';
 export { SubagentError, SubagentTranscript } from './subagents.js';
 export type * from './subagents.js';
 export {

@@ -12,7 +12,8 @@ import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import { UsageError } from '../core/errors.js';
 import { renderGroupHelp } from '../core/help.js';
 import type { CommandContext } from '../core/types.js';
-import { type HyperCLI, type RoomMessage } from '@hypercli.com/sdk';
+import { conversationGoal } from '../core/goals.js';
+import { parseGoalCommand, type HyperCLI, type RoomMessage } from '@hypercli.com/sdk';
 
 export const name = 'rooms';
 export const summary = 'Manage multiparty agent rooms, invite members, grant child session access, and post owner messages.';
@@ -223,6 +224,13 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const sessionId = resolveSessionId(parsed.values, positional ? rest[0] : undefined);
     const replyTo = optionalText(parsed.values['reply-to']);
     const client = await ctx.client();
+    const control = parseGoalCommand(body);
+    if (control) {
+      if (replyTo) throw new UsageError('A conversation goal cannot be a reply.');
+      const goal = await conversationGoal(client, sessionId, control);
+      ctx.output.result(goal.payload, goal.label);
+      return;
+    }
     const message = await client.sessions.createRoomMessage(sessionId, body, replyTo !== undefined ? { replyTo } : {});
     ctx.output.result(message, renderMessage(message));
     return;

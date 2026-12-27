@@ -223,7 +223,7 @@ pub use sessions::{
     RoomParticipant, RoomParticipants, RoomPermission, RoomReactionReceipt, SessionDiscoveryStatus,
     SessionImportOutcome, SessionListOptions, SessionMessage, SessionMessagePage,
     SessionMessagesOptions, SessionMessagesWindow, SessionPage, SessionParticipant, SessionReceipt,
-    SessionRecord, SessionSearchHit, SessionSearchOptions, SessionSetup, SessionSetupResponse,
+    SessionGoal, SessionObjective, SessionRecord, SessionSearchHit, SessionSearchOptions, SessionSetup, SessionSetupResponse,
     SessionUpdate, SessionsClient,
 };
 pub use skills_catalog::{

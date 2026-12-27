@@ -113,6 +113,25 @@ child's `id` is the session id and `room_id` names its parent. Read a child
 conversation's history
 with [`hyper agents messages`](/cli/commands/agents#send-one-prompt-and-read-the-session).
 
+## Set a conversation goal
+
+The Room owner or an admin with access can set a goal for one child conversation.
+Use its session ID. The goal stays separate from messages and replies.
+
+```bash
+hyper rooms message --id <session-id> "/goal Check the release build"
+hyper rooms message --id <session-id> "/goal"
+hyper rooms message --id <session-id> "/goal pause"
+hyper rooms message --id <session-id> "/goal resume"
+hyper rooms message --id <session-id> "/goal clear"
+```
+
+Use the same commands with `hyper agents chat <agent-id> --session <session-id>`
+as the DM owner. `/stop` clears the shared objective. It does not cancel other
+Room agents' turns. An active Codex root can apply the objective independently.
+For Claude Code and OpenCode, only an explicit user setter in a direct chat is
+also sent to the native command handler. Native support depends on that runtime.
+
 ## Post a message
 
 ```bash

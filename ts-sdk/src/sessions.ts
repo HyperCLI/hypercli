@@ -8,6 +8,7 @@
  */
 import type { HTTPClient } from './http.js';
 import { defaultAgentsWsUrl } from './agent-urls.js';
+import { sessionGoalFromWire, type SessionGoal, type SessionObjective } from './session-goal.js';
 import { subscribeSession } from './session-subscription.js';
 import { connectSubagentObserver, SubagentError, type SubagentObserver } from './subagents.js';
 import { checkRoomSettings, checkRoomText } from './room-prompt.js';
@@ -378,6 +379,8 @@ export type RoomRecentActivity = { agentId: string; createdAt: string; seq: numb
 );
 
 export interface SessionSubscribeOptions {
+  /** Live changes only. Read getSessionGoal on each onReady. */
+  onGoal?: (state: SessionGoal) => void | Promise<void>;
   /** Live Room decisions and completed turns. Null retires transient rows on disconnect. */
   onRoomRecentActivity?: (event: RoomRecentActivity | null) => void;
   /** Private opt-in for the agent owner. Null retires all calls on transport loss. */
@@ -1286,7 +1289,7 @@ function validDeletionTimestamp(value: unknown): boolean {
 }
 
 export class SessionsAPI {
-  constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'post' | 'postAccepted' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
+  constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'put' | 'post' | 'postAccepted' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {}
 
   /** Delete one platform conversation, leaving its parent and siblings intact. */
   async deleteSession(sessionId: string): Promise<SessionDeleted> {
@@ -1480,6 +1483,16 @@ export class SessionsAPI {
       `/sessions/${encodeURIComponent(platformSessionId)}`,
     );
     return sessionStateFromWire(payload);
+  }
+
+  async getSessionGoal(id: string): Promise<SessionGoal> {
+    return sessionGoalFromWire(id, await this.http.get(`/sessions/${encodeURIComponent(id)}/goal`));
+  }
+
+  async setSessionGoal(id: string, goal: SessionObjective | null, active = goal !== null): Promise<SessionGoal> {
+    if (!this.http.put) throw new Error('Goal changes require a writable HTTP client');
+    return sessionGoalFromWire(id, await this.http.put(`/sessions/${encodeURIComponent(id)}/goal`,
+      { goal, goal_active: active }));
   }
 
   /** Set only the exact Room leg read in session detail. A 503 can follow persistence. */

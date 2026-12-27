@@ -695,6 +695,40 @@ describe('session observer loopback', () => {
     } finally { stop.abort(); await close(); }
   });
 
+  it('reads and writes the conversation objective separately from history', async () => {
+    const state = { sessionId: 's', goal: 'build', goalActive: true, canEdit: true, private: false, stale: false };
+    const get = vi.fn().mockResolvedValue(state);
+    const put = vi.fn().mockResolvedValue({ ...state, goal: null, goalActive: false });
+    const api = new SessionsAPI({ get, put });
+    expect(await api.getSessionGoal('s')).toEqual(state);
+    expect(get).toHaveBeenCalledWith('/sessions/s/goal');
+    expect((await api.setSessionGoal('s', null)).goal).toBeNull();
+    expect(put).toHaveBeenCalledWith('/sessions/s/goal', { goal: null, goal_active: false });
+  });
+
+  it.each([true, false])('delivers only negotiated same-session goals (enabled %s)', async enabled => {
+    const { wss, api, close } = await server();
+    const stop = new AbortController();
+    const events: unknown[] = [];
+    const state = { sessionId: 's', goal: 'build', goalActive: true, canEdit: true, private: false, stale: false };
+    wss.on('connection', ws => {
+      ws.send(JSON.stringify({ type: 'ready' }));
+      ws.on('message', bytes => {
+        const cmd = JSON.parse(String(bytes));
+        if (cmd.type !== 'sessionSubscribe' || !cmd.sessionGoal) return;
+        for (const frame of [{ ...cmd, type: 'sessionSubscribed', sessionGoal: enabled },
+          { type: 'sessionGoal', ...state, sessionId: 'other' }, { type: 'sessionGoal', ...state },
+          { type: 'sessionMessage', sessionId: 's', message: row }]) ws.send(JSON.stringify(frame));
+      });
+    });
+    try {
+      await api.subscribe('s', () => stop.abort(), {
+        signal: stop.signal, onGoal: event => { events.push(event); },
+      });
+      expect(events).toEqual(enabled ? [state] : []);
+    } finally { stop.abort(); await close(); }
+  });
+
   it.each([true, false])('receives only negotiated, correlated recent Room activity (enabled %s)', async enabled => {
     const { wss, api, close } = await server();
     const stop = new AbortController();

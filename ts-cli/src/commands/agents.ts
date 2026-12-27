@@ -53,7 +53,8 @@ import {
   cliPrivateKeysPath, pairingCustody, loadNextSenderIdx, PrivateChatLane,
   PrivateNotAdmittedError, saveNextSenderIdx, sessionUuidBytes,
 } from '../core/private-sessions.js';
-import { KeychainAPI, private_ } from '@hypercli.com/sdk';
+import { conversationGoal } from '../core/goals.js';
+import { KeychainAPI, parseGoalCommand, private_ } from '@hypercli.com/sdk';
 import { privateHolder } from '../core/private-pairing.js';
 import { readHistoryPage } from '../core/private-history.js';
 import { confirmFirstWrap, registeredCustody } from './private.js';
@@ -1951,6 +1952,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     // session proxy (/ws/acp) by default; --session awaits native v1 resume
     // inside acpConnect. A refusal fails attachment without a replacement.
     let privateLane: PrivateChatLane | undefined;
+    let goalReceipt: Awaited<ReturnType<typeof conversationGoal>> | undefined;
     let signature: 'unsigned' | 'verified' | 'verified-revoked' = 'verified';
     let gapped = false;
     const acp = await atStage('connect', () =>
@@ -2090,6 +2092,15 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       if (permissions !== undefined) {
         await atStage('policy', () => client.sessions.setMode(sessionId, permissions, { signal: controller.signal }));
       }
+      const control = parseGoalCommand(promptText);
+      if (control) {
+        goalReceipt = await conversationGoal(client, sessionId, control, privateLane);
+        // Only an explicit user-authored native setter may travel as a normal turn.
+        if (control.action !== 'set' || !['claude-code', 'opencode'].includes(runtime)) {
+          ctx.output.result(goalReceipt.payload, goalReceipt.label);
+          return;
+        }
+      }
       try {
         // Only this command's submitted prompt makes it eligible to cancel.
         // Attaching or waiting for policy does not confer turn ownership.
@@ -2119,6 +2130,10 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       if (terminalPermissionError) {
         stop(terminalPermissionError, false);
         await guard;
+      }
+      if (!reply && goalReceipt) {
+        ctx.output.result(goalReceipt.payload, goalReceipt.label);
+        return;
       }
       if (!reply) throw new Error('the turn ended without an assistant reply');
     } finally {

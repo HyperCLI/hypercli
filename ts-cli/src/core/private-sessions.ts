@@ -304,6 +304,32 @@ export class PrivateChatLane {
       key, custody.keySet.sig_sk, sessionUuid, [...roster]);
   }
 
+  sealGoal(objective: string, idx: number) {
+    return getCodec(2).seal(this.key, {
+      sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, epoch: this.epoch,
+      senderKid: this.senderKid, idx, recordClass: RecordClass.UserTurn, identity: { kind: 'goal' },
+      signature: { kind: 'signed', sigSk: this.sigSk },
+    }, new TextEncoder().encode(objective));
+  }
+
+  openGoal(record: { leg: private_.LegRecord; ciphertext: string }): string {
+    const leg = private_.legRecord(record.leg);
+    const resolved = resolveSender(this.roster, leg.sender);
+    if (leg.v !== 2 || leg.epoch !== this.epoch || leg.idx >= 2 ** 20 || !resolved
+        || resolved.sender.revoked || !['app', 'cli'].includes(resolved.sender.kind)) {
+      throw new Error('Invalid private goal signer or epoch');
+    }
+    const opened = getCodec(2).open(this.key, {
+      sessionUuid: this.sessionUuid, wireSessionId: this.sessionId, leg,
+      recordClass: RecordClass.UserTurn, identity: { kind: 'goal' },
+    }, b64decode(record.ciphertext), resolved.sigPk);
+    const objective = new TextDecoder('utf-8', { fatal: true }).decode(opened.plaintext);
+    if (!opened.signed || !objective.trim() || objective.includes('\0') || objective.length > 4000) {
+      throw new Error('Invalid private goal');
+    }
+    return objective;
+  }
+
   /** Seal one user turn — SIGNED by this custody's Ed25519 half (the
    * user-turn final granularity): the prompt blocks become one record body
    * + the leg record the caller stamps under `_meta`. */

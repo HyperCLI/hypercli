@@ -23,6 +23,22 @@ MESSAGE = {"session_id": "s", "seq": 1, "role": "assistant", "message_id": "m",
 CONTEXT = json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/session-context.json").read_text())
 
 
+def test_session_goal_read_pause_and_clear(monkeypatch):
+    from hypercli import SessionGoal
+    api = HyperCLI(api_key="test").deployments
+    state = {"sessionId": "s", "goal": "build", "goalActive": True, "canEdit": True,
+             "private": False, "stale": False}
+    monkeypatch.setattr(api, "_get", MagicMock(return_value=state))
+    monkeypatch.setattr(api, "_put", MagicMock(side_effect=[
+        dict(state, goalActive=False), dict(state, goalActive=False, goal=None)]))
+    assert api.get_session_goal("s") == SessionGoal("s", "build", True, False, False, True)
+    api._get.assert_called_once_with("/sessions/s/goal")
+    assert not api.set_session_goal("s", "build", active=False).goal_active
+    api._put.assert_called_once_with("/sessions/s/goal", {"goal": "build", "goal_active": False})
+    assert api.set_session_goal("s", None).goal is None
+    api._put.assert_called_with("/sessions/s/goal", {"goal": None, "goal_active": False})
+
+
 def test_shared_session_context_dtos(monkeypatch):
     api = HyperCLI(api_key="test").deployments
     sid = CONTEXT["sessionId"]

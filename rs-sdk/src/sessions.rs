@@ -13,6 +13,26 @@ use secrecy::ExposeSecret;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+/// Shared objective or an opaque signed private-session record.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum SessionObjective {
+    Plain(String),
+    Private { leg: Value, ciphertext: String },
+}
+
+/// Current conversation goal. No objective text in Debug output.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionGoal {
+    pub session_id: String,
+    pub goal: Option<SessionObjective>,
+    pub goal_active: bool,
+    pub private: bool,
+    pub stale: bool,
+    pub can_edit: bool,
+}
+
 /// Original standard ACP setup retained by the platform.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -583,6 +603,21 @@ impl SessionsClient<'_> {
         })
     }
 
+    pub async fn get_session_goal(&self, id: &str) -> Result<SessionGoal, HyperCliError> {
+        Self::read(self.request(Method::GET, &[id, "goal"])?).await
+    }
+
+    pub async fn set_session_goal(
+        &self,
+        id: &str,
+        goal: Option<&SessionObjective>,
+        active: bool,
+    ) -> Result<SessionGoal, HyperCliError> {
+        Self::read(self.request(Method::PUT, &[id, "goal"])?.json(
+            &serde_json::json!({"goal": goal, "goal_active": active}),
+        )).await
+    }
+
     /// Detail reads best-effort advance the caller's user read receipt to the head.
     pub async fn get_session(&self, session_id: &str) -> Result<SessionRecord, HyperCliError> {
         Self::read(self.request(Method::GET, &[session_id])?).await
@@ -919,6 +954,23 @@ impl SessionsClient<'_> {
     where
         F: FnMut(SessionObserverEvent),
     {
+        self.subscribe_session_with_goals(session_id, options, permissions, recent, None, handler)
+            .await
+    }
+
+    /// A negotiated, latest-value goal channel for this subscription.
+    pub async fn subscribe_session_with_goals<F>(
+        &self,
+        session_id: &str,
+        options: SessionObserverOptions,
+        permissions: Option<RoomPermissionChannel>,
+        recent: Option<tokio::sync::mpsc::Sender<Value>>,
+        goals: Option<tokio::sync::watch::Sender<Option<SessionGoal>>>,
+        handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(SessionObserverEvent),
+    {
         if session_id.is_empty() {
             return Err(HyperCliError::InvalidResponse(
                 "sessionId is required".into(),
@@ -934,6 +986,7 @@ impl SessionsClient<'_> {
             options,
             permissions,
             recent,
+            goals,
             handler,
         )
         .await
@@ -951,6 +1004,7 @@ async fn subscribe_session_observer<F>(
     options: crate::session_observer::SessionObserverOptions,
     permissions: Option<RoomPermissionChannel>,
     recent: Option<tokio::sync::mpsc::Sender<Value>>,
+    goals: Option<tokio::sync::watch::Sender<Option<SessionGoal>>>,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -963,6 +1017,7 @@ where
         options,
         permissions,
         recent,
+        goals,
         handler,
     )
     .await

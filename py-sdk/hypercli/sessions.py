@@ -559,6 +559,27 @@ class SessionSetup:
         return cls(data["session_id"], data["agent_id"], setup)
 
 
+@dataclass(frozen=True)
+class SessionGoal:
+    """One current objective. The private envelope stays opaque."""
+    session_id: str
+    goal: str | dict[str, Any] | None
+    goal_active: bool
+    private: bool
+    stale: bool
+    can_edit: bool
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "SessionGoal":
+        if (not isinstance(data.get("sessionId"), str)
+                or any(type(data.get(k)) is not bool for k in ("goalActive", "private", "stale", "canEdit"))
+                or "goal" not in data or (data["goal"] is None and data["goalActive"])
+                or (data["goal"] is not None and (data["stale"] or not isinstance(
+                    data["goal"], dict if data["private"] else str)))):
+            raise ValueError("Invalid conversation goal")
+        return cls(data["sessionId"], data["goal"], data["goalActive"], data["private"], data["stale"], data["canEdit"])
+
+
 @dataclass
 class SessionRecord:
     id: str

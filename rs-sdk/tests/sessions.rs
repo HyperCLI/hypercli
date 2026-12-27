@@ -30,6 +30,32 @@ fn client(server: &mockito::ServerGuard) -> HyperCliClient {
 }
 
 #[test]
+fn session_goal_control_uses_product_rest() {
+    use hypercli_sdk::SessionObjective;
+    let mut server = mockito::Server::new();
+    let state = json!({"sessionId":"s","goal":"check","goalActive":true,
+        "private":false,"stale":false,"canEdit":true});
+    let get = server.mock("GET", "/agents/sessions/s/goal")
+        .match_header("authorization", "Bearer test-key")
+        .with_body(state.to_string())
+        .create();
+    let put = server.mock("PUT", "/agents/sessions/s/goal")
+        .match_body(Matcher::Json(json!({"goal":"check","goal_active":true})))
+        .with_body(state.to_string())
+        .create();
+    let client = client(&server);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let api = client.sessions();
+        let objective = SessionObjective::Plain("check".into());
+        let saved = api.set_session_goal("s", Some(&objective), true).await.unwrap();
+        assert!(saved.goal_active && saved.goal == Some(objective));
+        assert!(saved == api.get_session_goal("s").await.unwrap());
+    });
+    get.assert();
+    put.assert();
+}
+
+#[test]
 fn shared_session_context_dtos() {
     let data: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/session-context.json")).unwrap();

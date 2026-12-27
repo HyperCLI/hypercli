@@ -21,6 +21,33 @@ Published backend spec: `https://api.agents.hypercli.com/agents/openapi.json`
 
 Vendored docs copy: [agents-openapi.json](/agents-openapi.json)
 
+## Conversation goals
+
+Use the platform session ID of a DM or selected Room conversation. Each conversation
+has one optional goal. The DM owner or a Room owner or admin with access can edit it.
+
+```http
+GET /agents/sessions/{session_id}/goal
+PUT /agents/sessions/{session_id}/goal
+```
+
+Send both fields, for example `{"goal":"Check the release build","goal_active":true}`.
+Pause by keeping the same value with `goal_active` false. Clear with
+`{"goal":null,"goal_active":false}`. The response contains `sessionId`, `goal`,
+`goalActive`, `private`, `stale` and `canEdit`. A successful write confirms
+the shared state. Native support differs by runtime.
+
+Private DMs require a signed v2 `{leg, ciphertext}` envelope using the current
+session epoch and the authenticated user record kind `goal`. Holders verify
+the signature before showing the objective. Replacing the epoch makes the old
+goal stale and inactive. Set it again under the new key.
+
+TypeScript exposes `sessions.getSessionGoal` and `sessions.setSessionGoal`.
+Rust exposes `sessions().get_session_goal` and `sessions().set_session_goal`.
+Python exposes `deployments.get_session_goal` and `deployments.set_session_goal`.
+Opt into `sessionGoal` on the product session observer and read the current value
+on each successful subscription, including reconnects.
+
 ## Artifact Revisions And Human Replies
 
 The authenticated Agents Backend exposes exact artifact routes:

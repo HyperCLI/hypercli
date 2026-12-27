@@ -1,3 +1,4 @@
+import { sessionGoalFromWire } from './session-goal.js';
 import type { SessionSnapshot } from './acp.js';
 import type { RoomRecentActivity, SessionSubscribeOptions } from './sessions.js';
 
@@ -63,6 +64,7 @@ export async function subscribeSession(
       const wantsActivity = Boolean(options.onRoomActivity || options.onTypingChannel);
       let activityEnabled = false;
       let recentEnabled = false;
+      let goalsEnabled = false;
       let permissionsEnabled = false;
       let expiry: ReturnType<typeof setTimeout> | undefined;
       let processing = Promise.resolve();
@@ -122,6 +124,7 @@ export async function subscribeSession(
             if (frame.type !== 'ready') throw new Error('Session observer did not send ready');
             ready = true;
             ws.send(JSON.stringify({ type: 'sessionSubscribe', requestId, sessionId,
+              ...(options.onGoal && { sessionGoal: true }),
               ...(options.onRoomRecentActivity && { roomRecentActivity: true }),
               ...(options.onRoomPermission && { roomPermissions: true }), ...(wantsActivity && { roomActivity: true }) }));
             return;
@@ -137,6 +140,7 @@ export async function subscribeSession(
             subscribed = true;
             clearTimeout(timer);
             permissionsEnabled = !!options.onRoomPermission && frame.roomPermissions === true;
+            goalsEnabled = !!options.onGoal && frame.sessionGoal === true;
             recentEnabled = !!options.onRoomRecentActivity && frame.roomRecentActivity === true;
             activityEnabled = wantsActivity && frame.roomActivity === true;
             if (activityEnabled) options.onTypingChannel?.(active => {
@@ -165,6 +169,10 @@ export async function subscribeSession(
                   }
                 } });
             }
+            return;
+          }
+          if (frame.type === 'sessionGoal') {
+            if (goalsEnabled && frame.sessionId === sessionId) await options.onGoal?.(sessionGoalFromWire(sessionId, frame));
             return;
           }
           if (frame.type === 'roomRecentActivity') {

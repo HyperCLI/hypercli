@@ -11,6 +11,7 @@ pub mod b64;
 pub mod bag;
 pub mod custody;
 pub mod error;
+pub mod goal;
 pub mod history;
 pub mod hpke;
 pub mod keys;

@@ -9437,6 +9437,120 @@
           }
         }
       }
+    },
+    "/agents/sessions/{session_id}/goal": {
+      "get": {
+        "tags": [
+          "sessions",
+          "sessions"
+        ],
+        "summary": "Get Goal",
+        "operationId": "get_goal_agents_sessions__session_id__goal_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sessions",
+          "sessions"
+        ],
+        "summary": "Put Goal",
+        "operationId": "put_goal_agents_sessions__session_id__goal_put",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16120,6 +16234,86 @@
           "can_list_grants"
         ],
         "title": "RoomParticipantAccess"
+      },
+      "GoalState": {
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Sessionid"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "goalActive": {
+            "type": "boolean",
+            "title": "Goalactive"
+          },
+          "private": {
+            "type": "boolean",
+            "title": "Private"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "canEdit": {
+            "type": "boolean",
+            "title": "Canedit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sessionId",
+          "goal",
+          "goalActive",
+          "private",
+          "stale",
+          "canEdit"
+        ],
+        "title": "GoalState"
+      },
+      "GoalWrite": {
+        "properties": {
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "goal_active": {
+            "type": "boolean",
+            "title": "Goal Active"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "goal",
+          "goal_active"
+        ],
+        "title": "GoalWrite"
       }
     },
     "securitySchemes": {

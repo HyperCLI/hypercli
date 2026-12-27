@@ -77,6 +77,17 @@ function setup(format: 'table' | 'json' = 'table') {
   return { api, deployments, ctx, client };
 }
 
+it('sets only the requested conversation goal without sending a Room message', async () => {
+  const { ctx, api } = setup('json');
+  const current = { sessionId: SESSION_ID, goal: null, goalActive: false, canEdit: true, private: false, stale: false };
+  const setSessionGoal = vi.fn().mockResolvedValue({ ...current, goal: 'run tests', goalActive: true });
+  Object.assign(api, { getSessionGoal: vi.fn().mockResolvedValue(current), setSessionGoal });
+  await rooms.run(ctx, ['message', SESSION_ID, '/goal run tests']);
+  expect(setSessionGoal).toHaveBeenCalledWith(SESSION_ID, 'run tests', true);
+  expect(api.createRoomMessage).not.toHaveBeenCalled();
+  expect(JSON.parse(stdout)).toEqual({ session_id: SESSION_ID, goal: 'run tests', status: 'active' });
+});
+
 function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'json' = 'json'): CommandContext {
   const sessions = new SessionsAPI({ get: vi.fn(), post });
   return { client: async () => ({ sessions }) as HyperCLI, format, output: createOutput(format) };

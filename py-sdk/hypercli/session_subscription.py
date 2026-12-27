@@ -74,6 +74,7 @@ async def subscribe_session(
     handler: Callable[[SessionMessageEvent], Any], *,
     stop_event: asyncio.Event | None = None, on_ready: Callable[[], Any] | None = None,
     on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+    on_goal: Callable[[Any], Any] | None = None,
     on_room_recent_activity: Callable[[dict[str, Any] | None], Any] | None = None,
     on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
     on_typing_channel: Callable[[Callable[[bool], Awaitable[None]] | None], Any] | None = None,
@@ -122,6 +123,7 @@ async def subscribe_session(
                     wants_activity = on_room_activity is not None or on_typing_channel is not None
                     await ws.send(json.dumps({"type": "sessionSubscribe", "requestId": request_id, "sessionId": session_id,
                                               **({"roomPermissions": True} if on_room_permission is not None else {}),
+                                              **({"sessionGoal": True} if on_goal is not None else {}),
                                               **({"roomRecentActivity": True} if on_room_recent_activity is not None else {}),
                                               **({"roomActivity": True} if wants_activity else {})}))
                     ack = json.loads(await asyncio.wait_for(ws.recv(), 10))
@@ -133,6 +135,7 @@ async def subscribe_session(
                     if ack.get("type") != "sessionSubscribed":
                         raise ValueError("Invalid session subscription acknowledgement")
                     enabled = wants_activity and ack.get("roomActivity") is True
+                    goals = on_goal is not None and ack.get("sessionGoal") is True
                     recent = on_room_recent_activity is not None and ack.get("roomRecentActivity") is True
                     permissions = on_room_permission is not None and ack.get("roomPermissions") is True
                     retired = asyncio.Event()
@@ -180,6 +183,11 @@ async def subscribe_session(
                                             }))
 
                                 await callback(on_room_permission, frame, respond)
+                                continue
+                            if frame.get("type") == "sessionGoal":
+                                if goals and frame.get("sessionId") == session_id:
+                                    from .sessions import SessionGoal
+                                    await callback(on_goal, SessionGoal.from_dict(frame))
                                 continue
                             if frame.get("type") == "roomRecentActivity":
                                 if (recent and frame.get("sessionId") == session_id and frame.get("requestId") == request_id

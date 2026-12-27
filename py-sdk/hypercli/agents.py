@@ -61,6 +61,7 @@ from .sessions import (
     RoomRecord,
     SessionMessagesWindow,
     SessionPage,
+    SessionGoal,
     SessionRecord,
     SessionSetup,
     SessionMessagePage,
@@ -4538,6 +4539,7 @@ class Deployments:
         self, session_id: str, handler: Callable[[SessionMessageEvent], Any], *,
         stop_event: asyncio.Event | None = None, on_ready: Callable[[], Any] | None = None,
         on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+        on_goal: Callable[[SessionGoal], Any] | None = None,
         on_room_recent_activity: Callable[[dict[str, Any] | None], Any] | None = None,
         on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
         on_typing_channel: Callable[[Callable[[bool], Awaitable[None]] | None], Any] | None = None,
@@ -4560,8 +4562,18 @@ class Deployments:
         await subscribe_session(self._agents_ws_url, self._api_key, session_id, handler,
                                 stop_event=stop_event, on_ready=on_ready,
                                 on_room_activity=on_room_activity, on_typing_channel=on_typing_channel,
-                                on_room_recent_activity=on_room_recent_activity,
+                                on_goal=on_goal, on_room_recent_activity=on_room_recent_activity,
                                 on_room_permission=on_room_permission)
+
+    def get_session_goal(self, session_id: str) -> SessionGoal:
+        """Read on selection and on each subscription acknowledgement."""
+        return SessionGoal.from_dict(self._get(f"/sessions/{quote(session_id, safe='')}/goal"))
+
+    def set_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
+                         *, active: bool | None = None) -> SessionGoal:
+        """Set, pause, resume, or pass None to clear the shared goal."""
+        return SessionGoal.from_dict(self._put(f"/sessions/{quote(session_id, safe='')}/goal",
+            {"goal": goal, "goal_active": goal is not None if active is None else active}))
 
     def get_session(self, platform_session_id: str) -> SessionRecord:
         """Read stored metadata by platform session ID, never a runtime/leg ID.

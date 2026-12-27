@@ -76,6 +76,7 @@ pub(crate) async fn observe_session<F>(
     options: SessionObserverOptions,
     mut permissions: Option<RoomPermissionChannel>,
     mut recent: Option<tokio::sync::mpsc::Sender<Value>>,
+    mut goals: Option<tokio::sync::watch::Sender<Option<crate::SessionGoal>>>,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -124,6 +125,9 @@ where
     });
     if wants_activity {
         subscribe["roomActivity"] = Value::Bool(true);
+    }
+    if goals.is_some() {
+        subscribe["sessionGoal"] = Value::Bool(true);
     }
     if recent.is_some() {
         subscribe["roomRecentActivity"] = Value::Bool(true);
@@ -179,6 +183,9 @@ where
         // Presence is only enabled when the server confirms the opt-in.
         let observed_activity = ack.get("roomActivity") == Some(&Value::Bool(true));
         wants_activity &= observed_activity;
+        if ack.get("sessionGoal") != Some(&Value::Bool(true)) {
+            goals = None;
+        }
         if ack.get("roomRecentActivity") != Some(&Value::Bool(true)) {
             recent = None;
         }
@@ -194,6 +201,7 @@ where
         options.typing,
         permissions,
         recent,
+        goals,
         handler,
     )
     .await
@@ -209,6 +217,7 @@ async fn observer_loop<F>(
     typing: Option<tokio::sync::mpsc::Receiver<bool>>,
     mut permissions: Option<RoomPermissionChannel>,
     recent: Option<tokio::sync::mpsc::Sender<Value>>,
+    goals: Option<tokio::sync::watch::Sender<Option<crate::SessionGoal>>>,
     mut handler: F,
 ) -> Result<(), HyperCliError>
 where
@@ -297,6 +306,15 @@ where
                                 if channel.events.send(Value::Object(frame)).is_err() {
                                     send_unsubscribe(&mut socket, session_id).await;
                                     return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    "sessionGoal" => {
+                        if let Some(channel) = &goals {
+                            if let Ok(state) = serde_json::from_value::<crate::SessionGoal>(Value::Object(frame)) {
+                                if state.session_id == session_id {
+                                    channel.send_replace(Some(state));
                                 }
                             }
                         }
