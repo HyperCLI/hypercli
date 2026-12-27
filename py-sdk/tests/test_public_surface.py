@@ -237,6 +237,7 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "SessionArtifact",
         "TextInteraction",
         "SessionDeleted",
+        "SessionImportPolicy",
         "SessionMessage",
         "SessionMessageEvent",
         "SessionMessageResubmit",
