@@ -1,0 +1,19 @@
+[
+  {"requested":"openclaw_acp","reply":{"id":"agent-2","runtime":"openclaw","name":"wrong agent"},"valid":false},
+  {"requested":"openclaw_acp","reply":{"id":"agent-1","runtime":"codex"},"valid":false},
+  {"requested":"openclaw_acp","reply":{"id":"agent-1"},"valid":false},
+  {"requested":"openclaw_acp","reply":{"runtime":"openclaw_acp"},"valid":false},
+  {"requested":"openclaw_acp","reply":{"id":["agent-1"],"runtime":"openclaw_acp"},"valid":false},
+  {"requested":"openclaw_acp","reply":{"id":"agent-1","runtime":["openclaw_acp"]},"valid":false},
+  {"requested":"openclaw_acp","reply":{},"valid":false},
+  {"requested":"openclaw_acp","reply":[],"valid":false},
+  {"requested":"openclaw_acp","reply":null,"valid":false},
+  {"requested":"openclaw_acp","reply":{"id":"agent-1","runtime":"openclaw"},"valid":true},
+  {"requested":"hermes_acp","reply":{"id":"agent-1","runtime":"hermes-agent"},"valid":true},
+  {"requested":"codex","reply":{"id":"agent-1","runtime":"codex"},"valid":true},
+  {"reply":{"id":"agent-2","runtime":"codex"},"valid":false},
+  {"reply":{"id":"agent-1"},"valid":false},
+  {"reply":{"id":"agent-1","runtime":" "},"valid":false},
+  {"reply":{"id":"agent-1","runtime":"unknown"},"valid":false},
+  {"reply":{"id":"agent-1","runtime":"generic"},"valid":true}
+]

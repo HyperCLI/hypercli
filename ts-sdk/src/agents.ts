@@ -1309,6 +1309,22 @@ export interface ResetRuntimeDefaultsResult {
   droppedLaunchKeys: string[];
 }
 
+function canonicalResetRuntime(value: string | null | undefined): ManagedAgentRuntime | undefined {
+  if (value === 'openclaw') return 'openclaw_acp';
+  if (value === 'hermes-agent') return 'hermes_acp';
+  if (value === 'generic' || value === 'openclaw_acp' || value === 'hermes_acp' || supportsBuzzRuntime(value)) {
+    return value;
+  }
+}
+
+function confirmRuntimeReset(data: AgentHydrationData, agentId: string, requested?: ManagedAgentRuntime): void {
+  const runtime = canonicalResetRuntime(data?.runtime);
+  if (typeof data?.id !== 'string' || !data.id.trim() || data.id.toLowerCase() !== agentId.toLowerCase()
+      || !runtime || (requested !== undefined && runtime !== canonicalResetRuntime(requested))) {
+    throw new Error('Deployment did not confirm the runtime reset');
+  }
+}
+
 function droppedLaunchConfigKeys(data: { warnings?: unknown }): string[] {
   const warnings = Array.isArray(data.warnings) ? data.warnings : [];
   return warnings
@@ -4886,6 +4902,7 @@ export class Deployments {
     if (options.integrations !== undefined) body.integrations = options.integrations;
     const agentId = await this.resolveAgentId(agentIdOrName);
     const data = await this.agentHttp.patch<AgentHydrationData>(`${DEPLOYMENTS_API_PREFIX}/${agentId}`, body);
+    if (body.reset_env !== undefined) confirmRuntimeReset(data, agentId, body.runtime);
     confirmSessionImport(data, options.sessionImport);
     return this.hydrateAgent(data);
   }
@@ -4910,6 +4927,7 @@ export class Deployments {
         reset_env: resetEnv ?? false,
       },
     );
+    confirmRuntimeReset(resetData, agentId, runtime);
     const droppedLaunchKeys = droppedLaunchConfigKeys(resetData);
     // An Atlas reset can invalidate the caller's key in this very PATCH.
     return { agent: this.hydrateAgent(resetData), droppedLaunchKeys };

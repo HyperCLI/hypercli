@@ -30,6 +30,7 @@ from typing import (
     AsyncIterator,
     TypeVar,
     cast,
+    get_args,
 )
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import UUID
@@ -2581,6 +2582,29 @@ def is_agent_delete_offerable(agent: object, *, observed_runner: Runner | None =
     return since_seconds is not None and since_seconds >= AGENT_STOPPING_DELETE_OFFER_SECONDS
 
 
+def _canonical_reset_runtime(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if value == "openclaw":
+        return "openclaw_acp"
+    if value == "hermes-agent":
+        return "hermes_acp"
+    return value if value in get_args(ManagedAgentRuntime) else None
+
+
+def _confirm_runtime_reset(data: object, agent_id: str, requested: str | None) -> None:
+    received_id = data.get("id") if isinstance(data, dict) else None
+    runtime = _canonical_reset_runtime(data.get("runtime")) if isinstance(data, dict) else None
+    if (
+        not isinstance(received_id, str)
+        or not received_id.strip()
+        or received_id.lower() != agent_id.lower()
+        or runtime is None
+        or (requested is not None and runtime != _canonical_reset_runtime(requested))
+    ):
+        raise ValueError("Deployment did not confirm the runtime reset")
+
+
 def _dropped_launch_config_keys(data: object) -> list[str]:
     """Unsupplied launch keys the backend reported as dropped (ts agent tables)."""
     warnings = data.get("warnings") if isinstance(data, dict) else None
@@ -3991,6 +4015,8 @@ class Deployments:
             body["reset_image"] = bool(reset_image)
         resolved_agent_id = self.resolve_agent_id(agent_id)
         data = self._patch(f"{AGENTS_API_PREFIX}/{resolved_agent_id}", json=body)
+        if "reset_env" in body:
+            _confirm_runtime_reset(data, resolved_agent_id, runtime)
         _confirm_session_import(data, session_import)
         return self._hydrate_agent(data)
 
@@ -4071,6 +4097,7 @@ class Deployments:
             "launch_config": {},
             "reset_env": reset_env,
         })
+        _confirm_runtime_reset(reset_data, agent_id, runtime)
         return {
             "agent": self._hydrate_agent(reset_data),
             "dropped_launch_keys": _dropped_launch_config_keys(reset_data),

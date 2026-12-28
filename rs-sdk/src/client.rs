@@ -282,6 +282,14 @@ fn mint_buzz_bridge_env(
     Ok(())
 }
 
+fn canonical_reset_runtime(runtime: ManagedRuntime) -> ManagedRuntime {
+    match runtime {
+        ManagedRuntime::Openclaw => ManagedRuntime::OpenclawAcp,
+        ManagedRuntime::HermesAgent => ManagedRuntime::HermesAcp,
+        other => other,
+    }
+}
+
 fn confirmed_deployment(
     value: Value,
     requested: Option<crate::SessionImportPolicy>,
@@ -2704,7 +2712,23 @@ impl HyperCliClient {
                 reset_env: reset.then_some(reset_env),
             });
         let value: Value = self.send_json("update_deployment", "PATCH", &url, None, builder)?;
-        confirmed_deployment(value, request.session_import)
+        let is_object = value.is_object();
+        let row = confirmed_deployment(value, request.session_import)?;
+        if reset {
+            let runtime = row.runtime.map(canonical_reset_runtime);
+            let requested = request.runtime.map(canonical_reset_runtime);
+            if !is_object
+                || row.id.trim().is_empty()
+                || !row.id.eq_ignore_ascii_case(deployment_id)
+                || runtime.is_none()
+                || (requested.is_some() && runtime != requested)
+            {
+                return Err(HyperCliError::InvalidResponse(
+                    "Deployment did not confirm the runtime reset".into(),
+                ));
+            }
+        }
+        Ok(row)
     }
 
     /// Resize a deployment to one exact size; a thin convenience over
@@ -4587,6 +4611,53 @@ mod tests {
         summary.assert_async().await;
         assert!(routines.list(None).await.unwrap().is_empty());
         mock.assert_async().await;
+    }
+
+    #[test]
+    fn runtime_reset_confirms_patch_receipts() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            requested: Option<ManagedRuntime>,
+            reply: Value,
+            valid: bool,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../tests/fixtures/runtime-reset-receipts.json"
+        ))
+        .unwrap();
+        let mut server = Server::new();
+        let client = client(&server);
+        for case in cases {
+            let patch = server
+                .mock("PATCH", "/agents/deployments/agent-1")
+                .with_header("content-type", "application/json")
+                .with_body(case.reply.to_string())
+                .expect(if case.requested.is_some() { 2 } else { 1 })
+                .create();
+            let check = |result: Result<Deployment, HyperCliError>| {
+                if case.valid {
+                    assert_eq!(result.unwrap().id, "agent-1");
+                } else {
+                    assert!(
+                        matches!(result, Err(HyperCliError::InvalidResponse(_))),
+                        "{}",
+                        case.reply
+                    );
+                }
+            };
+            if let Some(runtime) = case.requested {
+                check(client.reset_runtime_defaults_with_env("agent-1", &runtime, true));
+            }
+            check(client.update_deployment(
+                "agent-1",
+                &UpdateDeploymentRequest {
+                    runtime: case.requested,
+                    launch_config: Some(DeploymentLaunchConfig::default()),
+                    ..Default::default()
+                },
+            ));
+            patch.assert();
+        }
     }
 
     #[test]

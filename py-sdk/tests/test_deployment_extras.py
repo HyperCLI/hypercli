@@ -2,6 +2,9 @@
 delete offerability, Slack install OAuth and the agents-me account reads."""
 import asyncio
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
 
 import httpx
 import pytest
@@ -428,7 +431,7 @@ def test_reset_runtime_defaults_hermes_uses_the_same_thin_trigger(monkeypatch):
     ids=["clear-update", "populate-reset", "clear-nested-env"],
 )
 def test_update_snapshots_launch_config_before_name_lookup(monkeypatch, config, mutate, expected):
-    row = agent_row(name="example", state="STOPPED")
+    row = agent_row(name="example", state="STOPPED", runtime="generic")
     patches = []
 
     def send(self, request, **kwargs):
@@ -442,6 +445,54 @@ def test_update_snapshots_launch_config_before_name_lookup(monkeypatch, config, 
     monkeypatch.setattr(httpx.Client, "send", send)
     make_deployments().update("example", launch_config=config)
     assert patches == [expected]
+
+
+def test_runtime_reset_confirms_patch_receipts_before_mutating_agent():
+    fixtures = Path(__file__).parents[2] / "rs-sdk/tests/fixtures"
+    cases = json.loads((fixtures / "runtime-reset-receipts.json").read_text())
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_PATCH(self):
+            calls.append(self.path)
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(case["reply"]).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        base = f"http://127.0.0.1:{server.server_port}"
+        deployments = HyperCLI(
+            api_key="fixture", api_url=base, agents_api_base_url=f"{base}/agents",
+        ).deployments
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for case in cases:
+                runtime = case.get("requested")
+                for helper in ([True, False] if runtime else [False]):
+                    agent = deployments._hydrate_agent(agent_row(
+                        name="original", state="STOPPED", runtime=runtime or "generic",
+                    ))
+                    before = vars(agent).copy()
+
+                    def reset():
+                        if helper:
+                            return agent.reset_runtime_defaults(reset_env=True)
+                        return agent.update(launch_config={}, runtime=runtime)
+
+                    if case["valid"]:
+                        assert reset().id == "agent-1"
+                    else:
+                        with pytest.raises(ValueError, match="did not confirm"):
+                            reset()
+                        assert vars(agent) == before
+                    assert calls == ["/agents/deployments/agent-1"]
+                    calls.clear()
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def test_reset_does_not_fall_back_to_legacy_wipe(monkeypatch):

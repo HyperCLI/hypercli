@@ -1,6 +1,10 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { Deployments, buildAgentConfig, canonicalSoul, type ResetRuntimeDefaultsOptions } from '../src/agents.js';
-import type { HTTPClient } from '../src/http.js';
+import { HTTPClient } from '../src/http.js';
+import receipts from '../../rs-sdk/tests/fixtures/runtime-reset-receipts.json';
 
 describe('Deployments.update', () => {
   it('round-trips the top-level import policy and refuses unconfirmed writes', async () => {
@@ -283,6 +287,38 @@ describe('Deployments.update', () => {
       launch_config: {},
       reset_env: force,
     });
+  });
+
+  it('confirms runtime reset PATCH receipts before returning the deployment', async () => {
+    const calls: string[] = [];
+    let receipt = receipts[0];
+    const server = createServer((req, res) => {
+      req.resume();
+      calls.push(`${req.method} ${req.url}`);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(receipt.reply));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`;
+      const deployments = new Deployments(new HTTPClient(base, 'fixture'), 'fixture', base);
+      for (receipt of receipts) {
+        const runtime = receipt.requested as ResetRuntimeDefaultsOptions['runtime'] | undefined;
+        const check = async (result: Promise<{ id: string }>) => {
+          if (receipt.valid) await expect(result).resolves.toMatchObject({ id: 'agent-1' });
+          else await expect(result).rejects.toThrow('did not confirm');
+          expect(calls.splice(0)).toEqual(['PATCH /agents/deployments/agent-1']);
+        };
+        if (runtime) {
+          await check(deployments.resetRuntimeDefaults('agent-1', { runtime, resetEnv: true }).then(r => r.agent));
+        }
+        await check(deployments.update('agent-1', { launchConfig: {}, runtime }));
+      }
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
   });
 
   it('fails closed on an old backend, including raw empty updates', async () => {
