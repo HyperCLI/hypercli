@@ -7901,14 +7901,14 @@ mod tests {
             api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
             api_key: SecretString::from("synthetic"),
             trace_file: None,
-            timeout: Some(Duration::from_millis(250)),
+            timeout: Some(Duration::from_secs(1)),
         })
         .unwrap();
         for method in ["POST", "DELETE"] {
             let accepted = server
                 .mock(method, "/agents/deployments/a/avatar-audio")
                 .with_body_from_request(|_| {
-                    std::thread::sleep(Duration::from_millis(500));
+                    std::thread::sleep(Duration::from_millis(1_500));
                     b"{}".to_vec()
                 })
                 .expect(1)
