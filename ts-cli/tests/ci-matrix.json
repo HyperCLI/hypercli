@@ -119,6 +119,13 @@
         },
         {
           "argv": [
+            "set",
+            "session-import",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
             "chat",
             "--help"
           ]
