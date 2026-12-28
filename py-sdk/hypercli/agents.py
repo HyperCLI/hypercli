@@ -3961,6 +3961,8 @@ class Deployments:
         Omit a field to preserve it. None clears SOUL or persona. Native import
         accepts only "all", "none" or "hypercli".
         """
+        # Name lookup can block. Keep reset detection and the PATCH body in sync.
+        launch_config = copy.deepcopy(launch_config)
         _reject_reserved_size(size, launch_config)
         body: dict[str, Any] = {}
         if session_import is not _UNSET:

@@ -417,6 +417,33 @@ def test_reset_runtime_defaults_hermes_uses_the_same_thin_trigger(monkeypatch):
     assert result["dropped_launch_keys"] == []
 
 
+@pytest.mark.parametrize(
+    "config, mutate, expected",
+    [
+        ({"size": "small"}, dict.clear, {"launch_config": {"size": "small"}}),
+        ({}, lambda cfg: cfg.update(size="small"), {"launch_config": {}, "reset_env": False}),
+        ({"env": {"MODE": "test"}}, lambda cfg: cfg["env"].clear(),
+         {"launch_config": {"env": {"MODE": "test"}}}),
+    ],
+    ids=["clear-update", "populate-reset", "clear-nested-env"],
+)
+def test_update_snapshots_launch_config_before_name_lookup(monkeypatch, config, mutate, expected):
+    row = agent_row(name="example", state="STOPPED")
+    patches = []
+
+    def send(self, request, **kwargs):
+        if request.method == "GET" and request.url.path.endswith("/deployments"):
+            mutate(config)
+            return httpx.Response(200, json=[row], request=request)
+        if request.method == "PATCH":
+            patches.append(json.loads(request.content))
+        return httpx.Response(200, json=row, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    make_deployments().update("example", launch_config=config)
+    assert patches == [expected]
+
+
 def test_reset_does_not_fall_back_to_legacy_wipe(monkeypatch):
     deployments = make_deployments()
     monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
