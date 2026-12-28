@@ -1300,6 +1300,8 @@ export interface UpdateAgentOptions {
 
 export interface ResetRuntimeDefaultsOptions {
   runtime: ManagedAgentRuntime;
+  /** Clear saved environment variables and secrets. Atlas rotates its managed key either way. */
+  resetEnv?: boolean;
 }
 
 export interface ResetRuntimeDefaultsResult {
@@ -4861,7 +4863,7 @@ export class Deployments {
   async update(agentIdOrName: string, options: UpdateAgentOptions = {}): Promise<Agent> {
     rejectReservedSize(options.size, options.launchConfig);
     // Only fields the backend UpdateAgentRequest accepts (it is extra="forbid"):
-    // soul, persona, role, name, handle, size, launch_config, runtime, reset_image, ui, integrations, session_import.
+    // soul, persona, role, name, handle, size, launch_config, runtime, reset_image, reset_env, ui, integrations, session_import.
     // refresh_from_lagoon/error are rejected.
     const body: Record<string, any> = {};
     if (options.sessionImport !== undefined) body.session_import = sessionImportPolicy(options.sessionImport);
@@ -4871,7 +4873,11 @@ export class Deployments {
     if (options.name !== undefined) body.name = options.name;
     if (options.handle !== undefined) body.handle = options.handle;
     if (options.size !== undefined) body.size = options.size;
-    if (options.launchConfig !== undefined) body.launch_config = options.launchConfig;
+    if (options.launchConfig !== undefined) {
+      body.launch_config = options.launchConfig;
+      // Even an object with only undefined fields serializes to the reset marker.
+      if (JSON.stringify(options.launchConfig) === '{}') body.reset_env = false;
+    }
     if (options.runtime !== undefined) body.runtime = options.runtime;
     if (options.resetImage !== undefined) body.reset_image = options.resetImage;
     if (options.ui !== undefined) body.ui = options.ui;
@@ -4885,34 +4891,25 @@ export class Deployments {
   /**
    * Reset a deployment back to this runtime's platform defaults.
    *
-   * The empty launch_config is intentional: Backend treats `{}` as "clear every
-   * mutable launch setting" while preserving protected launch identity and
-   * retained-storage fields. The backend also owns the per-runtime repairs on
-   * the same trigger: it re-seeds the create-time env presets (cron, the
-   * openclaw control-UI origin) and deletes the runtime's retained config
-   * files best-effort in the stopped reset window, so the image reseeds its
-   * own config on the next boot.
+   * Backend owns runtime repairs and retains saved env and secrets by default.
+   * Explicit false makes older backends reject the request before clearing them.
    */
   async resetRuntimeDefaults(
     agentIdOrName: string,
     options: ResetRuntimeDefaultsOptions,
   ): Promise<ResetRuntimeDefaultsResult> {
-    // Thin trigger: the Backend owns reset semantics per agent class
-    // (normal, atlas, runner-agent) — image re-seed, the runner process
-    // argv re-seed, and the refusals. The client only sends the {} reset
-    // marker; reset_image is gone from the wire because the Backend has
-    // ignored it as a deprecated no-op since runtime changes took over
-    // image resets.
     const agentId = await this.resolveAgentId(agentIdOrName);
     const resetData = await this.agentHttp.patch<AgentHydrationData & { warnings?: unknown }>(
       `${DEPLOYMENTS_API_PREFIX}/${agentId}`,
       {
         runtime: options.runtime,
         launch_config: {},
+        reset_env: options.resetEnv ?? false,
       },
     );
     const droppedLaunchKeys = droppedLaunchConfigKeys(resetData);
-    return { agent: await this.get(agentId), droppedLaunchKeys };
+    // An Atlas reset can invalidate the caller's key in this very PATCH.
+    return { agent: this.hydrateAgent(resetData), droppedLaunchKeys };
   }
 
   /** Read metadata only; the media URL is never fetched by this operation. */

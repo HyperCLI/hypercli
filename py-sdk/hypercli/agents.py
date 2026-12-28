@@ -2260,12 +2260,14 @@ class Agent:
         """Whether an owner DELETE is worth offering for this Agent; never permission."""
         return is_agent_delete_offerable(self)
 
-    def reset_runtime_defaults(self) -> "Agent":
-        """Reset back to this runtime's platform defaults."""
+    def reset_runtime_defaults(self, *, reset_env: bool = False) -> "Agent":
+        """Reset this runtime, optionally clearing saved environment and secrets."""
         runtime = self.runtime
         if not runtime:
             raise ValueError("Agent does not identify a managed runtime")
-        agent = self._require_deployments().reset_runtime_defaults(self.id, runtime)["agent"]
+        agent = self._require_deployments().reset_runtime_defaults(
+            self.id, runtime, reset_env=reset_env,
+        )["agent"]
         self.__dict__.update(agent.__dict__)
         self._deployments = agent._deployments
         return self
@@ -3973,6 +3975,8 @@ class Deployments:
             body["size"] = size
         if launch_config is not None:
             body["launch_config"] = launch_config
+            if launch_config == {}:
+                body["reset_env"] = False
         if runtime is not None:
             body["runtime"] = runtime
         if reset_image is not None:
@@ -4044,23 +4048,23 @@ class Deployments:
             return "self"
         return self.resolve_agent_id(agent_id)
 
-    def reset_runtime_defaults(self, agent_id_or_name: str, runtime: str) -> dict:
+    def reset_runtime_defaults(
+        self, agent_id_or_name: str, runtime: str, *, reset_env: bool = False,
+    ) -> dict:
         """Reset a deployment back to this runtime's platform defaults.
 
-        Thin trigger: the Backend owns reset semantics per agent class
-        (normal, atlas, runner-agent) — image re-seed, the runner process
-        argv re-seed, and the refusals. The empty launch_config is the reset
-        marker; ``reset_image`` is gone from the wire because the Backend
-        treats it as a deprecated no-op. Upstream-reported dropped keys are
-        returned as ``dropped_launch_keys``.
+        Preserve saved environment and secrets unless reset_env is true.
+        Atlas rotates its managed key either way. Sending false explicitly
+        prevents older servers from silently clearing the saved values.
         """
         agent_id = self.resolve_agent_id(agent_id_or_name)
         reset_data = self._patch(f"{AGENTS_API_PREFIX}/{agent_id}", json={
             "runtime": runtime,
             "launch_config": {},
+            "reset_env": reset_env,
         })
         return {
-            "agent": self.get(agent_id),
+            "agent": self._hydrate_agent(reset_data),
             "dropped_launch_keys": _dropped_launch_config_keys(reset_data),
         }
 

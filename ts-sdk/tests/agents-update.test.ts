@@ -232,11 +232,12 @@ describe('Deployments.update', () => {
     expect(patch).toHaveBeenCalledWith(`/deployments/${agentId}`, {
       runtime: 'openclaw_acp',
       launch_config: {},
+      reset_env: false,
     });
     expect(put).not.toHaveBeenCalled();
     expect(setEnv).not.toHaveBeenCalled();
     expect(fileDelete).not.toHaveBeenCalled();
-    expect(get).toHaveBeenCalledWith(`/deployments/${agentId}`);
+    expect(get).not.toHaveBeenCalled();
     expect(result.droppedLaunchKeys).toEqual(['config']);
     expect(result.agent.id).toBe(agentId);
   });
@@ -253,14 +254,25 @@ describe('Deployments.update', () => {
     );
     const fileDelete = vi.spyOn(deployments, 'fileDelete').mockResolvedValue({ status: 'ok' });
 
-    const result = await deployments.resetRuntimeDefaults(agentId, { runtime: 'hermes_acp' });
+    const result = await deployments.resetRuntimeDefaults(agentId, { runtime: 'hermes_acp', resetEnv: true });
 
     expect(patch).toHaveBeenCalledWith(`/deployments/${agentId}`, {
       runtime: 'hermes_acp',
       launch_config: {},
+      reset_env: true,
     });
     expect(put).not.toHaveBeenCalled();
     expect(fileDelete).not.toHaveBeenCalled();
     expect(result.droppedLaunchKeys).toEqual([]);
+  });
+
+  it('fails closed on an old backend, including raw empty updates', async () => {
+    const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
+    const patch = vi.fn().mockRejectedValue(new Error('422 extra_forbidden'));
+    const deployments = new Deployments({ patch } as unknown as HTTPClient, 'test', 'https://example.test/agents');
+    await expect(deployments.resetRuntimeDefaults(id, { runtime: 'hermes_acp' })).rejects.toThrow('422');
+    await expect(deployments.update(id, { launchConfig: {} })).rejects.toThrow('422');
+    expect(patch).toHaveBeenCalledTimes(2);
+    for (const [, body] of patch.mock.calls) expect(body.reset_env).toBe(false);
   });
 });

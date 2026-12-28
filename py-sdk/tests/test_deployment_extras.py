@@ -338,7 +338,7 @@ def test_reset_runtime_defaults_is_a_thin_backend_trigger(monkeypatch):
         }
 
     def get(self, path, params=None):
-        return agent_row(state="STOPPED")
+        raise AssertionError("Atlas may have invalidated the caller's key")
 
     def env_call(self, agent_id, key, value):
         seen["env"].append((agent_id, key, value))
@@ -360,7 +360,7 @@ def test_reset_runtime_defaults_is_a_thin_backend_trigger(monkeypatch):
     result = deployments.reset_runtime_defaults("agent-1", "openclaw_acp")
     assert seen["patch"] == (
         [("/deployments/agent-1",
-          {"runtime": "openclaw_acp", "launch_config": {}})]
+          {"runtime": "openclaw_acp", "launch_config": {}, "reset_env": False})]
     )
     assert result["dropped_launch_keys"] == ["env.FUN", "docker"]
     assert result["agent"].id == "agent-1"
@@ -371,7 +371,7 @@ def test_reset_runtime_defaults_is_a_thin_backend_trigger(monkeypatch):
 
 def test_reset_runtime_defaults_hermes_uses_the_same_thin_trigger(monkeypatch):
     def patch(self, path, json=None):
-        assert json == {"runtime": "hermes_acp", "launch_config": {}}
+        assert json == {"runtime": "hermes_acp", "launch_config": {}, "reset_env": True}
         return {"id": "agent-1", "user_id": "user-1", "state": "STOPPED",
                 "runtime": "hermes_acp"}
 
@@ -385,8 +385,25 @@ def test_reset_runtime_defaults_hermes_uses_the_same_thin_trigger(monkeypatch):
     monkeypatch.setattr(deployments, "file_delete", lambda *args, **kwargs: (_ for _ in ()).throw(
         AssertionError("the thin trigger never deletes files")))
     monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
-    result = deployments.reset_runtime_defaults("agent-1", "hermes_acp")
+    result = deployments.reset_runtime_defaults("agent-1", "hermes_acp", reset_env=True)
     assert result["dropped_launch_keys"] == []
+
+
+def test_reset_does_not_fall_back_to_legacy_wipe(monkeypatch):
+    deployments = make_deployments()
+    monkeypatch.setattr(deployments, "resolve_agent_id", lambda value: "agent-1")
+    calls = []
+
+    def reject(path, json):
+        calls.append(json)
+        raise ValueError("422 extra_forbidden")
+
+    monkeypatch.setattr(deployments, "_patch", reject)
+    with pytest.raises(ValueError, match="422"):
+        deployments.reset_runtime_defaults("agent-1", "hermes_acp")
+    with pytest.raises(ValueError, match="422"):
+        deployments.update("agent-1", launch_config={})
+    assert [body["reset_env"] for body in calls] == [False, False]
 
 
 # ---------------------------------------------------------------------------

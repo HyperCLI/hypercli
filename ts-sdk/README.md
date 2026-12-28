@@ -937,8 +937,11 @@ the launch env is user-controlled and is not scheme-validated by the SDK.
 The OpenClaw create path always writes the wildcard replacement
 (`OPENCLAW_CONTROL_UI_ALLOWED_ORIGIN='*'`): every HyperCLI surface (desktop,
 console) drives the control UI from dynamic origins, and the wildcard is the
-only value that lands reliably. `resetRuntimeDefaults(...)` restores the same
-wildcard.
+only value that lands reliably. `resetRuntimeDefaults(id, { runtime })` preserves
+saved environment variables and secrets, adding the wildcard only when absent.
+Pass `resetEnv: true` to clear both maps and restore runtime presets. Atlas
+rotates its managed `HYPER_API_KEY` in either mode. Older servers reject
+the explicit reset policy, so upgrade the server before resetting.
 
 `OPENCLAW_TRUSTED_PROXIES` is likewise a comma-separated full replacement for
 OpenClaw `gateway.trustedProxies`. Use `buildOpenClawTrustedProxiesEnv([...])`

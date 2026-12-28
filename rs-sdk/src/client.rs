@@ -2672,12 +2672,37 @@ impl HyperCliClient {
         deployment_id: &str,
         request: &UpdateDeploymentRequest,
     ) -> Result<Deployment, HyperCliError> {
+        self.patch_deployment(deployment_id, request, false)
+    }
+
+    fn patch_deployment(
+        &self,
+        deployment_id: &str,
+        request: &UpdateDeploymentRequest,
+        reset_env: bool,
+    ) -> Result<Deployment, HyperCliError> {
+        // Keep the public request source-compatible. Include explicit false on
+        // every reset so older backends reject it before clearing saved values.
+        #[derive(Serialize)]
+        struct Patch<'a> {
+            #[serde(flatten)]
+            request: &'a UpdateDeploymentRequest,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reset_env: Option<bool>,
+        }
+        let reset = request
+            .launch_config
+            .as_ref()
+            .is_some_and(|config| config.as_map().is_empty());
         let url = self.endpoint(&format!("deployments/{deployment_id}"));
         let builder = self
             .http
             .patch(&url)
             .bearer_auth(self.api_key.expose_secret())
-            .json(request);
+            .json(&Patch {
+                request,
+                reset_env: reset.then_some(reset_env),
+            });
         let value: Value = self.send_json("update_deployment", "PATCH", &url, None, builder)?;
         confirmed_deployment(value, request.session_import)
     }
@@ -2698,25 +2723,29 @@ impl HyperCliClient {
         )
     }
 
-    /// Reset a deployment back to this runtime's platform defaults:
-    /// the PATCH carries the runtime, `reset_image: true`, and an empty
-    /// `launch_config` (the backend treats `{}` as "clear every mutable
-    /// launch setting" while preserving protected launch identity and
-    /// retained-storage fields). Returns the reset deployment; runtime-
-    /// family file/env hygiene stays the caller's business (the Rust SDK
-    /// does not choose runtime images and carries no runtime table).
+    /// Reset runtime defaults while preserving saved environment and secrets.
     pub fn reset_runtime_defaults(
         &self,
         deployment_id: &str,
         runtime: &ManagedRuntime,
     ) -> Result<Deployment, HyperCliError> {
+        self.reset_runtime_defaults_with_env(deployment_id, runtime, false)
+    }
+
+    /// Set `reset_env` to clear saved environment variables and secrets.
+    /// Atlas rotates its managed key in both modes.
+    pub fn reset_runtime_defaults_with_env(
+        &self,
+        deployment_id: &str,
+        runtime: &ManagedRuntime,
+        reset_env: bool,
+    ) -> Result<Deployment, HyperCliError> {
         let request = UpdateDeploymentRequest {
             runtime: Some(*runtime),
-            reset_image: Some(true),
             launch_config: Some(DeploymentLaunchConfig::default()),
             ..Default::default()
         };
-        self.update_deployment(deployment_id, &request)
+        self.patch_deployment(deployment_id, &request, reset_env)
     }
 
     /// One bounded display/capture read of a deployment's logs over REST
@@ -4603,8 +4632,21 @@ mod tests {
                 "PATCH",
                 "/agents/deployments/123e4567-e89b-12d3-a456-426614174000",
             )
-            .match_body(mockito::Matcher::PartialJson(json!({
-                "runtime": "openclaw_acp", "reset_image": true, "launch_config": {},
+            .match_body(mockito::Matcher::Json(json!({
+                "runtime": "openclaw_acp", "reset_env": false, "launch_config": {},
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(deployment_body.to_string())
+            .expect(1)
+            .create();
+        let reset_env = server
+            .mock(
+                "PATCH",
+                "/agents/deployments/123e4567-e89b-12d3-a456-426614174000",
+            )
+            .match_body(mockito::Matcher::Json(json!({
+                "runtime": "openclaw_acp", "reset_env": true, "launch_config": {},
             })))
             .with_status(200)
             .with_header("content-type", "application/json")
@@ -4744,6 +4786,9 @@ mod tests {
         client
             .reset_runtime_defaults(deployment_id, &ManagedRuntime::OpenclawAcp)
             .unwrap();
+        client
+            .reset_runtime_defaults_with_env(deployment_id, &ManagedRuntime::OpenclawAcp, true)
+            .unwrap();
         match client
             .get_deployment_logs(
                 deployment_id,
@@ -4805,6 +4850,7 @@ mod tests {
             resize,
             tri_state_update,
             reset,
+            reset_env,
             hosted_logs,
             captured_logs,
             detail,
