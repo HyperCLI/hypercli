@@ -70,6 +70,10 @@ export async function connectSubagentObserver(
       typeof signal.removeEventListener !== 'function')) throw invalid();
   const Socket = await observerSocket();
   if (signal?.aborted) throw unavailable();
+  // Only the product command selects the DM on this shared endpoint.
+  for (const key of ['agent_id', 'agentId', 'session_id', 'sessionId', 'backend_session_id', 'backendSessionId', 'side']) {
+    url.searchParams.delete(key);
+  }
   url.searchParams.set('subagentStream', '1');
   let socket: WebSocket;
   try { socket = new Socket(url.toString()); } catch { throw unavailable(); }

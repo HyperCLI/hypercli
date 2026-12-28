@@ -89,6 +89,20 @@ it('does not send observer commands to a configured ACP endpoint', async () => {
   expect(sockets).toHaveLength(1);
 });
 
+it('keeps the selected DM in commands and removes stale selectors from a custom viewer URL', async () => {
+  const endpoint = 'wss://control.example/prefix/ws?route=a&agent_id=one&agent_id=two&agentId=three' +
+    '&session_id=old&session_id=older&sessionId=other&side=runtime&backend_session_id=old&backendSessionId=other' +
+    '&route=b&flag=&mode=client&mode=runtime&token=old&token=older&subagentStream=0&subagentStream=2';
+  const observer = await new SessionsAPI(http, endpoint).openSubagentObserver('dm1', proof);
+  const wire = sockets.at(-1)!;
+  const list = observer.list();
+  wire.reply(responses[0]);
+  await list;
+  observer.close();
+  expect(wire.sent).toEqual([{ ...requests[0], requestId: expect.any(String) }]);
+  expect(wire.url).toBe('wss://control.example/prefix/ws?route=a&route=b&flag=&mode=observe&token=signed.in.human&subagentStream=1');
+});
+
 it('rejects empty or malformed credentials without substituting another credential', async () => {
   for (const loginToken of ['', 'a. b.c', 'a.b.c\n']) {
     await expect(sessions.openSubagentObserver('dm1', { loginToken })).rejects.toThrow('denied');

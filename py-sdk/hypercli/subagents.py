@@ -127,10 +127,17 @@ class SubagentObserver:
             and not parts.password
             and not parts.fragment
         )
-        query = dict(parse_qsl(parts.query))
-        query.pop("token", None)
-        query["mode"] = "observe"
-        query["subagentStream"] = "1"
+        # Only the product command selects the DM on this shared endpoint.
+        reserved = {
+            "agent_id", "agentId", "session_id", "sessionId", "backend_session_id",
+            "backendSessionId", "side", "token", "mode", "subagentStream",
+        }
+        query = [
+            (key, value)
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+            if key not in reserved
+        ]
+        query.extend([("mode", "observe"), ("subagentStream", "1")])
         url = urlunsplit(parts._replace(query=urlencode(query)))
         ws = None
         try:

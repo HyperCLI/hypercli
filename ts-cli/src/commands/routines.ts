@@ -11,9 +11,9 @@
  * `run` therefore replays the executor's semantics locally: fetch the
  * routine's agent, require RUNNING and an ACP-family runtime (mirror of
  * routines/app/executor.py `execute_routine`), then send the prompt over the
- * backend ACP session proxy (/ws/acp) — session_id bound -> socket attach +
- * session/load (new session on failure), else session/new. The turn
- * inherently runs to a stop reason
+ * backend ACP session proxy (/ws/acp). Bound routines use session/resume
+ * and fail if the session cannot be resumed. Unbound routines use session/new.
+ * The turn inherently runs to a stop reason
  * (closing the socket would cancel it), so --wait only controls whether the
  * assistant reply is printed.
  */
@@ -361,7 +361,7 @@ async function cmdDelete(ctx: CommandContext, args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 // run — no server-side run-now exists, so this replays executor semantics
 // (routines/app/executor.py): agent must be RUNNING and an ACP-family runtime;
-// session_id bound -> session/load with new-session fallback, else session/new;
+// resume the bound session or create one only for an unbound routine.
 // one session/prompt turn, awaited to its stop reason.
 // ---------------------------------------------------------------------------
 

@@ -145,6 +145,32 @@ async def test_observer_uses_session_credential_or_explicit_override(configured,
 
 
 @pytest.mark.asyncio
+async def test_custom_viewer_url_removes_stale_selectors_and_keeps_dm_in_commands():
+    upgrades = []
+
+    async def peer(ws):
+        upgrades.append((ws.request.path, ws.request.headers["Authorization"]))
+        await ws.send(json.dumps(DATA["ready"]))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        endpoint = (
+            f"ws://127.0.0.1:{port}/prefix/ws?route=a&agent_id=one&agent_id=two&agentId=three"
+            "&session_id=old&session_id=older&sessionId=other&side=runtime"
+            "&backend_session_id=old&backendSessionId=other&route=b&flag="
+            "&mode=client&mode=runtime&token=old&token=older&subagentStream=0&subagentStream=2"
+        )
+        api = HyperCLI(api_key="product", agents_ws_url=endpoint)
+        async with await api.deployments.open_subagent_observer("dm1") as observer:
+            assert (await observer.list()).items
+    assert upgrades == [
+        ("/prefix/ws?route=a&route=b&flag=&mode=observe&subagentStream=1", "Bearer product")
+    ]
+
+
+@pytest.mark.asyncio
 async def test_empty_credential_and_wrong_endpoint_never_dial():
     api = HyperCLI(api_key="signed.in.human", agents_ws_url="ws://127.0.0.1:1/ws/acp")
     for token in ("", "a b", "a\nb"):
