@@ -275,4 +275,15 @@ describe('Deployments.update', () => {
     expect(patch).toHaveBeenCalledTimes(2);
     for (const [, body] of patch.mock.calls) expect(body.reset_env).toBe(false);
   });
+
+  it('classifies and sends the same launch snapshot even across async resolution', async () => {
+    const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
+    const patch = vi.fn().mockResolvedValue({ id, state: 'STOPPED' });
+    const deployments = new Deployments({ patch } as unknown as HTTPClient, 'test', 'https://example.test/agents');
+    const launchConfig: Record<string, unknown> = { env: { TIER: 'test' } };
+    const pending = deployments.update(id, { launchConfig });
+    delete launchConfig.env;
+    await pending;
+    expect(patch).toHaveBeenCalledWith(`/deployments/${id}`, { launch_config: { env: { TIER: 'test' } } });
+  });
 });

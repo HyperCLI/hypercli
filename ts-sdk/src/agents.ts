@@ -4874,9 +4874,11 @@ export class Deployments {
     if (options.handle !== undefined) body.handle = options.handle;
     if (options.size !== undefined) body.size = options.size;
     if (options.launchConfig !== undefined) {
-      body.launch_config = options.launchConfig;
-      // Even an object with only undefined fields serializes to the reset marker.
-      if (JSON.stringify(options.launchConfig) === '{}') body.reset_env = false;
+      // Classify exactly the snapshot sent after asynchronous ID resolution.
+      // An object with only undefined fields also serializes to the reset marker.
+      const launch = JSON.stringify(options.launchConfig);
+      body.launch_config = JSON.parse(launch);
+      if (launch === '{}') body.reset_env = false;
     }
     if (options.runtime !== undefined) body.runtime = options.runtime;
     if (options.resetImage !== undefined) body.reset_image = options.resetImage;
