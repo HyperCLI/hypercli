@@ -29,7 +29,7 @@ Every command is `hyper agents <command>`.
 | `start <id>` | Start the stored configuration. | Takes a slot | Yes |
 | `stop <id> [--yes]` | Stop the runtime. Record and synced files stay. | Frees the slot at `STOPPED` | Yes |
 | `delete <id> [--yes]` | Delete the runtime and the record. | Destructive | Yes |
-| `set runtime <id> <runtime>` | Change the runtime of an agent at rest. | Resets the launch image | Yes |
+| `set runtime <id> <runtime>` | Change the runtime of an agent at rest. | Switching to a managed container runtime resets the image | Yes |
 | `set session-import <id> <mode>` | Control native history import and retention. | Owner only, including while running | Yes |
 | `chat <id> <prompt...> [flags]` | Send one prompt, print the reply. | Spends a turn | Yes |
 | `messages <session-id> [flags]` | Read a session's history. | Read | Yes |
@@ -360,10 +360,16 @@ hyper agents routes add docs-demo web --port 3000
 hyper agents routes remove docs-demo web
 ```
 
-`set runtime` stores the new runtime and resets the launch image to that
-runtime's default. It is refused while the agent is creating, starting,
-running, stopping or restoring, and the error prints this stop, set, start
-sequence.
+When you switch a container agent to a different managed runtime, `set runtime`
+selects that runtime's [default image](/agents/images), replacing any previous
+override. Selecting the same runtime or switching to `generic` keeps the
+stored image. Runner process agents use no image.
+
+To switch runtimes and specify an image in one update, use the API and send
+`launch_config.image` alongside `runtime`. The explicit image takes precedence.
+
+The CLI refuses `set runtime` while the agent is creating, starting, running,
+stopping or restoring. The error prints the stop, set, start sequence above.
 
 A route publishes one local port of the agent at an HTTPS address. `--port` is
 required, 1 to 65535, and `--prefix` sets the address prefix. Authentication is

@@ -33,10 +33,11 @@ Backend selects `:dev` in development and the bare release version from
 override. Check `launch_config.image` in the deployment response for the
 stored reference. Starting an existing agent keeps that reference.
 
-Changing the runtime or resetting launch defaults on a stopped managed
-agent selects the current default. A runtime change with an explicit
-image in the same request uses that image. A full reset also clears other
-launch overrides.
+Switching a stopped container agent to a different managed runtime selects
+that runtime's current default image. An explicit `launch_config.image` in
+the same request takes precedence. Selecting the same runtime or switching
+to `generic` keeps the stored image. A full launch reset on a managed
+container restores its default image and clears other launch overrides.
 
 ```ts
 const agent = await client.deployments.createAgent("opencode", {
