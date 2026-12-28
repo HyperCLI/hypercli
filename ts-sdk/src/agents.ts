@@ -1279,9 +1279,12 @@ export interface UpdateAgentOptions {
   handle?: string | null;
   size?: string;
   launchConfig?: Record<string, any> | null;
-  /** Runtime family label; re-labeling is allowed at any time. */
+  /**
+   * Change the runtime of a stopped agent. Switching to a managed container
+   * runtime selects its default image unless this update supplies `launchConfig.image`.
+   */
   runtime?: ManagedAgentRuntime;
-  /** Replace the stored launch image with the platform default for the (new or current) runtime on next start. Requires the agent stopped. */
+  /** @deprecated Backend ignores this flag. Use `resetRuntimeDefaults` for a full launch reset. */
   resetImage?: boolean;
   /**
    * Per-provider integration overrides (meta.integrations): shallow-merged

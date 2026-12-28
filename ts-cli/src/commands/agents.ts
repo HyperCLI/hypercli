@@ -73,7 +73,7 @@ export const usage = [
   'hyper agents wait <id> [--state X] [--timeout S] [--interval S]',
   'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--session-import all|none|hypercli] [--private] [--kind host|agent] [--dry-run] [-- CMD [ARGS...]]',
   'hyper agents start <id> [--dry-run]',
-  'hyper agents set runtime <id> <runtime> [--dry-run]  (resets the launch image to the runtime default)',
+  'hyper agents set runtime <id> <runtime> [--dry-run]  (changing to a managed container runtime resets its image)',
   'hyper agents set session-import <id> <all|none|hypercli> [--dry-run]',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream] [--dry-run]',
   'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
@@ -824,7 +824,7 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
     );
   }
   if (parsed.dryRun) return preview(ctx, 'agents set runtime', ref, 'change runtime for agent', {
-    runtime, reset_launch_image_on_change: true,
+    runtime, reset_launch_image_on_change: runtime !== 'generic',
   });
   const { d } = await adopt(ctx);
   const id = await resolveAgentRef(d, ref);
@@ -855,10 +855,12 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
     }
     throw new CliError(`update agent failed: ${describeFailure(err)}`);
   }
+  const imageReset = runtime !== 'generic' && agent.runtime !== runtime && updated.runtime === runtime
+    && updated.launchConfig?.executor !== 'process' && Boolean(updated.launchConfig?.image);
   ctx.output.result(
     recordJsonRecord(updated, `${dashboardBase()}/agents/${updated.id}`),
     `updated ${shortId(id)} runtime=${updated.runtime}`
-      + (runtime === 'generic' ? '' : ` (launch image reset to the ${runtime} default)`),
+      + (imageReset ? ` (launch image reset to the ${runtime} default)` : ''),
   );
 }
 

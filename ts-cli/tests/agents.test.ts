@@ -88,7 +88,8 @@ describe('local action previews', () => {
     ['agents delete', ['name', '--yes'], 'name'],
     ['agents archive', ['name'], 'name'],
     ['agents restore', ['name'], 'name'],
-    ['agents set runtime', ['name', 'generic'], 'name', { runtime: 'generic', reset_launch_image_on_change: true }],
+    ['agents set runtime', ['name', 'generic'], 'name', { runtime: 'generic', reset_launch_image_on_change: false }],
+    ['agents set runtime', ['name', 'codex'], 'name', { runtime: 'codex', reset_launch_image_on_change: true }],
     ['agents set session-import', ['name', 'none'], 'name', { session_import: 'none' }],
     ['agents chat', ['name', 'canary', '--first-message', 'canary', '--mcp-servers', '/missing/canary'], 'name', { start_if_needed: true }],
     ['agents exec', ['name', '--', 'canary', '--json', '--dry-run'], 'name', { argument_count: 3, timeout_seconds: 30 }],
@@ -717,13 +718,35 @@ describe('session import', () => {
 
 describe('hyper agents set runtime', () => {
   it('PATCHes the runtime label and reports the launch-image reset', async () => {
-    const d = createMockDeploymentsApi([agentFixture({ runtime: 'generic', state: 'STOPPED' })]);
+    const updated = agentFixture({
+      runtime: 'openclaw_acp', state: 'STOPPED', launchConfig: { image: 'ghcr.io/hypercli/hypercli-openclaw:dev' },
+    });
+    const d = createMockDeploymentsApi([agentFixture({ runtime: 'generic', state: 'STOPPED' })], {
+      update: vi.fn(async () => updated),
+    });
     const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
 
     await agents.run(ctx, ['set', 'runtime', ID_A, 'openclaw']);
 
     expect(d.update).toHaveBeenCalledWith(ID_A, { runtime: 'openclaw_acp' });
     expect(stdout()).toContain('launch image reset to the openclaw_acp default');
+  });
+
+  it.each([
+    ['unchanged runtime', 'codex', { image: 'example.test/team/custom:pin' }],
+    ['process executor', 'opencode', { executor: 'process', image: null }],
+    ['missing launch details', 'opencode', null],
+  ] as const)('omits the reset note for %s', async (_case, runtime, launchConfig) => {
+    const current = agentFixture({ state: 'STOPPED', runtime, launchConfig });
+    const updated = agentFixture({ state: 'STOPPED', runtime: 'codex', launchConfig });
+    const d = createMockDeploymentsApi([current], { update: vi.fn(async () => updated) });
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+
+    await agents.run(ctx, ['set', 'runtime', ID_A, 'codex']);
+
+    expect(d.update).toHaveBeenCalledExactlyOnceWith(ID_A, { runtime: 'codex' });
+    expect(stdout()).toContain('runtime=codex');
+    expect(stdout()).not.toContain('launch image reset');
   });
 
   it.each(['openclaw_acp', 'hermes_acp'])('accepts the *_acp runtime name %s as a set target', async (runtime) => {

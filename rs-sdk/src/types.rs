@@ -2835,10 +2835,11 @@ pub struct UpdateDeploymentRequest {
     /// Only listed providers change. Omit to preserve all overrides.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrations: Option<BTreeMap<String, IntegrationOverride>>,
-    /// Switch the managed runtime (backend-validated); absent preserves.
+    /// Change the runtime of a stopped agent. Switching to a managed container
+    /// runtime selects its default image unless this update supplies `launch_config.image`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<ManagedRuntime>,
-    /// Revert the image override back to the runtime's default image.
+    /// Deprecated. Backend ignores this flag. Use `reset_runtime_defaults` for a full launch reset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reset_image: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
