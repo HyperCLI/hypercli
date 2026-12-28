@@ -886,7 +886,10 @@ async function cmdReset(ctx: CommandContext, args: string[]): Promise<void> {
   }
 
   const { d } = await adopt(ctx);
-  const id = await resolveAgentRef(d, ref);
+  const id = await resolveAgentRef(d, ref).catch((err: unknown) => {
+    if (err instanceof UsageError) throw new UsageError('Ambiguous agent reference. Use the full agent ID.');
+    throw new CliError('Could not resolve agent. Check the ID and your access.');
+  });
   // Never echo a launch projection or an error body that could contain its values.
   const failed = (err: unknown): never => {
     const status = err instanceof APIError ? ` (HTTP ${err.statusCode})` : '';
@@ -903,7 +906,9 @@ async function cmdReset(ctx: CommandContext, args: string[]): Promise<void> {
     return;
   }
   const result = await d.resetRuntimeDefaults(id, { runtime, resetEnv }).catch(failed);
-  if (result.agent.id.toLowerCase() !== id.toLowerCase()) throw new CliError('Runtime reset was not confirmed.');
+  if (result.agent.id.toLowerCase() !== id.toLowerCase() || canonicalRuntimeName(result.agent.runtime ?? '') !== runtime) {
+    throw new CliError('Runtime reset was not confirmed.');
+  }
   ctx.output.result({ id, runtime, reset_env: resetEnv },
     `reset ${shortId(id)} runtime=${runtime} (saved env and secrets ${resetEnv ? 'cleared' : 'retained'})`);
 }

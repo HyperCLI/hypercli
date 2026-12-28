@@ -757,6 +757,26 @@ describe('hyper agents reset runtime', () => {
     expect(error.message + stdout() + stderr()).not.toContain(SCOPED_KEY);
     expect(d.resetRuntimeDefaults).toHaveBeenCalledTimes(1);
   });
+
+  it.each([true, false])('masks failed reference resolution (server error=%s)', async (serverError) => {
+    const d = createMockDeploymentsApi([], { resetRuntimeDefaults: vi.fn() });
+    if (serverError) d.list.mockRejectedValue(new APIError(422, JWT));
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'json');
+    const error = await agents.run(ctx, ['reset', 'runtime', SCOPED_KEY, '--yes']).catch(err => err);
+    expect(error).toBeInstanceOf(CliError);
+    expect(error.message + stdout() + stderr()).not.toContain(SCOPED_KEY);
+    expect(error.message + stdout() + stderr()).not.toContain(JWT);
+    expect(d.resetRuntimeDefaults).not.toHaveBeenCalled();
+  });
+
+  it('rejects a receipt for a different runtime', async () => {
+    const d = createMockDeploymentsApi([agentFixture({ state: 'STOPPED', runtime: 'opencode' })], {
+      resetRuntimeDefaults: vi.fn(async () => ({ agent: agentFixture({ runtime: 'codex' }) })),
+    });
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'json');
+    await expect(agents.run(ctx, ['reset', 'runtime', ID_A, '--yes'])).rejects.toThrow(/not confirmed/);
+    expect(stdout()).toBe('');
+  });
 });
 
 // ---------- set runtime ----------
