@@ -47,6 +47,7 @@ import {
   type RoutineUpdateOptions,
 } from '@hypercli.com/sdk';
 import { FULL_UUID, parseCommandArgs, type ParsedCommand } from '../core/argv.js';
+import { acpContentText, plaintextReply } from '../core/acp-reply.js';
 import { parseAction, preview, previewExec } from '../core/dry-run.js';
 import { resolveSessionId, sessionIdOptions } from '../core/session-id.js';
 import {
@@ -1790,17 +1791,6 @@ function requireChatRuntime(runtime: string): string {
   );
 }
 
-/** Text of one ACP content block (or block array); non-text blocks fold to ''. */
-function acpContentText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map(acpContentText).join('');
-  if (content && typeof content === 'object') {
-    const block = content as { type?: unknown; text?: unknown };
-    if (block.type === 'text' && typeof block.text === 'string') return block.text;
-  }
-  return '';
-}
-
 // Use the upstream McpServer union exposed by the SDK's construction options.
 type McpServer = NonNullable<CodingAgentAcpConnectOptions['mcpServers']>[number];
 
@@ -1972,6 +1962,15 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     }
   };
 
+  let reply = '';
+  // Under --json stdout belongs to the result bag, so deltas ride stderr.
+  const appendReply = (text: string) => {
+    reply += text;
+    if (!stream) return;
+    if (ctx.format === 'json') process.stderr.write(text);
+    else process.stdout.write(text);
+  };
+  const updates = plaintextReply(sessionName, appendReply);
   const runAll = async (): Promise<void> => {
     let agent = resolved;
     if (agent.state.toUpperCase() !== 'RUNNING') {
@@ -1983,19 +1982,9 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     }
 
     const runtime = agent.runtime ?? resolved.runtime ?? '';
-    let reply = '';
-    let streamedText = '';
     let sessionId = '';
     // acpConnect resumes the selected session before returning.
     let sessionResumed = false;
-    // --stream deltas go to stdout in table mode; under --json stdout belongs
-    // to the result bag, so deltas ride stderr there instead.
-    const emitDelta = (text: string) => {
-      streamedText += text;
-      if (!stream) return;
-      if (ctx.format === 'json') process.stderr.write(text);
-      else process.stdout.write(text);
-    };
 
     // ACP is the single chat surface for every supported runtime: the flat
     // Agent owns acpConnect and call-time gates on the runtime label (a
@@ -2073,20 +2062,23 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
               stop(new CliError('chat: a private session/update arrived without its leg record; it is undecryptable, never rendered as plaintext'));
               return;
             }
+          } else {
+            return updates.onUpdate(notification);
           }
           if (update.sessionUpdate !== 'agent_message_chunk') return;
           const text = acpContentText(update.content);
           if (!text) return;
-          reply += text;
-          emitDelta(text);
+          appendReply(text);
         },
       }));
     try {
       closeActive = () => acp.close();
       if (terminalError) throw terminalError;
+      if (!privateAgent && sessionName === undefined) updates.beginNew();
       sessionId = sessionName ?? (await atStage('connect', () =>
         firstMessage !== undefined ? acp.newSession({ firstMessage }) : acp.newSession())).sessionId;
       sessionResumed = sessionName !== undefined;
+      if (!privateAgent && !sessionResumed && !terminalPermissionError) updates.confirm(sessionId);
       ctx.output.info(`session opened ${sessionId}`);
       if (privateAgent) {
         // The private unlock (v2): the CLI's custody + the session's bag →
@@ -2188,6 +2180,7 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       }
       if (!reply) throw new Error('the turn ended without an assistant reply');
     } finally {
+      updates.finish();
       cancelActive = undefined;
       closeActive = undefined;
       acp.close();
@@ -2205,11 +2198,9 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
       ctx.output.result(payload);
       return;
     }
-    if (stream && streamedText) {
-      if (!streamedText.endsWith('\n')) process.stdout.write('\n');
-      // The deltas already showed the reply; reprint only when replace events
-      // made the final text differ from what was streamed.
-      ctx.output.result(payload, reply === streamedText ? '' : reply);
+    if (stream && reply) {
+      if (!reply.endsWith('\n')) process.stdout.write('\n');
+      ctx.output.result(payload, '');
       return;
     }
     ctx.output.result(payload, privateLane ? `Private reply (${signature})\n${reply}` : reply);
@@ -2226,6 +2217,8 @@ async function cmdChat(ctx: CommandContext, args: string[]): Promise<void> {
     if (err instanceof CliError) throw err;
     throw new CliError(`chat: ${stage} stage failed: ${describeFailure(err)} (${JSON.stringify(evidence())})`);
   } finally {
+    // A refused resume may reject before acpConnect returns a client.
+    updates.finish();
     clearTimeout(timer!);
     process.removeListener('SIGINT', onSigint);
   }

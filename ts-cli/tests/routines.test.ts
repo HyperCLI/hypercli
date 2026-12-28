@@ -481,21 +481,37 @@ describe('hyper routines run', () => {
     expect(String((err as Error).message)).toContain('get routine');
   });
 
-  it('--wait additionally prints the assistant reply collected from updates', async () => {
+  it.each([null, 'bound'])('--wait prints only the selected session reply (bound ID %j)', async sessionId => {
+    const selected = sessionId ?? 'sess-new';
     let onUpdate: ((n: unknown) => void) | undefined;
+    const chunk = (id: string | undefined, text: string) =>
+      onUpdate?.({ sessionId: id, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
+    const early = () => {
+      chunk('other', 'foreign');
+      chunk(selected, 'hello ');
+      chunk(undefined, 'unaddressed');
+      chunk(selected, 'from ');
+    };
     const acp = fakeAcp({
+      newSession: vi.fn(async () => {
+        early();
+        return { sessionId: selected };
+      }),
       prompt: vi.fn(async () => {
-        onUpdate?.({ update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'ignored' } } });
-        onUpdate?.({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello ' } } });
-        onUpdate?.({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'world' } } });
+        onUpdate?.({ sessionId: selected, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'ignored' } } });
+        chunk('other', 'foreign');
+        chunk(undefined, 'unaddressed');
+        chunk(selected + '.child', 'child');
+        chunk(selected, 'world');
         return { stopReason: 'end_turn' };
       }),
     });
-    const acpConnect = vi.fn(async (options: { onUpdate?: (n: unknown) => void }) => {
+    const acpConnect = vi.fn(async (options: { sessionId?: string; onUpdate?: (n: unknown) => void }) => {
       onUpdate = options.onUpdate;
+      if (options.sessionId) early();
       return acp;
     });
-    const get = vi.fn(async () => routineFixture());
+    const get = vi.fn(async () => routineFixture({ sessionId }));
     const deploymentsGet = vi.fn(async () => agentFixture({ acpConnect }));
     const { ctx } = makeCtx(
       fakeClient({ routines: { get }, deployments: { get: deploymentsGet } }),
@@ -504,14 +520,15 @@ describe('hyper routines run', () => {
 
     await routines.run(ctx, ['run', 'routine-1', '--wait']);
 
-    expect(stdout()).toContain('hello world');
+    expect(stdout()).toContain('hello from world');
+    expect(stdout()).not.toMatch(/ignored|foreign|unaddressed|child/);
   });
 
   it('without --wait the reply is not printed even when updates arrive', async () => {
     let onUpdate: ((n: unknown) => void) | undefined;
     const acp = fakeAcp({
       prompt: vi.fn(async () => {
-        onUpdate?.({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'secret reply' } } });
+        onUpdate?.({ sessionId: 'sess-new', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'secret reply' } } });
         return { stopReason: 'end_turn' };
       }),
     });

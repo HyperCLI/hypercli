@@ -26,6 +26,7 @@ import {
   type RoutineCreateOptions,
 } from '@hypercli.com/sdk';
 import { parseCommandArgs, parseUniversal, type ParsedCommand } from '../core/argv.js';
+import { plaintextReply } from '../core/acp-reply.js';
 import { parseAction, preview } from '../core/dry-run.js';
 import { CliError, UsageError } from '../core/errors.js';
 import { closestMatch, renderGroupHelp } from '../core/help.js';
@@ -377,17 +378,6 @@ interface RunResult {
   reply: string;
 }
 
-/** Text of one ACP content block (or block array); non-text blocks fold to ''. */
-function acpContentText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map(acpContentText).join('');
-  if (content && typeof content === 'object') {
-    const block = content as { type?: unknown; text?: unknown };
-    if (block.type === 'text' && typeof block.text === 'string') return block.text;
-  }
-  return '';
-}
-
 async function cmdRunNow(ctx: CommandContext, args: string[]): Promise<void> {
   const parsed = parseAction(args, {
     wait: { type: 'boolean', short: 'w', default: false },
@@ -445,16 +435,10 @@ async function cmdRunNow(ctx: CommandContext, args: string[]): Promise<void> {
       return { sessionId, resume: true, stopReason: receipt.stop_reason, reply: '' };
     }
     let reply = '';
+    const updates = plaintextReply(routine.sessionId, text => { reply += text; });
     const acpBase = {
       clientInfo: { name: 'hypercli-cli' },
-      onUpdate: (notification: { update?: unknown }) => {
-        const update = notification.update as unknown as {
-          sessionUpdate?: string;
-          content?: unknown;
-        };
-        if (update.sessionUpdate !== 'agent_message_chunk') return;
-        reply += acpContentText(update.content);
-      },
+      onUpdate: wait ? updates.onUpdate : undefined,
     };
     // A bound routine must retain its exact conversation, including on failure.
     let acp: CodingAgentAcpClient;
@@ -477,12 +461,15 @@ async function cmdRunNow(ctx: CommandContext, args: string[]): Promise<void> {
         sessionId = routine.sessionId;
         resume = true;
       } else {
+        updates.beginNew();
         sessionId = (await acp.newSession()).sessionId;
+        updates.confirm(sessionId);
       }
       stage = 'prompt';
       const turn = await acp.prompt(sessionId, routine.prompt);
       return { sessionId, resume, stopReason: turn.stopReason ?? undefined, reply };
     } finally {
+      updates.finish();
       closeActive = undefined;
       acp.close();
     }

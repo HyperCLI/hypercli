@@ -131,11 +131,12 @@ async function runErr(ctx: CommandContext, args: string[]): Promise<unknown> {
 
 // ---------- fake ACP chat surface (plain object) ----------
 
-type AcpNotification = { update: Record<string, unknown> };
+type AcpNotification = { sessionId?: string; update: Record<string, unknown> };
 type AcpOptions = { sessionId?: string; signal?: AbortSignal; onUpdate?: (notification: AcpNotification) => void; onDiagnostic?: (event: CodingAgentAcpDiagnostic) => void };
 
-function acpChunk(text: string): AcpNotification {
+function acpChunk(sessionId: string, text: string): AcpNotification {
   return {
+    sessionId,
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
   };
 }
@@ -146,8 +147,8 @@ function fakeAcpClient(chunks: string[], sessionId = 'sess-acp-1') {
   const client = {
     newSession: vi.fn(async () => ({ sessionId })),
     resumeSession: vi.fn(async (_sessionId: string) => ({})),
-    prompt: vi.fn(async () => {
-      for (const chunk of chunks) onUpdate?.(acpChunk(chunk));
+    prompt: vi.fn(async (id: string) => {
+      for (const chunk of chunks) onUpdate?.(acpChunk(id, chunk));
       return { stopReason: 'end_turn' };
     }),
     close: vi.fn(),
@@ -268,6 +269,34 @@ describe('hyper agents chat — setup', () => {
 });
 
 describe('hyper agents chat — sessions', () => {
+  it('streams fresh chunks only after confirming the ID and ignores late updates', async () => {
+    let update!: NonNullable<AcpOptions['onUpdate']>;
+    const agent = chatAgentFixture({
+      acpConnect: async (options: AcpOptions) => {
+        update = options.onUpdate!;
+        return {
+          newSession: async () => {
+            update(acpChunk('S2', 'one'));
+            update(acpChunk('S1', 'foreign'));
+            update(acpChunk('S2', 'two'));
+            expect(stdout()).toBe('');
+            return { sessionId: 'S2' };
+          },
+          prompt: async () => {
+            expect(stdout()).toBe('onetwo');
+            update(acpChunk('S2', 'three'));
+            return { stopReason: 'end_turn' };
+          },
+          close: () => update(acpChunk('S2', 'late')),
+        };
+      },
+    });
+    const ctx = makeCtx(fakeClient(chatDeployments([agent])), 'table');
+    await agents.run(ctx, ['chat', ID_A, 'hi', '--stream']);
+    update(acpChunk('S2', 'after return'));
+    expect(stdout()).toBe('onetwothree\n');
+  });
+
   it('--session resumes via resumeSession instead of newSession', async () => {
     const { acpConnect, client } = fakeAcpClient(['resumed']);
     const agent = chatAgentFixture({ runtime: 'opencode', acpConnect });

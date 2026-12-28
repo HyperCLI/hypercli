@@ -77,6 +77,22 @@ async function exercise(args: string[], mode = 'reply') {
     frames.push(frame);
     sequence.push(frame.method);
     const result = (value: unknown) => send({ jsonrpc: '2.0', id: frame.id, result: value });
+    if ((mode === 'mixed' || mode === 'foreign-only') &&
+        ['session/new', 'session/resume', 'session/prompt'].includes(frame.method)) {
+      const chunk = (sessionId: string | undefined, text: string) => send({
+        jsonrpc: '2.0', method: 'session/update', params: { sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } },
+      });
+      chunk('other', 'foreign-text');
+      if (mode === 'mixed' && frame.method !== 'session/prompt') chunk('public-session', 'first-');
+      chunk(undefined, 'unaddressed-text');
+      chunk('public-session.child', 'child-text');
+      if (mode === 'mixed' && frame.method !== 'session/prompt') chunk('public-session', 'second-');
+      if (mode === 'foreign-only' && frame.method === 'session/prompt') {
+        result({ stopReason: 'end_turn' });
+        return;
+      }
+    }
     if (frame.method === 'initialize') result({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } });
     if (frame.method === 'session/new') result({ sessionId: 'public-session' });
     if (frame.method === 'session/list') result({ sessions: [{ sessionId: 'public-session', cwd: '/workspace' }] });
@@ -141,6 +157,22 @@ async function exercise(args: string[], mode = 'reply') {
 }
 
 describe('chat actual argv and SDK wire', { timeout: CHILD_DEADLINE_MS }, () => {
+  it.each([true, false])('delivers only exact session chunks in order (resume=%s)', async resume => {
+    const run = await exercise(['--stream', ...(resume ? ['--session', 'public-session'] : [])], 'mixed');
+    expect(run.code, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({
+      reply: 'first-second-Hello', session: { id: 'public-session', resumed: resume },
+    });
+    expect(run.stderr).toContain('first-second-');
+    expect(run.stderr).not.toMatch(/foreign-text|unaddressed-text|child-text/);
+  });
+  it('cannot satisfy a silent turn with foreign or unaddressed chunks', async () => {
+    const run = await exercise(['--stream', '--session', 'public-session'], 'foreign-only');
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('the turn ended without an assistant reply');
+    expect(run.stderr).not.toMatch(/foreign-text|unaddressed-text|child-text/);
+  });
   it('rejects a missing option value before network', async () => {
     const run = await exercise(['--permissions']);
     expect(run.code).toBe(2);
