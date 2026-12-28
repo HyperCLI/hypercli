@@ -2593,10 +2593,12 @@ def _canonical_reset_runtime(value: object) -> str | None:
 
 
 def _confirm_runtime_reset(data: object, agent_id: str, requested: str | None) -> None:
-    received_id = data.get("id") if isinstance(data, dict) else None
-    runtime = _canonical_reset_runtime(data.get("runtime")) if isinstance(data, dict) else None
+    receipt = data if isinstance(data, dict) else {}
+    received_id = receipt.get("id")
+    runtime = _canonical_reset_runtime(receipt.get("runtime"))
     if (
-        not isinstance(received_id, str)
+        receipt.get("dry_run", False) is not False
+        or not isinstance(received_id, str)
         or not received_id.strip()
         or received_id.lower() != agent_id.lower()
         or runtime is None

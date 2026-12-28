@@ -1320,6 +1320,7 @@ function canonicalResetRuntime(value: string | null | undefined): ManagedAgentRu
 function confirmRuntimeReset(data: AgentHydrationData, agentId: string, requested?: ManagedAgentRuntime): void {
   const runtime = canonicalResetRuntime(data?.runtime);
   if (typeof data?.id !== 'string' || !data.id.trim() || data.id.toLowerCase() !== agentId.toLowerCase()
+      || (data.dry_run !== undefined && data.dry_run !== false)
       || !runtime || (requested !== undefined && runtime !== canonicalResetRuntime(requested))) {
     throw new Error('Deployment did not confirm the runtime reset');
   }

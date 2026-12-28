@@ -2712,12 +2712,13 @@ impl HyperCliClient {
                 reset_env: reset.then_some(reset_env),
             });
         let value: Value = self.send_json("update_deployment", "PATCH", &url, None, builder)?;
-        let is_object = value.is_object();
+        let runtime_is_string = value.get("runtime").is_some_and(Value::is_string);
         let row = confirmed_deployment(value, request.session_import)?;
         if reset {
             let runtime = row.runtime.map(canonical_reset_runtime);
             let requested = request.runtime.map(canonical_reset_runtime);
-            if !is_object
+            if !runtime_is_string
+                || row.dry_run
                 || row.id.trim().is_empty()
                 || !row.id.eq_ignore_ascii_case(deployment_id)
                 || runtime.is_none()
