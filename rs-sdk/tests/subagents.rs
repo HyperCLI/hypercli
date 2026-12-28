@@ -20,6 +20,11 @@ fn product_frames_are_distinct_from_chat_and_control() {
     let data = fixture();
     for req in data["requests"].as_array().unwrap() {
         round_trip::<Request>(req);
+        if req.get("sessionId").is_some() {
+            let mut legacy = req.clone();
+            legacy["agentId"] = "ivy".into();
+            round_trip::<Request>(&legacy);
+        }
     }
     for key in ["responses", "events", "errors"] {
         for frame in data[key].as_array().unwrap() {

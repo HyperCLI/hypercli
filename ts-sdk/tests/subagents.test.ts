@@ -37,7 +37,7 @@ let socket: Socket;
 let reader: SubagentObserver;
 beforeEach(async () => {
   vi.stubGlobal('WebSocket', Socket);
-  reader = await sessions.openSubagentObserver('dm1', 'ivy', proof);
+  reader = await sessions.openSubagentObserver('dm1', proof);
   socket = sockets[0];
 });
 afterEach(() => {
@@ -46,6 +46,23 @@ afterEach(() => {
   sockets.length = 0;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('opens by session with the configured credential and preserves an explicit legacy assertion', async () => {
+  for (const agent of [undefined, 'ivy']) {
+    const observer = agent
+      ? await sessions.openSubagentObserver('dm1', agent)
+      : await sessions.openSubagentObserver('dm1');
+    const peer = sockets.at(-1)!;
+    expect(new URL(peer.url).searchParams.get('token')).toBe('fixture');
+    const list = observer.list();
+    expect(peer.sent[0]).toEqual({
+      ...requests[0], ...(agent ? { agentId: agent } : {}), requestId: expect.any(String),
+    });
+    peer.reply(responses[0]);
+    await list;
+    observer.close();
+  }
 });
 
 it('matches positive and negative messages from the Rust wire fixture', () => {
@@ -616,10 +633,10 @@ it('negotiates a bounded roster independently from selected history and fences g
   expect(socket.sent).toHaveLength(0);
   reader.close();
   stream = true;
-  reader = await sessions.openSubagentObserver('dm1', 'ivy', proof);
+  reader = await sessions.openSubagentObserver('dm1', proof);
   socket = sockets.at(-1)!;
   const watching = reader.subscribeRoster(handlers);
-  expect(socket.sent[0]).toMatchObject({ type: 'subagentRoster', sessionId: 'dm1', agentId: 'ivy' });
+  expect(socket.sent[0]).toEqual({ type: 'subagentRoster', sessionId: 'dm1', requestId: expect.any(String) });
   socket.reply(responses[2]);
   socket.receive(fixture.roster);
   await watching;

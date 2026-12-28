@@ -60,6 +60,14 @@ async fn reply(socket: &mut WebSocketStream<TcpStream>, index: usize) {
     send(socket, response).await;
 }
 
+async fn legacy_list(socket: &mut WebSocketStream<TcpStream>) {
+    let mut list = fixture()["requests"][0].clone();
+    list["agentId"] = "ivy".into();
+    let mut result = fixture()["responses"][0].clone();
+    result["requestId"] = expect_request(socket, list).await;
+    send(socket, result).await;
+}
+
 fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -82,7 +90,7 @@ fn observer_uses_configured_or_explicit_api_key() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
             let mut socket = authenticated_peer(listener, "product-key").await;
-            reply(&mut socket, 0).await;
+            legacy_list(&mut socket).await;
         });
         let reader = api
             .sessions()
@@ -96,7 +104,7 @@ fn observer_uses_configured_or_explicit_api_key() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
             let mut socket = authenticated_peer(listener, "explicit-key").await;
-            reply(&mut socket, 0).await;
+            legacy_list(&mut socket).await;
         });
         let reader = api
             .sessions()
@@ -127,7 +135,7 @@ fn product_reader_replays_all_five_operations_and_withdraws_queued_events() {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         assert_eq!(
@@ -186,7 +194,7 @@ fn revoked_watch_fences_queued_changes_and_late_tail() {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
@@ -227,7 +235,7 @@ fn empty_credential_is_rejected_and_legacy_refusal_is_unsupported() {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         assert_eq!(
@@ -268,7 +276,7 @@ fn failed_acknowledgements_and_discontinuity_never_advance_the_cache() {
             });
             let reader = api
                 .sessions()
-                .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+                .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
                 .await
                 .unwrap();
             let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
@@ -313,7 +321,7 @@ fn late_denial(cancel: bool, unsubscribe: bool) {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
@@ -372,7 +380,7 @@ fn invalid_live(event: Value, expected: ErrorCode) {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         let mut watch = reader
@@ -446,7 +454,7 @@ fn undecodable_event_releases_only_its_watch() {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         let view = SubagentTranscript::new(reader.read("c7", None, None).await.unwrap());
@@ -498,7 +506,7 @@ fn malformed_pages_and_wrong_child_are_not_exposed() {
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("signed.in.human"))
+            .open_session_subagents("dm1", &SecretString::from("signed.in.human"))
             .await
             .unwrap();
         for _ in 0..3 {
@@ -525,7 +533,7 @@ fn roster_is_negotiated_and_separate_from_child_detail() {
             send(&mut socket, json!({"type":"ready", "subagentStream":1})).await;
             let rid = expect_request(
                 &mut socket,
-                json!({"type":"subagentRoster", "sessionId":"dm1", "agentId":"ivy"}),
+                json!({"type":"subagentRoster", "sessionId":"dm1"}),
             )
             .await;
             let mut ack = fixture()["responses"][2].clone();
@@ -534,11 +542,7 @@ fn roster_is_negotiated_and_separate_from_child_detail() {
             send(&mut socket, fixture()["roster"].clone()).await;
             socket.next().await;
         });
-        let reader = api
-            .sessions()
-            .subagent_observer("dm1", "ivy")
-            .await
-            .unwrap();
+        let reader = api.sessions().session_subagents("dm1").await.unwrap();
         let mut watch = reader.subscribe_roster().await.unwrap();
         let Change::Roster { roster, .. } = watch.next_event().await.unwrap().change else {
             panic!()
@@ -558,8 +562,7 @@ fn denial_fences_queued_roster_and_descendant() {
             let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
             send(&mut socket, json!({"type":"ready", "subagentStream":1})).await;
             for (index, sid) in ["watch", "c8", "c9"].iter().enumerate() {
-                let mut expected =
-                    json!({"type":"subagentRoster", "sessionId":"dm1", "agentId":"ivy"});
+                let mut expected = json!({"type":"subagentRoster", "sessionId":"dm1"});
                 if index > 0 {
                     expected["type"] = json!("subagentSubscribe");
                     expected["childId"] = json!(sid);
@@ -591,11 +594,7 @@ fn denial_fences_queued_roster_and_descendant() {
             .await;
             socket.next().await;
         });
-        let reader = api
-            .sessions()
-            .subagent_observer("dm1", "ivy")
-            .await
-            .unwrap();
+        let reader = api.sessions().session_subagents("dm1").await.unwrap();
         let mut roster = reader.subscribe_roster().await.unwrap();
         let mut branch = reader.subscribe("c8", None, None).await.unwrap();
         let mut sibling = reader.subscribe("c9", None, None).await.unwrap();

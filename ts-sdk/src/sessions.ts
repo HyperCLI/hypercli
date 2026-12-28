@@ -380,6 +380,8 @@ export type RoomRecentActivity = { agentId: string; createdAt: string } & (
   }
 );
 
+type SubagentObserverOptions = { loginToken?: string; signal?: AbortSignal };
+
 export interface SessionSubscribeOptions {
   /** Live changes only. Read getSessionGoal on each onReady. */
   onGoal?: (state: SessionGoal) => void | Promise<void>;
@@ -1423,8 +1425,16 @@ export class SessionsAPI {
     return url;
   }
 
-  /** Use the session credential unless an explicit API key or JWT is supplied. */
-  async openSubagentObserver(sessionId: string, agentId: string, options: { loginToken?: string; signal?: AbortSignal } = {}): Promise<SubagentObserver> {
+  /** Observe one DM with its session credential or an explicit API key or JWT. */
+  openSubagentObserver(sessionId: string, options?: SubagentObserverOptions): Promise<SubagentObserver>;
+  /** A legacy agent ID is an additional assertion checked by the Backend. */
+  openSubagentObserver(sessionId: string, agentId: string, options?: SubagentObserverOptions): Promise<SubagentObserver>;
+  async openSubagentObserver(
+    sessionId: string, agentOrOptions: string | SubagentObserverOptions = {}, legacyOptions: SubagentObserverOptions = {},
+  ): Promise<SubagentObserver> {
+    const agentId = typeof agentOrOptions === 'string' ? agentOrOptions : undefined;
+    const options = typeof agentOrOptions === 'string' ? legacyOptions : agentOrOptions;
+    if (!options || typeof options !== 'object' || Array.isArray(options)) throw new SubagentError('invalid_request');
     const token = options.loginToken === undefined ? this.http.credential : options.loginToken;
     if (typeof token !== 'string' || !token || /\s/.test(token)) throw new SubagentError('denied');
     return connectSubagentObserver(this.observerUrl(token), sessionId, agentId, options.signal);

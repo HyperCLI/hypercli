@@ -43,7 +43,7 @@ async def open_reader(server):
         agents_ws_url=f"ws://127.0.0.1:{port}/ws?token=stale",
     )
     return await client.deployments.open_subagent_observer(
-        "dm1", "ivy", login_token="signed.in.human"
+        "dm1", login_token="signed.in.human"
     )
 
 
@@ -53,9 +53,9 @@ async def ready(ws):
     await ws.send(json.dumps({"type": "ready"}))
 
 
-async def reply(ws, i):
+async def reply(ws, i, **assertion):
     frame = json.loads(await ws.recv())
-    assert frame == {**DATA["requests"][i], "requestId": frame["requestId"]}
+    assert frame == {**DATA["requests"][i], **assertion, "requestId": frame["requestId"]}
     await ws.send(json.dumps({**DATA["responses"][i], "requestId": frame["requestId"]}))
 
 
@@ -98,7 +98,7 @@ async def test_observer_uses_session_credential_or_explicit_override(configured,
         assert ws.request.path == "/ws?mode=observe&subagentStream=1"
         assert ws.request.headers["Authorization"] == f"Bearer {override or configured}"
         await ws.send(json.dumps({"type": "ready"}))
-        await reply(ws, 0)
+        await reply(ws, 0, agentId="ivy")
         await ws.wait_closed()
 
     async with serve(peer, "127.0.0.1", 0) as server:
@@ -393,7 +393,6 @@ async def test_roster_is_negotiated_and_separate_from_child_detail():
         assert request == {
             "type": "subagentRoster",
             "sessionId": "dm1",
-            "agentId": "ivy",
             "requestId": "1",
         }
         await ws.send(json.dumps({**DATA["responses"][2], "requestId": "1"}))

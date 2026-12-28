@@ -111,8 +111,10 @@ class SubagentObserver:
     """List, Read and Tail need no subscription. No automatic replay on transport loss."""
 
     @classmethod
-    async def connect(cls, endpoint: str, session_id: str, agent_id: str, login_token: str):
-        _check(_identifier(session_id) and _identifier(agent_id))
+    async def connect(
+        cls, endpoint: str, session_id: str, agent_id: str | None = None, login_token: str | None = None,
+    ):
+        _check(_identifier(session_id) and (agent_id is None or _identifier(agent_id)))
         if (
             not isinstance(login_token, str)
             or not login_token
@@ -150,11 +152,13 @@ class SubagentObserver:
                 await ws.close()
             raise SubagentError(_transport_error(exc)) from None
 
-    def __init__(self, ws, session_id, agent_id, stream=False):
+    def __init__(self, ws, session_id, agent_id=None, stream=False):
         self._stream = stream
         self._parents: dict[str, str | None] | None = None
         self._ws = ws
-        self._scope = {"sessionId": session_id, "agentId": agent_id}
+        self._scope = {"sessionId": session_id}
+        if agent_id is not None:
+            self._scope["agentId"] = agent_id
         self._pending: dict[str, _Pending] = {}
         self._scopes: dict[str, str | None] = {}
         self._views: WeakKeyDictionary[SubagentTranscript, str] = WeakKeyDictionary()

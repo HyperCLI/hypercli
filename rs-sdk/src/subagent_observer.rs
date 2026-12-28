@@ -256,7 +256,7 @@ impl Pending {
     }
 }
 
-/// One socket bound to a single human conversation and agent. Close or drop it
+/// One socket bound to a single authorized DM. Close or drop it
 /// when switching accounts. Subscribe and Roster register watches.
 pub struct SubagentObserver {
     stream: bool,
@@ -270,11 +270,13 @@ impl SubagentObserver {
     pub(crate) async fn connect(
         base: &str,
         session: &str,
-        agent: &str,
+        agent: Option<&str>,
         credential: &SecretString,
     ) -> Result<Self> {
         id(session)?;
-        id(agent)?;
+        if let Some(assertion) = agent {
+            id(assertion)?;
+        }
         let token = credential.expose_secret();
         if token.is_empty() || token.chars().any(char::is_whitespace) {
             return Err(Denied);
@@ -317,7 +319,7 @@ impl SubagentObserver {
         Ok(Self {
             stream: ready["subagentStream"] == 1,
             session_id: session.into(),
-            agent_id: agent.into(),
+            agent_id: agent.unwrap_or_default().into(),
             commands,
             closed,
         })

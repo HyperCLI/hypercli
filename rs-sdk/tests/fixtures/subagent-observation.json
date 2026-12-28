@@ -1,12 +1,12 @@
 {
   "requests": [
-    {"type":"subagentList","requestId":"l","sessionId":"dm1","agentId":"ivy"},
-    {"type":"subagentRead","requestId":"r","sessionId":"dm1","agentId":"ivy","childId":"c7"},
-    {"type":"subagentSubscribe","requestId":"s","sessionId":"dm1","agentId":"ivy","childId":"c7","after":"k3"},
-    {"type":"subagentTail","requestId":"t","sessionId":"dm1","agentId":"ivy","childId":"c7","limit":20},
-    {"type":"subagentTail","requestId":"p","sessionId":"dm1","agentId":"ivy","childId":"c7","cursor":"older"},
+    {"type":"subagentList","requestId":"l","sessionId":"dm1"},
+    {"type":"subagentRead","requestId":"r","sessionId":"dm1","childId":"c7"},
+    {"type":"subagentSubscribe","requestId":"s","sessionId":"dm1","childId":"c7","after":"k3"},
+    {"type":"subagentTail","requestId":"t","sessionId":"dm1","childId":"c7","limit":20},
+    {"type":"subagentTail","requestId":"p","sessionId":"dm1","childId":"c7","cursor":"older"},
     {"type":"subagentUnsubscribe","requestId":"u","subscriptionId":"watch"},
-    {"type":"subagentTail","requestId":"h","sessionId":"dm1","agentId":"ivy","childId":"c7","runId":"r0"}
+    {"type":"subagentTail","requestId":"h","sessionId":"dm1","childId":"c7","runId":"r0"}
   ],
   "responses": [
     {"type":"subagentListResult","requestId":"l","items":[{"childId":"c7","parentChildId":null,"name":"Timer"}],"nextCursor":null,"hasMore":false},

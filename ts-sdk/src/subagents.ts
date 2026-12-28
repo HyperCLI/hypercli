@@ -23,7 +23,7 @@ export interface SubagentRosterOptions {
   onError: (error: SubagentError) => void;
 }
 
-/** One connection per authorized conversation/agent. List, Read and Tail are
+/** One connection per authorized DM. List, Read and Tail are
  * independent pages. Subscribe and Roster create watches. On loss, reopen explicitly
  * with a fresh Read or a matching retained transcript, never a blind retry.
  */
@@ -62,9 +62,9 @@ function page({ cursor, limit }: SubagentPageOptions = {}) {
 }
 
 export async function connectSubagentObserver(
-  url: URL, sessionId: string, agentId: string, signal?: AbortSignal,
+  url: URL, sessionId: string, agentId?: string, signal?: AbortSignal,
 ): Promise<SubagentObserver> {
-  if (!identifier(sessionId) || !identifier(agentId) || !/\/ws\/?$/.test(url.pathname) ||
+  if (!identifier(sessionId) || (agentId !== undefined && !identifier(agentId)) || !/\/ws\/?$/.test(url.pathname) ||
       !['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.hash) throw invalid();
   const Socket = await observerSocket();
   if (signal?.aborted) throw unavailable();
@@ -72,7 +72,7 @@ export async function connectSubagentObserver(
   let stream = false;
   let socket: WebSocket;
   try { socket = new Socket(url.toString()); } catch { throw unavailable(); }
-  const scope = { sessionId, agentId };
+  const scope = agentId === undefined ? { sessionId } : { sessionId, agentId };
   const pending = new Map<string, Pending>();
   // Keep the scope of unanswered requests after the caller times out. A live
   // transcript can outlast its watch, but the observer must not keep it alive.

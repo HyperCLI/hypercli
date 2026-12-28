@@ -403,6 +403,30 @@ impl HyperCliClient {
 
 impl SessionsClient<'_> {
     /// Observe an owned DM with the same credential as session reads.
+    pub async fn session_subagents(
+        &self,
+        session_id: &str,
+    ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
+        self.open_session_subagents(session_id, &self.client.api_key)
+            .await
+    }
+
+    /// Observe one session using an explicit API key or JWT.
+    pub async fn open_session_subagents(
+        &self,
+        session_id: &str,
+        credential: &secrecy::SecretString,
+    ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
+        crate::SubagentObserver::connect(
+            self.client.api_base.as_str(),
+            session_id,
+            None,
+            credential,
+        )
+        .await
+    }
+
+    /// Also assert the agent on the current DM binding for older peers.
     pub async fn subagent_observer(
         &self,
         session_id: &str,
@@ -412,7 +436,7 @@ impl SessionsClient<'_> {
             .await
     }
 
-    /// Open a dedicated product socket using an explicit API key or JWT.
+    /// Assert the current DM agent and use an explicit API key or JWT.
     pub async fn open_subagent_observer(
         &self,
         session_id: &str,
@@ -422,7 +446,7 @@ impl SessionsClient<'_> {
         crate::SubagentObserver::connect(
             self.client.api_base.as_str(),
             session_id,
-            agent_id,
+            Some(agent_id),
             credential,
         )
         .await
