@@ -1,4 +1,11 @@
 {
+  "ready": {"type":"ready","subagentStream":1},
+  "unsupportedReady": [
+    {"type":"ready"},
+    {"type":"ready","subagentStream":2},
+    {"type":"ready","subagentStream":"1"},
+    {"type":"ready","subagentStream":true}
+  ],
   "requests": [
     {"type":"subagentList","requestId":"l","sessionId":"dm1"},
     {"type":"subagentRead","requestId":"r","sessionId":"dm1","childId":"c7"},

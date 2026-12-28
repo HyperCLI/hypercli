@@ -111,10 +111,8 @@ class SubagentObserver:
     """List, Read and Tail need no subscription. No automatic replay on transport loss."""
 
     @classmethod
-    async def connect(
-        cls, endpoint: str, session_id: str, agent_id: str | None = None, login_token: str | None = None,
-    ):
-        _check(_identifier(session_id) and (agent_id is None or _identifier(agent_id)))
+    async def connect(cls, endpoint: str, session_id: str, *, login_token: str):
+        _check(_identifier(session_id))
         if (
             not isinstance(login_token, str)
             or not login_token
@@ -142,7 +140,9 @@ class SubagentObserver:
             ready = json.loads(await asyncio.wait_for(ws.recv(), 10))
             _check(isinstance(ready, dict) and ready.get("type") == "ready")
             version = ready.get("subagentStream")
-            return cls(ws, session_id, agent_id, type(version) is int and version == 1)
+            if type(version) is not int or version != 1:
+                raise SubagentError("unsupported")
+            return cls(ws, session_id)
         except (SubagentError, asyncio.CancelledError):
             if ws is not None:
                 await ws.close()
@@ -152,13 +152,10 @@ class SubagentObserver:
                 await ws.close()
             raise SubagentError(_transport_error(exc)) from None
 
-    def __init__(self, ws, session_id, agent_id=None, stream=False):
-        self._stream = stream
+    def __init__(self, ws, session_id):
         self._parents: dict[str, str | None] | None = None
         self._ws = ws
-        self._scope = {"sessionId": session_id}
-        if agent_id is not None:
-            self._scope["agentId"] = agent_id
+        self._session_id = session_id
         self._pending: dict[str, _Pending] = {}
         self._scopes: dict[str, str | None] = {}
         self._views: WeakKeyDictionary[SubagentTranscript, str] = WeakKeyDictionary()
@@ -242,7 +239,7 @@ class SubagentObserver:
             # must leave the watch available for an explicit retry.
             self._retire(command["subscriptionId"], "unavailable")
         else:
-            command.update(self._scope)
+            command["sessionId"] = self._session_id
             # Correlate late denials even when the awaiting task is cancelled.
             # Refuse excess work rather than evict an unresolved authorization.
             if len(self._scopes) >= 64:
@@ -286,8 +283,6 @@ class SubagentObserver:
 
     async def subscribe_roster(self) -> SubagentWatch:
         """Follow one DM's roster. The first event is its bounded baseline."""
-        if not self._stream:
-            raise SubagentError("unsupported")
         if self._parents is None:
             self._parents = {}
         return await self._request("subagentRoster")
@@ -333,10 +328,6 @@ class SubagentObserver:
                 raw = json.loads(await self._ws.recv())
                 _check(isinstance(raw, dict))
                 rid = raw.get("requestId")
-                if raw.get("type") == "sessionSubscriptionError" and rid in self._pending:
-                    self._scopes.pop(rid, None)
-                    self._fail(rid, "unsupported")
-                    continue
                 try:
                     frame = decode_frame(raw)
                     await self._dispatch(frame)

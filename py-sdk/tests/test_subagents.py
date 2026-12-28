@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from websockets.asyncio.server import serve
 
-from hypercli import HyperCLI, SubagentError, SubagentTranscript
+from hypercli import HyperCLI, SubagentError, SubagentObserver, SubagentTranscript
 from hypercli.subagents import decode_frame
 
 DATA = json.loads(
@@ -50,13 +50,44 @@ async def open_reader(server):
 async def ready(ws):
     assert ws.request.path == "/ws?mode=observe&subagentStream=1"
     assert ws.request.headers["Authorization"] == "Bearer signed.in.human"
-    await ws.send(json.dumps({"type": "ready"}))
+    await ws.send(json.dumps(DATA["ready"]))
 
 
-async def reply(ws, i, **assertion):
+async def reply(ws, i):
     frame = json.loads(await ws.recv())
-    assert frame == {**DATA["requests"][i], **assertion, "requestId": frame["requestId"]}
+    assert frame == {**DATA["requests"][i], "requestId": frame["requestId"]}
     await ws.send(json.dumps({**DATA["responses"][i], "requestId": frame["requestId"]}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handshake", DATA["unsupportedReady"])
+async def test_observer_requires_current_stream_before_sending_commands(handshake):
+    received = []
+
+    async def peer(ws):
+        await ws.send(json.dumps(handshake))
+        async for message in ws:
+            received.append(message)
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        with pytest.raises(SubagentError, match="unsupported"):
+            async with await open_reader(server):
+                pytest.fail("opened an observer without a current stream")
+    assert not received
+
+
+@pytest.mark.asyncio
+async def test_agent_argument_is_rejected_before_dial(monkeypatch):
+    def unexpected_dial(*args, **kwargs):
+        pytest.fail("unexpected observer connection")
+
+    monkeypatch.setattr("hypercli.subagents._ObserverConnect", unexpected_dial)
+    endpoint = "ws://127.0.0.1:1/ws"
+    api = HyperCLI(api_key="product", agent_api_key="agent", agents_ws_url=endpoint)
+    with pytest.raises(TypeError):
+        await api.deployments.open_subagent_observer("dm1", "ivy")
+    with pytest.raises(TypeError):
+        await SubagentObserver.connect(endpoint, "dm1", "ivy", login_token="product")
 
 
 @pytest.mark.asyncio
@@ -97,8 +128,8 @@ async def test_observer_uses_session_credential_or_explicit_override(configured,
     async def peer(ws):
         assert ws.request.path == "/ws?mode=observe&subagentStream=1"
         assert ws.request.headers["Authorization"] == f"Bearer {override or configured}"
-        await ws.send(json.dumps({"type": "ready"}))
-        await reply(ws, 0, agentId="ivy")
+        await ws.send(json.dumps(DATA["ready"]))
+        await reply(ws, 0)
         await ws.wait_closed()
 
     async with serve(peer, "127.0.0.1", 0) as server:
@@ -109,9 +140,7 @@ async def test_observer_uses_session_credential_or_explicit_override(configured,
             agents_ws_url=f"ws://127.0.0.1:{port}/ws?token=stale",
         )
         options = {} if override is None else {"login_token": override}
-        async with await api.deployments.open_subagent_observer(
-            "dm1", "ivy", **options
-        ) as observer:
+        async with await api.deployments.open_subagent_observer("dm1", **options) as observer:
             assert (await observer.list()).items
 
 
@@ -120,9 +149,9 @@ async def test_empty_credential_and_wrong_endpoint_never_dial():
     api = HyperCLI(api_key="signed.in.human", agents_ws_url="ws://127.0.0.1:1/ws/acp")
     for token in ("", "a b", "a\nb"):
         with pytest.raises(SubagentError, match="denied"):
-            await api.deployments.open_subagent_observer("dm1", "ivy", login_token=token)
+            await api.deployments.open_subagent_observer("dm1", login_token=token)
     with pytest.raises(SubagentError, match="invalid_request"):
-        await api.deployments.open_subagent_observer("dm1", "ivy", login_token="signed.in.human")
+        await api.deployments.open_subagent_observer("dm1", login_token="signed.in.human")
 
 
 @pytest.mark.asyncio
@@ -184,7 +213,7 @@ async def test_watch_failures_are_explicit(case):
         await ws.wait_closed()
 
     async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
-        code = {"legacy": "unsupported", "close": "unavailable"}.get(case, "resync_required")
+        code = {"legacy": "invalid_request", "close": "unavailable"}.get(case, "resync_required")
         with pytest.raises(SubagentError, match=code):
             watch = await observer.subscribe("c7", after="k3")
             await asyncio.wait_for(watch.next_event(), 2)
@@ -388,7 +417,7 @@ def test_incomplete_or_foreign_arrival_and_malformed_pages():
 @pytest.mark.asyncio
 async def test_roster_is_negotiated_and_separate_from_child_detail():
     async def peer(ws):
-        await ws.send(json.dumps({"type": "ready", "subagentStream": 1}))
+        await ready(ws)
         request = json.loads(await ws.recv())
         assert request == {
             "type": "subagentRoster",
@@ -411,7 +440,7 @@ async def test_roster_is_negotiated_and_separate_from_child_detail():
 @pytest.mark.asyncio
 async def test_denial_fences_queued_roster_and_descendant_but_keeps_verified_sibling():
     async def peer(ws):
-        await ws.send(json.dumps({"type": "ready", "subagentStream": 1}))
+        await ready(ws)
         for sid in ("watch", "c8", "c9"):
             request = json.loads(await ws.recv())
             ack = {**DATA["responses"][2], "requestId": request["requestId"], "subscriptionId": sid}

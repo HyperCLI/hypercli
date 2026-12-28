@@ -1426,18 +1426,11 @@ export class SessionsAPI {
   }
 
   /** Observe one DM with its session credential or an explicit API key or JWT. */
-  openSubagentObserver(sessionId: string, options?: SubagentObserverOptions): Promise<SubagentObserver>;
-  /** A legacy agent ID is an additional assertion checked by the Backend. */
-  openSubagentObserver(sessionId: string, agentId: string, options?: SubagentObserverOptions): Promise<SubagentObserver>;
-  async openSubagentObserver(
-    sessionId: string, agentOrOptions: string | SubagentObserverOptions = {}, legacyOptions: SubagentObserverOptions = {},
-  ): Promise<SubagentObserver> {
-    const agentId = typeof agentOrOptions === 'string' ? agentOrOptions : undefined;
-    const options = typeof agentOrOptions === 'string' ? legacyOptions : agentOrOptions;
+  async openSubagentObserver(sessionId: string, options: SubagentObserverOptions = {}): Promise<SubagentObserver> {
     if (!options || typeof options !== 'object' || Array.isArray(options)) throw new SubagentError('invalid_request');
     const token = options.loginToken === undefined ? this.http.credential : options.loginToken;
     if (typeof token !== 'string' || !token || /\s/.test(token)) throw new SubagentError('denied');
-    return connectSubagentObserver(this.observerUrl(token), sessionId, agentId, options.signal);
+    return connectSubagentObserver(this.observerUrl(token), sessionId, options.signal);
   }
 
   /** Observe committed public message DTOs. Reconnects resubscribe; no replay/gap-free guarantee.

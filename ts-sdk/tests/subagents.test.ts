@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BrowserHyperCLI, SessionsAPI, SubagentTranscript, type SubagentObserver } from '../src/browser.js';
 import { HyperCLI } from '../src/client.js';
+import { connectSubagentObserver } from '../src/subagents.js';
 import { subagentFrame } from '../src/subagent-wire.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/subagent-observation.json', import.meta.url), 'utf8'));
@@ -10,14 +11,14 @@ const http = { base: 'https://control.example/prefix/agents', credential: 'fixtu
 const sessions = new SessionsAPI(http);
 const proof = { loginToken: 'signed.in.human' };
 
-let stream = false;
+let handshake = fixture.ready;
 class Socket extends globalThis.EventTarget {
   readyState = 1;
   sent: Record<string, unknown>[] = [];
   constructor(readonly url: string) {
     super();
     sockets.push(this);
-    queueMicrotask(() => this.receive({ type: 'ready', ...(stream ? { subagentStream: 1 } : {}) }));
+    queueMicrotask(() => this.receive(new URL(url).searchParams.has('subagentStream') ? handshake : { type: 'ready' }));
   }
   send(payload: string) { this.sent.push(JSON.parse(payload)); }
   receive(frame: unknown) {
@@ -41,28 +42,31 @@ beforeEach(async () => {
   socket = sockets[0];
 });
 afterEach(() => {
-  stream = false;
+  handshake = fixture.ready;
   reader?.close();
   sockets.length = 0;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-it('opens by session with the configured credential and preserves an explicit legacy assertion', async () => {
-  for (const agent of [undefined, 'ivy']) {
-    const observer = agent
-      ? await sessions.openSubagentObserver('dm1', agent)
-      : await sessions.openSubagentObserver('dm1');
-    const peer = sockets.at(-1)!;
-    expect(new URL(peer.url).searchParams.get('token')).toBe('fixture');
-    const list = observer.list();
-    expect(peer.sent[0]).toEqual({
-      ...requests[0], ...(agent ? { agentId: agent } : {}), requestId: expect.any(String),
-    });
-    peer.reply(responses[0]);
-    await list;
-    observer.close();
-  }
+it('rejects an agent argument before opening a socket', async () => {
+  // @ts-expect-error JavaScript callers cannot pass a legacy selector either.
+  await expect(sessions.openSubagentObserver('dm1', 'ivy', proof)).rejects.toThrow('invalid_request');
+  // @ts-expect-error The transport accepts only an abort signal after the session.
+  await expect(connectSubagentObserver(new URL(socket.url), 'dm1', 'ivy')).rejects.toThrow('invalid_request');
+  expect(sockets).toHaveLength(1);
+});
+
+it.each(fixture.unsupportedReady)('requires the current stream before sending commands on %j', async ready => {
+  handshake = ready;
+  await expect(sessions.openSubagentObserver('dm2')).rejects.toThrow('unsupported');
+  expect(sockets).toHaveLength(2);
+  expect(sockets[1].readyState).toBe(3);
+  expect(sockets[1].sent).toEqual([]);
+  const list = reader.list();
+  expect(socket.sent[0]).toEqual({ ...requests[0], requestId: expect.any(String) });
+  socket.reply(responses[0]);
+  await expect(list).resolves.toMatchObject({ items: responses[0].items });
 });
 
 it('matches positive and negative messages from the Rust wire fixture', () => {
@@ -81,13 +85,13 @@ it('allows a verified live arrival only for a listed child on a complete page', 
 
 it('does not send observer commands to a configured ACP endpoint', async () => {
   const wrong = new SessionsAPI(http, 'wss://control.example/ws/acp');
-  await expect(wrong.openSubagentObserver('dm1', 'ivy', proof)).rejects.toThrow('invalid_request');
+  await expect(wrong.openSubagentObserver('dm1', proof)).rejects.toThrow('invalid_request');
   expect(sockets).toHaveLength(1);
 });
 
 it('rejects empty or malformed credentials without substituting another credential', async () => {
   for (const loginToken of ['', 'a. b.c', 'a.b.c\n']) {
-    await expect(sessions.openSubagentObserver('dm1', 'ivy', { loginToken })).rejects.toThrow('denied');
+    await expect(sessions.openSubagentObserver('dm1', { loginToken })).rejects.toThrow('denied');
   }
   expect(sockets).toHaveLength(1);
 });
@@ -98,7 +102,7 @@ it('uses the session credential by default and respects explicit credentials on 
   const browser = new BrowserHyperCLI({ ...options, token: 'browser' });
   for (const [client, normal] of [[node, 'machine'], [browser, 'agent-key']] as const) {
     for (const options of [undefined, { signal: new AbortController().signal }, proof, { loginToken: 'explicit-key' }]) {
-      const observer = await client.sessions.openSubagentObserver('dm1', 'ivy', options);
+      const observer = await client.sessions.openSubagentObserver('dm1', options);
       const url = new URL(sockets[sockets.length - 1].url);
       expect(url.searchParams.getAll('token')).toEqual([options?.loginToken ?? normal]);
       expect(url.searchParams.get('mode')).toBe('observe');
@@ -187,7 +191,7 @@ it('rejects an acknowledgement at a different position and releases its watch', 
 
 it('closes one observer on scope change, leaving another connection using the same watch ID untouched', async () => {
   const controller = new AbortController();
-  const other = await sessions.openSubagentObserver('dm2', 'ivy', { ...proof, signal: controller.signal });
+  const other = await sessions.openSubagentObserver('dm2', { ...proof, signal: controller.signal });
   const first = { onEvent: vi.fn(), onError: vi.fn() };
   const second = { onEvent: vi.fn(), onError: vi.fn() };
   const subscriptions = [reader.subscribe('c7', first), other.subscribe('c7', second)];
@@ -209,7 +213,7 @@ it('rejects an out-of-scope Tail and refuses to mix historical snapshots', async
   expect(() => view.mergeTail({ ...responses[4], asOf: 'k10' })).toThrow('resync_required');
 });
 
-it('uses only five product operations and preserves k4 status while merging k5 Tail, live and older pages', async () => {
+it('preserves k4 status while merging k5 Tail, live and older pages', async () => {
   expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=signed.in.human&subagentStream=1');
   expect(socket.sent).toEqual([]);
   const list = reader.list();
@@ -291,13 +295,15 @@ it('registers on acknowledgement and fences a released watch without affecting a
   expect(b.onError).not.toHaveBeenCalled();
 });
 
-it('reports a correlated legacy refusal as unsupported and keeps independent calls separate', async () => {
+it('rejects non-observer replies and keeps independent calls separate', async () => {
   const old = reader.list();
   const expired = reader.read('c7');
   socket.reply(errors[0]);
   socket.reply({ type: 'sessionSubscriptionError', sessionId: 'dm1', message: 'Unknown session subscription command' }, 0);
-  await expect(old).rejects.toMatchObject({ code: 'unsupported' });
-  await expect(expired).rejects.toMatchObject({ code: 'resync_required' });
+  await Promise.all([
+    expect(old).rejects.toMatchObject({ code: 'invalid_request' }),
+    expect(expired).rejects.toMatchObject({ code: 'resync_required' }),
+  ]);
 });
 
 it('settles pending reads and subscriptions if the connection closes before acknowledgement', async () => {
@@ -311,7 +317,7 @@ it('fails before ready on a rejected connection and does not reopen it', async (
   vi.stubGlobal('WebSocket', class extends Socket {
     receive() { this.close(4403); }
   });
-  await expect(sessions.openSubagentObserver('dm1', 'ivy', proof)).rejects.toThrow('denied');
+  await expect(sessions.openSubagentObserver('dm1', proof)).rejects.toThrow('denied');
   expect(sockets).toHaveLength(2);
   expect(sockets[1].sent).toEqual([]);
 });
@@ -361,7 +367,7 @@ it.each(['revoked', 'denied'])('rejects unwatched work and releases a late Subsc
 });
 
 it.each(['revoked', 'denied'])('withdraws every matching view before %s callbacks on this connection', async code => {
-  const other = await sessions.openSubagentObserver('dm1', 'ivy', proof);
+  const other = await sessions.openSubagentObserver('dm1', proof);
   const second = { transcript: new SubagentTranscript(responses[1]), onEvent: vi.fn(), onError: vi.fn() };
   const first = { onEvent: vi.fn(), onError: vi.fn(() => {
     socket.receive({ ...events[0], subscriptionId: 'second' });
@@ -629,12 +635,6 @@ it('retains directed endpoints and replaces a newer plan', async () => {
 
 it('negotiates a bounded roster independently from selected history and fences gaps', async () => {
   const handlers = { onEvent: vi.fn(), onError: vi.fn() };
-  await expect(reader.subscribeRoster(handlers)).rejects.toThrow('unsupported');
-  expect(socket.sent).toHaveLength(0);
-  reader.close();
-  stream = true;
-  reader = await sessions.openSubagentObserver('dm1', proof);
-  socket = sockets.at(-1)!;
   const watching = reader.subscribeRoster(handlers);
   expect(socket.sent[0]).toEqual({ type: 'subagentRoster', sessionId: 'dm1', requestId: expect.any(String) });
   socket.reply(responses[2]);
@@ -651,10 +651,6 @@ it('negotiates a bounded roster independently from selected history and fences g
 });
 
 it.each(['pending', 'empty', 'live', 'released'])('fences the %s roster and descendant watches on child denial', async stage => {
-  reader.close();
-  stream = true;
-  reader = await sessions.openSubagentObserver('dm1', 'ivy', proof);
-  socket = sockets.at(-1)!;
   const roster = { onEvent: vi.fn(), onError: vi.fn() };
   const branch = { onEvent: vi.fn(), onError: vi.fn() };
   const independent = { onEvent: vi.fn(), onError: vi.fn() };

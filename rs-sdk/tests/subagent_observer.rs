@@ -30,7 +30,7 @@ async fn authenticated_peer(listener: TcpListener, token: &str) -> WebSocketStre
     })
     .await
     .unwrap();
-    send(&mut socket, json!({"type":"ready"})).await;
+    send(&mut socket, fixture()["ready"].clone()).await;
     socket
 }
 
@@ -60,14 +60,6 @@ async fn reply(socket: &mut WebSocketStream<TcpStream>, index: usize) {
     send(socket, response).await;
 }
 
-async fn legacy_list(socket: &mut WebSocketStream<TcpStream>) {
-    let mut list = fixture()["requests"][0].clone();
-    list["agentId"] = "ivy".into();
-    let mut result = fixture()["responses"][0].clone();
-    result["requestId"] = expect_request(socket, list).await;
-    send(socket, result).await;
-}
-
 fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -86,17 +78,33 @@ fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
 }
 
 #[test]
+fn observer_requires_current_stream_before_sending_commands() {
+    for ready in fixture()["unsupportedReady"].as_array().unwrap() {
+        let ready = ready.clone();
+        with_client(async move |api, listener| {
+            let task = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                send(&mut socket, ready).await;
+                assert!(!matches!(socket.next().await, Some(Ok(Message::Text(_)))));
+            });
+            assert!(matches!(
+                api.sessions().session_subagents("dm1").await,
+                Err(ErrorCode::Unsupported)
+            ));
+            task.await.unwrap();
+        });
+    }
+}
+
+#[test]
 fn observer_uses_configured_or_explicit_api_key() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
             let mut socket = authenticated_peer(listener, "product-key").await;
-            legacy_list(&mut socket).await;
+            reply(&mut socket, 0).await;
         });
-        let reader = api
-            .sessions()
-            .subagent_observer("dm1", "ivy")
-            .await
-            .unwrap();
+        let reader = api.sessions().session_subagents("dm1").await.unwrap();
         assert!(!reader.list(None, None).await.unwrap().items.is_empty());
         reader.close().await;
         task.await.unwrap();
@@ -104,11 +112,11 @@ fn observer_uses_configured_or_explicit_api_key() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
             let mut socket = authenticated_peer(listener, "explicit-key").await;
-            legacy_list(&mut socket).await;
+            reply(&mut socket, 0).await;
         });
         let reader = api
             .sessions()
-            .open_subagent_observer("dm1", "ivy", &SecretString::from("explicit-key"))
+            .open_session_subagents("dm1", &SecretString::from("explicit-key"))
             .await
             .unwrap();
         assert!(!reader.list(None, None).await.unwrap().items.is_empty());
@@ -118,7 +126,7 @@ fn observer_uses_configured_or_explicit_api_key() {
 }
 
 #[test]
-fn product_reader_replays_all_five_operations_and_withdraws_queued_events() {
+fn product_reader_replays_selected_history_and_withdraws_queued_events() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
             let mut socket = peer(listener).await;
@@ -215,11 +223,11 @@ fn revoked_watch_fences_queued_changes_and_late_tail() {
 }
 
 #[test]
-fn empty_credential_is_rejected_and_legacy_refusal_is_unsupported() {
+fn empty_credential_and_non_observer_replies_are_rejected() {
     with_client(async |api, listener| {
         assert!(matches!(
             api.sessions()
-                .open_subagent_observer("dm1", "ivy", &SecretString::from(""))
+                .open_session_subagents("dm1", &SecretString::from(""))
                 .await,
             Err(ErrorCode::Denied)
         ));
@@ -240,7 +248,7 @@ fn empty_credential_is_rejected_and_legacy_refusal_is_unsupported() {
             .unwrap();
         assert_eq!(
             reader.list(None, None).await.unwrap_err(),
-            ErrorCode::Unsupported
+            ErrorCode::InvalidRequest
         );
         reader.close().await;
         task.await.unwrap();
@@ -528,9 +536,7 @@ fn malformed_pages_and_wrong_child_are_not_exposed() {
 fn roster_is_negotiated_and_separate_from_child_detail() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            send(&mut socket, json!({"type":"ready", "subagentStream":1})).await;
+            let mut socket = authenticated_peer(listener, "product-key").await;
             let rid = expect_request(
                 &mut socket,
                 json!({"type":"subagentRoster", "sessionId":"dm1"}),
@@ -558,9 +564,7 @@ fn roster_is_negotiated_and_separate_from_child_detail() {
 fn denial_fences_queued_roster_and_descendant() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            send(&mut socket, json!({"type":"ready", "subagentStream":1})).await;
+            let mut socket = authenticated_peer(listener, "product-key").await;
             for (index, sid) in ["watch", "c8", "c9"].iter().enumerate() {
                 let mut expected = json!({"type":"subagentRoster", "sessionId":"dm1"});
                 if index > 0 {

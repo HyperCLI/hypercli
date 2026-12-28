@@ -33,7 +33,7 @@ export interface SubagentObserver {
   list(options?: SubagentPageOptions): Promise<SubagentListResult>;
   read(childId: string, options?: SubagentPageOptions): Promise<SubagentReadResult>;
   tail(childId: string, options?: SubagentPageOptions & { runId?: string }): Promise<SubagentTailResult>;
-  /** The first event replaces the visible tree. Older peers return unsupported locally. */
+  /** The first event replaces the visible tree. */
   subscribeRoster(options: SubagentRosterOptions): Promise<SubagentSubscribed>;
   subscribe(childId: string, options: SubagentWatchOptions): Promise<SubagentSubscribed>;
   unsubscribe(subscriptionId: string): Promise<void>;
@@ -62,17 +62,17 @@ function page({ cursor, limit }: SubagentPageOptions = {}) {
 }
 
 export async function connectSubagentObserver(
-  url: URL, sessionId: string, agentId?: string, signal?: AbortSignal,
+  url: URL, sessionId: string, signal?: AbortSignal,
 ): Promise<SubagentObserver> {
-  if (!identifier(sessionId) || (agentId !== undefined && !identifier(agentId)) || !/\/ws\/?$/.test(url.pathname) ||
+  if (!identifier(sessionId) || !/\/ws\/?$/.test(url.pathname) ||
       !['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.hash) throw invalid();
+  if (signal !== undefined && (typeof signal?.addEventListener !== 'function' ||
+      typeof signal.removeEventListener !== 'function')) throw invalid();
   const Socket = await observerSocket();
   if (signal?.aborted) throw unavailable();
   url.searchParams.set('subagentStream', '1');
-  let stream = false;
   let socket: WebSocket;
   try { socket = new Socket(url.toString()); } catch { throw unavailable(); }
-  const scope = agentId === undefined ? { sessionId } : { sessionId, agentId };
   const pending = new Map<string, Pending>();
   // Keep the scope of unanswered requests after the caller times out. A live
   // transcript can outlast its watch, but the observer must not keep it alive.
@@ -232,14 +232,14 @@ export async function connectSubagentObserver(
     }
     observer = {
       async list(options) {
-        return request({ type: 'subagentList', ...scope, ...page(options) }, reply => {
+        return request({ type: 'subagentList', sessionId, ...page(options) }, reply => {
           if (reply.type !== 'subagentListResult') throw invalid();
           return reply;
         });
       },
       async read(childId, options) {
         if (!identifier(childId)) throw invalid();
-        return request({ type: 'subagentRead', ...scope, childId, ...page(options) }, reply => {
+        return request({ type: 'subagentRead', sessionId, childId, ...page(options) }, reply => {
           if (reply.type !== 'subagentReadResult' || reply.childId !== childId) throw invalid();
           return reply;
         });
@@ -247,16 +247,15 @@ export async function connectSubagentObserver(
       async tail(childId, options) {
         const runId = options?.runId;
         if (!identifier(childId) || (runId !== undefined && !identifier(runId))) throw invalid();
-        return request({ type: 'subagentTail', ...scope, childId, runId, ...page(options) }, reply => {
+        return request({ type: 'subagentTail', sessionId, childId, runId, ...page(options) }, reply => {
           if (reply.type !== 'subagentTailResult') throw invalid();
           if (reply.items.some(item => item.acp.params.sessionId !== childId || (runId && item.runId !== runId))) throw resync();
           return reply;
         });
       },
       async subscribeRoster({ onEvent, onError }) {
-        if (!stream) throw new SubagentError('unsupported');
         parents ??= new Map();
-        return request({ type: 'subagentRoster', ...scope }, reply => {
+        return request({ type: 'subagentRoster', sessionId }, reply => {
           if (reply.type !== 'subagentSubscribed' || watches.has(reply.subscriptionId) || retired.has(reply.subscriptionId)) throw invalid();
           watches.set(reply.subscriptionId, { onEvent, onError, position: reply.position });
           return reply;
@@ -266,7 +265,7 @@ export async function connectSubagentObserver(
         const after = options.transcript?.position ?? options.after;
         if (!identifier(childId) || (options.transcript && options.transcript.childId !== childId) ||
             (options.after !== undefined && (!identifier(options.after) || options.after !== after))) throw invalid();
-        return request({ type: 'subagentSubscribe', ...scope, childId, after }, reply => {
+        return request({ type: 'subagentSubscribe', sessionId, childId, after }, reply => {
           if (reply.type !== 'subagentSubscribed' || watches.has(reply.subscriptionId) || retired.has(reply.subscriptionId)) throw invalid();
           if (after && after !== reply.position) {
             retired.add(reply.subscriptionId);
@@ -298,7 +297,7 @@ export async function connectSubagentObserver(
       try { raw = JSON.parse(String(data)); } catch { return finish(invalid()); }
       if (!ready) {
         if (raw?.type !== 'ready') return finish(invalid());
-        stream = raw.subagentStream === 1;
+        if (raw.subagentStream !== 1) return finish(new SubagentError('unsupported'));
         ready = true;
         clearTimeout(deadline);
         resolve(observer);
@@ -307,12 +306,6 @@ export async function connectSubagentObserver(
       const waiter = pending.get(raw?.requestId);
       const requested = scopes.get(raw?.requestId);
       scopes.delete(raw?.requestId);
-      // Older peers only understand sessionSubscribe. Never register for chat
-      // as a fallback or forward the peer's free-form error to the caller.
-      if (raw?.type === 'sessionSubscriptionError' && waiter) {
-        waiter.fail(new SubagentError('unsupported'));
-        return;
-      }
       let frame: Frame;
       try { frame = subagentFrame(raw); } catch {
         if (waiter) return waiter.fail(invalid());

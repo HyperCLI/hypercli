@@ -417,39 +417,8 @@ impl SessionsClient<'_> {
         session_id: &str,
         credential: &secrecy::SecretString,
     ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
-        crate::SubagentObserver::connect(
-            self.client.api_base.as_str(),
-            session_id,
-            None,
-            credential,
-        )
-        .await
-    }
-
-    /// Also assert the agent on the current DM binding for older peers.
-    pub async fn subagent_observer(
-        &self,
-        session_id: &str,
-        agent_id: &str,
-    ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
-        self.open_subagent_observer(session_id, agent_id, &self.client.api_key)
+        crate::SubagentObserver::connect(self.client.api_base.as_str(), session_id, credential)
             .await
-    }
-
-    /// Assert the current DM agent and use an explicit API key or JWT.
-    pub async fn open_subagent_observer(
-        &self,
-        session_id: &str,
-        agent_id: &str,
-        credential: &secrecy::SecretString,
-    ) -> Result<crate::SubagentObserver, crate::subagents::ErrorCode> {
-        crate::SubagentObserver::connect(
-            self.client.api_base.as_str(),
-            session_id,
-            Some(agent_id),
-            credential,
-        )
-        .await
     }
 
     /// Opaque adapter reference. It identifies a lookup, never an access grant.

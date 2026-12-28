@@ -4588,11 +4588,11 @@ class Deployments:
         ))
 
     async def open_subagent_observer(
-        self, session_id: str, agent_id: str | None = None, *, login_token: str | None = None,
+        self, session_id: str, *, login_token: str | None = None,
     ) -> SubagentObserver:
-        """Observe one DM. An optional legacy agent ID must match its current binding."""
+        """Observe one DM with its session credential or an explicit API key or JWT."""
         credential = self._api_key if login_token is None else login_token
-        return await SubagentObserver.connect(self._agents_ws_url, session_id, agent_id, credential)
+        return await SubagentObserver.connect(self._agents_ws_url, session_id, login_token=credential)
 
     async def subscribe_session(
         self, session_id: str, handler: Callable[[SessionMessageEvent], Any], *,

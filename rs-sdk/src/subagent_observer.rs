@@ -259,9 +259,7 @@ impl Pending {
 /// One socket bound to a single authorized DM. Close or drop it
 /// when switching accounts. Subscribe and Roster register watches.
 pub struct SubagentObserver {
-    stream: bool,
     session_id: String,
-    agent_id: String,
     commands: mpsc::Sender<Pending>,
     closed: tokio::task::JoinHandle<()>,
 }
@@ -270,13 +268,9 @@ impl SubagentObserver {
     pub(crate) async fn connect(
         base: &str,
         session: &str,
-        agent: Option<&str>,
         credential: &SecretString,
     ) -> Result<Self> {
         id(session)?;
-        if let Some(assertion) = agent {
-            id(assertion)?;
-        }
         let token = credential.expose_secret();
         if token.is_empty() || token.chars().any(char::is_whitespace) {
             return Err(Denied);
@@ -305,6 +299,9 @@ impl SubagentObserver {
         if ready["type"] != "ready" {
             return Err(Invalid);
         }
+        if ready["subagentStream"] != 1 {
+            return Err(ErrorCode::Unsupported);
+        }
         let (commands, receiver) = mpsc::channel(MAX_PENDING);
         let closed = tokio::spawn(async move {
             let mut state = State::default();
@@ -317,9 +314,7 @@ impl SubagentObserver {
             let _ = timeout(TIMEOUT, socket.close(None)).await;
         });
         Ok(Self {
-            stream: ready["subagentStream"] == 1,
             session_id: session.into(),
-            agent_id: agent.unwrap_or_default().into(),
             commands,
             closed,
         })
@@ -352,7 +347,6 @@ impl SubagentObserver {
                 Request::SubagentList {
                     request_id: String::new(),
                     session_id: self.session_id.clone(),
-                    agent_id: self.agent_id.clone(),
                     cursor,
                     limit,
                 },
@@ -378,7 +372,6 @@ impl SubagentObserver {
                 Request::SubagentRead {
                     request_id: String::new(),
                     session_id: self.session_id.clone(),
-                    agent_id: self.agent_id.clone(),
                     child_id: child.into(),
                     cursor,
                     limit,
@@ -409,7 +402,6 @@ impl SubagentObserver {
                 Request::SubagentTail {
                     request_id: String::new(),
                     session_id: self.session_id.clone(),
-                    agent_id: self.agent_id.clone(),
                     child_id: child.into(),
                     run_id: run.map(str::to_owned),
                     cursor,
@@ -426,13 +418,9 @@ impl SubagentObserver {
 
     /// Follow the DM's bounded, parent-first tree. The first event is the baseline.
     pub async fn subscribe_roster(&self) -> Result<SubagentWatch> {
-        if !self.stream {
-            return Err(ErrorCode::Unsupported);
-        }
         let request = Request::SubagentRoster {
             request_id: String::new(),
             session_id: self.session_id.clone(),
-            agent_id: self.agent_id.clone(),
         };
         match self.request(request, None).await? {
             Reply::Watch(result) => Ok(result),
@@ -462,7 +450,6 @@ impl SubagentObserver {
                 Request::SubagentSubscribe {
                     request_id: String::new(),
                     session_id: self.session_id.clone(),
-                    agent_id: self.agent_id.clone(),
                     child_id: child.into(),
                     after,
                 },
@@ -676,7 +663,6 @@ impl State {
 
     fn dispatch(&mut self, raw: Value) -> Result<Option<String>> {
         let rid = raw["requestId"].as_str().map(str::to_owned);
-        let legacy = raw["type"] == "sessionSubscriptionError";
         let null_list_field = raw["type"] == "subagentListResult"
             && ["coverage", "arrivalChildId"]
                 .iter()
@@ -726,9 +712,7 @@ impl State {
                 }
                 _ => None,
             };
-            let result = if legacy {
-                Err(ErrorCode::Unsupported)
-            } else if null_list_field {
+            let result = if null_list_field {
                 Err(Invalid)
             } else {
                 frame

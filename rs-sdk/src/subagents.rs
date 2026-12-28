@@ -15,8 +15,7 @@ pub struct Cursor(pub String);
 pub struct Position(pub String);
 
 /// Subscribe and Roster create watches. Unsubscribe names a watch on this connection.
-/// The legacy `agent_id` string is omitted when empty. A supplied ID must
-/// match the current authorized DM binding.
+/// The platform session identifies the DM for all reads and subscriptions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -28,8 +27,6 @@ pub enum Request {
     SubagentList {
         request_id: String,
         session_id: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        agent_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         cursor: Option<Cursor>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,8 +35,6 @@ pub enum Request {
     SubagentRead {
         request_id: String,
         session_id: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        agent_id: String,
         child_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         cursor: Option<Cursor>,
@@ -49,8 +44,6 @@ pub enum Request {
     SubagentTail {
         request_id: String,
         session_id: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        agent_id: String,
         child_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
@@ -62,14 +55,10 @@ pub enum Request {
     SubagentRoster {
         request_id: String,
         session_id: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        agent_id: String,
     },
     SubagentSubscribe {
         request_id: String,
         session_id: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        agent_id: String,
         child_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         after: Option<Position>,
