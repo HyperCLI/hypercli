@@ -150,6 +150,7 @@ hyper agents wait docs-demo --state STOPPED
 hyper agents stop docs-demo --dry-run
 hyper agents delete docs-demo --dry-run --json
 hyper agents set runtime docs-demo opencode --dry-run
+hyper agents reset runtime docs-demo --force --dry-run
 hyper agents cp ./settings.json docs-demo:settings.json --dry-run
 hyper agents exec docs-demo --dry-run -- pwd
 ```
@@ -348,6 +349,19 @@ Keep the printed URL, the one-time code and the pasted `code#state` out of
 logs and replies: each leads to your account. The code expires, after 15
 minutes for `device-auth`, and the pasted `code#state` is single-use.
 </Warning>
+
+## Reset the current runtime
+
+With the agent stopped, run `hyper agents reset runtime docs-demo` to restore
+runtime defaults. This keeps saved environment variables and secrets. It
+resets other launch settings, including a managed image override, routes and
+registry credentials. Runtime-specific configuration files may be recreated
+on the next start.
+
+Add `--force` to clear saved environment variables and secrets too. Runtime
+presets are restored. Atlas always rotates its managed `HYPER_API_KEY`, even
+without `--force`. Use `--yes` to skip the interactive confirmation or
+`--dry-run` to preview locally. Neither option selects what to clear.
 
 ## Change the runtime, add a route
 

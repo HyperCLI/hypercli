@@ -74,6 +74,7 @@ export const usage = [
   'hyper agents create <name> --runtime openclaw|hermes|generic|goose|opencode|codex|claude-code|kimi-code|pi|buzz [--model M] [--plan P] [--size S] [--env K=V ...] [--param k=v ...] [--secret K=V ...] [--image IMG] [--sh SCRIPT] [--sync-root P] [--sync-include P ... | --sync-exclude G ...] [--registry-url U --registry-username U --registry-password P] [--restart | --no-restart] [--runner-tags a,b] [--runner-id UUID] [--executor process|docker] [--cwd RUNNER_HOST_PATH] [--session-import all|none|hypercli] [--private] [--kind host|agent] [--dry-run] [-- CMD [ARGS...]]',
   'hyper agents start <id> [--dry-run]',
   'hyper agents set runtime <id> <runtime> [--dry-run]  (changing to a managed container runtime resets its image)',
+  'hyper agents reset runtime <id> [--force] [--yes] [--dry-run]  (--force also clears env and secrets. Atlas always rotates its key.)',
   'hyper agents set session-import <id> <all|none|hypercli> [--dry-run]',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream] [--dry-run]',
   'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
@@ -123,7 +124,7 @@ const ACP_RUNTIMES: ReadonlySet<string> = ACP_SET;
 
 const KNOWN_COMMANDS = new Set([
   'ls', 'list', 'status', 'wait', 'create', 'start', 'chat', 'stop', 'delete', 'exec',
-  'shell', 'logs', 'cp', 'activate', 'routines', 'set', 'login', 'messages',
+  'shell', 'logs', 'cp', 'activate', 'routines', 'set', 'reset', 'login', 'messages',
   'inference', ...HIDDEN,
 ]);
 
@@ -862,6 +863,49 @@ async function cmdSet(ctx: CommandContext, args: string[]): Promise<void> {
     `updated ${shortId(id)} runtime=${updated.runtime}`
       + (imageReset ? ` (launch image reset to the ${runtime} default)` : ''),
   );
+}
+
+async function cmdReset(ctx: CommandContext, args: string[]): Promise<void> {
+  const parsed = parseAction(args, {
+    force: { type: 'boolean' },
+    yes: { type: 'boolean', short: 'y' },
+  });
+  if (parsed.help) return printHelp();
+  if (parsed.positionals.length !== 2 || parsed.positionals[0] !== 'runtime') {
+    throw new UsageError('expected hyper agents reset runtime <id>');
+  }
+  const ref = parsed.positionals[1];
+  const resetEnv = parsed.values.force === true;
+  const action = resetEnv ? 'clear saved env and secrets' : 'keep saved env and secrets';
+  if (!ref.trim()) throw new UsageError('missing agent id');
+  if (parsed.dryRun) {
+    const target = /^[\w.@-]+$/.test(ref) && !/^(sk-|hak-|hsk_|hyper_api_|hypercli_access_)/i.test(ref)
+      ? ref : '[redacted]';
+    return preview(ctx, 'agents reset runtime', target,
+      `reset runtime and ${action} for agent`, { reset_env: resetEnv });
+  }
+
+  const { d } = await adopt(ctx);
+  const id = await resolveAgentRef(d, ref);
+  // Never echo a launch projection or an error body that could contain its values.
+  const failed = (err: unknown): never => {
+    const status = err instanceof APIError ? ` (HTTP ${err.statusCode})` : '';
+    throw new CliError(`Runtime reset could not be confirmed${status}. Check the agent before retrying.`);
+  };
+  const agent = await d.get(id).catch(failed);
+  if (agent.id.toLowerCase() !== id.toLowerCase()) throw new CliError('Agent identity did not match.');
+  if (agent.state.toUpperCase() !== 'STOPPED') throw new CliError('Agent must be stopped before reset.');
+  const runtime = canonicalRuntimeName(agent.runtime ?? '') as ManagedAgentRuntime;
+  if (!MANAGED_RUNTIMES.has(runtime)) throw new CliError('Agent has no supported runtime to reset.');
+  if (needsConfirmation(ctx, parsed.values.yes === true)
+    && !(await confirm(`Reset runtime for ${shortId(id)} and ${action}? Atlas always rotates its key. [y/N] `))) {
+    ctx.output.info('aborted');
+    return;
+  }
+  const result = await d.resetRuntimeDefaults(id, { runtime, resetEnv }).catch(failed);
+  if (result.agent.id.toLowerCase() !== id.toLowerCase()) throw new CliError('Runtime reset was not confirmed.');
+  ctx.output.result({ id, runtime, reset_env: resetEnv },
+    `reset ${shortId(id)} runtime=${runtime} (saved env and secrets ${resetEnv ? 'cleared' : 'retained'})`);
 }
 
 // ---------------------------------------------------------------------------
@@ -2572,6 +2616,8 @@ export async function run(ctx: CommandContext, args: string[]): Promise<number |
       return cmdStart(ctx, rest);
     case 'set':
       return cmdSet(ctx, rest);
+    case 'reset':
+      return cmdReset(ctx, rest);
     case 'chat':
       return cmdChat(ctx, rest);
     case 'messages':

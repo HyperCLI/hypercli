@@ -119,6 +119,13 @@
         },
         {
           "argv": [
+            "reset",
+            "runtime",
+            "--help"
+          ]
+        },
+        {
+          "argv": [
             "set",
             "session-import",
             "--help"

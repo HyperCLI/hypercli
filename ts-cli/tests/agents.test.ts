@@ -90,6 +90,10 @@ describe('local action previews', () => {
     ['agents restore', ['name'], 'name'],
     ['agents set runtime', ['name', 'generic'], 'name', { runtime: 'generic', reset_launch_image_on_change: false }],
     ['agents set runtime', ['name', 'codex'], 'name', { runtime: 'codex', reset_launch_image_on_change: true }],
+    ['agents reset runtime', ['name', '--yes'], 'name', { reset_env: false }],
+    ['agents reset runtime', ['name', '--force'], 'name', { reset_env: true }],
+    ['agents reset runtime', ['hyper_api_canary', '--force'], '[redacted]', { reset_env: true }],
+    ['agents reset runtime', ['https://example.test/?token=canary'], '[redacted]', { reset_env: false }],
     ['agents set session-import', ['name', 'none'], 'name', { session_import: 'none' }],
     ['agents chat', ['name', 'canary', '--first-message', 'canary', '--mcp-servers', '/missing/canary'], 'name', { start_if_needed: true }],
     ['agents exec', ['name', '--', 'canary', '--json', '--dry-run'], 'name', { argument_count: 3, timeout_seconds: 30 }],
@@ -711,6 +715,47 @@ describe('session import', () => {
     expect(await runErr(ctx, ['create', 'px', '--runtime', 'codex', '--session-import', 'bad'])).toBeInstanceOf(UsageError);
     expect(d.createAgent).toHaveBeenCalledTimes(1);
     expect(d.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('hyper agents reset runtime', () => {
+  it.each([false, true])('uses the stopped runtime and masks values (force=%s)', async (force) => {
+    const agent = agentFixture({
+      state: 'STOPPED', runtime: 'openclaw',
+      launchConfig: { env: { KEY: JWT }, secrets: { HYPER_API_KEY: SCOPED_KEY } },
+    });
+    const d = createMockDeploymentsApi([agent], {
+      resetRuntimeDefaults: vi.fn(async () => ({ agent, droppedLaunchKeys: [] })),
+    });
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'json');
+    await agents.run(ctx, ['reset', 'runtime', ID_A, '--yes', ...(force ? ['--force'] : [])]);
+    expect(d.resetRuntimeDefaults).toHaveBeenCalledExactlyOnceWith(ID_A, {
+      runtime: 'openclaw_acp', resetEnv: force,
+    });
+    expect(d.get).toHaveBeenCalledTimes(1);
+    expect(d.storedLaunchConfig).not.toHaveBeenCalled();
+    expect(JSON.parse(stdout())).toEqual({ id: ID_A, runtime: 'openclaw_acp', reset_env: force });
+    expect(stdout() + stderr()).not.toContain(SCOPED_KEY);
+    expect(stdout() + stderr()).not.toContain(JWT);
+  });
+
+  it('does not stop or reset a running agent even with --force', async () => {
+    const d = createMockDeploymentsApi([agentFixture({ state: 'RUNNING' })], { resetRuntimeDefaults: vi.fn() });
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'table');
+    await expect(agents.run(ctx, ['reset', 'runtime', ID_A, '--force', '--yes'])).rejects.toThrow(/stopped/i);
+    expect(d.stop).not.toHaveBeenCalled();
+    expect(d.resetRuntimeDefaults).not.toHaveBeenCalled();
+  });
+
+  it('does not replay a rejected reset or print the response body', async () => {
+    const d = createMockDeploymentsApi([agentFixture({ state: 'STOPPED', runtime: 'opencode' })], {
+      resetRuntimeDefaults: vi.fn().mockRejectedValue(new APIError(422, SCOPED_KEY)),
+    });
+    const { ctx } = makeCtx(fakeClient({ deployments: d }), 'json');
+    const error = await agents.run(ctx, ['reset', 'runtime', ID_A, '--yes']).catch(err => err);
+    expect(error.message).toMatch(/422/);
+    expect(error.message + stdout() + stderr()).not.toContain(SCOPED_KEY);
+    expect(d.resetRuntimeDefaults).toHaveBeenCalledTimes(1);
   });
 });
 
