@@ -48,6 +48,7 @@ from .http import HTTPClient, APIError, _handle_response, request_with_retry
 from .personas import PersonaResolution, _persona_resolution_from_data
 from .room_prompt import _check_room_settings, _text as _room_text
 from .room_access import RoomAccessRoster
+from .runners import Runner
 from .room_invitations import (
     RoomInvitation, RoomInvitationList, RoomInvitationSessionGrant, invitation_list, invitation_receipt, invitation_uuid,
 )
@@ -2256,9 +2257,9 @@ class Agent:
     def resize(self, *, size: str | None = None) -> "Agent":
         return self.update(size=size)
 
-    def is_delete_offerable(self) -> bool:
-        """Whether an owner DELETE is worth offering for this Agent; never permission."""
-        return is_agent_delete_offerable(self)
+    def is_delete_offerable(self, *, observed_runner: Runner | None = None) -> bool:
+        """Check the delete offer using an optional current Runner inventory row."""
+        return is_agent_delete_offerable(self, observed_runner=observed_runner)
 
     def reset_runtime_defaults(self, *, reset_env: bool = False) -> "Agent":
         """Reset this runtime, optionally clearing saved environment and secrets."""
@@ -2552,23 +2553,28 @@ def _validate_exec_result(data: object) -> ExecResult:
     raise RuntimeError("Agent exec WebSocket returned an invalid result frame")
 
 
-def is_agent_delete_offerable(agent: object) -> bool:
+def is_agent_delete_offerable(agent: object, *, observed_runner: Runner | None = None) -> bool:
     """Whether an owner DELETE is worth offering for this Agent.
 
-    Presentation only: never permission, and never a promise that the DELETE
-    succeeds. STOPPED, FAILED, ARCHIVED and NO_NAMESPACE keep their ordinary
-    delete eligibility. A hosted STOPPING Agent is offered only once its
-    ``since_seconds`` reaches ``AGENT_STOPPING_DELETE_OFFER_SECONDS``; below
-    that a healthy stop is usually still in progress. Runner-placed Agents
-    are offered only for STOPPED, and a hosted STOPPING Agent with unknown
-    age is never offered.
+    Backend decides admission. For a pinned Agent, the matching Runner's
+    connectivity takes precedence over the Agent's disconnected_at marker.
+    Disconnected Runners allow any live state. Other Runners require STOPPED.
+    Hosted STOPPING needs a known age of at least AGENT_STOPPING_DELETE_OFFER_SECONDS.
     """
     state = str(getattr(agent, "state", "") or "").upper()
+    if not state or state == "DELETED" or getattr(agent, "deleted_at", None) is not None:
+        return False
     if state == "STOPPED":
         return True
-    hosted = getattr(agent, "runner", None) is None
-    if not hosted:
-        return False
+    runner = getattr(agent, "runner", None)
+    if runner is not None:
+        pin = runner.get("runner_id") if isinstance(runner, dict) else None
+        if not isinstance(pin, str) or not pin.strip():
+            return False
+        if (observed_runner is not None and observed_runner.runner_id == pin
+                and observed_runner.connected is not None):
+            return observed_runner.connected is False
+        return getattr(agent, "disconnected_at", None) is not None
     if state != "STOPPING":
         return state in _AGENT_DELETE_OFFERED_STATES
     since_seconds = getattr(agent, "since_seconds", None)
@@ -4137,9 +4143,11 @@ class Deployments:
                     error.status_code, error.detail, snapshot=snapshot) from error
             raise
 
-    def is_delete_offerable(self, agent_id_or_name: str) -> bool:
+    def is_delete_offerable(
+        self, agent_id_or_name: str, *, observed_runner: Runner | None = None,
+    ) -> bool:
         """Whether an owner DELETE is worth offering for one deployment."""
-        return is_agent_delete_offerable(self.get(agent_id_or_name))
+        return is_agent_delete_offerable(self.get(agent_id_or_name), observed_runner=observed_runner)
 
     def start_slack_oauth(self, *, relay_base_url: str, token: str | None = None) -> dict:
         """Start the hosted Slack relay's OAuth install flow.
@@ -4249,15 +4257,15 @@ class Deployments:
         return AgentRoutes.from_dict(self._delete(path))
 
     def delete(self, agent_id: str, *, dry_run: bool = False) -> dict:
-        """Accept a durable soft delete and background local cleanup.
+        """Request durable deletion. A disconnected Runner may keep executing.
 
         Args:
             agent_id: Agent UUID.
             dry_run: When True, returns the current agent dict with no mutation.
 
         Returns:
-            The Backend's HTTP 200 accepted projection. Runtime storage cleanup
-            continues in the background; the response is not proof of cleanup.
+            The Backend's HTTP 200 accepted projection. Local cleanup can
+            wait for reconnection and is abandoned if the Runner is removed.
         """
         resolved_agent_id = self.resolve_agent_id(agent_id)
         path = f"{AGENTS_API_PREFIX}/{resolved_agent_id}"

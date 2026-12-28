@@ -16,6 +16,7 @@ from hypercli.agents import (
     is_agent_delete_offerable,
 )
 from hypercli.http import APIError
+from hypercli.runners import Runner
 
 
 def make_deployments() -> Deployments:
@@ -305,21 +306,48 @@ def test_is_agent_delete_offerable_matrix():
         "state": "STOPPING", "runner": None, "since_seconds": AGENT_STOPPING_DELETE_OFFER_SECONDS - 1})())
     assert not is_agent_delete_offerable(type("A", (), {
         "state": "STOPPING", "runner": None, "since_seconds": None})())
-    # Runner-placed agents are offered only for STOPPED.
+    # Without evidence of disconnection, Runner placement requires STOPPED.
     assert is_agent_delete_offerable(type("A", (), {
         "state": "STOPPED", "runner": {"runnerId": "r"}, "since_seconds": None})())
     assert not is_agent_delete_offerable(type("A", (), {
         "state": "STOPPING", "runner": {"runnerId": "r"},
         "since_seconds": 10_000})())
-    # Running is never offered.
+    # A running hosted Agent cannot be deleted.
     assert not is_agent_delete_offerable(type("A", (), {"state": "RUNNING", "runner": None, "since_seconds": None})())
+
+
+def test_offline_runner_delete_offer_uses_matching_presence(monkeypatch):
+    runner_id = "00000000-0000-4000-8000-000000000001"
+    runner = Runner.from_dict({
+        "runner_id": runner_id, "owner_user_id": "00000000-0000-4000-8000-000000000002",
+        "kind": "host", "name": "local", "tags": [], "version": "1.0.0",
+        "platform": {"os": "linux", "arch": "amd64"}, "meta": {},
+        "created_at": None, "last_seen_at": None, "disconnected_at": None,
+        "connected": False, "ready": False,
+    })
+    pin = {"runner_id": runner_id}
+    for state in ("CREATING", "STARTING", "RESTORING", "RUNNING", "STOPPING",
+                  "ARCHIVING", "ARCHIVED", "FAILED", "NO_NAMESPACE"):
+        agent = Agent.from_dict(agent_row(state=state, runner=pin, since_seconds=None))
+        assert not agent.is_delete_offerable()
+        assert agent.is_delete_offerable(observed_runner=runner)
+        assert not agent.is_delete_offerable(observed_runner=runner.model_copy(
+            update={"runner_id": runner.owner_user_id}))
+        stale = Agent.from_dict(agent_row(state=state, runner=pin, disconnected_at="2026-10-17T13:00:00Z"))
+        assert is_agent_delete_offerable(stale)
+        assert not stale.is_delete_offerable(observed_runner=runner.model_copy(update={"connected": True}))
+    for row in (agent_row(runner={}), agent_row(), agent_row(state="DELETED", runner=pin),
+                agent_row(state="STOPPED", runner=pin, deleted_at="2026-10-17T13:00:00Z")):
+        assert not Agent.from_dict(row).is_delete_offerable(observed_runner=runner)
+    monkeypatch.setattr(Deployments, "get", lambda self, key: agent)
+    assert make_deployments().is_delete_offerable("agent-1", observed_runner=runner)
 
 
 def test_agent_hydration_carries_since_seconds_and_avatar_audio_url():
     agent = Agent.from_dict(agent_row())
     assert agent.since_seconds == 10
     assert agent.avatar_audio_url == "https://audio/agent-1.wav"
-    assert agent.is_delete_offerable() is False  # RUNNING is never offered
+    assert agent.is_delete_offerable() is False  # hosted RUNNING
 
 
 def test_reset_runtime_defaults_is_a_thin_backend_trigger(monkeypatch):

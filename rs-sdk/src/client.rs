@@ -3791,11 +3791,10 @@ impl HyperCliClient {
         self.send_json("restore_deployment", "POST", &url, request, builder)
     }
 
-    /// Permanently remove a stopped deployment. The API enforces the stopped
-    /// precondition; callers should still reflect it in their UI. When
-    /// `options.dry_run` is set the API returns the current agent dict
-    /// without mutating any state. Only a matching, non-preview receipt
-    /// can confirm deletion (`ok`).
+    /// Request durable deletion. A disconnected Runner may keep executing.
+    /// Cleanup waits for reconnection and is abandoned if that Runner is
+    /// removed. Only a matching, non-preview receipt confirms acceptance
+    /// (`ok`). A dry run returns the current deployment without mutation.
     pub fn delete_deployment(
         &self,
         deployment_id: &str,
@@ -6841,6 +6840,11 @@ mod tests {
         use serde_json::json;
         let timestamp = "2026-12-23T15:57:54.492742+00:00";
         for (body, dry_run, confirmed) in [
+            (
+                json!({"id":"a","state":"DELETED","deleted_at":timestamp}),
+                false,
+                true,
+            ),
             (
                 json!({"id":"a","state":"STOPPED","dry_run":false,"deleted_at":timestamp}),
                 false,

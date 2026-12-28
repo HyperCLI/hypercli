@@ -1618,13 +1618,10 @@ pub struct SlackInstallStatus {
 /// is worth offering; presentation only, never a permission or a promise.
 pub const AGENT_STOPPING_DELETE_OFFER_SECONDS: u64 = 300;
 
-/// Whether an owner DELETE is worth offering for this Agent
-/// (`isAgentDeleteOfferable`). Presentation only: the Backend admits every
-/// DELETE and Lagoon decides one from STOPPING, whatever the age. STOPPED
-/// keeps its ordinary eligibility, and a hosted STOPPING Agent is offered
-/// only once its observed age reaches [`AGENT_STOPPING_DELETE_OFFER_SECONDS`];
-/// unknown age is never offered, and zero is never fabricated from an
-/// absent value. Runner-placed Agents are offered only for STOPPED.
+/// Delete offer without presence information. Runner placement requires
+/// STOPPED here. Use [`Deployment::is_delete_offerable`] for a hydrated
+/// deployment, including the disconnected Runner case. Hosted STOPPING
+/// needs a known age of at least [`AGENT_STOPPING_DELETE_OFFER_SECONDS`].
 pub fn is_agent_delete_offerable(
     state: &str,
     runner: Option<&RunnerTargetSpec>,
@@ -2662,6 +2659,26 @@ impl Deployment {
         is_agent_transitional_state(&self.state)
     }
 
+    /// Presentation only. Connectivity from a matching inventory row takes
+    /// precedence over the Agent's disconnect marker. The Backend checks
+    /// current presence again when the owner sends DELETE.
+    pub fn is_delete_offerable(&self, observed_runner: Option<&crate::Runner>) -> bool {
+        if self.state.is_empty() || self.is_deleted() || self.deleted_at.is_some() {
+            return false;
+        }
+        if is_agent_delete_offerable(&self.state, self.runner.as_ref(), self.since_seconds) {
+            return true;
+        }
+        let Some(pin) = self.runner.as_ref().and_then(|r| r.runner_id.as_deref()) else {
+            return false;
+        };
+        !pin.trim().is_empty()
+            && observed_runner
+                .filter(|r| r.runner_id == pin)
+                .and_then(|r| r.connected)
+                .map_or(self.disconnected_at.is_some(), |connected| !connected)
+    }
+
     /// True when this deployment is cold-restorable from its verified archive.
     pub fn is_archived(&self) -> bool {
         self.state.eq_ignore_ascii_case("ARCHIVED")
@@ -3287,6 +3304,55 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn delete_offerable_uses_only_the_pinned_runner_presence() {
+        use super::*;
+        let mut runner: crate::Runner = serde_json::from_value(serde_json::json!({
+            "runner_id": "r", "owner_user_id": "u", "kind": "host", "name": "local",
+            "tags": [], "platform": {"os": "linux", "arch": "amd64"}, "version": "1",
+            "created_at": null, "last_seen_at": null, "disconnected_at": null,
+            "meta": {}, "connected": false, "ready": false
+        }))
+        .unwrap();
+        let mut agent = Deployment {
+            state: "RUNNING".into(),
+            ..Default::default()
+        };
+        assert!(!agent.is_delete_offerable(Some(&runner)));
+        agent.runner = Some(RunnerTargetSpec::default());
+        assert!(!agent.is_delete_offerable(Some(&runner)));
+        agent.runner.as_mut().unwrap().runner_id = Some("r".into());
+        for state in [
+            "CREATING",
+            "STARTING",
+            "RUNNING",
+            "STOPPING",
+            "FAILED",
+            "ARCHIVING",
+            "ARCHIVED",
+            "RESTORING",
+            "NO_NAMESPACE",
+        ] {
+            agent.state = state.into();
+            agent.disconnected_at = None;
+            runner.connected = Some(false);
+            assert!(!agent.is_delete_offerable(None));
+            runner.runner_id = "other".into();
+            assert!(!agent.is_delete_offerable(Some(&runner)));
+            runner.runner_id = "r".into();
+            assert!(agent.is_delete_offerable(Some(&runner)));
+            agent.disconnected_at = Some("2026-10-17T13:00:00Z".into());
+            assert!(agent.is_delete_offerable(None));
+            runner.connected = Some(true);
+            assert!(!agent.is_delete_offerable(Some(&runner)));
+        }
+        agent.state = "DELETED".into();
+        assert!(!agent.is_delete_offerable(None));
+        agent.state = "STOPPED".into();
+        agent.deleted_at = Some("2026-10-17T13:00:00Z".into());
+        assert!(!agent.is_delete_offerable(None));
     }
 
     #[test]
