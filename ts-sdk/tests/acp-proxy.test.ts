@@ -4,10 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Agent, Deployments } from '../src/agents.js';
 import type { HTTPClient } from '../src/http.js';
-import {
-  ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE,
-  CodingAgentAcpClient,
-} from '../src/acp.js';
+import { CodingAgentAcpClient } from '../src/acp.js';
 
 const AGENT_ID = 'c0ffee00-0000-4000-8000-00000000000a';
 const BACKEND_SESSION_ID = '7e57c0de-0000-4000-8000-00000000000b';
@@ -24,15 +21,8 @@ interface WireFrame {
 }
 
 /**
- * Server-side stand-in for the backend /ws/acp session proxy
- * (sessions/README §14) with just enough of the wire contract to exercise
- * create-or-attach:
- * - an attach whose session_id is not `knownSessionId` closes with 4404 —
- *   the proxy's unknown-session rejection, terminal for the client;
- * - session/new answers with the BACKEND session id (never the pod-side id),
- *   matching the proxy's record-minted response;
- * - session/prompt echoes one update chunk then resolves end_turn;
- * - session/resume attaches without history; platform history uses REST.
+ * The managed /ws/acp socket starts without a session. Standard session/new
+ * returns a platform ID and session/resume rejects unknown IDs with -32602.
  */
 class FakeAcpProxy {
   public readonly upgrades: IncomingMessage[] = [];
@@ -44,13 +34,6 @@ class FakeAcpProxy {
     this.wss = new WebSocketServer({ port: 0 });
     const wss = this.wss;
     wss.on('connection', (socket: WsSocket, request: IncomingMessage) => {
-      const url = new URL(request.url ?? '', 'http://127.0.0.1');
-      const sessionId = url.searchParams.get('session_id');
-      if (sessionId !== null && sessionId !== BACKEND_SESSION_ID) {
-        socket.close(ACP_PROXY_UNKNOWN_SESSION_CLOSE_CODE, `Unknown ACP session ${sessionId}`);
-        this.upgrades.push(request);
-        return;
-      }
       this.upgrades.push(request);
       socket.on('message', (data: Buffer) => this.handle(socket, JSON.parse(data.toString()) as WireFrame));
     });
@@ -173,7 +156,7 @@ afterEach(async () => {
   for (const proxy of proxies.splice(0)) await proxy.close();
 });
 
-describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
+describe('acpConnect proxy transport', () => {
   it('sends caller additions verbatim on new, reuses them on resume, and defaults to no list without credential diagnostics', async () => {
     const proxy = await startProxy();
     const diagnostics: unknown[] = [];
@@ -198,7 +181,7 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
     expect(proxy.framesFor('session/new')[0].params?.mcpServers).toEqual([]);
   });
 
-  it('create: a session-less dial dials /ws/acp without session_id and session/new mints the backend session id', async () => {
+  it('uses session/new to create a platform session after connecting to /ws/acp', async () => {
     const proxy = await startProxy();
     const client = track(await acpAgent(proxy).acpConnect());
 
@@ -219,7 +202,7 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
     expect((proxy.framesFor('session/prompt')[0].params as { sessionId: string }).sessionId).toBe(BACKEND_SESSION_ID);
   });
 
-  it('attach: a provided sessionId uses standard resume, not a private dial prerequisite', async () => {
+  it('resumes a selected session with standard session/resume after connecting', async () => {
     const proxy = await startProxy();
     const updates: string[] = [];
     const client = track(await acpAgent(proxy).acpConnect({
@@ -254,6 +237,8 @@ describe('acpConnect proxy transport (sessions/README §14 seam)', () => {
       );
     expect(error).toMatchObject({ code: -32602 });
     expect(proxy.upgrades).toHaveLength(1);
+    expect(proxy.upgradeUrls()[0].searchParams.has('session_id')).toBe(false);
+    expect(proxy.framesFor('session/resume')[0].params?.sessionId).toBe('not-a-real-session');
   });
 
   it("transport 'direct' stays the agent-keyed /ws bridge and never carries session_id", async () => {
