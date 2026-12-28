@@ -2774,7 +2774,9 @@ class Deployments:
             return self._get_by_id(str(UUID(raw)))
         except ValueError:
             pass
+        return self._get_by_id(self._match_agent_id(raw))
 
+    def _match_agent_id(self, raw: str) -> str:
         matches: list[Agent] = []
         for agent in self.list():
             values = [agent.id, agent.name, agent.handle, agent.hostname]
@@ -2789,7 +2791,20 @@ class Deployments:
         if len(matches) > 1:
             refs = ", ".join(agent.id for agent in matches[:5])
             raise ValueError(f"Agent reference is ambiguous: {raw} ({refs})")
-        return self._get_by_id(matches[0].id)
+        return matches[0].id
+
+    def _resolve_reset_agent_id(self, agent_id_or_name: str) -> str:
+        raw = str(agent_id_or_name or "").strip()
+        if not raw or _is_self_agent_ref(raw) or _is_direct_agent_id_ref(raw):
+            return self.resolve_agent_id(raw)
+
+        agent_id = self._match_agent_id(raw)
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Missing deployment identity")
+        agent = self._get_by_id(agent_id)
+        if not isinstance(agent.id, str) or agent.id.lower() != agent_id.lower():
+            raise ValueError("Deployment identity did not match")
+        return agent_id
 
     def resolve_agent_id(self, agent_id_or_name: str) -> str:
         raw = str(agent_id_or_name or "").strip()
@@ -4015,9 +4030,12 @@ class Deployments:
             body["runtime"] = runtime
         if reset_image is not None:
             body["reset_image"] = bool(reset_image)
-        resolved_agent_id = self.resolve_agent_id(agent_id)
+        is_reset = "reset_env" in body
+        resolved_agent_id = (
+            self._resolve_reset_agent_id(agent_id) if is_reset else self.resolve_agent_id(agent_id)
+        )
         data = self._patch(f"{AGENTS_API_PREFIX}/{resolved_agent_id}", json=body)
-        if "reset_env" in body:
+        if is_reset:
             _confirm_runtime_reset(data, resolved_agent_id, runtime)
         _confirm_session_import(data, session_import)
         return self._hydrate_agent(data)
@@ -4093,7 +4111,7 @@ class Deployments:
         Atlas rotates its managed key either way. Sending false explicitly
         prevents older servers from silently clearing the saved values.
         """
-        agent_id = self.resolve_agent_id(agent_id_or_name)
+        agent_id = self._resolve_reset_agent_id(agent_id_or_name)
         reset_data = self._patch(f"{AGENTS_API_PREFIX}/{agent_id}", json={
             "runtime": runtime,
             "launch_config": {},

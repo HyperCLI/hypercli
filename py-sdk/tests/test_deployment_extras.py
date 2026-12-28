@@ -5,6 +5,7 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -445,6 +446,36 @@ def test_update_snapshots_launch_config_before_name_lookup(monkeypatch, config, 
     monkeypatch.setattr(httpx.Client, "send", send)
     make_deployments().update("example", launch_config=config)
     assert patches == [expected]
+
+
+@pytest.mark.parametrize("operation", ["reset", "update"])
+@pytest.mark.parametrize("detail, valid", [
+    ({"id": "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"}, False),
+    ({}, False),
+    ({"id": "AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA"}, True),
+])
+def test_named_runtime_reset_checks_listed_id_before_patch(monkeypatch, operation, detail, valid):
+    agent_id = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+    row = agent_row(id=agent_id, name="demo", state="STOPPED", runtime="openclaw_acp")
+    deployments = make_deployments()
+    get = Mock(side_effect=[{"items": [row]}, detail])
+    patch = Mock(return_value={**row, **detail})
+    monkeypatch.setattr(deployments, "_get", get)
+    monkeypatch.setattr(deployments, "_patch", patch)
+
+    def reset():
+        if operation == "reset":
+            return deployments.reset_runtime_defaults("demo", "openclaw_acp", reset_env=True)
+        return deployments.update("demo", launch_config={})
+
+    if valid:
+        reset()
+        assert [c.args[0] for c in patch.call_args_list] == [f"/deployments/{agent_id}"]
+    else:
+        with pytest.raises(ValueError, match="identity"):
+            reset()
+        patch.assert_not_called()
+    assert [c.args[0] for c in get.call_args_list] == ["/deployments", f"/deployments/{agent_id}"]
 
 
 def test_runtime_reset_confirms_patch_receipts_before_mutating_agent():

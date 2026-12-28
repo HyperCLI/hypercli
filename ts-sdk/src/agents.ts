@@ -3821,7 +3821,10 @@ export class Deployments {
     if (isUuidRef(raw)) {
       return this.getById(raw, requestOptions);
     }
+    return this.getById(await this.matchAgentId(raw, requestOptions), requestOptions);
+  }
 
+  private async matchAgentId(raw: string, requestOptions: RequestOverrides = {}): Promise<string> {
     const matches: Agent[] = [];
     for (const agent of await this.list(requestOptions)) {
       const values = [agent.id, agent.name, agent.handle, agent.hostname];
@@ -3840,7 +3843,20 @@ export class Deployments {
     if (matches.length > 1) {
       throw new Error(`Agent reference is ambiguous: ${raw} (${matches.slice(0, 5).map((agent) => agent.id).join(', ')})`);
     }
-    return this.getById(matches[0].id, requestOptions);
+    return matches[0].id;
+  }
+
+  private async resolveResetAgentId(agentIdOrName: string): Promise<string> {
+    const raw = String(agentIdOrName || '').trim();
+    if (!raw || isSelfAgentRef(raw) || isDirectAgentIdRef(raw)) return this.resolveAgentId(raw);
+
+    const id = await this.matchAgentId(raw);
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Missing deployment identity');
+    const agent = await this.getById(id);
+    if (typeof agent.id !== 'string' || agent.id.toLowerCase() !== id.toLowerCase()) {
+      throw new Error('Deployment identity did not match');
+    }
+    return id;
   }
 
   async resolveAgentId(
@@ -4901,9 +4917,12 @@ export class Deployments {
     if (options.resetImage !== undefined) body.reset_image = options.resetImage;
     if (options.ui !== undefined) body.ui = options.ui;
     if (options.integrations !== undefined) body.integrations = options.integrations;
-    const agentId = await this.resolveAgentId(agentIdOrName);
+    const isReset = body.reset_env !== undefined;
+    const agentId = isReset
+      ? await this.resolveResetAgentId(agentIdOrName)
+      : await this.resolveAgentId(agentIdOrName);
     const data = await this.agentHttp.patch<AgentHydrationData>(`${DEPLOYMENTS_API_PREFIX}/${agentId}`, body);
-    if (body.reset_env !== undefined) confirmRuntimeReset(data, agentId, body.runtime);
+    if (isReset) confirmRuntimeReset(data, agentId, body.runtime);
     confirmSessionImport(data, options.sessionImport);
     return this.hydrateAgent(data);
   }
@@ -4919,7 +4938,7 @@ export class Deployments {
     options: ResetRuntimeDefaultsOptions,
   ): Promise<ResetRuntimeDefaultsResult> {
     const { runtime, resetEnv } = options;
-    const agentId = await this.resolveAgentId(agentIdOrName);
+    const agentId = await this.resolveResetAgentId(agentIdOrName);
     const resetData = await this.agentHttp.patch<AgentHydrationData & { warnings?: unknown }>(
       `${DEPLOYMENTS_API_PREFIX}/${agentId}`,
       {

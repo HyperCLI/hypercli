@@ -289,6 +289,31 @@ describe('Deployments.update', () => {
     });
   });
 
+  describe.each(['reset', 'update'])('named runtime %s', (operation) => {
+    const id = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+    const row = { id, name: 'demo', state: 'STOPPED', runtime: 'openclaw_acp' };
+    it.each([
+      [{ id: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb' }, false],
+      [{}, false],
+      [{ id: id.toUpperCase() }, true],
+    ] as const)('checks the listed ID before PATCH for detail %j', async (detail, valid) => {
+      const get = vi.fn().mockResolvedValueOnce({ items: [row] }).mockResolvedValueOnce(detail);
+      const patch = vi.fn().mockResolvedValue({ ...row, ...detail });
+      const deployments = new Deployments({ get, patch } as unknown as HTTPClient, 'test', 'https://example.test/agents');
+      const pending = operation === 'reset'
+        ? deployments.resetRuntimeDefaults('demo', { runtime: 'openclaw_acp', resetEnv: true })
+        : deployments.update('demo', { launchConfig: {} });
+      if (valid) {
+        await pending;
+        expect(patch).toHaveBeenCalledExactlyOnceWith(`/deployments/${id}`, expect.anything());
+      } else {
+        await expect(pending).rejects.toThrow('identity');
+        expect(patch).not.toHaveBeenCalled();
+      }
+      expect(get.mock.calls.map(([path]) => path)).toEqual(['/deployments', `/deployments/${id}`]);
+    });
+  });
+
   it('confirms runtime reset PATCH receipts before returning the deployment', async () => {
     const calls: string[] = [];
     let receipt = receipts[0];
