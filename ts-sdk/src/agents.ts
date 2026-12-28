@@ -4900,13 +4900,14 @@ export class Deployments {
     agentIdOrName: string,
     options: ResetRuntimeDefaultsOptions,
   ): Promise<ResetRuntimeDefaultsResult> {
+    const { runtime, resetEnv } = options;
     const agentId = await this.resolveAgentId(agentIdOrName);
     const resetData = await this.agentHttp.patch<AgentHydrationData & { warnings?: unknown }>(
       `${DEPLOYMENTS_API_PREFIX}/${agentId}`,
       {
-        runtime: options.runtime,
+        runtime,
         launch_config: {},
-        reset_env: options.resetEnv ?? false,
+        reset_env: resetEnv ?? false,
       },
     );
     const droppedLaunchKeys = droppedLaunchConfigKeys(resetData);

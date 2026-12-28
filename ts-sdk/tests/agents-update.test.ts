@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Deployments, buildAgentConfig, canonicalSoul } from '../src/agents.js';
+import { Deployments, buildAgentConfig, canonicalSoul, type ResetRuntimeDefaultsOptions } from '../src/agents.js';
 import type { HTTPClient } from '../src/http.js';
 
 describe('Deployments.update', () => {
@@ -264,6 +264,25 @@ describe('Deployments.update', () => {
     expect(put).not.toHaveBeenCalled();
     expect(fileDelete).not.toHaveBeenCalled();
     expect(result.droppedLaunchKeys).toEqual([]);
+  });
+
+  it.each([false, true])('keeps the original runtime and reset choice during ID resolution (force=%s)', async (force) => {
+    const id = 'c75a1d4f-9f1e-4b2e-8d3a-2f0e1a9a0001';
+    const patch = vi.fn().mockResolvedValue({ id, state: 'STOPPED', runtime: 'openclaw_acp' });
+    const deployments = new Deployments({ patch } as unknown as HTTPClient, 'test', 'https://example.test/agents');
+    const options: ResetRuntimeDefaultsOptions = { runtime: 'openclaw_acp' };
+    if (force) options.resetEnv = true;
+
+    const pending = deployments.resetRuntimeDefaults(id, options);
+    options.runtime = 'hermes_acp';
+    options.resetEnv = !force;
+    await pending;
+
+    expect(patch).toHaveBeenCalledExactlyOnceWith(`/deployments/${id}`, {
+      runtime: 'openclaw_acp',
+      launch_config: {},
+      reset_env: force,
+    });
   });
 
   it('fails closed on an old backend, including raw empty updates', async () => {
