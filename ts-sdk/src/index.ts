@@ -560,6 +560,7 @@ export { buildAdditionalMcpEnv } from './mcp.js';
 export { defaultAcpProxyWsUrl } from './agent-urls.js';
 export {
   SessionsAPI,
+  RoomCommandNotSentError,
   type AcpSessionSetup,
   type AcpSessionListOptions,
   type AcpSessionUpdate,

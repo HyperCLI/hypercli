@@ -363,6 +363,27 @@ it('never replays a lost mutation, generates a UUID and only retries explicitly'
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each(['negotiating', 'ready'])('discards unsent writes on a %s channel', async state => {
+  const { api, frames, connections } = await fixture((ws, frame) => {
+    if (frame.op === 'getRoomEvents') ws.send(result(frame, []));
+  });
+  if (state === 'ready') await api.getRoomEvents(sessionId);
+  const write = api.createRoomMessage(sessionId, 'hello', { messageId });
+  api.closeRoomCommands();
+  await expect(write).rejects.toThrow(/not sent/i);
+  await expect(api.deleteRoom(roomId)).rejects.toThrow(/not sent/i);
+  await vi.waitFor(() => expect(servers[0].clients.size).toBe(0));
+  expect(connections).toHaveBeenCalledTimes(1);
+  expect(frames.map(frame => frame.op)).toEqual(state === 'ready' ? ['getRoomEvents'] : []);
+});
+
+it('keeps a transmitted write uncertain when the client closes before its receipt', async () => {
+  const { api, frames, connections } = await fixture(() => api.closeRoomCommands());
+  await expect(api.createRoomMessage(sessionId, 'hello', { messageId })).rejects.toThrow(/unknown/i);
+  expect(frames.map(frame => frame.op)).toEqual(['createRoomMessage']);
+  expect(connections).toHaveBeenCalledTimes(1);
+});
+
 it('retires aborted and timed-out calls without accepting late replies or replaying writes', async () => {
   const controller = new AbortController();
   const { api, frames, fetch } = await fixture((ws, frame) => {

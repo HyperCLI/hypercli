@@ -8,6 +8,7 @@
  */
 import type { HTTPClient } from './http.js';
 import { RoomCommands } from './room-commands.js';
+export { RoomCommandNotSentError } from './room-commands.js';
 import { checkedEvent, type RoomEvent } from './room-events.js';
 export type { RoomEvent } from './room-events.js';
 import { checkUploadSize } from './file-limits.js';
@@ -1308,6 +1309,7 @@ export class SessionsAPI {
     if (http.base && http.credential) this.commands = new RoomCommands(() => this.observerUrl(http.credential));
   }
 
+  /** Permanently discard this client's Room command channel, including unsent calls. */
   closeRoomCommands() { this.commands?.close(); }
 
   async getRoomIdentity(): Promise<{ user_id: string }> {

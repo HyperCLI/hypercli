@@ -25,9 +25,18 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
+/** Explicit client cleanup interrupted this command before transmission. */
+export class RoomCommandNotSentError extends Error {
+  constructor() {
+    super('Room command not sent: client closed');
+    this.name = 'RoomCommandNotSentError';
+  }
+}
+
 /** One command channel per authenticated client. Disconnect never replays requests. */
 export class RoomCommands {
   private connection?: Promise<WebSocket>;
+  private discarded = false;
   private readonly pending = new Map<string, Pending>();
   private next = 0;
 
@@ -96,10 +105,12 @@ export class RoomCommands {
   }
 
   close() {
+    this.discarded = true;
     void this.connection?.then(ws => ws.close(), () => {});
   }
 
   async call<T>(op: RoomOperation, params: Params = {}, signal?: AbortSignal): Promise<T> {
+    if (this.discarded) throw new RoomCommandNotSentError();
     signal?.throwIfAborted();
     const requestId = String(++this.next);
     const payload = JSON.stringify({ type: 'roomCommand', requestId, op, ...params });
@@ -108,8 +119,11 @@ export class RoomCommands {
     try { ws = await connection; }
     catch (error) {
       if (this.connection === connection) this.connection = undefined;
+      if (this.discarded) throw new RoomCommandNotSentError();
       throw error;
     }
+    // Even an already-ready connection yields to cleanup at the await above.
+    if (this.discarded) throw new RoomCommandNotSentError();
     signal?.throwIfAborted();
     if (ws.readyState !== 1 || this.pending.size >= 128) throw new Error('Room command channel unavailable');
     return new Promise<T>((resolve, reject) => {
