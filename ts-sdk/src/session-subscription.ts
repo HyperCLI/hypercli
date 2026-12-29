@@ -190,10 +190,13 @@ export async function subscribeSession(
             if (frame.type !== 'sessionSubscribed' || frame.requestId !== requestId || frame.sessionId !== sessionId) {
               throw new Error('Invalid session subscription acknowledgement');
             }
+            if (wantsChanges && (frame.roomSync !== 1 || frame.roomChanges !== 1)) {
+              throw new Error('Server did not negotiate roomSync:1 and roomChanges:1');
+            }
             subscribed = true;
             clearTimeout(timer);
             sync = !!options.onRoomSync && frame.roomSync === 1;
-            changes = sync && wantsChanges && frame.roomChanges === 1;
+            changes = wantsChanges;
             options.onRoomSync?.(sync ? 'ready' : 'legacy');
             permissionsEnabled = !!options.onRoomPermission && frame.roomPermissions === true;
             goalsEnabled = !!options.onGoal && frame.sessionGoal === true;

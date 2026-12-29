@@ -406,7 +406,7 @@ const admission = { ...f.events[2], phase: null, created_at: parent.created_at }
 const completion = { ...f.events[4], seq: 10, attempt_id: admission.attempt_id, agent_id: f.agent, created_at: turn.createdAt };
 const events = [admission, completion];
 
-async function observe(deliveries: object[], ack: object = { roomSync: 1, roomRecentActivity: true }) {
+async function observe(deliveries: object[], ack: object = { roomSync: 1, roomRecentActivity: true }, exact = false) {
   const stop = new AbortController();
   const { api, frames } = await fixture((ws, frame) => {
     if (frame.type !== 'sessionSubscribe') return;
@@ -418,11 +418,13 @@ async function observe(deliveries: object[], ack: object = { roomSync: 1, roomRe
   const messages = vi.fn(), activity = vi.fn(), roster = vi.fn(), sync = vi.fn();
   const changes = vi.fn(), reactions = vi.fn();
   await api.subscribe(sessionId, messages, {
-    onRoomSessionChanged: changes, onRoomReaction: reactions,
+    ...(exact && { onRoomSessionChanged: changes, onRoomReaction: reactions }),
     signal: stop.signal, onRoomSync: sync, onRoomRecentActivity: activity, onRoomRosterChanged: roster,
     onSessionActivity: () => stop.abort(),
   });
-  expect(frames[0]).toMatchObject({ sessionId, roomSync: 1, roomChanges: 1, roomRecentActivity: true });
+  expect(frames[0]).toMatchObject({ sessionId, roomSync: 1, roomRecentActivity: true });
+  if (exact) expect(frames[0]).toHaveProperty('roomChanges', 1);
+  else expect(frames[0]).not.toHaveProperty('roomChanges');
   return { changes, reactions, messages, activity, roster, states: sync.mock.calls.flat(), turns: activity.mock.calls.flat().filter(Boolean) };
 }
 
@@ -432,7 +434,7 @@ it('orders exact Room changes and reactions with speech only on an echoed regist
   const tick = { type: 'roomReaction', streamSeq: 2, messageId, seq: 4, meta };
   const deliveries = [{ ...change, requestId: 'stale' }, change, tick, tick,
     { type: 'sessionMessage', streamSeq: 3, message: row, previousMessageSeq: 5 }];
-  const exact = await observe(deliveries, { roomSync: 1, roomChanges: 1 });
+  const exact = await observe(deliveries, { roomSync: 1, roomChanges: 1 }, true);
   expect(exact.changes.mock.calls).toEqual([['permission']]);
   expect(exact.reactions.mock.calls).toEqual([[{ type: 'roomReaction', session_id: sessionId, message_id: messageId, seq: 4, meta }]]);
   expect(exact.states).toEqual(['ready', 'disconnected']);
@@ -440,6 +442,26 @@ it('orders exact Room changes and reactions with speech only on an echoed regist
   const legacy = await observe([change, tick], { roomSync: 1, roomChanges: true });
   expect(legacy.changes).not.toHaveBeenCalled();
   expect(legacy.reactions).not.toHaveBeenCalled();
+});
+
+it.each([
+  { roomSync: 1 }, { roomSync: 1, roomChanges: true }, { roomSync: 1, roomChanges: 2 },
+  { roomChanges: 1 }, { roomChanges: 1, roomSync: true }, { roomChanges: 1, roomSync: '1' },
+])('rejects an incomplete exact child ACK before reporting ready: %j', async ack => {
+  const stop = new AbortController();
+  const { api, connections, fetch } = await fixture((ws, frame) => {
+    if (frame.type !== 'sessionSubscribe') return;
+    expect(frame).toMatchObject({ roomSync: 1, roomChanges: 1 });
+    ws.send(JSON.stringify({ type: 'sessionSubscribed', requestId: frame.requestId, sessionId, ...ack }));
+  }, 1, true);
+  const onReady = vi.fn(() => stop.abort()), onRoomSync = vi.fn();
+  await expect(api.subscribe(sessionId, vi.fn(), {
+    signal: stop.signal, onReady, onRoomSync, onRoomReaction: vi.fn(),
+  })).rejects.toThrow('roomSync:1 and roomChanges:1');
+  expect(onReady).not.toHaveBeenCalled();
+  expect(onRoomSync).not.toHaveBeenCalled();
+  expect(connections).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('shares ordinals across messages and turn evidence for the exact registration', async () => {
