@@ -165,6 +165,22 @@ describe('hyper rooms', () => {
       expect(stdout).not.toContain('private-native-receipt');
     });
 
+    it('follows newest-first Room pages without rereading or dropping the newest predecessor', async () => {
+      const row = (seq: number) => ({ ...reactionFixture.row, session_id: SESSION_ID, seq, message_id: `m${seq}` });
+      const { ctx, frames, deliveries } = await peer({ id: SESSION_ID, participants: [] },
+        { items: [row(7), row(5)], has_more: false });
+      deliveries.push(
+        { type: 'sessionSubscribed', roomSync: 1, roomChanges: 1 },
+        { type: 'sessionMessage', streamSeq: 1, previousMessageSeq: 7, message: row(8) },
+        { type: 'roomSyncGap', reason: 'revoked' },
+      );
+      await expect(agents.run(ctx, ['messages', '--room', SESSION_ID, '--limit', '2', '--follow'])).rejects.toThrow('revoked');
+      expect(frames.map(frame => frame.op)).toEqual(['getSession', 'getMessages']);
+      expect(stdout.trim().split('\n').map(line => JSON.parse(line))).toMatchObject([
+        { items: [{ seq: 7 }, { seq: 5 }] }, { items: [{ seq: 8 }, { seq: 7 }] },
+      ]);
+    });
+
     it('refreshes the bounded Room page once for an uncovered predecessor', async () => {
       const row = { ...reactionFixture.row, session_id: SESSION_ID };
       const message = { ...row, seq: 10, message_id: 'next' };

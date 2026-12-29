@@ -2581,16 +2581,16 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
         // An explicit older page remains anchored to its server cursor.
         if (cursor || controller.signal.aborted) return;
         if (!page) return recover();
-        const last = page.items.at(-1);
-        if (last && message.seq <= last.seq) return;
-        if (previousMessageSeq !== (last?.seq ?? null)) return recover();
+        const newest = page.items[0];
+        if (newest && message.seq <= newest.seq) return;
+        if (previousMessageSeq !== (newest?.seq ?? null)) return recover();
         const live = await readHistoryPage(client.keychain, sessionId, state.private, {
           items: [message], hasMore: false, nextCursor: null, importOutcome: null,
         });
         if (controller.signal.aborted) return;
-        const items = [...page.items, ...live.items];
+        const items = [...live.items, ...page.items];
         // A server cursor cannot paginate from a locally shifted boundary.
-        page = { ...page, items: items.slice(-limit), headSeq: null,
+        page = { ...page, items: items.slice(0, limit), headSeq: null,
           ...(items.length > limit && { hasMore: true, nextCursor: null }) };
         render();
       }, {

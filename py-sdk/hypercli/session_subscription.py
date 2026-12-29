@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidStatus
@@ -92,11 +93,17 @@ def _merge_message(rows, row):
 
 def _speech_matches(row, admission):
     acp = row.acp
+    if not isinstance(row.message_id, str):
+        return False
+    try:
+        identity = UUID(row.message_id)
+    except ValueError:
+        return False
     return (row.role == acp.get("role") == "assistant" and acp.get("type") == "room_message"
             and row.participant_kind == acp.get("senderKind") == "agent"
             and row.participant_id == acp.get("authorId") == admission["agent_id"]
             and acp.get("epochId") == admission["epoch_id"] and acp.get("attemptId") == admission["attempt_id"]
-            and bool(row.message_id and row.message_id.strip()) and row.message_id == acp.get("messageId"))
+            and row.message_id.lower() in (str(identity), identity.hex) and row.message_id == acp.get("messageId"))
 
 
 class _RoomDenied(Exception):

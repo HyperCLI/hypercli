@@ -441,6 +441,7 @@ impl Coverage {
             self.dirty = true;
             return false;
         };
+        let admitted = chrono::DateTime::parse_from_rfc3339(&first.created_at).ok();
         let completed = chrono::DateTime::parse_from_rfc3339(&last.created_at).ok();
         let observed = event["createdAt"]
             .as_str()
@@ -456,8 +457,9 @@ impl Coverage {
             || first.seq == 0
             || first.seq >= last.seq
             || last.seq != event["seq"]
-            || chrono::DateTime::parse_from_rfc3339(&first.created_at).is_err()
-            || completed.is_none()
+            || !admitted
+                .zip(completed)
+                .is_some_and(|(start, end)| start <= end)
             || completed != observed
             || [agent, attempt, epoch]
                 .iter()

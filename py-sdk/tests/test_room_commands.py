@@ -299,15 +299,16 @@ ADMITTED = dict(F["events"][2], seq=6)  # room_turn_admitted: attempt "try", epo
 COMPLETED = dict(F["events"][2], type="room_turn_completed", seq=9)
 TURN = dict(kind="turn", agentId=F["agent"], seq=9, createdAt=COMPLETED["created_at"], messageSeq=None)
 OTHER_AGENT = "00000000-0000-4000-8000-000000000009"
+SPEECH_ID = "00000000-0000-4000-8000-000000000010"
 COMPACTION = dict(kind="compaction", agentId=F["agent"], createdAt="2026-01-01T00:00:00Z",
                   occurrenceId="6f1c1f3e-3b3a-4c4b-9d2e-0a1b2c3d4e5f", status="in_progress")
 SMALL_HISTORY = lambda sid: dict(items=[room_row(sid, 4), room_row(sid, 1)], has_more=False)  # noqa: E731
 
 
 def agent_speech(sid):
-    return dict(session_id=sid, role="assistant", seq=7, message_id="speech", participant_kind="agent",
+    return dict(session_id=sid, role="assistant", seq=7, message_id=SPEECH_ID, participant_kind="agent",
                 participant_id=F["agent"], acp=dict(type="room_message", role="assistant", senderKind="agent",
-                authorId=F["agent"], attemptId=ADMITTED["attempt_id"], epochId=ADMITTED["epoch_id"], messageId="speech"))
+                authorId=F["agent"], attemptId=ADMITTED["attempt_id"], epochId=ADMITTED["epoch_id"], messageId=SPEECH_ID))
 
 
 def keyset_history(sid, total):
@@ -380,10 +381,10 @@ async def test_selected_changes_share_ordinals_and_preserve_freshness(monkeypatc
             frame = dict(type=kind, sessionId=sid, requestId=sub["requestId"], streamSeq=ordinal)
             await ws.send(json.dumps({**frame, **values}))
 
-        await send("roomReaction", 1, requestId="old", seq=7, messageId="speech", meta=meta(9))
-        await send("roomReaction", 1, seq=7, messageId="speech", meta=meta(3))
+        await send("roomReaction", 1, requestId="old", seq=7, messageId=SPEECH_ID, meta=meta(9))
+        await send("roomReaction", 1, seq=7, messageId=SPEECH_ID, meta=meta(3))
         await send("roomReaction", 2, seq=7, messageId="other", meta=meta(8))
-        await send("roomReaction", 3, seq=7, messageId="speech", meta=meta(2))
+        await send("roomReaction", 3, seq=7, messageId=SPEECH_ID, meta=meta(2))
         for n, change in enumerate(("title", "permission", "meta", "settings", "roster", "access", "created"), 4):
             await send("roomSessionChanged", n, change=change)
         await send("roomRecentActivity", 11, event=dict(TURN, messageSeq=7), events=[ADMITTED, COMPLETED])
@@ -675,13 +676,15 @@ async def test_turn_recovery_never_confirms_contradictory_speech(monkeypatch, ca
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bad", ["agent", "attempt", "epoch", "role", "message", "time"])
+@pytest.mark.parametrize("bad", ["agent", "attempt", "epoch", "role", "message", "time", "invalid_id"])
 async def test_linked_speech_and_completion_must_match(monkeypatch, bad):
     sid = F["session"]
     row = agent_speech(sid)
     event = dict(TURN, messageSeq=7)
     if bad == "time":
         event["createdAt"] = "2026-01-01T00:00:00Z"
+    elif bad == "invalid_id":
+        row["message_id"] = row["acp"]["messageId"] = "invalid"
     elif bad == "role":
         row["role"] = "user"
     else:

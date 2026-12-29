@@ -800,6 +800,7 @@ async fn sync_rejects_mixed_turns_before_recording_evidence() {
         ("/events/1/agent_id", json!("different")),
         ("/events/1/epoch_id", json!("different")),
         ("/events/0/attempt_id", Value::Null),
+        ("/events/0/created_at", json!("2026-12-01T10:00:00.000001Z")),
         ("/event/agentId", json!("different")),
         ("/event/messageSeq", json!(31)),
         ("/event/messageSeq", json!(3)),
