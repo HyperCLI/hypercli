@@ -111,6 +111,7 @@ fn speech(row: &SessionMessage) -> Option<Speech> {
 
 struct Seen {
     message_id: Option<String>,
+    created_at: Option<String>,
     stamp: Option<String>,
     speech: Option<Speech>,
     delivery: Delivery,
@@ -144,6 +145,12 @@ struct LinkedTurn {
     evidence: [RoomEvent; 2],
 }
 
+fn within_turn(stamp: Option<&str>, start: &RoomEvent, end: &RoomEvent) -> bool {
+    let parse = chrono::DateTime::parse_from_rfc3339;
+    matches!((parse(&start.created_at), stamp.and_then(|s| parse(s).ok()), parse(&end.created_at)),
+        (Ok(a), Some(t), Ok(b)) if a <= t && t <= b)
+}
+
 // None requires a visible predecessor; Some requires this exact turn.
 type Links = HashMap<u64, Option<Speech>>;
 
@@ -155,6 +162,8 @@ pub(crate) struct Coverage {
     pending: BTreeMap<(u64, String), crate::RoomChildReaction>,
     missing: Links,
     waiting: BTreeMap<u64, LinkedTurn>,
+    gap: bool,
+    silent: BTreeMap<u64, (Speech, LinkedTurn)>,
     recent: Option<mpsc::Sender<Value>>,
     events: BTreeSet<u64>,
     // History and a chain of visible predecessors can prove overlap.
@@ -185,6 +194,7 @@ impl Coverage {
             return false;
         }
         if self.ordinal.checked_add(1) != Some(n) {
+            self.gap = true;
             self.dirty = true;
         }
         self.ordinal = n;
@@ -260,6 +270,14 @@ impl Coverage {
         } = recovered;
         // A link arriving after this pass began belongs to the next pass.
         if self.incomplete
+            || self.silent.values().any(|(expected, _)| {
+                rows.values()
+                    .any(|row| speech(row).as_ref() == Some(expected))
+                    || self
+                        .messages
+                        .values()
+                        .any(|seen| seen.speech.as_ref() == Some(expected))
+            })
             || required.iter().any(|(seq, expected)| {
                 let live = self.messages.get(seq);
                 let read = rows.get(seq);
@@ -291,16 +309,26 @@ impl Coverage {
         }
         // A live turn can arrive while a history pass is in flight. Its
         // evidence must not escape through that pass's getRoomEvents result.
-        if !self.waiting.is_empty() {
+        if !self.waiting.is_empty() || !self.silent.is_empty() {
             let held: HashSet<_> = self
                 .waiting
                 .values()
+                .chain(self.silent.values().map(|(_, turn)| turn))
                 .flat_map(|t| t.evidence.iter().map(|e| e.seq))
                 .collect();
             events.retain(|e| !held.contains(&e.seq));
         }
         if self.incomplete {
             return Err(incomplete());
+        }
+        if !self.dirty {
+            self.gap = false;
+            for (_, (_, turn)) in std::mem::take(&mut self.silent) {
+                self.evidence(turn.evidence.into(), &mut |event| handler(event, None));
+                if let Some(channel) = &self.recent {
+                    let _ = channel.try_send(turn.event);
+                }
+            }
         }
         self.evidence(events, &mut |event| handler(event, None));
         Ok(())
@@ -339,6 +367,16 @@ impl Coverage {
         handler: &mut impl FnMut(SessionObserverEvent),
     ) {
         let speech = speech(&row);
+        if self.waiting.get(&row.seq).is_some_and(|turn| {
+            !within_turn(
+                row.created_at.as_deref(),
+                &turn.evidence[0],
+                &turn.evidence[1],
+            )
+        }) {
+            self.incomplete = true;
+            return;
+        }
         if let Some(Some(expected)) = self.missing.get(&row.seq) {
             if speech.as_ref() != Some(expected) {
                 return;
@@ -381,6 +419,7 @@ impl Coverage {
         self.missing.remove(&row.seq);
         let seen = Seen {
             message_id: row.message_id.clone(),
+            created_at: row.created_at.clone(),
             stamp,
             speech,
             delivery: Delivery::from_row(&row),
@@ -494,6 +533,14 @@ impl Coverage {
             return false;
         }
         if let Some(seq) = linked {
+            if self
+                .messages
+                .get(&seq)
+                .is_some_and(|seen| !within_turn(seen.created_at.as_deref(), &first, &last))
+            {
+                self.incomplete = true;
+                return false;
+            }
             if !self.require(seq, Some(expected)) || !self.messages.contains_key(&seq) {
                 if !self.incomplete {
                     self.waiting.entry(seq).or_insert_with(|| LinkedTurn {
@@ -503,6 +550,23 @@ impl Coverage {
                 }
                 return false;
             }
+        } else if self.gap {
+            // A missed ordinal can contain speech contradicting this completion.
+            if self.silent.len() >= WINDOW {
+                self.incomplete = true;
+            } else {
+                self.silent.insert(
+                    last.seq,
+                    (
+                        expected,
+                        LinkedTurn {
+                            event: event.clone(),
+                            evidence: [first, last],
+                        },
+                    ),
+                );
+            }
+            return false;
         }
         self.evidence(vec![first, last], handler);
         true

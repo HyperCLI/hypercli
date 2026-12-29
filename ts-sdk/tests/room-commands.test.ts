@@ -433,6 +433,8 @@ it.each([
 
 it('shares ordinals across messages and turn evidence for the exact registration', async () => {
   const { messages, roster, states, turns } = await observe([
+    { type: 'sessionSubscriptionError', requestId: 'stale', message: 'denied' },
+    { type: 'sessionSubscriptionError', sessionId: f.session, message: 'denied' },
     { type: 'roomRosterChanged', requestId: 'stale' }, { type: 'roomRosterChanged' },
     { type: 'roomSyncGap', reason: 'revoked', sessionId: f.session },
     { type: 'sessionMessage', streamSeq: 1, requestId: 'stale', message: row },
@@ -458,6 +460,8 @@ it('signals incomplete for missing or corrupt negotiated evidence and continues 
     { type: 'roomRecentActivity', event: turn, events: [admission, { ...completion, agent_id: owner.id }] },
     { type: 'roomRecentActivity', event: turn, events: [admission, { ...completion, seq: 11 }] },
     { type: 'roomRecentActivity', event: turn, events: [admission, { ...completion, attempt_id: 'other' }] },
+    { type: 'roomRecentActivity', event: turn, events: [{ ...admission, created_at: '2099-01-01T00:00:00Z' }, completion] },
+    { type: 'roomRecentActivity', event: { ...turn, createdAt: '2099-01-01T00:00:00Z' }, events },
     { type: 'roomRecentActivity', event: { ...turn, messageSeq: undefined }, events },
   ];
   const silent = { ...turn, messageSeq: null };

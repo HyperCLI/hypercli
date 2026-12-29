@@ -91,15 +91,18 @@ def _merge_message(rows, row):
     rows[row.seq] = row
 
 
-def _speech_matches(row, admission):
+def _speech_matches(row, admission, completion):
     acp = row.acp
     if not isinstance(row.message_id, str):
         return False
     try:
         identity = UUID(row.message_id)
-    except ValueError:
+        if not _instant(admission["created_at"]) <= _instant(row.created_at) <= _instant(completion["created_at"]):
+            return False
+    except (TypeError, ValueError):
         return False
     return (row.role == acp.get("role") == "assistant" and acp.get("type") == "room_message"
+            and isinstance(acp.get("body"), str) and bool(acp["body"])
             and row.participant_kind == acp.get("senderKind") == "agent"
             and row.participant_id == acp.get("authorId") == admission["agent_id"]
             and acp.get("epochId") == admission["epoch_id"] and acp.get("attemptId") == admission["attempt_id"]
@@ -281,7 +284,7 @@ class RoomSync:
 
     def verified(self, rows, link):
         if link is not None:
-            return link in self.messages and _speech_matches(self.messages[link], rows[0])
+            return link in self.messages and _speech_matches(self.messages[link], *rows)
         return not any((row.acp or {}).get("attemptId") == rows[0]["attempt_id"]
                        for row in self.messages.values())
 
@@ -349,7 +352,7 @@ class RoomSync:
                         if isinstance(event, dict) and event.get("kind") == "turn":
                             turn = self.turn(event, frame["events"])
                             rows, link = turn
-                            if not self.verified(rows, link) and event["seq"] not in self.pending_turns:
+                            if (recover or not self.verified(rows, link)) and event["seq"] not in self.pending_turns:
                                 if len(self.pending_turns) >= 100:
                                     self.turn_overflow = True
                                 else:

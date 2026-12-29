@@ -307,7 +307,8 @@ SMALL_HISTORY = lambda sid: dict(items=[room_row(sid, 4), room_row(sid, 1)], has
 
 def agent_speech(sid):
     return dict(session_id=sid, role="assistant", seq=7, message_id=SPEECH_ID, participant_kind="agent",
-                participant_id=F["agent"], acp=dict(type="room_message", role="assistant", senderKind="agent",
+                created_at=ADMITTED["created_at"], participant_id=F["agent"],
+                acp=dict(type="room_message", role="assistant", senderKind="agent", body="reply",
                 authorId=F["agent"], attemptId=ADMITTED["attempt_id"], epochId=ADMITTED["epoch_id"], messageId=SPEECH_ID))
 
 
@@ -636,12 +637,16 @@ async def test_interrupted_recovery_preserves_missing_links(monkeypatch, blocked
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["silence", "wrong_role", "recovered"])
+@pytest.mark.parametrize("case", ["silence", "gap_silence", "wrong_role", "empty", "future", "recovered"])
 async def test_turn_recovery_never_confirms_contradictory_speech(monkeypatch, case):
     sid = F["session"]
     row = agent_speech(sid)
     if case == "wrong_role":
         row["role"] = "user"
+    elif case == "empty":
+        row["acp"]["body"] = ""
+    elif case == "future":
+        row["created_at"] = "2099-01-01T00:00:00Z"
     snapshots, recent, calls = [], [], []
     done = asyncio.Event()
 
@@ -657,7 +662,8 @@ async def test_turn_recovery_never_confirms_contradictory_speech(monkeypatch, ca
             done.set()
 
     async def script(send):
-        await send("roomRecentActivity", streamSeq=1, event=dict(TURN, messageSeq=None if case == "silence" else 7),
+        await send("roomRecentActivity", streamSeq=2 if case == "gap_silence" else 1,
+                   event=dict(TURN, messageSeq=None if case.endswith("silence") else 7),
                    events=[ADMITTED, COMPLETED])
         await asyncio.wait_for(done.wait(), 3)
         await send("roomSyncGap", reason="revoked")

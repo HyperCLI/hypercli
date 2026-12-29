@@ -201,6 +201,7 @@ fn speech(seq: u64) -> Value {
     let agent = "00000000-0000-4000-8000-000000000002";
     let id = "00000000000040008000000000000008";
     json!({"session_id":"s","seq":seq,"role":"assistant","message_id":id,
+        "created_at":"2026-12-01T10:00:00Z",
         "participant_kind":"agent","participant_id":agent,
         "acp":{"type":"room_message","role":"assistant","messageId":id,"authorId":agent,
             "senderKind":"agent","body":"spoken","attemptId":"try","epochId":"epoch"}})
@@ -519,6 +520,7 @@ async fn sync_sequence_alone_cannot_cover_agent_speech() {
         ("/acp/epochId", "other"),
         ("/acp/attemptId", "other"),
         ("/acp/body", ""),
+        ("/created_at", "2099-01-01T00:00:00Z"),
         ("/message_id", "other"),
     ] {
         let mut row = speech(9);
@@ -583,6 +585,26 @@ async fn sync_racing_history_cannot_release_an_unverified_turn() {
             assert_eq!(events, [RoomRevoked]);
         }
     }
+}
+
+#[tokio::test]
+async fn gap_recovery_checks_silence_before_publishing_evidence() {
+    let (result, events) = synchronized("s", async |stream, commands| {
+        snapshot(commands, json!([])).await;
+        let mut silent = turn(None);
+        silent["streamSeq"] = json!(2);
+        send(stream, silent).await;
+        snapshot(commands, json!([speech(9)])).await;
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(300), commands.next()).await;
+    })
+    .await;
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, hypercli_sdk::SessionObserverEvent::RoomEvents(_))));
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Incomplete Room history"));
 }
 
 #[tokio::test]

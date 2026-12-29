@@ -41,6 +41,12 @@ function recentActivity(item: unknown, sync: boolean): item is RoomRecentActivit
     (reason === 'score' ? score !== null : !hold && choice === null && score === null && margin === null);
 }
 
+function activityInstant(value: string): string {
+  // Date alone discards sub-millisecond differences in Backend timestamps.
+  const fraction = value.match(/\.(\d+)/)?.[1].replace(/0+$/, '') ?? '';
+  return new Date(value).toISOString().slice(0, 19) + '.' + fraction;
+}
+
 function turnEvidence(rows: unknown, turn: Extract<RoomRecentActivity, { kind: 'turn' }>): rows is RoomEvent[] {
   if (!Array.isArray(rows) || rows.length !== 2) return false;
   try {
@@ -48,9 +54,11 @@ function turnEvidence(rows: unknown, turn: Extract<RoomRecentActivity, { kind: '
     return start.type === 'room_turn_admitted' && end.type === 'room_turn_completed' &&
       start.seq < end.seq && end.seq === turn.seq &&
       start.agent_id === turn.agentId && end.agent_id === turn.agentId &&
-      !!start.attempt_id && start.attempt_id === end.attempt_id &&
-      !!start.epoch_id && start.epoch_id === end.epoch_id &&
+      !!start.attempt_id?.trim() && start.attempt_id === end.attempt_id &&
+      !!start.epoch_id?.trim() && start.epoch_id === end.epoch_id &&
       validActivityTimestamp(start.created_at) && validActivityTimestamp(end.created_at) &&
+      activityInstant(start.created_at) <= activityInstant(end.created_at) &&
+      activityInstant(end.created_at) === activityInstant(turn.createdAt) &&
       (turn.messageSeq === null || (turn.messageSeq !== undefined && start.seq < turn.messageSeq && turn.messageSeq < end.seq));
   } catch {
     return false;
@@ -183,6 +191,9 @@ export async function subscribeSession(
             return;
           }
           if (frame.type === 'sessionSubscriptionError') {
+            if (options.onRoomSync && typeof frame.requestId === 'string' && frame.requestId &&
+                typeof frame.sessionId === 'string' && frame.sessionId &&
+                (frame.requestId !== requestId || frame.sessionId !== sessionId)) return;
             if (frame.requestId !== requestId || frame.sessionId !== sessionId) throw new Error('Uncorrelated session subscription error');
             throw new Error(typeof frame.message === 'string' ? frame.message : 'Session subscription rejected');
           }
