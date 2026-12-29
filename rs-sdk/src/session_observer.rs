@@ -271,7 +271,6 @@ where
     let mut coverage = crate::room_sync::Coverage::default();
     coverage.dirty = sync;
     let mut recovery = None;
-    let mut required = Default::default();
     let rooms = sessions.client.rooms();
     let revoke = |handler: &mut F| {
         if let Some(tx) = &goals {
@@ -296,10 +295,9 @@ where
     let mut goal_pushed = false;
     loop {
         if coverage.dirty && recovery.is_none() {
-            required = coverage.begin_recovery();
             recovery = Some(Box::pin(tokio::time::timeout(
                 sessions.client.request_timeout,
-                crate::room_sync::recover(rooms, session_id),
+                crate::room_sync::recover(rooms, session_id, coverage.begin_recovery()?),
             )));
         }
         let message = tokio::select! {
@@ -314,14 +312,7 @@ where
             result = async { recovery.as_mut().unwrap().await }, if recovery.is_some() => {
                 recovery = None;
                 match result.map_err(|_| HyperCliError::Transport("Room recovery timed out".into()))? {
-                    Ok((rows, events)) => {
-                        coverage.verify(&required, &rows)?;
-                        required.clear();
-                        for row in rows.into_values() {
-                            coverage.message(row, &mut handler);
-                        }
-                        coverage.evidence(events, &mut handler);
-                    }
+                    Ok(recovered) => coverage.apply(recovered, &mut handler)?,
                     Err(e) => {
                         if matches!(e.status().map(|s| s.as_u16()), Some(401 | 403 | 404)) {
                             revoke(&mut handler);

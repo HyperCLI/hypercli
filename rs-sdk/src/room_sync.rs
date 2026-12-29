@@ -4,7 +4,7 @@ use crate::{
     SessionMessage, SessionMessagesOptions, SessionObserverEvent, SessionObserverOptions,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tokio::sync::{mpsc, watch};
 
 /// Opt-ins for a Room subscription. Send a refresh on focus or manual reload.
@@ -19,8 +19,10 @@ pub struct RoomObserverOptions {
 impl RoomsClient<'_> {
     /// One caller-owned registration. Merge updates by child and sequence. Clear
     /// all protected data on `RoomRevoked`, including buffered recent activity.
-    /// Each recovery must finish within the client request timeout and 256
-    /// pages of 200 messages. Incomplete recovery returns an error.
+    /// Recovery reads back to a confirmed overlap and any required links,
+    /// within the client request timeout and 256 pages of 200 messages.
+    /// The newest 2,048 messages retain projection versions. Incomplete
+    /// recovery returns an error rather than retiring unconfirmed rows.
     pub async fn subscribe_session<F>(
         &self,
         session_id: &str,
@@ -37,13 +39,63 @@ impl RoomsClient<'_> {
     }
 }
 
+// Reserve half the window for live delivery during a checkpoint read.
+const WINDOW: usize = 2048;
+
+// Only a committed agent Room message can satisfy a speaking completion.
+// Keep its correlation fields, never its body or reaction projection.
+#[derive(Clone, PartialEq)]
+struct Speech {
+    agent: String,
+    attempt: String,
+    epoch: String,
+}
+
+fn speech(row: &SessionMessage) -> Option<Speech> {
+    let frame = &row.acp;
+    let author = row.participant_id.as_deref()?;
+    let id = row.message_id.as_deref()?;
+    if row.role != "assistant"
+        || row.participant_kind.as_deref() != Some("agent")
+        || frame["type"] != "room_message"
+        || frame["role"] != "assistant"
+        || frame["senderKind"] != "agent"
+        || frame["authorId"] != author
+        || id.is_empty()
+        || frame["messageId"] != id
+        || frame["body"].as_str()?.is_empty()
+    {
+        return None;
+    }
+    Some(Speech {
+        agent: author.to_owned(),
+        attempt: frame["attemptId"].as_str()?.to_owned(),
+        epoch: frame["epochId"].as_str()?.to_owned(),
+    })
+}
+
+struct Seen {
+    stamp: Option<String>,
+    speech: Option<Speech>,
+}
+
+// None requires a visible predecessor; Some requires this exact turn.
+type Links = HashMap<u64, Option<Speech>>;
+
 #[derive(Default)]
 pub(crate) struct Coverage {
     ordinal: u64,
-    // Keep only the projection version, never a second copy of reaction state.
-    messages: HashMap<u64, Option<String>>,
-    missing: HashSet<u64>,
-    events: HashSet<u64>,
+    messages: BTreeMap<u64, Seen>,
+    missing: Links,
+    events: BTreeSet<u64>,
+    // Only successful history reads establish a checkpoint. Live rows
+    // beyond it can have holes, even with consecutive delivery ordinals.
+    checkpoint: u64,
+    event_checkpoint: u64,
+    retired_message: u64,
+    retired_event: u64,
+    unconfirmed: usize,
+    incomplete: bool,
     pub dirty: bool,
 }
 impl Coverage {
@@ -52,11 +104,11 @@ impl Coverage {
             self.dirty = true;
             return false;
         };
-        if self.ordinal.checked_add(1) != Some(n) {
-            self.dirty = true;
-        }
         if n <= self.ordinal {
             return false;
+        }
+        if self.ordinal.checked_add(1) != Some(n) {
+            self.dirty = true;
         }
         self.ordinal = n;
         true
@@ -72,41 +124,128 @@ impl Coverage {
             self.dirty = true;
             return false;
         };
-        if !self.messages.contains_key(&seq) {
-            self.missing.insert(seq);
-            self.dirty = true;
+        self.require(seq, None)
+    }
+    fn require(&mut self, seq: u64, expected: Option<Speech>) -> bool {
+        let cached = self.messages.get(&seq);
+        if cached.is_some_and(|seen| expected.is_none() || seen.speech == expected) {
+            return true;
         }
-        true
+        self.dirty = true;
+        if self.missing.len() >= WINDOW && !self.missing.contains_key(&seq) {
+            self.incomplete = true;
+            return false;
+        }
+        let pending = self.missing.entry(seq).or_default();
+        if expected.is_some() {
+            if pending.is_some() && *pending != expected {
+                self.incomplete = true;
+                return false;
+            }
+            *pending = expected;
+        }
+        cached.is_none()
     }
-    pub fn begin_recovery(&mut self) -> HashSet<u64> {
+    pub fn begin_recovery(&mut self) -> Result<Recovery, HyperCliError> {
+        if self.incomplete {
+            return Err(incomplete());
+        }
         self.dirty = false;
-        std::mem::take(&mut self.missing)
+        Ok(Recovery {
+            checkpoint: self.checkpoint,
+            required: self.missing.clone(),
+        })
     }
-    pub fn verify(
-        &self,
-        required: &HashSet<u64>,
-        rows: &BTreeMap<u64, SessionMessage>,
+    pub fn apply(
+        &mut self,
+        recovered: Recovered,
+        handler: &mut impl FnMut(SessionObserverEvent),
     ) -> Result<(), HyperCliError> {
+        let Recovered {
+            required,
+            rows,
+            mut events,
+        } = recovered;
         // A link arriving after this pass began belongs to the next pass.
-        if required
-            .iter()
-            .any(|seq| !self.messages.contains_key(seq) && !rows.contains_key(seq))
+        if self.incomplete
+            || required.iter().any(|(seq, expected)| {
+                let live = self.messages.get(seq);
+                let read = rows.get(seq);
+                (live.is_none() && read.is_none())
+                    || expected.as_ref().is_some_and(|turn| {
+                        live.is_some_and(|seen| seen.speech.as_ref() != Some(turn))
+                            || read.is_some_and(|row| speech(row).as_ref() != Some(turn))
+                    })
+            })
         {
             return Err(incomplete());
         }
+        if let Some((&seq, _)) = rows.last_key_value() {
+            self.checkpoint = self.checkpoint.max(seq);
+        }
+        events.sort_unstable_by_key(|row| row.seq);
+        if let Some(last) = events.last() {
+            self.event_checkpoint = self.event_checkpoint.max(last.seq);
+        }
+        self.unconfirmed = self
+            .messages
+            .keys()
+            .rev()
+            .take_while(|&&n| n > self.checkpoint)
+            .count()
+            + self
+                .events
+                .iter()
+                .rev()
+                .take_while(|&&n| n > self.event_checkpoint)
+                .count();
+        for row in rows.into_values() {
+            self.message(row, handler);
+        }
+        self.evidence(events, handler);
         Ok(())
     }
+    fn note_live(&mut self) {
+        self.unconfirmed += 1;
+        if self.unconfirmed >= WINDOW / 2 {
+            self.dirty = true;
+        }
+    }
     pub fn message(&mut self, row: SessionMessage, handler: &mut impl FnMut(SessionObserverEvent)) {
+        let speech = speech(&row);
+        if let Some(Some(expected)) = self.missing.get(&row.seq) {
+            if speech.as_ref() != Some(expected) {
+                return;
+            }
+        }
+        self.missing.remove(&row.seq);
+        if row.seq <= self.retired_message {
+            return;
+        }
         let stamp = version(&row);
         if self
             .messages
             .get(&row.seq)
-            .is_some_and(|seen| seen.as_deref() >= stamp)
+            .is_some_and(|seen| seen.stamp.as_deref() >= stamp)
         {
             return;
         }
-        self.missing.remove(&row.seq);
-        self.messages.insert(row.seq, stamp.map(str::to_owned));
+        let seen = Seen {
+            stamp: stamp.map(str::to_owned),
+            speech,
+        };
+        if self.messages.insert(row.seq, seen).is_none() && row.seq > self.checkpoint {
+            self.note_live();
+        }
+        if self.messages.len() > WINDOW {
+            let (seq, _) = self.messages.pop_first().unwrap();
+            if seq > self.checkpoint {
+                self.incomplete = true;
+                self.dirty = true;
+                return;
+            }
+            self.retired_message = seq;
+        }
         handler(SessionObserverEvent::Message(Box::new(row)))
     }
     pub fn evidence(
@@ -114,10 +253,25 @@ impl Coverage {
         rows: Vec<RoomEvent>,
         handler: &mut impl FnMut(SessionObserverEvent),
     ) {
-        let fresh: Vec<_> = rows
-            .into_iter()
-            .filter(|row| self.events.insert(row.seq))
-            .collect();
+        let mut fresh = Vec::new();
+        for row in rows {
+            if row.seq <= self.retired_event || !self.events.insert(row.seq) {
+                continue;
+            }
+            if row.seq > self.event_checkpoint {
+                self.note_live();
+            }
+            if self.events.len() > WINDOW {
+                let seq = self.events.pop_first().unwrap();
+                if seq > self.event_checkpoint {
+                    self.incomplete = true;
+                    self.dirty = true;
+                    return;
+                }
+                self.retired_event = seq;
+            }
+            fresh.push(row);
+        }
         if !fresh.is_empty() {
             handler(SessionObserverEvent::RoomEvents(fresh))
         }
@@ -133,16 +287,27 @@ impl Coverage {
             self.dirty = true;
             return false;
         };
+        let completed = chrono::DateTime::parse_from_rfc3339(&last.created_at).ok();
+        let observed = event["createdAt"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+        let (Some(agent), Some(attempt), Some(epoch)) =
+            (&last.agent_id, &last.attempt_id, &last.epoch_id)
+        else {
+            self.dirty = true;
+            return false;
+        };
         if first.event_type != RoomEventType::RoomTurnAdmitted
             || last.event_type != RoomEventType::RoomTurnCompleted
             || first.seq == 0
             || first.seq >= last.seq
             || last.seq != event["seq"]
             || chrono::DateTime::parse_from_rfc3339(&first.created_at).is_err()
-            || chrono::DateTime::parse_from_rfc3339(&last.created_at).is_err()
-            || [&first.attempt_id, &first.epoch_id, &first.agent_id]
+            || completed.is_none()
+            || completed != observed
+            || [agent, attempt, epoch]
                 .iter()
-                .any(|id| id.as_deref().is_none_or(|s| s.trim().is_empty()))
+                .any(|id| id.trim().is_empty())
             || first.attempt_id != last.attempt_id
             || first.epoch_id != last.epoch_id
             || first.agent_id != last.agent_id
@@ -154,7 +319,16 @@ impl Coverage {
             self.dirty = true;
             return false;
         }
-        self.link(event.get("messageSeq"), last.seq);
+        if let Some(seq) = event["messageSeq"].as_u64() {
+            let expected = Speech {
+                agent: agent.clone(),
+                attempt: attempt.clone(),
+                epoch: epoch.clone(),
+            };
+            if !self.require(seq, Some(expected)) {
+                return false;
+            }
+        }
         self.evidence(vec![first, last], handler);
         true
     }
@@ -171,12 +345,28 @@ fn version(row: &SessionMessage) -> Option<&str> {
 fn incomplete() -> HyperCliError {
     HyperCliError::InvalidResponse("Incomplete Room history".into())
 }
+
+pub(crate) struct Recovery {
+    checkpoint: u64,
+    required: Links,
+}
+
+pub(crate) struct Recovered {
+    required: Links,
+    rows: BTreeMap<u64, SessionMessage>,
+    events: Vec<RoomEvent>,
+}
+
 /// A temporary page merge. The observer keeps consuming live frames while
 /// this runs, so a revocation can discard the entire in-flight result.
 pub(crate) async fn recover(
     rooms: RoomsClient<'_>,
     id: &str,
-) -> Result<(BTreeMap<u64, SessionMessage>, Vec<RoomEvent>), HyperCliError> {
+    Recovery {
+        checkpoint,
+        required,
+    }: Recovery,
+) -> Result<Recovered, HyperCliError> {
     // Distinct opaque cursors alone do not prove progress.
     const MAX_PAGES: usize = 256;
     const PAGE_SIZE: u32 = 200;
@@ -206,7 +396,9 @@ pub(crate) async fn recover(
                 rows.insert(row.seq, row);
             }
         }
-        if !page.has_more {
+        if !page.has_more
+            || (rows.contains_key(&checkpoint) && required.keys().all(|n| rows.contains_key(n)))
+        {
             break;
         }
         if rows.len() == previous_len || cursors.len() + 1 >= MAX_PAGES {
@@ -224,5 +416,78 @@ pub(crate) async fn recover(
         }
         crate::SessionOperationError::Client(e) => e,
     })?;
-    Ok((rows, events))
+    Ok(Recovered {
+        required,
+        rows,
+        events,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn duplicate_and_stale_ordinals_do_not_request_recovery() {
+        let mut coverage = Coverage::default();
+        assert!(coverage.advance(Some(1)));
+        assert!(coverage.advance(Some(2)));
+        assert!(!coverage.advance(Some(2)));
+        assert!(!coverage.advance(Some(1)));
+        assert!(!coverage.dirty);
+        assert!(coverage.advance(Some(4)));
+        assert!(coverage.dirty);
+    }
+
+    #[test]
+    fn long_registration_bounds_coverage_without_replaying_old_rows() {
+        let mut coverage = Coverage::default();
+        let mut row: SessionMessage = serde_json::from_value(json!({
+            "session_id":"s","seq":1,"role":"user","acp":{}
+        }))
+        .unwrap();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/session-operations.json"))
+                .unwrap();
+        let mut event: RoomEvent = serde_json::from_value(fixture["events"][2].clone()).unwrap();
+        let mut count = 0;
+        for seq in 1..=10000 {
+            row.seq = seq;
+            event.seq = seq;
+            coverage.message(row.clone(), &mut |_| count += 1);
+            coverage.evidence(vec![event.clone()], &mut |_| count += 1);
+            if coverage.dirty {
+                let pass = coverage.begin_recovery().unwrap();
+                coverage
+                    .apply(
+                        Recovered {
+                            required: pass.required,
+                            rows: BTreeMap::from([(seq, row.clone())]),
+                            events: vec![event.clone()],
+                        },
+                        &mut |_| panic!("replayed live row"),
+                    )
+                    .unwrap();
+            }
+        }
+        assert_eq!(count, 20000);
+        assert!(coverage.messages.len() <= 2048);
+        assert!(coverage.events.len() <= 2048);
+        row.seq = 1;
+        event.seq = 1;
+        coverage.message(row, &mut |_| panic!("replayed retired message"));
+        coverage.evidence(vec![event], &mut |_| panic!("replayed retired evidence"));
+    }
+
+    #[test]
+    fn unresolved_links_are_never_evicted_to_make_room() {
+        let mut coverage = Coverage::default();
+        for n in 1..=WINDOW as u64 {
+            assert!(coverage.require(n, None));
+        }
+        assert!(!coverage.require(WINDOW as u64 + 1, None));
+        assert_eq!(coverage.missing.len(), WINDOW);
+        assert!(coverage.begin_recovery().is_err());
+    }
 }
