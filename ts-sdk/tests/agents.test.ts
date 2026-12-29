@@ -680,6 +680,8 @@ describe('Agents SDK', () => {
           { type: 'roomInvitationsChanged' },
           { type: 'roomAccessChanged', session_id: 'unexpected' },
           { type: 'roomAccessChanged' },
+          { type: 'roomCatalogChanged', room_id: 'unexpected' },
+          { type: 'roomCatalogChanged' },
           { type: 'roomCreated', room_id: 'parent', session_id: 'child', title: 'Web research' },
           { type: 'roomSessionTitleChanged', room_id: 'parent', session_id: 'child', title: 'not on the wire' },
           { type: 'roomSessionTitleChanged', room_id: 'parent' },
@@ -698,13 +700,14 @@ describe('Agents SDK', () => {
 
     await deployments.subscribe(event => {
       received.push(event);
-      if (received.length === 5) controller.abort();
+      if (received.length === 6) controller.abort();
     }, { signal: controller.signal });
 
     expect(received).toEqual([
       { type: 'roomCreated', room_id: 'empty-parent', title: 'Empty' },
       { type: 'roomInvitationsChanged' },
       { type: 'roomAccessChanged' },
+      { type: 'roomCatalogChanged' },
       { type: 'roomCreated', room_id: 'parent', session_id: 'child', title: 'Web research' },
       { type: 'roomSessionTitleChanged', room_id: 'parent', session_id: 'child' },
     ]);

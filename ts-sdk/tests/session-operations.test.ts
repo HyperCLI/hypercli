@@ -8,7 +8,14 @@ import f from '../../rs-sdk/tests/fixtures/session-operations.json';
 
 const { session: s, agent: a, room: r } = f;
 const base = 'https://gateway.invalid/agents';
-const api = new SessionsAPI(new HTTPClient(base, 'fixture'));
+function httpAdapter(url: string) {
+  const http = new HTTPClient(url, 'fixture');
+  return new SessionsAPI({
+    get: http.get.bind(http), post: http.post.bind(http),
+    delete: http.delete.bind(http), postAccepted: http.postAccepted.bind(http),
+  });
+}
+const api = httpAdapter(base);
 afterEach(() => vi.unstubAllGlobals());
 
 it('maps the authenticated session and parent contracts', async () => {
@@ -117,7 +124,7 @@ it('never replays bodyless writes on Node 421, redirect or disconnect', async ()
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
-    const client = new SessionsAPI(new HTTPClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`, 'fixture'));
+    const client = httpAdapter(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`);
     for (status of [421, 307, 308, 0]) {
       for (const run of [() => client.requestSessionImport(s), () => client.resubmitSessionMessage(s, 7), () => client.deleteRoom(r)]) {
         hits = 0;

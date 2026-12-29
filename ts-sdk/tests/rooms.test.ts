@@ -3,6 +3,12 @@ import { readFileSync } from 'node:fs';
 import { SessionsAPI, type RoomUpdateOptions } from '../src/sessions.js';
 import { HTTPClient } from '../src/http.js';
 
+// Keep coverage for explicitly injected HTTP-only adapters. Authenticated SDK
+// clients exercise the product socket in room-commands.test.ts.
+function adapter(http: HTTPClient) {
+  return new SessionsAPI({ get: http.get.bind(http), post: http.post.bind(http), postRaw: http.postRaw.bind(http) });
+}
+
 const ROOM_ID = '2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31';
 const AGENT_A = '3f6c9a20-1b4d-4e5f-8a7c-2d0e9f1b3a45';
 const AGENT_B = '8d1f2b34-56a7-48b9-9c01-d23e4f5a6b7c';
@@ -279,7 +285,7 @@ describe('explicit room creation and readback', () => {
     const receipt = {token_limit:null,agent_turn_limit:null,id: OWNER_ID, session_id: ROOM_ID, title: "Build triage", purpose:"Investigate CI failures.", rules:[], style:"", status:"live", created_at:"2026-11-12T10:00:00Z"};
     const fetch = vi.fn(async () => new Response(JSON.stringify(receipt), { status: 201 }));
     vi.stubGlobal('fetch', fetch);
-    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'caller-key'));
+    const api = adapter(new HTTPClient('https://example.test/agents', 'caller-key'));
     const room = await api.createRoom([AGENT_A, AGENT_B], {
       title: 'Build triage', purpose: 'Investigate CI failures.',
       style: 'Concise technical discussion.', rules: ['Respond with new information only.'],
@@ -361,7 +367,7 @@ describe('room read and owner updates', () => {
   it('reads one room over GET with the exact path', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({id:OWNER_ID,title:'parent',purpose:'',style:'',rules:[],status:'live',created_at:'2026-11-01T00:00:00Z',agent_turn_limit:0,token_limit:null}), { status: 200 }));
     vi.stubGlobal('fetch', fetch);
-    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'caller-key'));
+    const api = adapter(new HTTPClient('https://example.test/agents', 'caller-key'));
     const room = await api.getRoom('room/odd id?#%');
     expect(fetch).toHaveBeenCalledExactlyOnceWith('https://example.test/agents/rooms/room%2Fodd%20id%3F%23%25', {
       method: 'GET', headers: { Authorization: 'Bearer caller-key', 'Content-Type': 'application/json' },
@@ -547,7 +553,7 @@ describe('room read and owner updates', () => {
   });
 
   it('encodes odd room ids on the participants route', async () => {
-    const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow()) };
+    const http = { get: vi.fn(), post: vi.fn().mockResolvedValue(roomRow({ id: 'room/odd id?#%', session_id: 'room/odd id?#%' })) };
     await new SessionsAPI(http).addParticipant('room/odd id?#%', USER_B);
     expect(http.post).toHaveBeenCalledWith(
       '/sessions/room%2Fodd%20id%3F%23%25/room/participants', { user_id: USER_B },
@@ -587,7 +593,7 @@ describe('canonical room messages', () => {
     const fetch = vi.fn(() => new Promise<Response>(resolve => { respond = resolve; }));
     vi.stubGlobal('fetch', fetch);
     try {
-      const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'caller-key'));
+      const api = adapter(new HTTPClient('https://example.test/agents', 'caller-key'));
       const options = { messageId: AGENT_A };
       const pending = api.createRoomMessage(ROOM_ID, 'hello', options);
       expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
@@ -807,7 +813,7 @@ it.each([
   const fetch = vi.fn().mockRejectedValue(reset);
   vi.stubGlobal('fetch', fetch);
   try {
-    const api = new SessionsAPI(new HTTPClient('https://example.test/agents', 'test'));
+    const api = adapter(new HTTPClient('https://example.test/agents', 'test'));
     await expect(add(api)).rejects.toBe(reset);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://example.test/agents/sessions/${ROOM_ID}/room/participants`,
@@ -830,7 +836,7 @@ it.each([
     throw reset;
   });
   try {
-    await expect(create(new SessionsAPI(new HTTPClient('https://example.test/agents', 'test'))))
+    await expect(create(adapter(new HTTPClient('https://example.test/agents', 'test'))))
       .rejects.toMatchObject({ message: expect.stringContaining('Outcome unknown'), cause: reset });
     expect(committed).toEqual([`POST https://example.test/agents${path}`]);
   } finally { vi.unstubAllGlobals(); }
@@ -855,7 +861,7 @@ it.each([307,308])('does not follow HTTP %i for a room write', async status => {
     const http=new HTTPClient(`http://127.0.0.1:${port}`,'test');
     await http.post('/control',{});
     expect(received.splice(0)).toEqual(['POST /control','POST /replayed']);
-    const api=new SessionsAPI(http);
+    const api=adapter(http);
     for(const send of [()=>api.createRoom(),()=>api.createRoomSession(OWNER_ID,[AGENT_A]),
       ()=>api.createRoomMessage(ROOM_ID,'body'),()=>api.uploadRoomAttachment(ROOM_ID,new Uint8Array([1]),'file','text/plain')]) {
       await expect(send()).rejects.toThrow('Outcome unknown');

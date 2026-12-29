@@ -1,4 +1,5 @@
 import { sessionGoalFromWire } from './session-goal.js';
+import { checkedEvent, type RoomEvent } from './room-events.js';
 import type { SessionSnapshot } from './acp.js';
 import type { RoomRecentActivity, SessionSubscribeOptions } from './sessions.js';
 
@@ -13,7 +14,7 @@ export function validActivityTimestamp(value: unknown): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === wallTime;
 }
 
-function recentActivity(item: unknown): item is RoomRecentActivity {
+function recentActivity(item: unknown, sync: boolean): item is RoomRecentActivity {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
   const { kind, seq, agentId, createdAt, mode, choice, score, margin, reason, hold, firstMessageArmed, disposition } =
     item as Record<string, unknown>;
@@ -25,7 +26,12 @@ function recentActivity(item: unknown): item is RoomRecentActivity {
       typeof status === 'string' && ['in_progress', 'completed', 'failed', 'cancelled'].includes(status);
   }
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return false;
-  if (kind === 'turn') return Object.keys(item).length === 4;
+  if (kind === 'turn') {
+    if (!sync) return Object.keys(item).length === 4;
+    const { messageSeq } = item as Record<string, unknown>;
+    return Object.keys(item).length === 5 && (messageSeq === null ||
+      typeof messageSeq === 'number' && Number.isSafeInteger(messageSeq) && messageSeq > 0);
+  }
   return kind === 'decision' && Object.keys(item).length === 12 &&
     (mode === 'enforce' || mode === 'shadow') && typeof hold === 'boolean' && typeof firstMessageArmed === 'boolean' &&
     disposition === (mode === 'enforce' && hold && !firstMessageArmed ? 'held' : 'proceed') &&
@@ -35,11 +41,27 @@ function recentActivity(item: unknown): item is RoomRecentActivity {
     (reason === 'score' ? score !== null : !hold && choice === null && score === null && margin === null);
 }
 
+function turnEvidence(rows: unknown, turn: Extract<RoomRecentActivity, { kind: 'turn' }>): rows is RoomEvent[] {
+  if (!Array.isArray(rows) || rows.length !== 2) return false;
+  try {
+    const [start, end] = rows.map(checkedEvent);
+    return start.type === 'room_turn_admitted' && end.type === 'room_turn_completed' &&
+      start.seq < end.seq && end.seq === turn.seq &&
+      start.agent_id === turn.agentId && end.agent_id === turn.agentId &&
+      !!start.attempt_id && start.attempt_id === end.attempt_id &&
+      !!start.epoch_id && start.epoch_id === end.epoch_id &&
+      validActivityTimestamp(start.created_at) && validActivityTimestamp(end.created_at) &&
+      (turn.messageSeq === null || (turn.messageSeq !== undefined && start.seq < turn.messageSeq && turn.messageSeq < end.seq));
+  } catch {
+    return false;
+  }
+}
+
 const snapshotFingerprint = (value: unknown): value is string | null => value === null ||
   typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 
 /** Shared socket selection for independent product observer connections. */
-export async function observerSocket() {
+export async function observerSocket(): Promise<typeof WebSocket> {
   let Socket = globalThis.WebSocket;
   if (!Socket || Function.prototype.toString.call(Socket).startsWith('class _WebSocket')) {
     // Keep the browser entry free of Node dependencies, as with voice sockets.
@@ -49,11 +71,21 @@ export async function observerSocket() {
   return Socket;
 }
 
+/** Node exposes rejected HTTP upgrades. Browsers only expose an opaque network close. */
+export function onRejectedUpgrade(ws: WebSocket, handler: (status: number) => void) {
+  (ws as WebSocket & { on?: (name: string, handler: (request: unknown, response: {
+    statusCode: number; resume(): void;
+  }) => void) => void }).on?.('unexpected-response', (_request, response) => {
+    response.resume();
+    handler(response.statusCode);
+  });
+}
+
 /** Dedicated product observer transport. Protocol/application failures are terminal. */
 export async function subscribeSession(
   url: URL,
   sessionId: string,
-  handler: (frame: Record<string, unknown>) => void | Promise<void>,
+  handler: (frame: Record<string, unknown>, sync: boolean) => void | Promise<void>,
   options: SessionSubscribeOptions,
 ): Promise<void> {
   const Socket = await observerSocket();
@@ -72,27 +104,36 @@ export async function subscribeSession(
       let recentEnabled = false;
       let goalsEnabled = false;
       let permissionsEnabled = false;
+      let sync = false;
+      let revoked = false;
+      let lastOrdinal = 0;
       let expiry: ReturnType<typeof setTimeout> | undefined;
       let processing = Promise.resolve();
+      const clearHints = () => {
+        clearTimeout(expiry);
+        const callbacks = [
+          recentEnabled && (() => options.onRoomRecentActivity?.(null)),
+          permissionsEnabled && (() => options.onRoomPermission?.(null)),
+          activityEnabled && (() => options.onTypingChannel?.(null)),
+          activityEnabled && (() => options.onRoomActivity?.([])),
+        ];
+        recentEnabled = permissionsEnabled = activityEnabled = false;
+        let error: unknown;
+        for (const clear of callbacks) {
+          try { if (clear) clear(); } catch (e) { error ??= e; }
+        }
+        if (error) throw error;
+      };
       const finish = (error?: unknown) => {
         if (finished) return;
         finished = true;
-        clearTimeout(expiry);
         clearTimeout(timer);
         options.signal?.removeEventListener('abort', abort);
         if (ws.readyState < 2) ws.close();
-        if (recentEnabled) {
-          try { options.onRoomRecentActivity?.(null); } catch (e) { error ??= e; }
+        if (sync && !revoked) {
+          try { options.onRoomSync?.('disconnected'); } catch (e) { error ??= e; }
         }
-        if (permissionsEnabled) {
-          try { options.onRoomPermission?.(null); } catch (e) { error ??= e; }
-        }
-        if (activityEnabled) {
-          try {
-            options.onTypingChannel?.(null);
-            options.onRoomActivity?.([]);
-          } catch (e) { error ??= e; }
-        }
+        try { clearHints(); } catch (e) { error ??= e; }
         if (error && !options.signal?.aborted) reject(error);
         else resolve();
       };
@@ -110,26 +151,29 @@ export async function subscribeSession(
         timer = setTimeout(() => finish(new Error('Session subscription acknowledgement timed out')), 10_000);
       });
       options.signal?.addEventListener('abort', abort, { once: true });
-      // Node exposes rejected HTTP upgrades; browsers only expose an opaque
-      // network close, which follows the ordinary reconnect policy.
-      (ws as WebSocket & { on?: (name: string, handler: (request: unknown, response: {
-        statusCode: number; resume(): void;
-      }) => void) => void }).on?.('unexpected-response', (_request, response) => {
-        response.resume();
-        finish([401, 403].includes(response.statusCode)
-          ? new Error(`Session observer authorization failed (${response.statusCode})`) : undefined);
+      onRejectedUpgrade(ws, status => {
+        finish([401, 403].includes(status)
+          ? new Error(`Session observer authorization failed (${status})`) : undefined);
       });
       ws.addEventListener('message', (event) => {
         processing = processing.then(async () => {
           if (finished || options.signal?.aborted) return;
           const text = typeof event.data === 'string' ? event.data :
             event.data instanceof Blob ? await event.data.text() : String(event.data);
-          const frame = JSON.parse(text) as Record<string, unknown>;
-          if (!frame || typeof frame !== 'object') throw new Error('Invalid session observer frame');
+          let frame: Record<string, unknown>;
+          try {
+            frame = JSON.parse(text);
+            if (!frame || typeof frame !== 'object' || Array.isArray(frame)) throw new Error('Invalid session observer frame');
+          } catch (error) {
+            if (!sync) throw error;
+            if (!revoked) options.onRoomSync?.('incomplete');
+            return;
+          }
           if (!ready) {
             if (frame.type !== 'ready') throw new Error('Session observer did not send ready');
             ready = true;
             ws.send(JSON.stringify({ type: 'sessionSubscribe', requestId, sessionId,
+              ...(options.onRoomSync && { roomSync: 1 }),
               ...(options.onGoal && { sessionGoal: true }),
               ...(options.onRoomRecentActivity && { roomRecentActivity: true }),
               ...(options.onRoomPermission && { roomPermissions: true }), ...(wantsActivity && { roomActivity: true }) }));
@@ -145,12 +189,14 @@ export async function subscribeSession(
             }
             subscribed = true;
             clearTimeout(timer);
+            sync = !!options.onRoomSync && frame.roomSync === 1;
+            options.onRoomSync?.(sync ? 'ready' : 'legacy');
             permissionsEnabled = !!options.onRoomPermission && frame.roomPermissions === true;
             goalsEnabled = !!options.onGoal && frame.sessionGoal === true;
             recentEnabled = !!options.onRoomRecentActivity && frame.roomRecentActivity === true;
             activityEnabled = wantsActivity && frame.roomActivity === true;
             if (activityEnabled) options.onTypingChannel?.(active => {
-              if (!finished && ws.readyState === 1) {
+              if (!finished && !revoked && ws.readyState === 1) {
                 // The transport can close between the ready check and this
                 // best-effort write. Never fail the caller's canonical send.
                 try { ws.send(JSON.stringify({ type: 'roomTyping', sessionId, requestId, active })); } catch { /* expires */ }
@@ -158,6 +204,36 @@ export async function subscribeSession(
             });
             await options.onReady?.();
             return;
+          }
+          if (revoked) return;
+          const invalidation = frame.type === 'roomRosterChanged' || frame.type === 'roomSyncGap';
+          if (invalidation && !sync) return;
+          if (frame.type === 'roomRecentActivity' && !recentEnabled) return;
+          if (sync && (invalidation || frame.type === 'sessionMessage' || frame.type === 'roomRecentActivity')) {
+            if (typeof frame.sessionId !== 'string' || !frame.sessionId || typeof frame.requestId !== 'string' || !frame.requestId) {
+              options.onRoomSync?.('incomplete');
+              return;
+            }
+            if (frame.sessionId !== sessionId || frame.requestId !== requestId) return;
+            if (frame.type === 'roomRosterChanged') {
+              if (Object.keys(frame).length === 3) options.onRoomRosterChanged?.();
+              else options.onRoomSync?.('incomplete');
+              return;
+            }
+            if (frame.type === 'roomSyncGap') {
+              revoked = frame.reason === 'revoked';
+              options.onRoomSync?.(revoked ? 'revoked' : 'incomplete');
+              if (revoked) clearHints();
+              return;
+            }
+            const ordinal = frame.streamSeq;
+            if (typeof ordinal !== 'number' || !Number.isSafeInteger(ordinal) || ordinal < 1) {
+              options.onRoomSync?.('incomplete');
+              return;
+            }
+            if (ordinal <= lastOrdinal) return;
+            if (ordinal !== lastOrdinal + 1) options.onRoomSync?.('incomplete');
+            lastOrdinal = ordinal;
           }
           if (frame.type === 'roomPermissionRequest' || frame.type === 'roomPermissionWithdrawn') {
             const { type, permissionId, agentId, toolCallId, title, options: choices } = frame;
@@ -170,7 +246,7 @@ export async function subscribeSession(
                 typeof o.kind === 'string' && typeof o.optionId === 'string')) {
               options.onRoomPermission?.({ type, permissionId, agentId, toolCallId, title, child: frame.child === true,
                 options: choices, respond(optionId) {
-                  if (!finished && ws.readyState === 1) {
+                  if (!finished && !revoked && ws.readyState === 1) {
                     ws.send(JSON.stringify({ type: 'roomPermissionResponse', requestId, sessionId, permissionId, optionId }));
                   }
                 } });
@@ -182,9 +258,14 @@ export async function subscribeSession(
             return;
           }
           if (frame.type === 'roomRecentActivity') {
-            if (recentEnabled && frame.sessionId === sessionId && frame.requestId === requestId && recentActivity(frame.event)) {
-              options.onRoomRecentActivity?.(frame.event);
-            }
+            if (frame.sessionId !== sessionId || frame.requestId !== requestId) return;
+            const event = frame.event;
+            if (!recentActivity(event, sync)) {
+              if (sync) options.onRoomSync?.('incomplete');
+            } else if (sync && event.kind === 'turn') {
+              if (turnEvidence(frame.events, event)) options.onRoomRecentActivity?.({ ...event, events: frame.events });
+              else options.onRoomSync?.('incomplete');
+            } else options.onRoomRecentActivity?.(event);
             return;
           }
           if (activityEnabled && frame.type === 'roomActivity') {
@@ -219,8 +300,12 @@ export async function subscribeSession(
             await options.onSessionActivity?.(frame as unknown as SessionSnapshot);
             return;
           }
-          if (frame.type !== 'sessionMessage' || frame.sessionId !== sessionId) throw new Error('Invalid session observer event');
-          await handler(frame);
+          if (frame.type !== 'sessionMessage' || frame.sessionId !== sessionId) {
+            if (!sync) throw new Error('Invalid session observer event');
+            options.onRoomSync?.('incomplete');
+            return;
+          }
+          await handler(frame, sync);
         }).catch(finish);
       });
       // Transport loss retries; explicit authorization close codes do not.

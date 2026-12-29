@@ -24,12 +24,29 @@ describe('authenticated session context', () => {
   });
 
   it('reads only the authenticated participant projection by exact session ID', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify(context.roster)));
+    const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    expect(await api.getRoomParticipants(id.toUpperCase())).toEqual(context.roster);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(`${base}/sessions/${id}/room/participants`, expect.objectContaining({
-      method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
-    }));
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing fixture address');
+    const client = new SessionsAPI(new HTTPClient(base, 'session-token'), `ws://127.0.0.1:${address.port}/ws`);
+    server.on('connection', (ws, req) => {
+      expect(new URL(req.url ?? '', 'http://localhost').searchParams.get('token')).toBe('session-token');
+      ws.send(JSON.stringify({ type: 'ready', roomCommands: 1 }));
+      ws.on('message', data => {
+        const { type, requestId, op, sessionId } = JSON.parse(String(data));
+        expect({ type, op, sessionId }).toEqual({ type: 'roomCommand', op: 'getRoomParticipants', sessionId: id });
+        ws.send(JSON.stringify({ type: 'roomResult', requestId, op, status: 200, data: context.roster }));
+      });
+    });
+    try {
+      expect(await client.getRoomParticipants(id.toUpperCase())).toEqual(context.roster);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      client.closeRoomCommands();
+      server.close();
+    }
   });
 
   it('rejects invalid IDs, malformed participants and denied reads without falling back', async () => {

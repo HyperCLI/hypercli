@@ -1824,11 +1824,12 @@ export interface RoomCreatedEvent {
   title?: string | null;
 }
 
-/** Invalidate invitation lists; read current state over REST. */
+/** Invalidate invitation lists. */
 export interface RoomInvitationsChangedEvent { type: 'roomInvitationsChanged' }
-/** Invalidate room access projections; read current state over REST. */
+/** Invalidate room access projections. */
 export interface RoomAccessChangedEvent { type: 'roomAccessChanged' }
-/** A committed child-title fill; read the current child catalog over REST. */
+export interface RoomCatalogChangedEvent { type: 'roomCatalogChanged' }
+/** A committed child-title change. */
 export interface RoomSessionTitleChangedEvent {
   type: 'roomSessionTitleChanged';
   room_id: string;
@@ -1868,7 +1869,7 @@ function isKeysChangedFrame(frame: Record<string, unknown>): boolean {
   return payload > 0;
 }
 
-export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | RoomSessionTitleChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
+export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
 
 export interface DeploymentSubscribeOptions {
   signal?: AbortSignal;
@@ -4515,7 +4516,7 @@ export class Deployments {
                 ) || (
                   frame.type === 'keys.changed' && isKeysChangedFrame(frame)
                 ) || (
-                  (frame.type === 'roomInvitationsChanged' || frame.type === 'roomAccessChanged') && Object.keys(frame).length === 1
+                  (frame.type === 'roomInvitationsChanged' || frame.type === 'roomAccessChanged' || frame.type === 'roomCatalogChanged') && Object.keys(frame).length === 1
                 ) || (
                   frame.type === 'roomSessionTitleChanged'
                   && Object.keys(frame).length === 3
