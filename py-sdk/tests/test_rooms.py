@@ -225,9 +225,16 @@ def test_invalid_message_uuid_is_not_sent(monkeypatch):
     assert not calls
 
 
+def grant_period(**fields):
+    return dict(dict(room_id=None, session_id=None, created_at="2026-11-12T10:00:00Z",
+                     created_by_id=OWNER_ID, created_by_type="user", revoked_at=None,
+                     revoked_by_id=None, revoked_by_type=None, issued_under_room_grant_id=OWNER_ID,
+                     revoked_under_room_grant_id=None, removed_with_member_grant_id=None), **fields)
+
+
 def test_appoint_room_admin_requires_current_human_period(monkeypatch):
     body = {"subject_type": "user", "subject_id": OWNER_ID, "member_grant_id": AGENT_A, "role": "admin"}
-    receipt = {**body, "id": AGENT_B, "room_id": ROOM_ID, "revoked_at": None}
+    receipt = grant_period(**body, id=AGENT_B, room_id=ROOM_ID)
     responses = {("issueRoomMember", ROOM_ID, AGENT_B): receipt}
     requests = patch_transport(monkeypatch, responses)
     api = make_api()
@@ -248,12 +255,13 @@ def test_appoint_room_admin_requires_current_human_period(monkeypatch):
 
 def test_current_room_grant_for_child_and_demotion_preserves_original_binding(monkeypatch):
     subject = {"subject_type": "user", "subject_id": OWNER_ID, "member_grant_id": AGENT_B}
-    receipt = {**subject, "member_grant_id": ROOM_ID, "role": "member"}
+    receipt = grant_period(**dict(subject, member_grant_id=ROOM_ID), role="member", id=AGENT_B, session_id=AGENT_A)
+    parent = dict(receipt, id=AGENT_A, room_id=ROOM_ID, session_id=None)
     requests = patch_transport(monkeypatch, {("issueSessionMember", AGENT_A, AGENT_B): receipt,
-                                             ("issueRoomMember", ROOM_ID, AGENT_A): receipt})
+                                             ("issueRoomMember", ROOM_ID, AGENT_A): parent})
     api = make_api()
     assert api.issue_member("room_sessions", AGENT_A, AGENT_B, **subject) == receipt
-    assert api.issue_member("rooms", ROOM_ID, AGENT_A, **subject, role="member") == receipt
+    assert api.issue_member("rooms", ROOM_ID, AGENT_A, **subject, role="member") == parent
     assert [r["body"] for r in requests] == [subject, {**subject, "role": "member"}]
 
 
@@ -303,7 +311,8 @@ def test_room_admin_catalog_and_explicit_agent_join(monkeypatch):
 def test_session_member_grant_and_period_addressed_revocation(monkeypatch):
     created = {"id": AGENT_B, "session_id": ROOM_ID, "room_id": None, "role": "member", "subject_type": "agent",
                "subject_id": AGENT_A, "member_grant_id": OWNER_ID, "revoked_at": None}
-    revoked = dict(created, revoked_at="2026-11-12T10:00:01Z")
+    created = grant_period(**created)
+    revoked = dict(created, revoked_at="2026-11-12T10:00:01Z", revoked_by_id=OWNER_ID, revoked_by_type="user")
     requests = patch_transport(monkeypatch, {("issueSessionMember", ROOM_ID, AGENT_B): created,
                                              ("revokeSessionMember", ROOM_ID, AGENT_B): revoked})
     api = make_api()
@@ -388,12 +397,13 @@ def test_rename_room_and_session(monkeypatch, title):
     stored = title.strip() if title else None
     requests = patch_transport(monkeypatch, {
         ("updateRoom", "r/id"): parent_row(id="r/id", title=stored),
-        ("renameSession", "s/id"): {"id": "s/id", "summary_text": stored},
+        ("renameSession", ROOM_ID): dict(id=ROOM_ID, summary_text=stored, private=False, participants=[],
+                                         meta={}, created_at="2026-01-01T00:00:00Z", updated_at="2026-01-01T00:00:00Z"),
     })
     api = make_api()
     assert api.rename_room("r/id", title)["title"] == stored
-    assert api.rename_room_session("s/id", title).summary_text == stored
-    assert requests[0]["roomId"] == "r/id" and requests[1]["sessionId"] == "s/id"
+    assert api.rename_room_session(ROOM_ID, title).summary_text == stored
+    assert requests[0]["roomId"] == "r/id" and requests[1]["sessionId"] == ROOM_ID
     assert [r["body"] for r in requests] == [{"title": title}, {"title": title}]
 
 

@@ -305,10 +305,63 @@ _T = TypeVar("_T")
 _SESSION_UUID = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})", re.IGNORECASE)
 
 
-def _context_session_id(value: str) -> str:
+def _context_session_id(value: object) -> str:
     if not isinstance(value, str) or not _SESSION_UUID.fullmatch(value):
         raise ValueError("Invalid session UUID")
     return str(UUID(value))
+
+
+def _room_goal(sid, data, expected=None):
+    state = SessionGoal.from_dict(data)
+    if (_context_session_id(state.session_id) != _context_session_id(sid) or state.private or state.stale
+            or (state.goal is not None and not state.goal.strip())
+            or expected is not None and (state.goal != expected["goal"]
+                                         or state.goal_active is not expected["goal_active"])):
+        raise ValueError("Invalid Room goal result")
+    return state
+
+
+def _room_detail(sid, data, *, title=_UNSET, detail=False):
+    if (_context_session_id(data.get("id")) != _context_session_id(sid)
+            or data.get("private") is not False or not isinstance(data.get("meta"), dict)
+            or not isinstance(data.get("participants"), list)
+            or any(not isinstance(p, dict) or p.get("kind") not in ("agent", "user")
+                   or not isinstance(p.get("participant_id"), str) for p in data["participants"])
+            or not all(isinstance(data.get(k), str) and data[k] for k in ("created_at", "updated_at"))
+            or "summary_text" not in data or not isinstance(data["summary_text"], (str, type(None)))
+            or title is not _UNSET and data["summary_text"] != ((title or "").strip() or None)
+            or detail and (any(type(data.get(k)) is not int or data[k] < 0 for k in ("head_seq", "message_count"))
+                           or not isinstance(data.get("receipts"), list) or data.get("mode") is not None)):
+        raise ValueError("Invalid Room session result")
+    return SessionRecord.from_dict(data)
+
+
+def _room_grant(row, resource, resource_id, grant_id=None, issued=None) -> GrantPeriod:
+    period = TypeAdapter(GrantPeriod).validate_python(row, strict=True)
+    target, other = period["room_id"], period["session_id"]
+    if resource == "room_sessions":
+        target, other = other, target
+    for field, value in period.items():
+        if (field == "id" or field.endswith("_id")) and isinstance(value, str):
+            _context_session_id(value)
+    revoked_at = period["revoked_at"]
+    revoked = revoked_at is not None
+    for timestamp in (period["created_at"], revoked_at):
+        if timestamp is not None and datetime.fromisoformat(timestamp.replace("Z", "+00:00")).tzinfo is None:
+            raise ValueError("Invalid Room grant timestamp")
+    if (other is not None or target != _context_session_id(resource_id)
+            or revoked != (period["revoked_by_type"] is not None)
+            or revoked != (period["revoked_by_id"] is not None)
+            or grant_id is not None and (period["id"] != _context_session_id(grant_id)
+                                         or issued is None and not revoked)
+            or issued is not None and (
+                period["subject_type"] != issued["subject_type"]
+                or period["subject_id"] != _context_session_id(issued["subject_id"])
+                or period["role"] != issued.get("role", "member")
+                or issued["subject_type"] == "user" and period["member_grant_id"] is None
+                or issued["subject_type"] == "agent" and period["member_grant_id"] != issued["member_grant_id"])):
+        raise ValueError("Invalid Room grant result")
+    return period
 
 
 def _room_settings(*, patch: bool = False, **fields: Any) -> dict[str, Any]:
@@ -3826,7 +3879,8 @@ class Deployments:
             return None
 
         def on_event(event: DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
-                     | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation) -> None:
+                     | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RoomMessageCommittedEvent
+                     | RoomTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation) -> None:
             if event.agent_id == agent_id:
                 wake.set()
 
@@ -4735,7 +4789,7 @@ class Deployments:
                                 on_room_permission=on_room_permission)
 
     def get_room_session_goal(self, session_id: str) -> SessionGoal:
-        return SessionGoal.from_dict(self._room_commands.call("getSessionGoal", sessionId=session_id))
+        return _room_goal(session_id, self._room_commands.call("getSessionGoal", sessionId=session_id))
 
     def get_session_goal(self, session_id: str) -> SessionGoal:
         """Read on selection and on each subscription acknowledgement."""
@@ -4752,8 +4806,9 @@ class Deployments:
 
     def set_room_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
                               *, active: bool | None = None, expected: SessionGoal | None = None) -> SessionGoal:
-        return SessionGoal.from_dict(self._room_commands.call(
-            "setSessionGoal", sessionId=session_id, body=self._goal_body(session_id, goal, active, expected)))
+        body = self._goal_body(session_id, goal, active, expected)
+        return _room_goal(session_id, self._room_commands.call(
+            "setSessionGoal", sessionId=session_id, body=body), body)
 
     def set_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
                          *, active: bool | None = None, expected: SessionGoal | None = None) -> SessionGoal:
@@ -4762,11 +4817,11 @@ class Deployments:
         return SessionGoal.from_dict(self._put(f"/sessions/{quote(session_id, safe='')}/goal", body))
 
     def get_room_session_detail(self, session_id: str) -> SessionRecord:
-        return SessionRecord.from_dict(self._room_commands.call("getSession", sessionId=session_id))
+        return _room_detail(session_id, self._room_commands.call("getSession", sessionId=session_id), detail=True)
 
     def rename_room_session(self, session_id: str, title: str | None) -> SessionRecord:
-        return SessionRecord.from_dict(self._room_commands.call(
-            "renameSession", sessionId=session_id, body={"title": title}))
+        return _room_detail(session_id, self._room_commands.call(
+            "renameSession", sessionId=session_id, body={"title": title}), title=title)
 
     def get_session(self, platform_session_id: str) -> SessionRecord:
         """Read stored metadata by platform session ID, never a runtime/leg ID.
@@ -4828,9 +4883,11 @@ class Deployments:
                     cursor: str | None = None) -> list[GrantPeriod]:
         query = {"cursor": cursor} if cursor else {}
         if resource == "rooms":
-            return self._room_commands.call("listRoomGrants", roomId=resource_id, query=query)
+            return [_room_grant(row, resource, resource_id) for row in
+                    self._room_commands.call("listRoomGrants", roomId=resource_id, query=query)]
         if resource == "room_sessions":
-            return self._room_commands.call("listSessionGrants", sessionId=resource_id, query=query)
+            return [_room_grant(row, resource, resource_id) for row in
+                    self._room_commands.call("listSessionGrants", sessionId=resource_id, query=query)]
         if resource != "sessions":
             raise ValueError("Unknown grant resource")
         return self._get(f"/sessions/{quote(resource_id, safe='')}/grants", params=query)
@@ -4856,17 +4913,21 @@ class Deployments:
         body = {"subject_type": subject_type, "subject_id": subject_id,
                 "member_grant_id": member_grant_id, **({"role": role} if role else {})}
         if resource == "rooms":
-            return self._room_commands.call("issueRoomMember", roomId=resource_id, grantId=grant_id, body=body)
+            return _room_grant(self._room_commands.call("issueRoomMember", roomId=resource_id,
+                               grantId=grant_id, body=body), resource, resource_id, grant_id, body)
         if resource == "room_sessions":
-            return self._room_commands.call("issueSessionMember", sessionId=resource_id, grantId=grant_id, body=body)
+            return _room_grant(self._room_commands.call("issueSessionMember", sessionId=resource_id,
+                               grantId=grant_id, body=body), resource, resource_id, grant_id, body)
         return self._post(f"/sessions/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}", json=body)
 
     def revoke_member(self, resource: Literal["rooms", "room_sessions", "sessions"], resource_id: str,
                       grant_id: str) -> GrantPeriod:
         if resource == "rooms":
-            return self._room_commands.call("revokeRoomMember", roomId=resource_id, grantId=grant_id)
+            return _room_grant(self._room_commands.call("revokeRoomMember", roomId=resource_id,
+                               grantId=grant_id), resource, resource_id, grant_id)
         if resource == "room_sessions":
-            return self._room_commands.call("revokeSessionMember", sessionId=resource_id, grantId=grant_id)
+            return _room_grant(self._room_commands.call("revokeSessionMember", sessionId=resource_id,
+                               grantId=grant_id), resource, resource_id, grant_id)
         if resource != "sessions":
             raise ValueError("Unknown grant resource")
         return self._post(f"/sessions/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}/revoke")
@@ -4941,7 +5002,10 @@ class Deployments:
         return self._room_commands.call("createRoomSession", roomId=room_id, body=body)
 
     def get_room_session(self, session_id: str) -> RoomRecord:
-        return RoomRecord.from_dict(self._room_commands.call("getRoomSession", sessionId=session_id))
+        record = RoomRecord.from_dict(self._room_commands.call("getRoomSession", sessionId=session_id))
+        if record.id != record.session_id or record.session_id != _context_session_id(session_id):
+            raise ValueError("Invalid Room session identity")
+        return record
 
     def _resolve_room_child_agent(self, room_session_id: str, agent_id: str | None) -> str:
         """Pick the bound agent leg of a room child that owns the managed lane.
@@ -5417,12 +5481,21 @@ class Deployments:
         """
         if mode not in ("ask", "auto", "none"):
             raise ValueError("mode must be one of ask, auto, none")
-        return SessionRecord.from_dict(
+        record = _room_detail(platform_session_id,
             self._room_commands.call("setRoomPermission", sessionId=platform_session_id, body={
                 "agent_id": agent_id, "native_session_id": native_session_id,
                 "grant_id": grant_id, "expected_revision": expected_revision, "mode": mode,
             })
         )
+        matches = [p.get("room_permission") for p in record.participants
+                   if p["kind"] == "agent" and p["participant_id"] == _context_session_id(agent_id)
+                   and p.get("internal_session_id") == native_session_id]
+        if (len(matches) != 1 or not isinstance(matches[0], dict) or matches[0].get("mode") != mode
+                or matches[0].get("grant_id") != _context_session_id(grant_id)
+                or type(matches[0].get("revision")) is not int
+                or matches[0]["revision"] not in (expected_revision, expected_revision + 1)):
+            raise ValueError("Invalid Room permission result")
+        return record
 
     def set_mode(self, platform_session_id: str, mode: str) -> SessionRecord:
         """Persist one product permission mode on a session.

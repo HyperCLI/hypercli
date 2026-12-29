@@ -155,6 +155,9 @@ def rest(monkeypatch, *, room_agents, setup="keep", detail=None):
     ``setup=None`` answers with no retained setup.
     """
     requests = []
+    if detail is not None:
+        detail = dict(detail, created_at="2026-12-01T10:00:00Z", updated_at="2026-12-01T10:00:00Z",
+                      private=False, meta={}, summary_text=None, head_seq=0, message_count=0, receipts=[])
     if setup == "keep":
         setup = {"cwd": "/work", "mcpServers": []}
 

@@ -14,6 +14,12 @@ from hypercli import APIError, HyperCLI
 F = json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/session-operations.json").read_text())
 
 
+def detail_row(**changes):
+    return dict(dict(id=F["session"], meta={}, private=False, participants=[], summary_text=None,
+                     created_at="2026-01-01T00:00:00Z", updated_at="2026-01-01T00:00:00Z",
+                     head_seq=0, message_count=0, receipts=[]), **changes)
+
+
 @pytest.fixture(autouse=True)
 def forbid_http(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", lambda *a, **kw: pytest.fail("HTTP fallback"))
@@ -237,7 +243,7 @@ async def test_roster_refresh_focus_reconnect_and_denial(monkeypatch):
         if op == "getRoomEvents":
             return []
         if op == "getSession":
-            return {"id": sid}
+            return detail_row()
         assert op == "getRoomParticipants"
         if calls.count(op) == 3:
             raise APIError(403, "revoked")
@@ -271,6 +277,24 @@ async def test_roster_refresh_focus_reconnect_and_denial(monkeypatch):
     assert snapshots[-1] is None
 
 
+def test_wrong_room_receipts_are_rejected(monkeypatch):
+    api = HyperCLI(api_key="agent").deployments
+    sid, rid, aid = F["session"], F["room"], F["agent"]
+    goal = dict(sessionId=rid, goal="other", goalActive=True, private=False, stale=False, canEdit=True)
+    for result, method, args, kwargs in [
+        (goal, api.get_room_session_goal, [sid], {}),
+        (dict(goal, sessionId=sid), api.set_room_session_goal, [sid, "wanted"], {}),
+        (detail_row(id=rid), api.get_room_session_detail, [sid], {}),
+        (detail_row(participants="bad"), api.get_room_session_detail, [sid], {}),
+        (detail_row(), api.rename_room_session, [sid, "wanted"], {}),
+        (dict(id=aid), api.revoke_member, ["rooms", rid, aid], {}),
+        (dict(id=aid), api.issue_member, ["room_sessions", sid, aid], dict(subject_type="agent", subject_id=rid)),
+    ]:
+        monkeypatch.setattr(api._room_commands, "call", lambda *a, **kw: result)
+        with pytest.raises(ValueError):
+            method(*args, **kwargs)
+
+
 def test_shared_room_variants_and_membership(monkeypatch):
     api = HyperCLI(api_key="agent").deployments
     sid, rid, aid = F["session"], F["room"], F["agent"]
@@ -281,12 +305,20 @@ def test_shared_room_variants_and_membership(monkeypatch):
     def command(op, **fields):
         calls.append((op, fields))
         if op in ("getSessionGoal", "setSessionGoal"):
-            return goal
+            return dict(goal, goalActive=op == "getSessionGoal")
         if op == "enrollRoomMember":
             return member
         if op.startswith("list"):
             return []
-        return {"id": sid}
+        if op == "revokeRoomMember":
+            return dict(id=aid, room_id=rid, session_id=None, subject_type="agent", subject_id=sid,
+                        role="member", created_at="2026-01-01T00:00:00Z", created_by_type="user",
+                        created_by_id=rid, revoked_at="2026-01-02T00:00:00Z", revoked_by_type="user",
+                        revoked_by_id=rid, member_grant_id=None, issued_under_room_grant_id=rid,
+                        revoked_under_room_grant_id=rid, removed_with_member_grant_id=None)
+        assert op == "setRoomPermission"
+        return detail_row(participants=[dict(kind="agent", participant_id=aid, internal_session_id="native",
+                                            room_permission=dict(mode="ask", revision=5, grant_id=rid))])
 
     monkeypatch.setattr(api._room_commands, "call", command)
     expected = api.get_room_session_goal(sid)
