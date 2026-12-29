@@ -103,6 +103,12 @@ permission and reaction methods on `sessions()` use the same Room socket.
 Binary attachment uploads still use HTTP. A command failure never falls back
 to HTTP. Calls share one serialized connection with the client timeout.
 
+On `client.rooms()`, use `get_room_session_budgets`,
+`update_room_session_budgets` and `GrantResource::RoomSessions` for a known
+Room child. `get_session_budgets`, `update_session_budgets` and
+`GrantResource::Sessions` retain standalone HTTP routing. A session UUID alone
+does not identify the scope. Parent grants use `GrantResource::Rooms`.
+
 For retryable sends, supply and keep a UUID in `RoomMessageOptions.message_id`.
 Otherwise the SDK generates one for this call. A lost result leaves the outcome
 unknown. Retry only on explicit action with the same UUID and content. A send

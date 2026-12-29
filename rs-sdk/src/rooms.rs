@@ -1,5 +1,6 @@
 //! Explicit multiparty rooms (docs/MULTIPARTY.md): catalog records, session
-//! budgets, messages, members and grant periods, over product WS. No lifecycle
+//! budgets, messages, members and grant periods. Standalone sessions use HTTP;
+//! Room parents and explicitly selected children use product WS. No lifecycle
 //! authority: room turns stay backend-owned.
 
 use std::collections::BTreeMap;
@@ -722,15 +723,17 @@ pub fn room_attachment_from_wire(
 pub enum GrantResource {
     /// Explicit multiparty rooms.
     Rooms,
-    /// Child sessions.
+    /// Standalone sessions (HTTP).
     Sessions,
+    /// Explicit Room children (product WS).
+    RoomSessions,
 }
 
 impl GrantResource {
     fn fields(self, id: &str) -> Value {
         match self {
             Self::Rooms => json!({"roomId":id}),
-            Self::Sessions => json!({"sessionId":id}),
+            Self::Sessions | Self::RoomSessions => json!({"sessionId":id}),
         }
     }
 }
@@ -754,9 +757,11 @@ pub enum RoomMemberTarget {
 
 /// Typed budget patch: `None` preserves the stored knob; `Some(None)`
 /// explicitly clears it back to the product default.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SessionBudgetPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_turn_limit: Option<Option<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub token_limit: Option<Option<u64>>,
 }
 
@@ -1037,8 +1042,34 @@ impl RoomsClient<'_> {
         with_prompt(&row, room_record_from_wire(&row)?)
     }
 
-    /// Session budget knobs and their effective values.
+    /// Read standalone session limits over HTTP.
     pub async fn get_session_budgets(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionBudgets, HyperCliError> {
+        let request = self
+            .client
+            .sessions()
+            .request(Method::GET, &[session_id, "budgets"])?;
+        checked_budgets(&crate::SessionsClient::read(request).await?)
+    }
+
+    /// Patch standalone limits over HTTP. An omitted field stays unchanged.
+    pub async fn update_session_budgets(
+        &self,
+        session_id: &str,
+        patch: &SessionBudgetPatch,
+    ) -> Result<SessionBudgets, HyperCliError> {
+        let request = self
+            .client
+            .sessions()
+            .request(Method::PATCH, &[session_id, "budgets"])?
+            .json(patch);
+        checked_budgets(&crate::SessionsClient::read(request).await?)
+    }
+
+    /// Read a Room child's limits over the product socket.
+    pub async fn get_room_session_budgets(
         &self,
         session_id: &str,
     ) -> Result<SessionBudgets, HyperCliError> {
@@ -1048,24 +1079,16 @@ impl RoomsClient<'_> {
         checked_budgets(&record)
     }
 
-    /// Patch session budget knobs; values are
-    /// `None`-preserving over the stored knobs.
-    pub async fn update_session_budgets(
+    /// Patch a Room child's limits over the product socket.
+    pub async fn update_room_session_budgets(
         &self,
         session_id: &str,
         patch: &SessionBudgetPatch,
     ) -> Result<SessionBudgets, HyperCliError> {
-        let mut body = Map::new();
-        if let Some(agent_turn_limit) = &patch.agent_turn_limit {
-            body.insert("agent_turn_limit".into(), json!(agent_turn_limit));
-        }
-        if let Some(token_limit) = &patch.token_limit {
-            body.insert("token_limit".into(), json!(token_limit));
-        }
         let record: Map<String, Value> = self
             .command(
                 "updateSessionBudgets",
-                json!({"sessionId":session_id,"body":body}),
+                json!({"sessionId":session_id,"body":patch}),
             )
             .await?;
         checked_budgets(&record)
@@ -1455,19 +1478,30 @@ impl RoomsClient<'_> {
         resource_id: &str,
         cursor: Option<&str>,
     ) -> Result<Vec<GrantPeriod>, HyperCliError> {
-        let mut args = resource.fields(resource_id);
-        if let Some(cursor) = cursor {
-            args["query"] = json!({"cursor":cursor});
-        }
-        let payload: Value = self
-            .command(
-                match resource {
-                    GrantResource::Rooms => "listRoomGrants",
-                    GrantResource::Sessions => "listSessionGrants",
-                },
-                args,
-            )
-            .await?;
+        let payload: Value = match resource {
+            GrantResource::Sessions => {
+                let mut request = self
+                    .client
+                    .sessions()
+                    .request(Method::GET, &[resource_id, "grants"])?;
+                if let Some(cursor) = cursor {
+                    request = request.query(&[("cursor", cursor)]);
+                }
+                crate::SessionsClient::read(request).await?
+            }
+            GrantResource::Rooms | GrantResource::RoomSessions => {
+                let mut args = resource.fields(resource_id);
+                if let Some(cursor) = cursor {
+                    args["query"] = json!({"cursor":cursor});
+                }
+                let op = if resource == GrantResource::Rooms {
+                    "listRoomGrants"
+                } else {
+                    "listSessionGrants"
+                };
+                self.command(op, args).await?
+            }
+        };
         let grants = payload
             .as_array()
             .ok_or_else(|| HyperCliError::InvalidResponse("Expected an array of grants".into()))?;
@@ -1545,17 +1579,9 @@ impl RoomsClient<'_> {
                 "Use invite_room_member for people".into(),
             ));
         }
-        let mut args = resource.fields(resource_id);
-        args["grantId"] = json!(grant_id);
-        args["body"] = json!({"subject_type":subject.subject_type,"subject_id":subject.subject_id,"member_grant_id":subject.member_grant_id});
-        let record: Value = self
-            .command(
-                match resource {
-                    GrantResource::Rooms => "issueRoomMember",
-                    GrantResource::Sessions => "issueSessionMember",
-                },
-                args,
-            )
+        let body = json!({"subject_type":subject.subject_type,"subject_id":subject.subject_id,"member_grant_id":subject.member_grant_id});
+        let record = self
+            .change_member(resource, resource_id, grant_id, Some(body))
             .await?;
         let period = grant_period_from_wire(&record)?;
         checked_grant(
@@ -1579,19 +1605,43 @@ impl RoomsClient<'_> {
         resource_id: &str,
         grant_id: &str,
     ) -> Result<GrantPeriod, HyperCliError> {
-        let mut args = resource.fields(resource_id);
-        args["grantId"] = json!(grant_id);
-        let record: Value = self
-            .command(
-                match resource {
-                    GrantResource::Rooms => "revokeRoomMember",
-                    GrantResource::Sessions => "revokeSessionMember",
-                },
-                args,
-            )
+        let record = self
+            .change_member(resource, resource_id, grant_id, None)
             .await?;
         let period = grant_period_from_wire(&record)?;
         checked_grant(period, resource, resource_id, grant_id, None)
+    }
+
+    async fn change_member(
+        &self,
+        resource: GrantResource,
+        id: &str,
+        grant: &str,
+        body: Option<Value>,
+    ) -> Result<Value, HyperCliError> {
+        let op = match (resource, body.is_some()) {
+            (GrantResource::Sessions, issue) => {
+                let mut path = vec![id, "grants", grant];
+                if !issue {
+                    path.push("revoke");
+                }
+                let mut request = self.client.sessions().request(Method::POST, &path)?;
+                if let Some(body) = body {
+                    request = request.json(&body);
+                }
+                return crate::SessionsClient::read(request).await;
+            }
+            (GrantResource::Rooms, true) => "issueRoomMember",
+            (GrantResource::Rooms, false) => "revokeRoomMember",
+            (GrantResource::RoomSessions, true) => "issueSessionMember",
+            (GrantResource::RoomSessions, false) => "revokeSessionMember",
+        };
+        let mut args = resource.fields(id);
+        args["grantId"] = json!(grant);
+        if let Some(body) = body {
+            args["body"] = body;
+        }
+        self.command(op, args).await
     }
 }
 
@@ -1634,7 +1684,7 @@ fn checked_grant(
 ) -> Result<GrantPeriod, HyperCliError> {
     let target = match resource {
         GrantResource::Rooms => period.room_id.as_deref(),
-        GrantResource::Sessions => period.session_id.as_deref(),
+        GrantResource::Sessions | GrantResource::RoomSessions => period.session_id.as_deref(),
     };
     let matches_action = match issue {
         // Human role changes preserve the original admission. Agents have

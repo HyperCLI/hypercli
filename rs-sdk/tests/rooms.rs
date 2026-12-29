@@ -29,6 +29,95 @@ const PARENT: &str = r#"{
 }"#;
 
 #[test]
+fn standalone_budgets_and_grants_use_only_authenticated_http() {
+    let mut server = mockito::Server::new();
+    let client = HyperCliClient::new(ClientConfig {
+        api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
+        api_key: SecretString::from("test-key"),
+        trace_file: None,
+        timeout: None,
+    })
+    .unwrap();
+    let limits = json!({"token_limit":null,"agent_turn_limit":0,"effective_token_limit":null,"effective_agent_turn_limit":0});
+    let mut grant = json!({"id":"g","session_id":"s","room_id":null,"subject_type":"agent","subject_id":"a",
+        "role":"member","created_at":"today","created_by_type":"user","created_by_id":"creator"});
+    let mut expect = |method: &str, path: &str, body: Matcher, reply: serde_json::Value| {
+        server
+            .mock(method, format!("/agents/sessions/{path}").as_str())
+            .match_header("authorization", "Bearer test-key")
+            .match_body(body)
+            .with_body(reply.to_string())
+            .expect(1)
+            .create()
+    };
+    let get = expect("GET", "s/budgets", Matcher::Any, limits.clone());
+    let patch = expect(
+        "PATCH",
+        "s/budgets",
+        Matcher::Json(json!({"agent_turn_limit":0,"token_limit":null})),
+        limits,
+    );
+    let issue = expect(
+        "POST",
+        "s/grants/g",
+        Matcher::Json(json!({"subject_type":"agent","subject_id":"a","member_grant_id":null})),
+        grant.clone(),
+    );
+    let list = expect("GET", "s/grants?cursor=a%2Bb", Matcher::Any, json!([grant]));
+    grant["revoked_at"] = json!("today");
+    let revoke = expect(
+        "POST",
+        "s/grants/g/revoke",
+        Matcher::Exact(String::new()),
+        grant,
+    );
+    let ws = server
+        .mock("GET", "/ws?mode=observe&roomCommands=1")
+        .expect(0)
+        .create();
+    let api = client.rooms();
+    let scope = GrantResource::Sessions;
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(
+            api.get_session_budgets("s").await.unwrap().agent_turn_limit,
+            Some(0)
+        );
+        api.update_session_budgets(
+            "s",
+            &SessionBudgetPatch {
+                agent_turn_limit: Some(Some(0)),
+                token_limit: Some(None),
+            },
+        )
+        .await
+        .unwrap();
+        api.issue_member(
+            scope,
+            "s",
+            "g",
+            &hypercli_sdk::RoomGrantSubject {
+                subject_type: "agent",
+                subject_id: "a",
+                member_grant_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            api.list_grants(scope, "s", Some("a+b"))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        api.revoke_member(scope, "s", "g").await.unwrap();
+    });
+    for mock in [get, patch, issue, list, revoke, ws] {
+        mock.assert();
+    }
+}
+
+#[test]
 fn rename_room_and_session() {
     let server = room_peer::Server::new("test-key");
     let client = client(&server);
@@ -804,14 +893,14 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let budgets = client
             .rooms()
-            .get_session_budgets("session-1")
+            .get_room_session_budgets("session-1")
             .await
             .unwrap();
         assert_eq!(budgets.effective_agent_turn_limit, 25);
         assert_eq!(budgets.token_limit, Some(2000));
         let patched = client
             .rooms()
-            .update_session_budgets(
+            .update_room_session_budgets(
                 "session-1",
                 &SessionBudgetPatch {
                     agent_turn_limit: Some(Some(5)),
@@ -838,7 +927,7 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
             .unwrap();
         let grants = client
             .rooms()
-            .list_grants(GrantResource::Sessions, "session-1", None)
+            .list_grants(GrantResource::RoomSessions, "session-1", None)
             .await
             .unwrap();
         assert_eq!(grants.len(), 1);

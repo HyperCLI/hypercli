@@ -127,7 +127,7 @@ fn child_pages_and_budgets_cannot_fabricate_absence() {
                 .mock(json!({"sessionId": "c", "op": "getSessionBudgets"}))
                 .with_body(value.to_string())
                 .create();
-            assert!(rooms.get_session_budgets("c").await.is_err());
+            assert!(rooms.get_room_session_budgets("c").await.is_err());
             mock.assert();
             let patch = server
                 .mock(json!({"sessionId": "c", "op": "updateSessionBudgets"}))
@@ -137,7 +137,10 @@ fn child_pages_and_budgets_cannot_fabricate_absence() {
                 token_limit: Some(None),
                 agent_turn_limit: None,
             };
-            assert!(rooms.update_session_budgets("c", &changes).await.is_err());
+            assert!(rooms
+                .update_room_session_budgets("c", &changes)
+                .await
+                .is_err());
             patch.assert();
         }
     });
@@ -219,7 +222,7 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
             .with_body(period.to_string())
             .create();
         let result =
-            rt.block_on(rooms.issue_member(super::GrantResource::Sessions, "c", "g", &subject));
+            rt.block_on(rooms.issue_member(super::GrantResource::RoomSessions, "c", "g", &subject));
         assert_eq!(result.is_ok(), binding == "p");
         post.assert();
     }
@@ -234,7 +237,7 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
         ..subject
     };
     let receipt = rt
-        .block_on(rooms.issue_member(super::GrantResource::Sessions, "c", "g", &human))
+        .block_on(rooms.issue_member(super::GrantResource::RoomSessions, "c", "g", &human))
         .unwrap();
     assert_eq!(receipt.member_grant_id.as_deref(), Some("original"));
     post.assert();
@@ -259,7 +262,7 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
                 .with_body(bad.to_string())
                 .create();
             assert!(rt
-                .block_on(rooms.revoke_member(super::GrantResource::Sessions, "c", "g"))
+                .block_on(rooms.revoke_member(super::GrantResource::RoomSessions, "c", "g"))
                 .is_err());
             revoke.assert();
         }
