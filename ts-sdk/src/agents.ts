@@ -1574,9 +1574,13 @@ function isSelfAgentRef(value: string): boolean {
 }
 
 function agentRoutesStateFromData(data: AgentRoutesHydrationData): AgentRoutesState {
+  const routes = data?.routes;
+  if (!routes || typeof routes !== 'object' || Array.isArray(routes)) {
+    throw new Error('Invalid route snapshot');
+  }
   return {
     agentId: String(data.agent_id ?? ''),
-    routes: structuredClone(data.routes ?? {}),
+    routes: structuredClone(routes),
     cors: data.cors === null || data.cors === undefined ? null : structuredClone(data.cors),
     routeStatuses: structuredClone(data.route_statuses ?? {}),
   };

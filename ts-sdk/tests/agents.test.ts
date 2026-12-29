@@ -1526,6 +1526,33 @@ describe('Agents SDK', () => {
     }
   });
 
+  it.each([{}, { routes: null }, { routes: [] }, { routes: 'invalid' }, { routes: 0 }, { routes: false }])(
+    'rejects a malformed route map: %j',
+    async fields => {
+      const agentId = '11111111-1111-4111-8111-111111111111';
+      const response = { agent_id: agentId, route_statuses: {}, ...fields };
+      const http = { get: vi.fn().mockResolvedValue(response) } as unknown as HTTPClient;
+      const deployments = new Deployments(http, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
+
+      await expect(deployments.getRoutes(agentId, { signal: new AbortController().signal }))
+        .rejects.toThrow('Invalid route snapshot');
+    },
+  );
+
+  it('rejects missing route maps in mutation responses', async () => {
+    const agentId = '11111111-1111-4111-8111-111111111111';
+    const response = { agent_id: agentId, route_statuses: {} };
+    const http = {
+      put: vi.fn().mockResolvedValue(response),
+      delete: vi.fn().mockResolvedValue(response),
+    } as unknown as HTTPClient;
+    const deployments = new Deployments(http, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
+
+    await expect(deployments.setRoutes(agentId, {})).rejects.toThrow('Invalid route snapshot');
+    await expect(deployments.setRoute(agentId, 'web', { port: 3000, auth: true })).rejects.toThrow('Invalid route snapshot');
+    await expect(deployments.removeRoute(agentId, 'web')).rejects.toThrow('Invalid route snapshot');
+  });
+
   it('serves declarative and named route updates for an owned agent id', async () => {
     const agentId = '11111111-1111-4111-8111-111111111111';
     const routesResponse = {
@@ -1618,18 +1645,19 @@ describe('Agents SDK', () => {
     // /deployments/self aliases; it does not drive its own lifecycle.
     const agentId = '11111111-1111-4111-8111-111111111111';
     const agentResponse = { id: agentId, user_id: 'user-456', state: 'running' };
+    const emptyRoutes = { agent_id: agentId, routes: {}, route_statuses: {} };
     const http = {
-      get: vi.fn().mockResolvedValue(agentResponse),
+      get: vi.fn().mockResolvedValueOnce(agentResponse).mockResolvedValue(emptyRoutes),
       post: vi.fn().mockResolvedValue(agentResponse),
-      put: vi.fn().mockResolvedValue(agentResponse),
-      delete: vi.fn().mockResolvedValue(agentResponse),
+      put: vi.fn().mockResolvedValue({ ...emptyRoutes, routes: { web: { port: 3000, auth: true } } }),
+      delete: vi.fn().mockResolvedValue(emptyRoutes),
     } as unknown as HTTPClient;
     const deployments = new Deployments(http, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
 
     expect((await deployments.get('self')).id).toBe(agentId);
     expect(http.get).toHaveBeenCalledWith('/deployments/self');
 
-    await deployments.getRoutes('self');
+    expect((await deployments.getRoutes('self')).routes).toEqual({});
     await deployments.setRoute('self', 'web', { port: 3000, auth: true });
     await deployments.removeRoute('self', 'web');
     expect(http.get).toHaveBeenCalledWith('/deployments/self/routes');
