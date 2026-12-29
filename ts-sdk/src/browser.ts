@@ -16,6 +16,7 @@ import { VoiceAPI } from './voice.js';
 import { SessionsAPI } from './sessions.js';
 export * from './artifacts.js';
 export * from './sessions.js';
+export { discoverSessionModel, setSessionModel, type SessionModelTarget, type SessionModelSelector } from './session-model.js';
 export { SubagentError, SubagentTranscript } from './subagents.js';
 export type * from './subagents.js';
 export * from './chat-integrations.js';

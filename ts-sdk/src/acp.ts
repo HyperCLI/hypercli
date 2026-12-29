@@ -312,6 +312,13 @@ export class CodingAgentAcpClient {
   get closed(): boolean { return this.closedFlag; }
   get negotiatedProtocolVersion(): CodingAgentAcpProtocolVersion | null { return this.initializeValue ? 1 : null; }
   get initializeResponse(): acp.InitializeResponse | null { return this.initializeValue; }
+  /** Agent selected by a managed platform dial. Never expose the authenticated URL. */
+  get managedAgentId(): string | null {
+    const url = new URL(this.target.url);
+    const ids = url.searchParams.getAll('agent_id');
+    return this.options.transport !== 'direct' && url.pathname.endsWith('/ws/acp') && ids.length === 1
+      ? ids[0] : null;
+  }
   get sessionIds(): string[] { return [...this.sessions.keys()]; }
   /** Latest native configuration advertised for an attached session. */
   sessionConfigOptions(sessionId: string): readonly acp.SessionConfigOption[] {
@@ -435,6 +442,10 @@ export class CodingAgentAcpClient {
   async sessionCwd(sessionId: string): Promise<string> {
     const tracked = this.sessions.get(sessionId);
     if (tracked) return tracked.cwd;
+    return this.catalogSessionCwd(sessionId);
+  }
+  /** Exact peer catalog lookup, bypassing any prior caller-supplied cwd. */
+  async catalogSessionCwd(sessionId: string): Promise<string> {
     let cursor: string | undefined;
     const seen = new Set<string>();
     do {
@@ -462,7 +473,9 @@ export class CodingAgentAcpClient {
     const result = await this.observe('resume', () => this.request<acp.ResumeSessionResponse>('session/resume', { sessionId, cwd, mcpServers }));
     if (connection !== this.connection || generation !== this.generation || this.closedFlag) throw new CodingAgentAcpConnectionError('ACP attachment interrupted');
     this.sessions.set(sessionId, { cwd, mcpServers });
-    if (result.configOptions) this.retainConfigReply(sessionId, result.configOptions, started);
+    // Omission gives this attachment no catalog. Only a notification received
+    // during resume can supersede it; never retain an older attachment's menu.
+    this.retainConfigReply(sessionId, result.configOptions ?? [], started);
     return result;
   }
   async prompt(sessionId: string, prompt: string | acp.ContentBlock | acp.ContentBlock[],

@@ -628,6 +628,7 @@ export {
   type SessionFileSyncReport,
 } from './session-files.js';
 export { getRoomModel, resumeRoomSession, setRoomModel } from './room-config.js';
+export { discoverSessionModel, setSessionModel, type SessionModelTarget, type SessionModelSelector } from './session-model.js';
 export {
   KeychainAPI,
   type KeychainStanza,
