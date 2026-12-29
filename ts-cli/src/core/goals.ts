@@ -4,8 +4,8 @@ import { CliError } from './errors.js';
 
 /** Direct user input only. Output reports the durable state, never native completion. */
 export async function conversationGoal(client: HyperCLI, sessionId: string, command: GoalCommand,
-  lane?: PrivateChatLane) {
-  const current = await client.sessions.getSessionGoal(sessionId);
+  lane?: PrivateChatLane, room = false) {
+  const current = room ? await client.sessions.getRoomGoal(sessionId) : await client.sessions.getSessionGoal(sessionId);
   if (current.private !== !!lane) throw new CliError('Conversation privacy changed. Reopen this session.');
   const change = await goalChange(current, command, async objective => {
     if (!lane) throw new CliError('Unlock this private conversation first.');
@@ -15,9 +15,10 @@ export async function conversationGoal(client: HyperCLI, sessionId: string, comm
   }, lane && (record => lane.openGoal(record)));
   let result = current;
   if (change) {
+    const write = room ? client.sessions.setRoomGoal.bind(client.sessions) : client.sessions.setSessionGoal.bind(client.sessions);
     result = command.action === 'set'
-      ? await client.sessions.setSessionGoal(sessionId, change.goal, change.active)
-      : await client.sessions.setSessionGoal(sessionId, change.goal, change.active, current);
+      ? await write(sessionId, change.goal, change.active)
+      : await write(sessionId, change.goal, change.active, current);
   }
   const text = result.goal && typeof result.goal !== 'string' ? lane?.openGoal(result.goal) : result.goal;
   const status = result.stale ? 'stale' : !text ? 'unset' : result.goalActive ? 'active' : 'paused';

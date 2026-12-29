@@ -226,7 +226,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     const client = await ctx.client();
     const control = replyTo === undefined && parseGoalCommand(body);
     if (control) {
-      const goal = await conversationGoal(client, sessionId, control);
+      const goal = await conversationGoal(client, sessionId, control, undefined, true);
       ctx.output.result(goal.payload, goal.label);
       return;
     }
@@ -297,7 +297,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         let cursor: string | undefined;
         const periods = [];
         for (;;) {
-          const page = await sessions.listGrants(kind,id,cursor);
+          const page = await sessions.listGrants(kind,id,cursor,true);
           periods.push(...page);
           if (page.length < 50) break;
           cursor = page[page.length-1].id;
@@ -305,11 +305,11 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
         ctx.output.result(periods,JSON.stringify(periods,null,2)); return;
       }
       if (command === 'revoke' && rest.length === 3) {
-        const result = await sessions.revokeMember(kind,id,period);
+        const result = await sessions.revokeMember(kind,id,period,true);
         ctx.output.result(result,JSON.stringify(result,null,2)); return;
       }
       if (command === 'grant' && (rest.length === 5 || ((kind === 'sessions' || role) && rest.length === 6)) && (subjectType === 'agent' || subjectType === 'user')) {
-        const result = await sessions.issueMember(kind,id,period,{subject_type:subjectType,subject_id:subjectId,member_grant_id:parentPeriod ?? null,...(role !== undefined ? { role } : {})});
+        const result = await sessions.issueMember(kind,id,period,{subject_type:subjectType,subject_id:subjectId,member_grant_id:parentPeriod ?? null,...(role !== undefined ? { role } : {})},true);
         ctx.output.result(result,JSON.stringify(result,null,2)); return;
       }
       throw new UsageError(`Invalid rooms ${command} arguments; see rooms --help`);
@@ -340,7 +340,7 @@ export async function run(ctx: CommandContext, args: string[]): Promise<void> {
     }
     case 'session-budget': {
       if (rest.length !== 1) throw new UsageError('session-budget requires a session ID');
-      const value = tokenLimit === undefined && agentTurnLimit === undefined ? await sessions.getSessionBudgets(rest[0]) : await sessions.updateSessionBudgets(rest[0], {token_limit:tokenLimit,agent_turn_limit:agentTurnLimit});
+      const value = tokenLimit === undefined && agentTurnLimit === undefined ? await sessions.getSessionBudgets(rest[0], true) : await sessions.updateSessionBudgets(rest[0], {token_limit:tokenLimit,agent_turn_limit:agentTurnLimit}, true);
       ctx.output.result(value, JSON.stringify(value)); return;
     }
     case 'children': {
