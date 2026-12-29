@@ -4520,8 +4520,9 @@ export class Deployments {
                 if (frame.type !== 'ready') {
                   throw new Error('Deployment event socket did not send ready');
                 }
-                ready = true;
                 roomChanges = !!options.roomChanges && frame.roomChanges === 1;
+                if (options.roomChanges && !roomChanges) throw new TypeError('Server did not negotiate roomChanges:1');
+                ready = true;
                 readyAt = Date.now();
                 clearTimeout(readyTimer);
                 await options.onReady?.();
@@ -4598,7 +4599,8 @@ export class Deployments {
         }
       } catch (error) {
         if (options.signal?.aborted) break;
-        if (error instanceof TypeError && error.message === 'Invalid session reaction metadata') throw error;
+        if (error instanceof TypeError && (error.message === 'Invalid session reaction metadata' ||
+            error.message === 'Server did not negotiate roomChanges:1')) throw error;
         if (error instanceof APIError && [401, 403].includes(error.statusCode)) throw error;
         if (error instanceof Error && error.message === 'Backend returned an invalid deployment event token response') {
           throw error;

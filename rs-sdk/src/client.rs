@@ -1954,6 +1954,7 @@ impl HyperCliClient {
         loop {
             let (mut socket, exact) = match self.connect_deployment_events(changes).await {
                 Ok(socket) => socket,
+                Err(error @ HyperCliError::InvalidResponse(_)) if changes => return Err(error),
                 Err(error) if permanent_deployment_event_error(&error) => return Err(error),
                 Err(_) => {
                     tokio::time::sleep(retry_delay).await;
@@ -1961,6 +1962,11 @@ impl HyperCliClient {
                     continue;
                 }
             };
+            if changes && !exact {
+                return Err(HyperCliError::InvalidResponse(
+                    "Server did not negotiate roomChanges:1".into(),
+                ));
+            }
             retry_delay = Duration::from_millis(250);
             handler(None).await?;
             while let Some(message) = socket.next().await {

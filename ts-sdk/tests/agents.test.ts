@@ -660,6 +660,24 @@ describe('Agents SDK', () => {
     });
   });
 
+  it.each([undefined, true])('rejects a missing or invalid requested Room account echo: %s', async roomChanges => {
+    const post = vi.fn().mockResolvedValue({ token: 'event-token', ws_url: 'wss://events.test/ws/deployments' });
+    const deployments = new Deployments({ post } as unknown as HTTPClient, 'fixture', 'https://api.test/agents');
+    const controller = new AbortController();
+    const onReady = vi.fn(() => controller.abort());
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'ready', roomChanges }) })));
+      }
+      close() { this.dispatchEvent(new Event('close')); }
+    });
+    await expect(deployments.subscribe(vi.fn(), { roomChanges: true, signal: controller.signal, onReady }))
+      .rejects.toThrow('roomChanges:1');
+    expect(onReady).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it('delivers closed room creation, title, and invitation invalidations after ready', async () => {
     const room_id = '11111111-2222-3333-4444-555555555555';
     const title = { type: 'roomTitleChanged', room_id };
