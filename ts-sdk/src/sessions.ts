@@ -1262,13 +1262,43 @@ export interface SessionDeleted {
   deleted_at: string;
 }
 
-function validDeletionTimestamp(value: unknown): boolean {
+function validReceiptTimestamp(value: unknown): value is string {
   if (typeof value !== 'string' || value.startsWith('0000')) return false;
   const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
   if (!match) return false;
   // Round-trip the wall clock without the offset to detect Date's calendar and 24:00 rollover.
   const clock = new Date(`${match[1]}Z`);
   return Number.isFinite(clock.getTime()) && clock.toISOString().startsWith(match[1]);
+}
+
+function receiptId(value: unknown, expected: string): boolean {
+  return typeof value === 'string' && value === canonicalUuid(expected);
+}
+
+function invalidMutation(operation: string): never {
+  throw new TypeError(`Invalid ${operation} receipt; outcome unknown`);
+}
+
+type ParentPatch = Omit<RoomUpdateOptions, 'tokenLimit' | 'agentTurnLimit'> &
+  Partial<Pick<RoomParent, 'agent_turn_limit' | 'token_limit'>>;
+
+function checkedParentUpdate(row: RoomParent, roomId: string, patch: ParentPatch): RoomParent {
+  if (!receiptId(row.id, roomId) || row.viewer_role !== 'owner' ||
+      (row.status !== 'live' && row.status !== 'archived') || !validReceiptTimestamp(row.created_at) ||
+      !nullableText(row.title) || typeof row.prompt !== 'string' || typeof row.prompt_conflict !== 'boolean' ||
+      typeof row.purpose !== 'string' || typeof row.style !== 'string' || !Array.isArray(row.rules) ||
+      (patch.title !== undefined && row.title !== (patch.title?.trim() || null)) ||
+      (patch.purpose !== undefined && row.purpose !== (patch.purpose ?? '')) ||
+      (patch.style !== undefined && row.style !== (patch.style ?? '')) ||
+      (patch.rules !== undefined && JSON.stringify(row.rules) !== JSON.stringify(patch.rules ?? [])) ||
+      (patch.prompt !== undefined && row.prompt !== patch.prompt) ||
+      (patch.status !== undefined && row.status !== patch.status) ||
+      (patch.token_limit !== undefined && row.token_limit !== patch.token_limit) ||
+      (patch.agent_turn_limit !== undefined && row.agent_turn_limit !== patch.agent_turn_limit)) {
+    invalidMutation('Room update');
+  }
+  try { return roomParentFromWire(checkedLimits(row)); }
+  catch { return invalidMutation('Room update'); }
 }
 
 export class SessionsAPI {
@@ -1331,7 +1361,7 @@ export class SessionsAPI {
     if (row?.id !== id || Object.keys(row).length !== 4 || row.status !== 'deleted' || (room && row.room_id === null) ||
         (row.room_id !== null && (typeof row.room_id !== 'string' || row.room_id === id ||
           canonicalUuid(row.room_id) !== row.room_id)) ||
-        !validDeletionTimestamp(row.deleted_at)) throw new TypeError('Invalid session deletion receipt');
+        !validReceiptTimestamp(row.deleted_at)) throw new TypeError('Invalid session deletion receipt');
     return row;
   }
 
@@ -1464,9 +1494,20 @@ export class SessionsAPI {
   }
 
   async revokeMember(resource: 'rooms' | 'sessions', resourceId: string, grantId: string, roomChild = false): Promise<GrantPeriod> {
-    if (this.commands && (resource === 'rooms' || roomChild)) return resource === 'rooms'
-      ? this.commands.call('revokeRoomMember', { roomId: resourceId, grantId })
-      : this.commands.call('revokeSessionMember', { sessionId: resourceId, grantId });
+    if (this.commands && (resource === 'rooms' || roomChild)) {
+      const parent = resource === 'rooms';
+      const row = parent
+        ? await this.commands.call<GrantPeriod>('revokeRoomMember', { roomId: resourceId, grantId })
+        : await this.commands.call<GrantPeriod>('revokeSessionMember', { sessionId: resourceId, grantId });
+      if (!receiptId(row.id, grantId) || !receiptId(parent ? row.room_id : row.session_id, resourceId) ||
+          (parent ? row.session_id : row.room_id) !== null || !validReceiptTimestamp(row.revoked_at) ||
+          !validReceiptTimestamp(row.created_at) || Date.parse(row.revoked_at) < Date.parse(row.created_at) ||
+          (row.role !== 'member' && !(parent && row.subject_type === 'user' && row.role === 'admin')) ||
+          !['user', 'agent'].includes(row.subject_type) || typeof row.subject_id !== 'string' || !canonicalUuid(row.subject_id)) {
+        invalidMutation('Room grant revocation');
+      }
+      return row;
+    }
     if (!this.http.post) throw new Error('Grant revocation requires a writable HTTP client');
     return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}/revoke`);
   }
@@ -1579,8 +1620,19 @@ export class SessionsAPI {
     if (!this.http.post) throw new Error('Room permission updates require a writable HTTP client');
     const body = { mode, agent_id: agentId, native_session_id: nativeSessionId,
       expected_revision: expected.revision, grant_id: expected.grantId };
-    return sessionFromWire(this.commands ? await this.commands.call('setRoomPermission', { sessionId, body })
-      : await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}`, body));
+    if (!this.commands) return sessionFromWire(await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}`, body));
+    const revision = expected.revision + (mode === expected.mode ? 0 : 1);
+    const row = await this.commands.call<Record<string, unknown>>('setRoomPermission', { sessionId, body });
+    const legs = Array.isArray(row.participants) ? row.participants.filter(p =>
+      p?.kind === 'agent' && receiptId(p.participant_id, agentId)) : [];
+    const policy = legs[0]?.room_permission;
+    if (!receiptId(row.id, sessionId) || row.mode !== null || legs.length !== 1 ||
+        legs[0].internal_session_id !== nativeSessionId || !receiptId(policy?.grant_id, body.grant_id) ||
+        policy.mode !== mode || !['ask', 'auto', 'none'].includes(mode) ||
+        !Number.isSafeInteger(revision) || revision < 0 || policy.revision !== revision) {
+      invalidMutation('Room permission');
+    }
+    return sessionFromWire(row);
   }
 
   /** Persist product permission mode. A 503 can follow persistence; GET reads it back. */
@@ -1759,12 +1811,14 @@ export class SessionsAPI {
     return checkedBudgets(roomChild && this.commands ? await this.commands.call<SessionBudgets>('updateSessionBudgets', { sessionId, body: patch })
       : await this.http.patch<SessionBudgets>(`/sessions/${encodeURIComponent(sessionId)}/budgets`, patch));
   }
-  async updateRoomParent(roomId: string, patch: Omit<RoomUpdateOptions, 'tokenLimit' | 'agentTurnLimit'> &
-    Partial<Pick<RoomParent, 'agent_turn_limit' | 'token_limit'>>): Promise<RoomParent> {
+  async updateRoomParent(roomId: string, patch: ParentPatch): Promise<RoomParent> {
     if (!this.http.patch) throw new Error('Room updates require a writable HTTP client');
     checkRoomSettings(patch, 'patch');
-    const row = this.commands ? await this.commands.call<RoomParent>('updateRoom', { roomId, body: patch })
-      : await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch);
+    if (this.commands) {
+      const body = { ...patch, rules: patch.rules?.slice() ?? patch.rules };
+      return checkedParentUpdate(await this.commands.call<RoomParent>('updateRoom', { roomId, body }), roomId, body);
+    }
+    const row = await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch);
     return roomParentFromWire(checkedLimits(row));
   }
 
@@ -1796,9 +1850,17 @@ export class SessionsAPI {
       token_limit: options.tokenLimit ?? null, agent_turn_limit: options.agentTurnLimit ?? null,
       ...(options.firstMessage !== undefined ? { firstMessage: options.firstMessage } : {}),
     };
-    return checkedLimits(await (this.commands ? this.commands.call<JoinedRoomChild>('createRoomSession', { roomId, body })
-      : this.http.post<JoinedRoomChild>(`/rooms/${encodeURIComponent(roomId)}/sessions`, body,
-        { retries: 1, redirect: 'error' })).catch(lostCreationReceipt));
+    if (this.commands) {
+      const row = await this.commands.call<JoinedRoomChild>('createRoomSession', { roomId, body });
+      if (!receiptId(row.room_id, roomId) || typeof row.id !== 'string' || row.id !== canonicalUuid(row.id) ||
+          row.id === row.room_id || row.has_access !== true || row.title !== (body.title?.trim() || null) ||
+          row.token_limit !== body.token_limit || row.agent_turn_limit !== body.agent_turn_limit) {
+        invalidMutation('Room child creation');
+      }
+      return checkedLimits(row);
+    }
+    return checkedLimits(await this.http.post<JoinedRoomChild>(`/rooms/${encodeURIComponent(roomId)}/sessions`, body,
+      { retries: 1, redirect: 'error' }).catch(lostCreationReceipt));
   }
 
   async getRoomSession(sessionId: string): Promise<RoomRecord> {

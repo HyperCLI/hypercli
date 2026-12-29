@@ -82,9 +82,9 @@ it('uses authenticated commands for every Room operation, preserving exact scope
   await check('createRoom', { body: { ...create, purpose: '', style: '', rules: [] } },
     { ...parent, session_id: sessionId }, () => api.createRoom(create.agents), 201);
   await check('getRoom', R, parent, () => api.getRoom(roomId));
-  await check('updateRoom', { ...R, body: { token_limit: 0 } }, { ...parent, token_limit: 0 }, () => api.updateRoom(roomId, { tokenLimit: 0 }));
+  await check('updateRoom', { ...R, body: { token_limit: 0 } }, updated, () => api.updateRoom(roomId, { tokenLimit: 0 }));
   await check('listRoomSessions', { ...R, query }, page, () => api.listRoomSessions(roomId, query.cursor));
-  await check('createRoomSession', { ...R, body: create }, child, () => api.createRoomSession(roomId, create.agents), 201);
+  await check('createRoomSession', { ...R, body: create }, joined, () => api.createRoomSession(roomId, create.agents), 201);
   await check('getRoomSession', S, { ...child, session_id: sessionId, kind: 'room', status: 'live', agents: [],
     rules: [], purpose: '', style: '', setup_revision: 1, agent_turn_limit: 3, configured_token_limit: null,
     configured_agent_turn_limit: null }, () => api.getRoomSession(sessionId));
@@ -125,7 +125,7 @@ it('uses authenticated commands for every Room operation, preserving exact scope
       revoked_at: null, role: 'member' };
     await check(`list${name}Grants`, { ...scope, query }, [grant], () => api.listGrants(resource, id, query.cursor, isChild));
     await check(`issue${name}Member`, { ...scope, grantId: f.agent, body }, grant, () => api.issueMember(resource, id, f.agent, body, isChild));
-    await check(`revoke${name}Member`, { ...scope, grantId: f.agent }, { ...grant, revoked_at: parent.created_at },
+    await check(`revoke${name}Member`, { ...scope, grantId: f.agent }, { ...revoked, ...grant, revoked_at: parent.created_at },
       () => api.revokeMember(resource, id, f.agent, isChild));
   }
   const history = { cursor: 'older', limit: 19 };
@@ -135,7 +135,7 @@ it('uses authenticated commands for every Room operation, preserving exact scope
   await check('getSessionGoal', S, goal, () => api.getRoomGoal(sessionId));
   await check('setSessionGoal', { ...S, body: { goal: null, goal_active: false } }, goal, () => api.setRoomGoal(sessionId, null));
   await check('setRoomPermission', { ...S, body: { agent_id: agent.id, native_session_id: 'leg', mode: 'ask',
-    expected_revision: 2, grant_id: grantId } }, child, () => api.setRoomPermission(sessionId, agent.id, 'leg',
+    expected_revision: 2, grant_id: grantId } }, permission, () => api.setRoomPermission(sessionId, agent.id, 'leg',
     { revision: 2, grantId, mode: 'auto' }, 'ask'));
   await check('createRoomMessage', { ...S, body: { body: 'hello', message_id: messageId } }, message,
     () => api.createRoomMessage(sessionId, 'hello', { messageId }), 201);
@@ -148,6 +148,72 @@ it('uses authenticated commands for every Room operation, preserving exact scope
     () => api.deleteSession(sessionId, true));
   await check('deleteRoom', R, { ...parent, status: 'deleted' }, () => api.deleteRoom(roomId));
   expect(connections).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+const updated = { ...parent, viewer_role: 'owner', prompt: '', prompt_conflict: false, token_limit: 0 };
+const joined = { id: sessionId, room_id: roomId, has_access: true, title: null, ...limits };
+const revoked = { id: grantId, room_id: roomId, session_id: null, revoked_at: parent.created_at,
+  subject_type: 'agent', subject_id: agent.id, role: 'member', created_at: parent.created_at,
+  created_by_type: 'user', created_by_id: owner.id, revoked_by_type: 'user', revoked_by_id: owner.id,
+  member_grant_id: null, issued_under_room_grant_id: null, revoked_under_room_grant_id: null,
+  removed_with_member_grant_id: null };
+const saved = { mode: 'ask', grant_id: grantId, revision: 3 };
+const leg = { kind: 'agent', participant_id: agent.id, internal_session_id: 'leg', room_permission: saved };
+const permission = { id: sessionId, mode: null, participants: [leg] };
+
+it('compares the dispatched patch and leg even after caller mutation, accepting no-op permission revisions', async () => {
+  const { api, fetch, frames } = await fixture((ws, frame) => {
+    const data = frame.op === 'updateRoom' ? { ...updated, title: 'Edited', rules: ['one'] }
+      : { ...permission, participants: [{ ...leg, participant_id: f.agent, internal_session_id: 'other' }, leg] };
+    ws.send(result(frame, data));
+  });
+  const patch = { title: ' Edited ', rules: ['one'], purpose: null };
+  const update = api.updateRoomParent(roomId.replaceAll('-', ''), patch);
+  patch.rules.push('two');
+  patch.title = 'other';
+  await expect(update).resolves.toMatchObject({ title: 'Edited', rules: ['one'], purpose: '' });
+  const expected = { grantId, mode: 'ask' as const, revision: 3 };
+  const change = api.setRoomPermission(sessionId, agent.id, 'leg', expected, 'ask');
+  expected.revision++;
+  expected.grantId = f.agent;
+  await expect(change).resolves.toMatchObject({ id: sessionId });
+  expect(frames).toHaveLength(2);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['updateRoom', (api: SessionsAPI) => api.updateRoom(roomId, { tokenLimit: 0 }), [
+    { ...updated, id: f.room }, {}, { ...updated, status: 'deleted' }, { ...updated, viewer_role: 'member' },
+    { ...updated, token_limit: null }, { ...updated, created_at: 'yesterday' }, { ...updated, rules: undefined },
+    { ...updated, title: 2 }, { ...updated, prompt_conflict: null }, { ...updated, agent_turn_limit: false },
+  ]],
+  ['createRoomSession', (api: SessionsAPI) => api.createRoomSession(roomId, []), [
+    { ...joined, room_id: f.room }, {}, { ...joined, id: roomId }, { ...joined, id: 'bad' },
+    { ...joined, has_access: false }, { ...joined, has_access: undefined }, { ...joined, title: 1 },
+    { ...joined, token_limit: 1 },
+  ]],
+  ['revokeRoomMember', (api: SessionsAPI) => api.revokeMember('rooms', roomId, grantId), [
+    { ...revoked, id: f.room }, {}, { ...revoked, room_id: f.room }, { ...revoked, session_id: sessionId },
+    { ...revoked, revoked_at: 'bad' }, { ...revoked, revoked_at: null }, { ...revoked, role: 'owner' },
+  ]],
+  ['revokeSessionMember', (api: SessionsAPI) => api.revokeMember('sessions', sessionId, grantId, true), [
+    revoked, { ...revoked, room_id: null, session_id: f.session }, { ...revoked, room_id: null, session_id: sessionId, revoked_at: '' },
+  ]],
+  ['setRoomPermission', (api: SessionsAPI) => api.setRoomPermission(sessionId, agent.id, 'leg',
+    { revision: 2, grantId, mode: 'auto' }, 'ask'), [
+    { ...permission, id: f.room }, {}, { ...permission, mode: 'ask' }, { ...permission, participants: [] },
+    { ...permission, participants: [leg, leg] },
+    ...[{ kind: 'user' }, { participant_id: f.agent }, { internal_session_id: 'other' }, { room_permission: null },
+      ...[{ grant_id: f.room }, { mode: 'auto' }, { revision: 2 }, { revision: 4 }].map(patch =>
+        ({ room_permission: { ...saved, ...patch } }))].map(patch => ({ ...permission, participants: [{ ...leg, ...patch }] })),
+  ]],
+] as const)('rejects unrelated or malformed %s receipts without replay', async (op, run, invalid) => {
+  const { api, fetch, frames } = await fixture((ws, frame) => {
+    ws.send(result(frame, invalid[frames.length - 1], op === 'createRoomSession' ? 201 : 200));
+  });
+  for (const _receipt of invalid) await expect(run(api)).rejects.toThrow(/unknown/i);
+  expect(frames.map(frame => frame.op)).toEqual(invalid.map(() => op));
   expect(fetch).not.toHaveBeenCalled();
 });
 
