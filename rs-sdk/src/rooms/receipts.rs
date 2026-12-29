@@ -281,19 +281,29 @@ fn mismatched_write_receipts_are_rejected() {
             .create();
         assert!(rooms.update_room("r", &Default::default()).await.is_err());
         patch.assert();
-        for value in [
-            json!({"id":"r","room_id":"r","token_limit":null,"agent_turn_limit":null}),
-            json!({"id":"c","room_id":"r","has_access":false}),
-            json!({"id":" ","room_id":"r","token_limit":null,"agent_turn_limit":null}),
+        for (value, expected) in [
+            (
+                json!({"id":"r","room_id":"r","token_limit":null,"agent_turn_limit":null}),
+                "Invalid room session record",
+            ),
+            (
+                json!({"id":"c","room_id":"r","has_access":false}),
+                "Invalid room creation access",
+            ),
+            (
+                json!({"id":" ","room_id":"r","token_limit":null,"agent_turn_limit":null}),
+                "Invalid room session record",
+            ),
         ] {
             let post = server
                 .mock(json!({"roomId": "r", "op": "createRoomSession"}))
+                .with_status(201)
                 .with_body(value.to_string())
                 .create();
-            assert!(rooms
-                .create_room_session("r", &["agent".into()], &Default::default())
-                .await
-                .is_err());
+            assert!(matches!(
+                rooms.create_room_session("r", &["agent".into()], &Default::default()).await,
+                Err(crate::HyperCliError::InvalidResponse(detail)) if detail == expected
+            ));
             post.assert();
         }
         let receipt = json!({
@@ -320,19 +330,26 @@ fn mismatched_write_receipts_are_rejected() {
             .await
             .is_err());
         post.assert();
+        let message_id = "00000000-0000-4000-8000-000000000001";
+        let options = super::RoomMessageOptions {
+            message_id: Some(message_id),
+            ..Default::default()
+        };
         for value in [
-            json!({"session_id":"c","message_id":"m"}),
-            json!({"session_id":"c","message_id":"m","body":"hello","seq":1,
+            json!({"session_id":"c","message_id":message_id}),
+            json!({"session_id":"c","message_id":message_id,"body":"hello","seq":1,
                 "sender_id":"u","sender_name":"A","epoch_id":"e","fanout":{"a":"false"}}),
         ] {
             let post = server
                 .mock(json!({"sessionId": "c", "op": "createRoomMessage"}))
+                .with_status(201)
                 .with_body(value.to_string())
                 .create();
-            assert!(rooms
-                .create_room_message("c", "hello", &Default::default())
-                .await
-                .is_err());
+            assert!(matches!(
+                rooms.create_room_message("c", "hello", &options).await,
+                Err(crate::HyperCliError::InvalidResponse(detail))
+                    if detail == "Outcome unknown: invalid room message receipt"
+            ));
             post.assert();
         }
     });
@@ -344,6 +361,7 @@ fn guided_creation_preserves_parent_prompt_and_child_id() {
     let text = "  調査\r\n";
     let request = server
         .mock(json!({"op": "createRoom"}))
+        .with_status(201)
         .match_body(Matcher::Json(json!({
             "agents":["a"], "title":null, "purpose":"ops", "style":"", "rules":[],
             "token_limit":null, "agent_turn_limit":null, "firstMessage":text
