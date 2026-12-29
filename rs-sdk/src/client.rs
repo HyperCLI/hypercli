@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 #[cfg(unix)]
@@ -219,6 +219,7 @@ pub struct HyperCliClient {
     pub(crate) http: HttpClient,
     pub(crate) request_timeout: Duration,
     pub(crate) async_http: AsyncHttpClient,
+    pub(crate) model_selections: std::sync::Mutex<BTreeSet<(String, String)>>,
     trace_file: Option<PathBuf>,
 }
 
@@ -779,6 +780,7 @@ impl HyperCliClient {
             request_timeout: config.timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT),
             http,
             async_http,
+            model_selections: Default::default(),
             trace_file: config.trace_file,
         })
     }

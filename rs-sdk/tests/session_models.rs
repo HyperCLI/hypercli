@@ -30,7 +30,7 @@ fn detail(room: bool, current: &str) -> Value {
         row["meta"]["room"] = json!({"kind":"room"});
         row["participants"].as_array_mut().unwrap().insert(
             0,
-            json!({"kind":"agent","participant_id":"other","internal_session_id":"elsewhere"}),
+            json!({"kind":"agent","participant_id":"other","internal_session_id":"elsewhere","native_config":catalog("old")}),
         );
     }
     row
@@ -78,19 +78,23 @@ async fn notice(ws: &mut Socket, id: &str, options: Value) {
     .await;
 }
 
-#[expect(clippy::result_large_err, reason = "tungstenite handshake callback")]
 async fn open(listener: &TcpListener, room: bool, setup: Value) -> Socket {
+    open_for(listener, room, setup, A).await
+}
+
+#[expect(clippy::result_large_err, reason = "tungstenite handshake callback")]
+async fn open_for(listener: &TcpListener, room: bool, setup: Value, agent: &str) -> Socket {
     get(listener, "", detail(room, "old")).await;
     get(
         listener,
-        &format!("/setup?agent_id={A}"),
-        json!({"session_id":S,"agent_id":A,"setup":setup}),
+        &format!("/setup?agent_id={agent}"),
+        json!({"session_id":S,"agent_id":agent,"setup":setup}),
     )
     .await;
     let mut ws = accept_hdr_async(
         listener.accept().await.unwrap().0,
         |req: &Request, response| {
-            assert_eq!(req.uri().to_string(), format!("/ws/acp?agent_id={A}"));
+            assert_eq!(req.uri().to_string(), format!("/ws/acp?agent_id={agent}"));
             assert_eq!(req.headers()["authorization"], "Bearer fixture");
             Ok(response)
         },
@@ -378,6 +382,114 @@ fn earlier_notification_is_not_a_replacement_resume_catalog() {
         };
         let ((), result) = tokio::join!(server, api.set_session_model(S, None, NEW));
         assert!(matches!(result, Err(SessionModelError::Unavailable)));
+    });
+}
+
+#[test]
+fn overlapping_selections_cannot_share_confirmation() {
+    run(|api, listener| async move {
+        let attach = async {
+            let mut ws = open(&listener, false, json!({"cwd":"/original","mcpServers":[]})).await;
+            let resume = request(&mut ws, "session/resume").await;
+            reply(&mut ws, resume, catalog("old")).await;
+            ws
+        };
+        let (mut first, selector) = tokio::join!(attach, api.discover_session_model(S, None));
+        let mut pending = Box::pin(selector.unwrap().select(NEW));
+        let set = tokio::select! {
+            result = &mut pending => panic!("first selection ended early: {result:?}"),
+            set = async {
+                get(&listener, "", detail(false, "old")).await;
+                request(&mut first, "session/set_config_option").await
+            } => set,
+        };
+        let competitor = async {
+            let mut second =
+                open(&listener, false, json!({"cwd":"/original","mcpServers":[]})).await;
+            let resume = request(&mut second, "session/resume").await;
+            reply(&mut second, resume, catalog("old")).await;
+            tokio::select! {
+                frame = second.next() => {
+                    assert!(matches!(frame, None | Some(Ok(Message::Close(_)))));
+                    return false;
+                },
+                _ = get(&listener, "", detail(false, "old")) => {}
+            }
+            let other = request(&mut second, "session/set_config_option").await;
+            assert_eq!(other["params"], set["params"]);
+            reply(&mut second, other, catalog(NEW)).await;
+            get(&listener, "", detail(false, NEW)).await;
+            true
+        };
+        let (duplicate, result) = tokio::join!(competitor, api.set_session_model(S, Some(A), NEW));
+        let finish = async {
+            reply(&mut first, set, catalog(NEW)).await;
+            get(&listener, "", detail(false, NEW)).await;
+        };
+        let ((), original) = tokio::join!(finish, pending);
+        assert_eq!(original.unwrap().current_value, NEW);
+        assert!(
+            !duplicate,
+            "second setter observed; second result: {result:?}"
+        );
+        assert!(matches!(result, Err(SessionModelError::Busy)));
+    });
+}
+
+#[test]
+fn room_selection_is_per_agent_until_verification_and_released_on_cancel() {
+    run(|api, listener| async move {
+        let attach = |agent: &'static str| async {
+            let server = async {
+                let mut ws = open_for(
+                    &listener,
+                    true,
+                    json!({"cwd":"/original","mcpServers":[]}),
+                    agent,
+                )
+                .await;
+                let resume = request(&mut ws, "session/resume").await;
+                reply(&mut ws, resume, catalog("old")).await;
+                ws
+            };
+            let (ws, model) = tokio::join!(server, api.discover_session_model(S, Some(agent)));
+            (ws, model.unwrap())
+        };
+        let (mut first, owner) = attach(A).await;
+        let (blocked_ws, blocked) = attach(A).await;
+        let (mut other_ws, other) = attach("other").await;
+        let (retry_ws, retry) = attach(A).await;
+        let mut pending = Box::pin(owner.select(NEW));
+        let _readback = tokio::select! {
+            result = &mut pending => panic!("selection ended before readback: {result:?}"),
+            stream = async {
+                get(&listener, "", detail(true, "old")).await;
+                let set = request(&mut first, "session/set_config_option").await;
+                reply(&mut first, set, catalog(NEW)).await;
+                listener.accept().await.unwrap().0
+            } => stream,
+        };
+        assert!(matches!(
+            blocked.select("old").await,
+            Err(SessionModelError::Busy)
+        ));
+        done(blocked_ws).await;
+        let independent = async {
+            get(&listener, "", detail(true, "old")).await;
+            let set = request(&mut other_ws, "session/set_config_option").await;
+            reply(&mut other_ws, set, catalog(NEW)).await;
+            let mut row = detail(true, "old");
+            row["participants"][0]["native_config"] = catalog(NEW);
+            get(&listener, "", row).await;
+        };
+        let ((), result) = tokio::join!(independent, other.select(NEW));
+        assert_eq!(result.unwrap().current_value, NEW);
+        done(other_ws).await;
+        drop(pending);
+        let ((), result) =
+            tokio::join!(get(&listener, "", detail(true, "old")), retry.select("old"));
+        assert_eq!(result.unwrap().current_value, "old");
+        done(retry_ws).await;
     });
 }
 

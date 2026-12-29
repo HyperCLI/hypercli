@@ -32,6 +32,8 @@ pub enum SessionModelError {
     Unavailable,
     #[error("the requested model is not a unique advertised value")]
     Choice,
+    #[error("a model selection is already in progress for this session and agent")]
+    Busy,
     #[error("session binding or model choices changed; rediscover before selecting")]
     Changed,
     #[error("model change outcome unknown; check the session before retrying")]
@@ -146,6 +148,22 @@ impl Binding {
     }
 }
 
+// Only the target reservation spans awaits. Dropping the future releases it too.
+struct Selection<'a> {
+    api: &'a HyperCliClient,
+    target: (String, String),
+}
+
+impl Drop for Selection<'_> {
+    fn drop(&mut self) {
+        self.api
+            .model_selections
+            .lock()
+            .unwrap()
+            .remove(&self.target);
+    }
+}
+
 /// A single-use selector tied to one initialized managed ACP connection.
 /// Dropping it releases the client attachment without closing the native session.
 pub struct SessionModel<'a> {
@@ -207,7 +225,8 @@ impl HyperCliClient {
     }
 
     /// Discover and immediately select one exact advertised value. Session
-    /// detail reads may advance the user's read receipt. No automatic retries.
+    /// detail reads may advance the user's read receipt. Concurrent selection
+    /// on this client for the same session and agent returns `Busy`. No retries.
     pub async fn set_session_model(
         &self,
         session_id: &str,
@@ -230,11 +249,27 @@ impl SessionModel<'_> {
     /// Select once on this attachment. Rechecking session detail before and
     /// after a change can advance the user's read receipt. Confirmation is a
     /// point-in-time observation; another client can subsequently change it.
+    /// Overlapping selections on this client for the same session and agent
+    /// return [`SessionModelError::Busy`] until verification finishes.
     pub async fn select(self, value: &str) -> Result<SessionModelCatalog, SessionModelError> {
         if !self.catalog.advertises(value) {
             return Err(SessionModelError::Choice);
         }
         let session = &self.binding.session;
+        let target = (session.clone(), self.binding.agent.clone());
+        if !self
+            .api
+            .model_selections
+            .lock()
+            .unwrap()
+            .insert(target.clone())
+        {
+            return Err(SessionModelError::Busy);
+        }
+        let _selection = Selection {
+            api: self.api,
+            target,
+        };
         let row = self.api.sessions().get_session(session).await?;
         if self.binding.persisted(&row).as_ref() != Some(&self.catalog) {
             return Err(SessionModelError::Changed);
