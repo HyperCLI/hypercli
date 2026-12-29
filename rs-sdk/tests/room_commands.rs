@@ -143,6 +143,281 @@ async fn cancelled_exchange_cannot_satisfy_another_call() {
     });
 }
 
+fn turn(message: Option<u64>) -> Value {
+    let f: Value = serde_json::from_str(include_str!("fixtures/session-operations.json")).unwrap();
+    let mut completed = f["events"][4].clone();
+    completed["seq"] = json!(31);
+    completed["attempt_id"] = f["events"][2]["attempt_id"].clone();
+    completed["agent_id"] = f["agent"].clone();
+    json!({
+        "type":"roomRecentActivity","sessionId":"s","requestId":"1","streamSeq":1,
+        "events":[f["events"][2],completed],
+        "event":{"kind":"turn","seq":31,"agentId":f["agent"],"messageSeq":message,
+                 "createdAt":completed["created_at"]}
+    })
+}
+
+type Socket = WebSocketStream<TcpStream>;
+
+async fn synchronized(
+    id: &str,
+    serve: impl AsyncFnOnce(&mut Socket, &mut Socket),
+) -> (
+    Result<(), hypercli_sdk::HyperCliError>,
+    Vec<hypercli_sdk::SessionObserverEvent>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = client(&listener);
+    let mut events = Vec::new();
+    let rooms = api.rooms();
+    let observe = rooms.subscribe_session(id, Default::default(), |event| events.push(event));
+    let server = async {
+        let mut stream = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        send(&mut stream, json!({"type":"ready"})).await;
+        let mut ack: Value =
+            serde_json::from_str(stream.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        ack["type"] = json!("sessionSubscribed");
+        send(&mut stream, ack).await;
+        let mut commands = peer(&listener, json!({"type":"ready","roomCommands":1})).await;
+        serve(&mut stream, &mut commands).await;
+        stream.close(None).await.unwrap();
+        let _ = stream.next().await;
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::pin!(observe);
+        tokio::select! {
+            result = &mut observe => result,
+            () = server => observe.await,
+        }
+    })
+    .await
+    .unwrap();
+    (result, events)
+}
+
+async fn snapshot(socket: &mut Socket, items: Value) {
+    let read = next(socket).await;
+    assert_eq!(read["op"], "getMessages");
+    reply(socket, &read, json!({"items":items,"has_more":false})).await;
+    let events = next(socket).await;
+    assert_eq!(events["op"], "getRoomEvents");
+    reply(socket, &events, json!([])).await;
+}
+
+#[tokio::test]
+async fn sync_correlates_canonical_live_and_revoked_frames() {
+    use hypercli_sdk::SessionObserverEvent::*;
+    let id = "AAAAAAAAAAAA40008000000000000001";
+    let canonical = uuid::Uuid::parse_str(id).unwrap().to_string();
+    let (result, events) = synchronized(id, async |stream, commands| {
+        let _pending = next(commands).await;
+        send(stream, json!({"type":"roomSyncGap","sessionId":canonical,"requestId":"old","reason":"revoked"})).await;
+        send(stream, json!({"type":"sessionMessage","sessionId":canonical,"requestId":"1","streamSeq":1,
+            "previousMessageSeq":null,"message":{"session_id":canonical,"seq":7,"role":"user","acp":{}}})).await;
+        send(stream, json!({"type":"roomSyncGap","sessionId":canonical,"requestId":"1","reason":"revoked"})).await;
+    }).await;
+    result.unwrap();
+    assert!(
+        matches!(events.as_slice(), [Message(_), RoomRevoked]),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn sync_ignores_foreign_subscription_errors() {
+    let (result, events) = synchronized("s", async |stream, commands| {
+        let _pending = next(commands).await;
+        for (request, session) in [("old", "s"), ("1", "foreign")] {
+            send(
+                stream,
+                json!({"type":"sessionSubscriptionError","sessionId":session,"requestId":request}),
+            )
+            .await;
+        }
+        send(
+            stream,
+            json!({"type":"roomSyncGap","sessionId":"s","requestId":"1","reason":"revoked"}),
+        )
+        .await;
+    })
+    .await;
+    result.unwrap();
+    assert_eq!(events, [hypercli_sdk::SessionObserverEvent::RoomRevoked]);
+}
+
+#[tokio::test]
+async fn sync_rejects_unresolved_speech_and_predecessors() {
+    for frame in [
+        turn(Some(9)),
+        json!({"type":"sessionMessage","sessionId":"s","requestId":"1","streamSeq":1,
+        "previousMessageSeq":9,"message":{"session_id":"s","seq":12,"role":"assistant","acp":{}}}),
+    ] {
+        let (result, _) = synchronized("s", async |stream, commands| {
+            snapshot(commands, json!([])).await;
+            send(stream, frame).await;
+            snapshot(commands, json!([])).await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), commands.next()).await;
+        })
+        .await;
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Incomplete Room history"));
+    }
+}
+
+#[tokio::test]
+async fn sync_bounds_distinct_cursors_without_progress() {
+    for mode in ["empty", "overlap", "cycle", "endless"] {
+        let (result, events) = synchronized("s", async |_, commands| {
+            for position in 1..=257 {
+                let cmd = next(commands).await;
+                assert_eq!(cmd["op"], "getMessages");
+                let seq = if mode == "overlap" { 1 } else { 300 - position };
+                let cursor = if mode == "cycle" { 1 } else { position };
+                let items = if mode == "empty" {
+                    json!([])
+                } else {
+                    json!([{"session_id":"s","seq":seq,"role":"assistant","acp":{}}])
+                };
+                reply(
+                    commands,
+                    &cmd,
+                    json!({"items":items,"next_cursor":cursor.to_string(),"has_more":true}),
+                )
+                .await;
+            }
+        })
+        .await;
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Incomplete Room history"),
+            "{mode}"
+        );
+        assert!(events.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn sync_discards_pending_history_on_command_denial() {
+    for status in [401, 403, 404] {
+        let (result,events) = synchronized("s", async |_,commands| {
+            let cmd = next(commands).await;
+            reply(commands,&cmd,json!({"items":[{"session_id":"s","seq":1,"role":"user","acp":{}}],"has_more":false})).await;
+            let events = next(commands).await;
+            assert_eq!(events["op"],"getRoomEvents");
+            send(commands,json!({"type":"roomResult","requestId":events["requestId"],"op":"getRoomEvents","status":status,"data":{"detail":"denied"}})).await;
+            let _ = commands.next().await;
+        }).await;
+        assert_eq!(result.unwrap_err().status().unwrap().as_u16(), status);
+        assert_eq!(events, [hypercli_sdk::SessionObserverEvent::RoomRevoked]);
+    }
+}
+
+#[tokio::test]
+async fn sync_rejects_mixed_turns_before_recording_evidence() {
+    for (field, invalid) in [
+        ("/events/1/attempt_id", json!("different")),
+        ("/events/1/agent_id", json!("different")),
+        ("/events/1/epoch_id", json!("different")),
+        ("/events/0/attempt_id", Value::Null),
+        ("/event/agentId", json!("different")),
+        ("/event/messageSeq", json!(31)),
+        ("/event/messageSeq", json!(3)),
+    ] {
+        let mut bad = turn(None);
+        *bad.pointer_mut(field).unwrap() = invalid;
+        let (result, events) = synchronized("s", async |stream, commands| {
+            let _pending = next(commands).await;
+            send(stream, bad).await;
+            send(
+                stream,
+                json!({"type":"roomRosterChanged","sessionId":"s","requestId":"1"}),
+            )
+            .await;
+            let mut good = turn(None);
+            good["streamSeq"] = json!(2);
+            send(stream, good).await;
+            send(
+                stream,
+                json!({"type":"roomSyncGap","sessionId":"s","requestId":"1","reason":"revoked"}),
+            )
+            .await;
+        })
+        .await;
+        result.unwrap();
+        use hypercli_sdk::SessionObserverEvent::*;
+        assert!(
+            matches!(
+                events.as_slice(),
+                [RoomRosterChanged, RoomEvents(_), RoomRevoked]
+            ),
+            "{field}: {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sync_refreshes_newer_reactions_once_across_overlapping_pages() {
+    let row = |tick| {
+        json!({"session_id":"s","seq":7,"role":"assistant","acp":{},
+        "meta":{"reactionSupport":"supported","reactionsComplete":true,"reactions":{},
+                "reactionUpdatedAt":format!("2026-10-17T12:00:00.00000{tick}Z")}})
+    };
+    let (result, events) = synchronized("s", async |stream, commands| {
+        snapshot(commands, json!([])).await;
+        send(
+            stream,
+            json!({"type":"sessionMessage","sessionId":"s","requestId":"1","streamSeq":1,
+            "previousMessageSeq":null,"message":row(2)}),
+        )
+        .await;
+        send(
+            stream,
+            json!({"type":"roomSyncGap","sessionId":"s","requestId":"1","reason":"incomplete"}),
+        )
+        .await;
+        let cmd = next(commands).await;
+        reply(
+            commands,
+            &cmd,
+            json!({"items":[row(1)],"has_more":true,"next_cursor":"older"}),
+        )
+        .await;
+        snapshot(commands, json!([row(3)])).await;
+        send(
+            stream,
+            json!({"type":"roomSyncGap","sessionId":"s","requestId":"1","reason":"incomplete"}),
+        )
+        .await;
+        snapshot(commands, json!([row(2)])).await;
+        send(
+            stream,
+            json!({"type":"roomSyncGap","sessionId":"s","requestId":"1","reason":"revoked"}),
+        )
+        .await;
+    })
+    .await;
+    result.unwrap();
+    let stamps: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            hypercli_sdk::SessionObserverEvent::Message(row) => {
+                row.meta.as_ref()?.reaction_updated_at.as_deref()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stamps,
+        ["2026-10-17T12:00:00.000002Z", "2026-10-17T12:00:00.000003Z"]
+    );
+}
+
 #[tokio::test]
 async fn sync_recovers_overlapping_pages_predecessors_and_revocation() {
     use hypercli_sdk::{RoomObserverOptions, SessionObserverEvent};
@@ -206,13 +481,9 @@ async fn sync_recovers_overlapping_pages_predecessors_and_revocation() {
                 })).await,
                 3 => refresh.send(()).await.unwrap(),
                 _ => {
-                    let f: Value = serde_json::from_str(include_str!("fixtures/session-operations.json")).unwrap();
-                    send(&mut stream,json!({
-                        "type":"roomRecentActivity", "sessionId":"s", "requestId":"1", "streamSeq":5,
-                        "events":[f["events"][2],f["events"][4]],
-                        "event":{"kind":"turn", "seq":5, "agentId":f["agent"], "messageSeq":seq,
-                                 "createdAt":"2026-12-01T10:00:00Z"}
-                    })).await;
+                    let mut frame = turn(Some(seq));
+                    frame["streamSeq"] = json!(5);
+                    send(&mut stream,frame).await;
                     assert_eq!(seen.recv().await, Some(88));
                 }
             }

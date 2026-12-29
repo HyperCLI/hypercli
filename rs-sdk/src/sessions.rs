@@ -1013,7 +1013,6 @@ impl SessionsClient<'_> {
     where
         F: FnMut(SessionObserverEvent),
     {
-        let sync = recent.is_some();
         self.observe(
             session_id,
             crate::RoomObserverOptions {
@@ -1023,7 +1022,7 @@ impl SessionsClient<'_> {
                 goals,
                 refresh: None,
             },
-            sync,
+            false,
             handler,
         )
         .await
@@ -1041,10 +1040,12 @@ impl SessionsClient<'_> {
         let mut ws_url = crate::agents_ws_url_from_product_base(self.client.api_base.as_str())
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
         ws_url.query_pairs_mut().append_pair("mode", "observe");
+        // Backend echoes the subscribe ID but publishes canonical UUIDs.
+        let session_id = crate::rooms::identity_or_self(session_id);
         crate::session_observer::observe_session(
             ws_url,
             self.client,
-            session_id,
+            &session_id,
             options,
             sync,
             handler,

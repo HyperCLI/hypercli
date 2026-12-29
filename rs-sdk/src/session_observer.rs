@@ -220,7 +220,8 @@ where
         Negotiated {
             presence: wants_activity,
             sync,
-            recent: sync && ack.get("roomRecentActivity") == Some(&Value::Bool(true)),
+            recent: (sync || recent.is_some())
+                && ack.get("roomRecentActivity") == Some(&Value::Bool(true)),
         },
         crate::RoomObserverOptions {
             presence: options,
@@ -270,6 +271,7 @@ where
     let mut coverage = crate::room_sync::Coverage::default();
     coverage.dirty = sync;
     let mut recovery = None;
+    let mut required = Default::default();
     let rooms = sessions.client.rooms();
     let revoke = |handler: &mut F| {
         if let Some(tx) = &goals {
@@ -294,8 +296,11 @@ where
     let mut goal_pushed = false;
     loop {
         if coverage.dirty && recovery.is_none() {
-            coverage.dirty = false;
-            recovery = Some(Box::pin(crate::room_sync::recover(rooms, session_id)));
+            required = coverage.begin_recovery();
+            recovery = Some(Box::pin(tokio::time::timeout(
+                sessions.client.request_timeout,
+                crate::room_sync::recover(rooms, session_id),
+            )));
         }
         let message = tokio::select! {
             trigger = async { refresh.as_mut().unwrap().recv().await }, if refresh.is_some() => {
@@ -308,8 +313,10 @@ where
             }
             result = async { recovery.as_mut().unwrap().await }, if recovery.is_some() => {
                 recovery = None;
-                match result {
+                match result.map_err(|_| HyperCliError::Transport("Room recovery timed out".into()))? {
                     Ok((rows, events)) => {
+                        coverage.verify(&required, &rows)?;
+                        required.clear();
                         for row in rows.into_values() {
                             coverage.message(row, &mut handler);
                         }
@@ -433,12 +440,15 @@ where
                     "sessionMessage" => match session_message_event(&frame, session_id) {
                         Ok(message) => {
                             if sync {
-                                coverage.link(frame.get("previousMessageSeq"));
+                                if !coverage.link(frame.get("previousMessageSeq"), message.seq) {
+                                    continue;
+                                }
                                 coverage.message(message, &mut handler);
                             } else {
                                 handler(SessionObserverEvent::Message(Box::new(message)))
                             }
                         }
+                        Err(_) if sync => coverage.dirty = true,
                         Err(error) => {
                             send_unsubscribe(&mut socket, session_id).await;
                             return Err(error);
@@ -474,20 +484,22 @@ where
                         }
                     }
                     "roomRecentActivity" if turns => {
-                        if let Some(event) = recent_activity_event(&frame, session_id) {
-                            if event["kind"] == "turn"
+                        if let Some(event) = recent_activity_event(&frame, session_id, sync) {
+                            if sync
+                                && event["kind"] == "turn"
                                 && !coverage.turn(event, frame.get("events"), &mut handler)
                             {
                                 continue;
                             }
                             if let Some(channel) = &recent {
                                 if channel.try_send(event.clone()).is_err()
+                                    && sync
                                     && event["kind"] == "turn"
                                 {
                                     coverage.dirty = true;
                                 }
                             }
-                        } else if frame.get("event").is_some_and(|e| e["kind"] == "turn") {
+                        } else if sync && frame.get("event").is_some_and(|e| e["kind"] == "turn") {
                             coverage.dirty = true;
                         }
                     }
@@ -499,17 +511,17 @@ where
                         }
                     }
                     "sessionSubscriptionError" => {
-                        let detail =
-                            if frame.get("sessionId").and_then(Value::as_str) != Some(session_id) {
-                                "Invalid session observer event".to_owned()
-                            } else {
-                                frame
-                                    .get("message")
-                                    .and_then(Value::as_str)
-                                    .filter(|message| !message.trim().is_empty())
-                                    .unwrap_or("Session subscription rejected")
-                                    .to_owned()
-                            };
+                        if frame.get("requestId").and_then(Value::as_str) != Some("1")
+                            || frame.get("sessionId").and_then(Value::as_str) != Some(session_id)
+                        {
+                            continue;
+                        }
+                        let detail = frame
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .filter(|message| !message.trim().is_empty())
+                            .unwrap_or("Session subscription rejected")
+                            .to_owned();
                         send_unsubscribe(&mut socket, session_id).await;
                         return Err(HyperCliError::InvalidResponse(detail));
                     }
@@ -523,7 +535,11 @@ where
     }
 }
 
-fn recent_activity_event<'a>(frame: &'a Map<String, Value>, session_id: &str) -> Option<&'a Value> {
+fn recent_activity_event<'a>(
+    frame: &'a Map<String, Value>,
+    session_id: &str,
+    sync: bool,
+) -> Option<&'a Value> {
     let event = frame.get("event")?;
     let fields = event.as_object()?;
     if frame.get("sessionId")?.as_str()? != session_id
@@ -535,7 +551,7 @@ fn recent_activity_event<'a>(frame: &'a Map<String, Value>, session_id: &str) ->
         return None;
     }
     match event["kind"].as_str()? {
-        "turn" if fields.len() == 5 => Some(event),
+        "turn" if fields.len() == if sync { 5 } else { 4 } => Some(event),
         "decision" if fields.len() == 12 => {
             let mode = event["mode"].as_str()?;
             let hold = event["hold"].as_bool()?;

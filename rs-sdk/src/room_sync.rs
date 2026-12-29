@@ -4,7 +4,7 @@ use crate::{
     SessionMessage, SessionMessagesOptions, SessionObserverEvent, SessionObserverOptions,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::sync::{mpsc, watch};
 
 /// Opt-ins for a Room subscription. Send a refresh on focus or manual reload.
@@ -19,6 +19,8 @@ pub struct RoomObserverOptions {
 impl RoomsClient<'_> {
     /// One caller-owned registration. Merge updates by child and sequence. Clear
     /// all protected data on `RoomRevoked`, including buffered recent activity.
+    /// Each recovery must finish within the client request timeout and 256
+    /// pages of 200 messages. Incomplete recovery returns an error.
     pub async fn subscribe_session<F>(
         &self,
         session_id: &str,
@@ -38,7 +40,9 @@ impl RoomsClient<'_> {
 #[derive(Default)]
 pub(crate) struct Coverage {
     ordinal: u64,
-    messages: HashSet<u64>,
+    // Keep only the projection version, never a second copy of reaction state.
+    messages: HashMap<u64, Option<String>>,
+    missing: HashSet<u64>,
     events: HashSet<u64>,
     pub dirty: bool,
 }
@@ -57,19 +61,53 @@ impl Coverage {
         self.ordinal = n;
         true
     }
-    pub fn link(&mut self, value: Option<&Value>) {
-        if !matches!(value, Some(Value::Null))
-            && !value
-                .and_then(Value::as_u64)
-                .is_some_and(|seq| self.messages.contains(&seq))
-        {
-            self.dirty = true
+    pub fn link(&mut self, value: Option<&Value>, before: u64) -> bool {
+        if matches!(value, Some(Value::Null)) {
+            return true;
         }
+        let Some(seq) = value
+            .and_then(Value::as_u64)
+            .filter(|n| (1..before).contains(n))
+        else {
+            self.dirty = true;
+            return false;
+        };
+        if !self.messages.contains_key(&seq) {
+            self.missing.insert(seq);
+            self.dirty = true;
+        }
+        true
+    }
+    pub fn begin_recovery(&mut self) -> HashSet<u64> {
+        self.dirty = false;
+        std::mem::take(&mut self.missing)
+    }
+    pub fn verify(
+        &self,
+        required: &HashSet<u64>,
+        rows: &BTreeMap<u64, SessionMessage>,
+    ) -> Result<(), HyperCliError> {
+        // A link arriving after this pass began belongs to the next pass.
+        if required
+            .iter()
+            .any(|seq| !self.messages.contains_key(seq) && !rows.contains_key(seq))
+        {
+            return Err(incomplete());
+        }
+        Ok(())
     }
     pub fn message(&mut self, row: SessionMessage, handler: &mut impl FnMut(SessionObserverEvent)) {
-        if self.messages.insert(row.seq) {
-            handler(SessionObserverEvent::Message(Box::new(row)))
+        let stamp = version(&row);
+        if self
+            .messages
+            .get(&row.seq)
+            .is_some_and(|seen| seen.as_deref() >= stamp)
+        {
+            return;
         }
+        self.missing.remove(&row.seq);
+        self.messages.insert(row.seq, stamp.map(str::to_owned));
+        handler(SessionObserverEvent::Message(Box::new(row)))
     }
     pub fn evidence(
         &mut self,
@@ -100,19 +138,34 @@ impl Coverage {
             || first.seq == 0
             || first.seq >= last.seq
             || last.seq != event["seq"]
-            || first.created_at.trim().is_empty()
-            || last.created_at.trim().is_empty()
-            || !event
-                .get("messageSeq")
-                .is_some_and(|s| s.is_null() || s.as_u64().is_some_and(|n| n > 0))
+            || chrono::DateTime::parse_from_rfc3339(&first.created_at).is_err()
+            || chrono::DateTime::parse_from_rfc3339(&last.created_at).is_err()
+            || [&first.attempt_id, &first.epoch_id, &first.agent_id]
+                .iter()
+                .any(|id| id.as_deref().is_none_or(|s| s.trim().is_empty()))
+            || first.attempt_id != last.attempt_id
+            || first.epoch_id != last.epoch_id
+            || first.agent_id != last.agent_id
+            || first.agent_id.as_deref() != event["agentId"].as_str()
+            || !event.get("messageSeq").is_some_and(|s| {
+                s.is_null() || s.as_u64().is_some_and(|n| first.seq < n && n < last.seq)
+            })
         {
             self.dirty = true;
             return false;
         }
-        self.link(event.get("messageSeq"));
+        self.link(event.get("messageSeq"), last.seq);
         self.evidence(vec![first, last], handler);
         true
     }
+}
+
+// Validated UTC timestamps sort at microsecond precision. An unstamped
+// projection supersedes a legacy row with no metadata, but never a timestamp.
+fn version(row: &SessionMessage) -> Option<&str> {
+    row.meta
+        .as_ref()
+        .map(|meta| meta.reaction_updated_at.as_deref().unwrap_or_default())
 }
 
 fn incomplete() -> HyperCliError {
@@ -124,14 +177,21 @@ pub(crate) async fn recover(
     rooms: RoomsClient<'_>,
     id: &str,
 ) -> Result<(BTreeMap<u64, SessionMessage>, Vec<RoomEvent>), HyperCliError> {
+    // Distinct opaque cursors alone do not prove progress.
+    const MAX_PAGES: usize = 256;
+    const PAGE_SIZE: u32 = 200;
     let mut rows = BTreeMap::new();
     let mut cursors = HashSet::new();
     let mut options = SessionMessagesOptions {
-        limit: Some(200),
+        limit: Some(PAGE_SIZE),
         cursor: None,
     };
     loop {
         let page = rooms.get_messages(id, &options).await?.page;
+        let previous_len = rows.len();
+        if page.items.len() > PAGE_SIZE as usize {
+            return Err(incomplete());
+        }
         for row in page.items {
             if row.seq == 0
                 || !row.acp.is_object()
@@ -139,14 +199,22 @@ pub(crate) async fn recover(
             {
                 return Err(incomplete());
             }
-            rows.entry(row.seq).or_insert(row);
+            if rows
+                .get(&row.seq)
+                .is_none_or(|old| version(&row) > version(old))
+            {
+                rows.insert(row.seq, row);
+            }
         }
         if !page.has_more {
             break;
         }
+        if rows.len() == previous_len || cursors.len() + 1 >= MAX_PAGES {
+            return Err(incomplete());
+        }
         let cursor = page
             .next_cursor
-            .filter(|s| !s.is_empty() && cursors.insert(s.clone()))
+            .filter(|s| !s.trim().is_empty() && cursors.insert(s.clone()))
             .ok_or_else(incomplete)?;
         options.cursor = Some(cursor);
     }

@@ -1023,7 +1023,7 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         assert_eq!(
             subscribe,
             json!({"type":"sessionSubscribe","requestId":"1",
-            "sessionId":"s","roomRecentActivity":true,"roomSync":1})
+            "sessionId":"s","roomRecentActivity":true})
         );
         let mut ack = subscribe;
         ack["type"] = json!("sessionSubscribed");
@@ -1036,45 +1036,13 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         wrong["requestId"] = json!("wrong");
         let mut invalid = frame.clone();
         invalid["event"]["score"] = json!(2);
-        ws.send(Message::text(ack.to_string())).await.unwrap();
-        let mut commands = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
-            .await
-            .unwrap();
-        commands
-            .send(Message::text(r#"{"type":"ready","roomCommands":1}"#))
-            .await
-            .unwrap();
-        for (op, data) in [
-            ("getMessages", json!({"items":[],"has_more":false})),
-            ("getRoomEvents", json!([])),
-        ] {
-            let request: serde_json::Value =
-                serde_json::from_str(commands.next().await.unwrap().unwrap().to_text().unwrap())
-                    .unwrap();
-            assert_eq!(request["op"], op);
-            commands.send(Message::text(json!({"type":"roomResult","requestId":request["requestId"],"op":op,"status":200,"data":data}).to_string())).await.unwrap();
-        }
-        let recovery = tokio::spawn(async move {
-            while let Some(Ok(Message::Text(text))) = commands.next().await {
-                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
-                let data = match request["op"].as_str().unwrap() {
-                    "getMessages" => json!({"items":[],"has_more":false}),
-                    "getRoomEvents" => json!([]),
-                    _ => panic!("unexpected command"),
-                };
-                if commands.send(Message::text(json!({"type":"roomResult","requestId":request["requestId"],"op":request["op"],"status":200,"data":data}).to_string())).await.is_err(){break}
-            }
-        });
-        let mut frames = vec![wrong, invalid];
+        let mut frames = vec![ack, wrong, invalid];
         let invalid_times: Vec<String> = serde_json::from_str(include_str!(
             "fixtures/room-activity-invalid-timestamps.json"
         ))
         .unwrap();
         let mut turn = frame.clone();
-        let evidence: serde_json::Value =
-            serde_json::from_str(include_str!("fixtures/session-operations.json")).unwrap();
-        turn["events"] = json!([evidence["events"][2], evidence["events"][4]]);
-        turn["event"] = json!({"kind":"turn","agentId":"a","seq":5,"messageSeq":null,
+        turn["event"] = json!({"kind":"turn","agentId":"a","seq":5,
             "createdAt":"2026-12-01T00:00:02.123456+00:00"});
         for created_at in invalid_times {
             for mut malformed in [frame.clone(), turn.clone()] {
@@ -1085,17 +1053,15 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         frames.extend([
             frame,
             turn,
-            json!({"type":"sessionMessage","sessionId":"s","requestId":"1","previousMessageSeq":null,
+            json!({"type":"sessionMessage","sessionId":"s",
             "message":{"session_id":"s","seq":6,"role":"assistant","acp":{}}}),
         ]);
-        for (i, mut item) in frames.into_iter().enumerate() {
-            item["streamSeq"] = json!(i);
+        for item in frames {
             ws.send(Message::Text(item.to_string().into()))
                 .await
                 .unwrap();
         }
         ws.close(None).await.unwrap();
-        recovery.await.unwrap();
     });
     let config = ClientConfig {
         api_base: Url::parse(&format!("http://{address}/agents")).unwrap(),
@@ -1113,13 +1079,11 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         .subscribe_session_with_observers("s", Default::default(), None, Some(tx), |event| {
             match event {
                 SessionObserverEvent::Message(row) => messages.push(row.seq),
-                SessionObserverEvent::RoomEvents(rows) => assert_eq!(rows.len(), 2),
                 _ => panic!("unexpected presence"),
             }
         })
         .await
         .unwrap();
-    drop(client);
     server.await.unwrap();
     assert_eq!(messages, [6]);
     let decision = rx.recv().await.unwrap();
