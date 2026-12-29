@@ -473,6 +473,8 @@ export {
   type RoomInvitationsChangedEvent,
   type RoomAccessChangedEvent,
   type RoomCatalogChangedEvent,
+  type RoomTitleChangedEvent,
+  type RoomMessageCommittedEvent,
   type DeploymentSubscribeOptions,
   type RunnerPresenceEvent,
   type AgentLogFrame,

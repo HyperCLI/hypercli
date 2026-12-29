@@ -661,6 +661,10 @@ describe('Agents SDK', () => {
   });
 
   it('delivers closed room creation, title, and invitation invalidations after ready', async () => {
+    const room_id = '11111111-2222-3333-4444-555555555555';
+    const title = { type: 'roomTitleChanged', room_id };
+    const commit = { type: 'roomMessageCommitted', room_id, session_id: '22222222-2222-3333-4444-555555555555', message_id: 'native', seq: 4 };
+    let query: string | null = null;
     const post = vi.fn().mockResolvedValue({ token: 'event-token', ws_url: 'wss://events.test/ws/deployments' });
     const deployments = new Deployments({ post } as unknown as HTTPClient, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
     const controller = new AbortController();
@@ -672,9 +676,12 @@ describe('Agents SDK', () => {
       send = vi.fn();
       constructor(public readonly url: string) {
         super();
+        query = new URL(url).searchParams.get('roomChanges');
         queueMicrotask(() => this.dispatchEvent(new Event('open')));
         for (const frame of [
-          { type: 'ready' },
+          { type: 'ready', roomChanges: 1 },
+          { ...title, title: 'excluded' }, { ...commit, body: 'excluded' },
+          { ...commit, seq: true }, { ...commit, session_id: 'bad' }, title, commit,
           { type: 'roomCreated', room_id: 'empty-parent', title: 'Empty' },
           { type: 'roomInvitationsChanged', room_id: 'unexpected' },
           { type: 'roomInvitationsChanged' },
@@ -700,10 +707,12 @@ describe('Agents SDK', () => {
 
     await deployments.subscribe(event => {
       received.push(event);
-      if (received.length === 6) controller.abort();
-    }, { signal: controller.signal });
+      if (event.type === 'roomSessionTitleChanged') controller.abort();
+    }, { signal: controller.signal, roomChanges: true });
 
+    expect(query).toBe('1');
     expect(received).toEqual([
+      title, commit,
       { type: 'roomCreated', room_id: 'empty-parent', title: 'Empty' },
       { type: 'roomInvitationsChanged' },
       { type: 'roomAccessChanged' },

@@ -1829,6 +1829,24 @@ export interface RoomInvitationsChangedEvent { type: 'roomInvitationsChanged' }
 /** Invalidate room access projections. */
 export interface RoomAccessChangedEvent { type: 'roomAccessChanged' }
 export interface RoomCatalogChangedEvent { type: 'roomCatalogChanged' }
+export interface RoomTitleChangedEvent { type: 'roomTitleChanged'; room_id: string }
+export interface RoomMessageCommittedEvent {
+  type: 'roomMessageCommitted';
+  room_id: string;
+  session_id: string;
+  message_id: string;
+  seq: number;
+}
+
+function isRoomNotice(frame: Record<string, unknown>): boolean {
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+  if (typeof frame.room_id !== 'string' || !uuid.test(frame.room_id)) return false;
+  if (frame.type === 'roomTitleChanged') return Object.keys(frame).length === 2;
+  return frame.type === 'roomMessageCommitted' && Object.keys(frame).length === 5
+    && typeof frame.session_id === 'string' && uuid.test(frame.session_id)
+    && typeof frame.message_id === 'string' && frame.message_id.trim().length > 0
+    && Number.isSafeInteger(frame.seq) && (frame.seq as number) > 0;
+}
 /** A committed child-title change. */
 export interface RoomSessionTitleChangedEvent {
   type: 'roomSessionTitleChanged';
@@ -1869,9 +1887,11 @@ function isKeysChangedFrame(frame: Record<string, unknown>): boolean {
   return payload > 0;
 }
 
-export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
+export type DeploymentEvent = DeploymentTransitionEvent | DeploymentImportStatusEvent | RunnerPresenceEvent | KeysChangedEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RoomTitleChangedEvent | RoomMessageCommittedEvent | import('./sessions.js').SessionReactionOperation | import('./sessions.js').RoomReactionTick;
 
 export interface DeploymentSubscribeOptions {
+  /** Request body-free Room notices. Only an explicit ready echo enables them. */
+  roomChanges?: boolean;
   signal?: AbortSignal;
   /** Runs after socket authentication and before transition frames are read. */
   onReady?: () => void | Promise<void>;
@@ -4476,6 +4496,7 @@ export class Deployments {
         }>(`${DEPLOYMENTS_API_PREFIX}/events/token`, undefined, { signal: options.signal }));
         const eventUrl = new URL(token.ws_url);
         eventUrl.searchParams.set('token', token.token);
+        if (options.roomChanges) eventUrl.searchParams.set('roomChanges', '1');
         const WebSocketImpl = preferredWebSocket();
         const ws = new WebSocketImpl(eventUrl.toString());
         let readyAt: number | null = null;
@@ -4483,6 +4504,7 @@ export class Deployments {
         await new Promise<void>((resolve, reject) => {
           let opened = false;
           let ready = false;
+          let roomChanges = false;
           let processing = Promise.resolve();
           const readyTimer = setTimeout(() => {
             ws.close(4002, 'Deployment event ready timed out');
@@ -4499,6 +4521,7 @@ export class Deployments {
                   throw new Error('Deployment event socket did not send ready');
                 }
                 ready = true;
+                roomChanges = !!options.roomChanges && frame.roomChanges === 1;
                 readyAt = Date.now();
                 clearTimeout(readyTimer);
                 await options.onReady?.();
@@ -4517,6 +4540,8 @@ export class Deployments {
                   frame.type === 'keys.changed' && isKeysChangedFrame(frame)
                 ) || (
                   (frame.type === 'roomInvitationsChanged' || frame.type === 'roomAccessChanged' || frame.type === 'roomCatalogChanged') && Object.keys(frame).length === 1
+                ) || (
+                  roomChanges && isRoomNotice(frame)
                 ) || (
                   frame.type === 'roomSessionTitleChanged'
                   && Object.keys(frame).length === 3
