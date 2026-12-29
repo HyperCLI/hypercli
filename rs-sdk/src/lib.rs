@@ -86,7 +86,8 @@ mod webhooks;
 
 pub use acp::{
     AcpClient, AcpError, AcpInitializeOptions, AcpPromptResult, AcpSetupError, AcpUpdateReceiver,
-    SessionConfigOption, SubagentUpdate, ACP_PROTOCOL_VERSION, DEFAULT_OPEN_TIMEOUT,
+    SessionConfigOption, SessionModel, SessionModelCatalog, SessionModelChoice, SessionModelError,
+    SubagentUpdate, ACP_PROTOCOL_VERSION, DEFAULT_OPEN_TIMEOUT,
 };
 pub use artifacts::{
     ArtifactAnswer, ArtifactDecision, ArtifactInteraction, ArtifactOption, ArtifactReceipt,

@@ -59,6 +59,9 @@ use url::Url;
 use crate::first_message::FirstMessageMetadata;
 use crate::{HyperCliClient, HyperCliError};
 
+mod session_model;
+pub use session_model::{SessionModel, SessionModelCatalog, SessionModelChoice, SessionModelError};
+
 // Host/backend envelope: 25,000,000 decoded image bytes need 33,333,336
 // base64 bytes, potentially duplicated in native tool rawOutput. This raises
 // transport capacity only; it does not inspect or filter live content.
@@ -354,9 +357,9 @@ pub struct AcpPromptResult {
 ///
 /// The model helpers read `id`, `category` and the current value, so those
 /// fields are typed. A select option's `options` list stays verbatim
-/// [`Value`] — the pinned schema allows a flat or a grouped list and nothing
-/// in this crate inspects it — and `_meta` is carried uninterpreted. The
-/// raw resume/set payloads remain available through the untyped
+/// [`Value`]. The high-level model helper projects flat and grouped choices;
+/// `_meta` is carried uninterpreted. The raw resume/set payloads remain
+/// available through the untyped
 /// helpers ([`AcpClient::resume_room_session`] returns them verbatim).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -1134,12 +1137,23 @@ impl AcpClient {
         value_id: &str,
     ) -> Result<Vec<SessionConfigOption>, AcpError> {
         self.require_connection()?;
+        let started = self.session_config_options.lock().unwrap().revision;
+        self.set_config_option_since(session_id, config_id, value_id, started)
+            .await
+    }
+
+    async fn set_config_option_since(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value_id: &str,
+        started: u64,
+    ) -> Result<Vec<SessionConfigOption>, AcpError> {
         let params = json!({
             "sessionId": session_id,
             "configId": config_id,
             "value": value_id,
         });
-        let started = self.session_config_options.lock().unwrap().revision;
         let result = self.request("session/set_config_option", params).await?;
         // The pinned response carries a required `configOptions`; a malformed
         // or absent container reads as no options (schema default-on-error).
