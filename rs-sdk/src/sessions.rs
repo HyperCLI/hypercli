@@ -53,6 +53,7 @@ pub struct SessionSetupResponse {
 }
 
 pub(crate) struct SessionSetupContext {
+    commands: std::sync::Arc<crate::room_commands::RoomCommands>,
     http: reqwest::Client,
     base: url::Url,
     key: secrecy::SecretString,
@@ -62,6 +63,7 @@ pub(crate) struct SessionSetupContext {
 impl SessionSetupContext {
     pub(crate) fn new(client: &HyperCliClient, agent_id: &str) -> Self {
         Self {
+            commands: client.room_commands.clone(),
             http: client.async_http.clone(),
             base: client.api_base.clone(),
             key: client.api_key.clone(),
@@ -116,15 +118,16 @@ impl SessionSetupContext {
     }
 
     /// Read the platform session detail — the persisted record of what each
-    /// leg's native runtime has confirmed. This is the REST record, never the
+    /// leg's native runtime has confirmed. This is the product record, never the
     /// ACP wire: it stays current across connections and answers for legs
     /// that are not attached right now.
     pub(crate) async fn session_detail(
         &self,
         session_id: &str,
     ) -> Result<SessionDetail, HyperCliError> {
-        let url = self.sessions_url(session_id, &[])?;
-        SessionsClient::read(self.http.get(url).bearer_auth(self.key.expose_secret())).await
+        self.commands
+            .call("getSession", serde_json::json!({"sessionId":session_id}))
+            .await
     }
 }
 
@@ -394,7 +397,7 @@ pub struct RoomReactionReceipt {
 /// Async session reads using the parent's credentials and injected HTTP transport.
 #[derive(Clone, Copy)]
 pub struct SessionsClient<'a> {
-    client: &'a HyperCliClient,
+    pub(crate) client: &'a HyperCliClient,
 }
 
 impl HyperCliClient {
@@ -652,6 +655,7 @@ impl SessionsClient<'_> {
     }
 
     /// Change one owned Room agent using the participant's current binding and revision.
+    /// A 503 may follow a committed change. Read back `rooms().get_session()` before acting again.
     pub async fn set_room_permission(
         &self,
         session_id: &str,
@@ -664,10 +668,24 @@ impl SessionsClient<'_> {
             .internal_session_id
             .as_ref()
             .ok_or_else(missing)?;
-        Self::read(self.request(Method::PATCH, &[session_id])?.json(&serde_json::json!({
+        let body = serde_json::json!({
             "agent_id": participant.participant_id, "native_session_id": native, "mode": mode,
             "grant_id": policy.grant_id, "expected_revision": policy.revision,
-        }))).await
+        });
+        let row: SessionRecord = self
+            .client
+            .rooms()
+            .command(
+                "setRoomPermission",
+                serde_json::json!({"sessionId":session_id,"body":body}),
+            )
+            .await?;
+        if row.id != crate::rooms::identity_or_self(session_id) {
+            return Err(HyperCliError::InvalidResponse(
+                "Room permission session mismatch".into(),
+            ));
+        }
+        Ok(row)
     }
 
     pub async fn update_session(
@@ -707,8 +725,11 @@ impl SessionsClient<'_> {
         session_id: &str,
     ) -> Result<RoomParticipants, HyperCliError> {
         let id = Self::context_session_id(session_id)?;
-        let data: Value =
-            Self::read(self.request(Method::GET, &[&id, "room", "participants"])?).await?;
+        let data: Value = self
+            .client
+            .rooms()
+            .command("getRoomParticipants", serde_json::json!({"sessionId":id}))
+            .await?;
         let invalid = || HyperCliError::InvalidResponse("Invalid Room participants".into());
         // Serde also accepts positional arrays for structs; this endpoint uses objects.
         if !data
@@ -850,43 +871,47 @@ impl SessionsClient<'_> {
     }
 
     /// Add the caller's reaction to one room message
-    /// (`POST /sessions/{id}/room/messages/{message_id}/reactions`); the reply
-    /// carries the message's refreshed metadata.
+    /// and return the message's refreshed metadata.
     pub async fn add_room_reaction(
         &self,
         session_id: &str,
         message_id: &str,
         emoji: &str,
     ) -> Result<RoomReactionReceipt, HyperCliError> {
-        let request = self.request(
-            Method::POST,
-            &[session_id, "room", "messages", message_id, "reactions"],
-        )?;
-        Self::read_reaction_receipt(request.json(&serde_json::json!({ "emoji": emoji }))).await
+        let fields = serde_json::json!({
+            "sessionId":session_id, "messageId":message_id, "body":{"emoji":emoji}
+        });
+        let data = self
+            .client
+            .rooms()
+            .command("addRoomReaction", fields)
+            .await?;
+        Self::read_reaction_receipt(data, message_id)
     }
 
     /// Remove the caller's reaction from one room message
-    /// (`DELETE /sessions/{id}/room/messages/{message_id}/reactions?emoji=…`);
-    /// the reply carries the message's refreshed metadata.
+    /// and return the message's refreshed metadata.
     pub async fn remove_room_reaction(
         &self,
         session_id: &str,
         message_id: &str,
         emoji: &str,
     ) -> Result<RoomReactionReceipt, HyperCliError> {
-        let request = self
-            .request(
-                Method::DELETE,
-                &[session_id, "room", "messages", message_id, "reactions"],
-            )?
-            .query(&[("emoji", emoji)]);
-        Self::read_reaction_receipt(request).await
+        let fields = serde_json::json!({
+            "sessionId":session_id, "messageId":message_id, "query":{"emoji":emoji}
+        });
+        let data = self
+            .client
+            .rooms()
+            .command("removeRoomReaction", fields)
+            .await?;
+        Self::read_reaction_receipt(data, message_id)
     }
 
-    async fn read_reaction_receipt(
-        request: reqwest::RequestBuilder,
+    fn read_reaction_receipt(
+        payload: Value,
+        expected: &str,
     ) -> Result<RoomReactionReceipt, HyperCliError> {
-        let payload: Value = Self::read(request).await?;
         let invalid_receipt =
             || HyperCliError::InvalidResponse("Invalid room reaction response".to_owned());
         let message_id = payload
@@ -894,6 +919,9 @@ impl SessionsClient<'_> {
             .or_else(|| payload.get("messageId"))
             .and_then(Value::as_str)
             .ok_or_else(invalid_receipt)?;
+        if message_id != expected {
+            return Err(invalid_receipt());
+        }
         let Some(meta_value) = payload.get("meta") else {
             // An absent metadata object is a malformed receipt, not unknown metadata.
             return Err(invalid_receipt());
@@ -985,54 +1013,42 @@ impl SessionsClient<'_> {
     where
         F: FnMut(SessionObserverEvent),
     {
-        if session_id.is_empty() {
-            return Err(HyperCliError::InvalidResponse(
-                "sessionId is required".into(),
-            ));
-        }
-        let mut ws_url = crate::agents_ws_url_from_product_base(self.client.api_base.as_str())
-            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
-        ws_url.query_pairs_mut().append_pair("mode", "observe");
-        subscribe_session_observer(
-            ws_url,
-            self.client,
+        let sync = recent.is_some();
+        self.observe(
             session_id,
-            options,
-            permissions,
-            recent,
-            goals,
+            crate::RoomObserverOptions {
+                presence: options,
+                permissions,
+                recent,
+                goals,
+                refresh: None,
+            },
+            sync,
             handler,
         )
         .await
     }
-}
-
-/// One-shot observation driver: connects the product `/ws` observer lane,
-/// runs the correlated subscribe handshake, then delivers events to the
-/// handler until the transport ends, a terminal protocol failure surfaces,
-/// or the future is dropped.
-async fn subscribe_session_observer<F>(
-    ws_url: url::Url,
-    client: &HyperCliClient,
-    session_id: &str,
-    options: crate::session_observer::SessionObserverOptions,
-    permissions: Option<RoomPermissionChannel>,
-    recent: Option<tokio::sync::mpsc::Sender<Value>>,
-    goals: Option<tokio::sync::watch::Sender<Option<SessionGoal>>>,
-    handler: F,
-) -> Result<(), HyperCliError>
-where
-    F: FnMut(crate::session_observer::SessionObserverEvent),
-{
-    crate::session_observer::observe_session(
-        ws_url,
-        client,
-        session_id,
-        options,
-        permissions,
-        recent,
-        goals,
-        handler,
-    )
-    .await
+    pub(crate) async fn observe<F>(
+        &self,
+        session_id: &str,
+        options: crate::RoomObserverOptions,
+        sync: bool,
+        handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(SessionObserverEvent),
+    {
+        let mut ws_url = crate::agents_ws_url_from_product_base(self.client.api_base.as_str())
+            .map_err(|error| HyperCliError::Transport(error.to_string()))?;
+        ws_url.query_pairs_mut().append_pair("mode", "observe");
+        crate::session_observer::observe_session(
+            ws_url,
+            self.client,
+            session_id,
+            options,
+            sync,
+            handler,
+        )
+        .await
+    }
 }

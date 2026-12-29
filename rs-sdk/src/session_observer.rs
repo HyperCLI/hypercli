@@ -4,8 +4,7 @@
 //! native attachment: nothing here is an ACP method.
 //!
 //! Deliberately caller-owned like the rest of this crate: no reconnect, no
-//! replay cursor, no lifecycle supervision. A resubscription rereads history
-//! through the platform REST reads, which stay authoritative.
+//! replay cursor, no lifecycle supervision. Room recovery uses product commands.
 
 use std::time::Duration;
 
@@ -30,6 +29,12 @@ pub enum SessionObserverEvent {
     /// Transient room presence hint; an empty actor list clears indicators.
     /// Presence is a wakeup, never read-receipt or turn-completion evidence.
     RoomActivity(Vec<SessionRoomActor>),
+    /// Merge policy evidence by sequence within this child only.
+    RoomEvents(Vec<crate::RoomEvent>),
+    /// Invalidate the selected detail and participant lists for this registration.
+    RoomRosterChanged,
+    /// Clear all protected data for this child immediately.
+    RoomRevoked,
 }
 
 /// One room-activity presence hint actor.
@@ -74,15 +79,20 @@ pub(crate) async fn observe_session<F>(
     ws_url: url::Url,
     client: &crate::HyperCliClient,
     session_id: &str,
-    options: SessionObserverOptions,
-    mut permissions: Option<RoomPermissionChannel>,
-    mut recent: Option<tokio::sync::mpsc::Sender<Value>>,
-    mut goals: Option<tokio::sync::watch::Sender<Option<crate::SessionGoal>>>,
+    config: crate::RoomObserverOptions,
+    sync: bool,
     handler: F,
 ) -> Result<(), HyperCliError>
 where
     F: FnMut(SessionObserverEvent),
 {
+    let crate::RoomObserverOptions {
+        presence: options,
+        mut permissions,
+        mut recent,
+        mut goals,
+        refresh,
+    } = config;
     if session_id.is_empty() {
         return Err(HyperCliError::InvalidResponse(
             "sessionId is required".into(),
@@ -130,7 +140,10 @@ where
     if goals.is_some() {
         subscribe["sessionGoal"] = Value::Bool(true);
     }
-    if recent.is_some() {
+    if sync {
+        subscribe["roomSync"] = json!(1);
+    }
+    if sync || recent.is_some() {
         subscribe["roomRecentActivity"] = Value::Bool(true);
     }
     if permissions.is_some() {
@@ -181,6 +194,11 @@ where
                 "Invalid session subscription acknowledgement".into(),
             ));
         }
+        if sync && ack.get("roomSync") != Some(&json!(1)) {
+            return Err(HyperCliError::InvalidResponse(
+                "Room sync v1 unavailable".into(),
+            ));
+        }
         // Presence is only enabled when the server confirms the opt-in.
         let observed_activity = ack.get("roomActivity") == Some(&Value::Bool(true));
         wants_activity &= observed_activity;
@@ -199,43 +217,113 @@ where
         socket,
         client.sessions(),
         session_id,
-        wants_activity,
-        options.typing,
-        permissions,
-        recent,
-        goals,
+        Negotiated {
+            presence: wants_activity,
+            sync,
+            recent: sync && ack.get("roomRecentActivity") == Some(&Value::Bool(true)),
+        },
+        crate::RoomObserverOptions {
+            presence: options,
+            permissions,
+            recent,
+            goals,
+            refresh,
+        },
         handler,
     )
     .await
 }
 
-type ObserverSocket =
+pub(crate) type ObserverSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct Negotiated {
+    presence: bool,
+    sync: bool,
+    recent: bool,
+}
 
 async fn observer_loop<F>(
     mut socket: ObserverSocket,
     sessions: SessionsClient<'_>,
     session_id: &str,
-    wants_activity: bool,
-    typing: Option<tokio::sync::mpsc::Receiver<bool>>,
-    mut permissions: Option<RoomPermissionChannel>,
-    recent: Option<tokio::sync::mpsc::Sender<Value>>,
-    goals: Option<tokio::sync::watch::Sender<Option<crate::SessionGoal>>>,
+    negotiated: Negotiated,
+    config: crate::RoomObserverOptions,
     mut handler: F,
 ) -> Result<(), HyperCliError>
 where
     F: FnMut(SessionObserverEvent),
 {
+    let crate::RoomObserverOptions {
+        presence,
+        mut permissions,
+        recent,
+        goals,
+        mut refresh,
+    } = config;
+    let Negotiated {
+        presence: wants_activity,
+        sync,
+        recent: turns,
+    } = negotiated;
+    let typing = presence.typing;
+    let mut coverage = crate::room_sync::Coverage::default();
+    coverage.dirty = sync;
+    let mut recovery = None;
+    let rooms = sessions.client.rooms();
+    let revoke = |handler: &mut F| {
+        if let Some(tx) = &goals {
+            tx.send_replace(None);
+        }
+        handler(SessionObserverEvent::RoomRevoked);
+    };
     // Without the confirmed activity opt-in, the typing registration is
     // retired (sender sends fail) and only message framing remains.
     let mut typing = wants_activity.then_some(typing).flatten();
     // Poll one read only for a negotiated goal subscription. Keep it in the
-    // observer so slow HTTP never blocks the socket or outlives this call.
-    let snapshot = sessions.get_session_goal(session_id).fuse();
+    // observer so slow reads never block the socket or outlive this call.
+    let snapshot = async {
+        if sync {
+            rooms.get_session_goal(session_id).await
+        } else {
+            sessions.get_session_goal(session_id).await
+        }
+    }
+    .fuse();
     tokio::pin!(snapshot);
     let mut goal_pushed = false;
     loop {
+        if coverage.dirty && recovery.is_none() {
+            coverage.dirty = false;
+            recovery = Some(Box::pin(crate::room_sync::recover(rooms, session_id)));
+        }
         let message = tokio::select! {
+            trigger = async { refresh.as_mut().unwrap().recv().await }, if refresh.is_some() => {
+                if trigger.is_some() {
+                    coverage.dirty = true;
+                } else {
+                    refresh = None;
+                }
+                continue;
+            }
+            result = async { recovery.as_mut().unwrap().await }, if recovery.is_some() => {
+                recovery = None;
+                match result {
+                    Ok((rows, events)) => {
+                        for row in rows.into_values() {
+                            coverage.message(row, &mut handler);
+                        }
+                        coverage.evidence(events, &mut handler);
+                    }
+                    Err(e) => {
+                        if matches!(e.status().map(|s| s.as_u16()), Some(401 | 403 | 404)) {
+                            revoke(&mut handler);
+                        }
+                        return Err(e);
+                    }
+                }
+                continue;
+            }
             result = &mut snapshot, if goals.is_some() && !snapshot.is_terminated() => {
                 if let (Some(channel), Ok(state)) = (&goals, result) {
                     if !goal_pushed && state.session_id == session_id {
@@ -283,6 +371,9 @@ where
                     .map(|close| close.code.into())
                     .unwrap_or(1000u16);
                 if SESSION_OBSERVER_REJECT_CLOSE_CODES.contains(&code) {
+                    if sync {
+                        revoke(&mut handler)
+                    }
                     return Err(HyperCliError::InvalidResponse(format!(
                         "Session observer rejected connection ({code})"
                     )));
@@ -301,9 +392,53 @@ where
                     ));
                 };
                 let frame_type = frame.get("type").and_then(Value::as_str).unwrap_or("");
+                if sync
+                    && matches!(
+                        frame_type,
+                        "sessionMessage"
+                            | "roomRecentActivity"
+                            | "roomSyncGap"
+                            | "roomRosterChanged"
+                    )
+                {
+                    if frame_type == "roomRecentActivity" && !turns {
+                        continue;
+                    }
+                    if frame.get("requestId").and_then(Value::as_str) != Some("1")
+                        || frame.get("sessionId").and_then(Value::as_str) != Some(session_id)
+                    {
+                        continue;
+                    }
+                    match frame_type {
+                        "roomSyncGap" => {
+                            if frame.get("reason").and_then(Value::as_str) == Some("revoked") {
+                                revoke(&mut handler);
+                                return Ok(());
+                            }
+                            coverage.dirty = true;
+                            continue;
+                        }
+                        "roomRosterChanged" => {
+                            handler(SessionObserverEvent::RoomRosterChanged);
+                            continue;
+                        }
+                        _ => {
+                            if !coverage.advance(frame.get("streamSeq").and_then(Value::as_u64)) {
+                                continue;
+                            }
+                        }
+                    }
+                }
                 match frame_type {
                     "sessionMessage" => match session_message_event(&frame, session_id) {
-                        Ok(message) => handler(SessionObserverEvent::Message(Box::new(message))),
+                        Ok(message) => {
+                            if sync {
+                                coverage.link(frame.get("previousMessageSeq"));
+                                coverage.message(message, &mut handler);
+                            } else {
+                                handler(SessionObserverEvent::Message(Box::new(message)))
+                            }
+                        }
                         Err(error) => {
                             send_unsubscribe(&mut socket, session_id).await;
                             return Err(error);
@@ -338,11 +473,22 @@ where
                             }
                         }
                     }
-                    "roomRecentActivity" => {
-                        if let Some(channel) = &recent {
-                            if let Some(event) = recent_activity_event(&frame, session_id) {
-                                let _ = channel.try_send(event.clone());
+                    "roomRecentActivity" if turns => {
+                        if let Some(event) = recent_activity_event(&frame, session_id) {
+                            if event["kind"] == "turn"
+                                && !coverage.turn(event, frame.get("events"), &mut handler)
+                            {
+                                continue;
                             }
+                            if let Some(channel) = &recent {
+                                if channel.try_send(event.clone()).is_err()
+                                    && event["kind"] == "turn"
+                                {
+                                    coverage.dirty = true;
+                                }
+                            }
+                        } else if frame.get("event").is_some_and(|e| e["kind"] == "turn") {
+                            coverage.dirty = true;
                         }
                     }
                     "roomActivity" if wants_activity => {
@@ -389,7 +535,7 @@ fn recent_activity_event<'a>(frame: &'a Map<String, Value>, session_id: &str) ->
         return None;
     }
     match event["kind"].as_str()? {
-        "turn" if fields.len() == 4 => Some(event),
+        "turn" if fields.len() == 5 => Some(event),
         "decision" if fields.len() == 12 => {
             let mode = event["mode"].as_str()?;
             let hold = event["hold"].as_bool()?;
@@ -438,7 +584,7 @@ fn recent_activity_event<'a>(frame: &'a Map<String, Value>, session_id: &str) ->
     }
 }
 
-fn observer_request(
+pub(crate) fn observer_request(
     ws_url: &url::Url,
     credential: &str,
 ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, HyperCliError> {

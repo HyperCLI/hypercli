@@ -2,6 +2,8 @@ use hypercli_sdk::{
     deployment_event_from_wire, ClientConfig, DeploymentEvent, GrantResource, HyperCliClient,
     RoomGrantSubject, RoomInvitationEmailStatus, RoomInvitationStatus, RoomMemberTarget,
 };
+#[path = "support/room_peer.rs"]
+mod room_peer;
 use mockito::Matcher;
 use secrecy::SecretString;
 use serde_json::json;
@@ -14,10 +16,14 @@ const MEMBER: &str = "44444444-2222-3333-4444-555555555555";
 const GRANT: &str = "55555555-2222-3333-4444-555555555555";
 
 #[test]
-fn invitation_and_access_ticks_have_no_payload() {
+fn invitation_access_and_catalog_ticks_have_no_payload() {
     for (kind, expected) in [
-        ("roomInvitationsChanged", DeploymentEvent::RoomInvitationsChanged),
+        (
+            "roomInvitationsChanged",
+            DeploymentEvent::RoomInvitationsChanged,
+        ),
         ("roomAccessChanged", DeploymentEvent::RoomAccessChanged),
+        ("roomCatalogChanged", DeploymentEvent::RoomCatalogChanged),
     ] {
         let tick = json!({"type": kind});
         let event = deployment_event_from_wire(&tick).unwrap().unwrap();
@@ -26,6 +32,14 @@ fn invitation_and_access_ticks_have_no_payload() {
         let extra = json!({"type": kind, "room_id": ROOM});
         assert!(deployment_event_from_wire(&extra).unwrap().is_none());
     }
+}
+
+#[test]
+fn parent_only_creation_allows_a_null_child() {
+    let tick = json!({"type":"roomCreated","room_id":ROOM,"session_id":null});
+    assert!(
+        matches!(deployment_event_from_wire(&tick).unwrap(),Some(DeploymentEvent::RoomCreated(room)) if room.room_id==ROOM && room.session_id.is_none())
+    );
 }
 
 #[test]
@@ -51,35 +65,62 @@ fn room_title_tick_is_closed_and_carries_identity_only() {
 
 #[test]
 fn invitations_require_explicit_recipient_decisions() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("fixture");
     let client = HyperCliClient::new(ClientConfig {
         api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
         api_key: SecretString::from("fixture"),
         trace_file: None,
         timeout: None,
-    }).unwrap();
-    let owner = format!("/agents/rooms/{ROOM}/invitations");
-    let inbox = "/agents/room-invitations";
+    })
+    .unwrap();
+    let owner = json!({"op":"inviteRoomMember","roomId":ROOM});
+
     let pending = json!({
         "invitation_id": INVITE, "room_id": ROOM, "session_ids": [CHILD], "status": "pending",
         "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-08T00:00:00Z",
         "email_status": "test_mode", "email_sent": false, "member_grant_id": null
     });
     let page = json!({"invitations": [pending]});
-    let create = server.mock("POST", owner.as_str())
-        .match_body(Matcher::Json(json!({"email": "guest@example.test", "session_ids": [CHILD]})))
-        .with_body(pending.to_string()).create();
+    let create = server
+        .mock(owner.clone())
+        .match_body(Matcher::Json(
+            json!({"email": "guest@example.test", "session_ids": [CHILD]}),
+        ))
+        .with_status(200)
+        .expect(1)
+        .with_body(pending.to_string())
+        .create();
     let mut mocks = vec![create];
-    for path in [&owner[..], inbox] {
-        mocks.push(server.mock("GET", path).with_body(page.to_string()).create());
+    for path in [
+        json!({"op":"listRoomInvitations","roomId":ROOM}),
+        json!({"op":"listMyRoomInvitations"}),
+    ] {
+        mocks.push(server.mock(path).with_body(page.to_string()).create());
     }
-    let detail = format!("{inbox}/{INVITE}");
-    mocks.push(server.mock("GET", detail.as_str()).with_body(pending.to_string()).create());
+
+    mocks.push(
+        server
+            .mock(json!({"op":"getRoomInvitation","invitationId":INVITE}))
+            .with_body(pending.to_string())
+            .create(),
+    );
     for (path, status) in [
-        (format!("{detail}/accept"), "accepted"),
-        (format!("{detail}/decline"), "declined"),
-        (format!("{owner}/{INVITE}/cancel"), "cancelled"),
-        (format!("{owner}/{INVITE}/resend"), "pending"),
+        (
+            json!({"op":"acceptRoomInvitation","invitationId":INVITE}),
+            "accepted",
+        ),
+        (
+            json!({"op":"declineRoomInvitation","invitationId":INVITE}),
+            "declined",
+        ),
+        (
+            json!({"op":"cancelRoomInvitation","invitationId":INVITE,"roomId":ROOM}),
+            "cancelled",
+        ),
+        (
+            json!({"op":"resendRoomInvitation","invitationId":INVITE,"roomId":ROOM}),
+            "pending",
+        ),
     ] {
         let mut row = pending.clone();
         row["status"] = json!(status);
@@ -87,7 +128,12 @@ fn invitations_require_explicit_recipient_decisions() {
             row["member_grant_id"] = json!(MEMBER);
             row["session_grants"] = json!([{"session_id": CHILD, "grant_id": GRANT}]);
         }
-        mocks.push(server.mock("POST", path.as_str()).with_body(row.to_string()).create());
+        mocks.push(
+            server
+                .mock(path.clone())
+                .with_body(row.to_string())
+                .create(),
+        );
     }
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let api = client.rooms();
@@ -116,15 +162,16 @@ fn invitations_require_explicit_recipient_decisions() {
 
 #[test]
 fn mismatched_invitation_receipts_fail_closed() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("fixture");
     let client = HyperCliClient::new(ClientConfig {
         api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
         api_key: SecretString::from("fixture"),
         trace_file: None,
         timeout: None,
-    }).unwrap();
-    let owner = format!("/agents/rooms/{ROOM}/invitations");
-    let detail = format!("/agents/room-invitations/{INVITE}");
+    })
+    .unwrap();
+    let owner = json!({"op":"inviteRoomMember","roomId":ROOM});
+
     let pending = json!({
         "invitation_id": INVITE, "room_id": ROOM, "session_ids": [CHILD], "status": "pending",
         "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-08T00:00:00Z"
@@ -146,8 +193,13 @@ fn mismatched_invitation_receipts_fail_closed() {
     ] {
         let mut row = pending.clone();
         row[field] = value;
-        let mock = server.mock("POST", owner.as_str()).with_body(row.to_string()).create();
-        assert!(rt.block_on(api.invite_room_member(ROOM, &target, &[CHILD.into()])).is_err());
+        let mock = server
+            .mock(owner.clone())
+            .with_body(row.to_string())
+            .create();
+        assert!(rt
+            .block_on(api.invite_room_member(ROOM, &target, &[CHILD.into()]))
+            .is_err());
         mock.assert();
     }
     for patch in [
@@ -162,19 +214,31 @@ fn mismatched_invitation_receipts_fail_closed() {
             {"session_id": CHILD, "grant_id": GRANT}, {"session_id": ROOM, "grant_id": GRANT}]}),
     ] {
         let mut row = accepted.clone();
-        row.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
-        let path = format!("{detail}/accept");
-        let mock = server.mock("POST", path.as_str()).with_body(row.to_string()).create();
+        row.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let path = json!({"op":"acceptRoomInvitation","invitationId":INVITE});
+        let mock = server
+            .mock(path.clone())
+            .with_body(row.to_string())
+            .create();
         assert!(rt.block_on(api.accept_room_invitation(INVITE)).is_err());
         mock.assert();
     }
     let mut expired = pending;
     expired["status"] = json!("expired");
-    for path in [format!("{detail}/decline"), format!("{owner}/{INVITE}/cancel"), format!("{owner}/{INVITE}/resend")] {
-        let mock = server.mock("POST", path.as_str()).with_body(expired.to_string()).create();
-        let response = if path.ends_with("/decline") {
+    for path in [
+        json!({"op":"declineRoomInvitation","invitationId":INVITE}),
+        json!({"op":"cancelRoomInvitation","invitationId":INVITE,"roomId":ROOM}),
+        json!({"op":"resendRoomInvitation","invitationId":INVITE,"roomId":ROOM}),
+    ] {
+        let mock = server
+            .mock(path.clone())
+            .with_body(expired.to_string())
+            .create();
+        let response = if path["op"] == "declineRoomInvitation" {
             rt.block_on(api.decline_room_invitation(INVITE))
-        } else if path.ends_with("/cancel") {
+        } else if path["op"] == "cancelRoomInvitation" {
             rt.block_on(api.cancel_room_invitation(ROOM, INVITE))
         } else {
             rt.block_on(api.resend_room_invitation(ROOM, INVITE))

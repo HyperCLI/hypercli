@@ -95,6 +95,27 @@ let render = client.renders().wait(render_id, RenderWaitOptions {
 
 ## Room access
 
+Use `client.rooms()` for the authenticated Room product WebSocket. Its `me`,
+`get_session`, `session_document`, `get_messages`, `history_document`,
+`rename_session`, `delete_session` and goal operations explicitly select Room
+scope. Keep using `client.sessions()` for DMs. Existing Room-only participant,
+permission and reaction methods on `sessions()` use the same Room socket.
+Binary attachment uploads still use HTTP. A command failure never falls back
+to HTTP. Calls share one serialized connection with the client timeout.
+
+For retryable sends, supply and keep a UUID in `RoomMessageOptions.message_id`.
+Otherwise the SDK generates one for this call. A lost result leaves the outcome
+unknown. Retry only on explicit action with the same UUID and content. A send
+receipt confirms commit; runtime delivery is separate. A permission change may
+persist on 503: read the Room session again before taking another action.
+
+Use `rooms().subscribe_session` with `RoomObserverOptions` for a caller-owned
+Room stream. Send `()` through the refresh channel on focus or manual reload.
+Merge messages and `RoomEvents` by child and sequence. On `RoomRevoked`, clear
+that child's data and discard queued activity. On `RoomRosterChanged`, refresh
+its detail and authorized participants. `DeploymentEvent::RoomCatalogChanged`
+invalidates the visible Room catalog. The caller owns resubscription.
+
 `client.rooms().get_room()` reports `viewer_role`. In `list_room_sessions`,
 `has_access == Some(false)` marks an unjoined child summary without budget or
 history access. Older servers omit both fields.

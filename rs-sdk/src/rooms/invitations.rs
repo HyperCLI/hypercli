@@ -1,9 +1,8 @@
 //! Room invitations are reviewed separately from membership grants.
 use super::{canonical_uuid, RoomMemberTarget, RoomsClient};
 use crate::HyperCliError;
-use reqwest::{Method, RequestBuilder};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -115,15 +114,14 @@ impl RoomInvitation {
 }
 
 impl RoomsClient<'_> {
-    async fn invitation(
-        request: RequestBuilder,
+    fn invitation(
+        data: Value,
         room: Option<&str>,
         invitation: Option<&str>,
         status: Option<RoomInvitationStatus>,
         selected: Option<&[String]>,
     ) -> Result<RoomInvitation, HyperCliError> {
-        let row: RoomInvitation =
-            serde_json::from_value(Self::read(request).await?).map_err(|_| invalid())?;
+        let row: RoomInvitation = serde_json::from_value(data).map_err(|_| invalid())?;
         row.validate(room, invitation, status, selected)?;
         Ok(row)
     }
@@ -150,17 +148,26 @@ impl RoomsClient<'_> {
             }
             RoomMemberTarget::UserId(user) => body["user_id"] = json!(id(user)?),
         }
-        let request = self.request(Method::POST, &["rooms", &room, "invitations"])?;
-        Self::invitation(request.json(&body), Some(&room), None,
-                         Some(RoomInvitationStatus::Pending), Some(&sessions)).await
+        let data = self
+            .command("inviteRoomMember", json!({"roomId":room,"body":body}))
+            .await?;
+        Self::invitation(
+            data,
+            Some(&room),
+            None,
+            Some(RoomInvitationStatus::Pending),
+            Some(&sessions),
+        )
     }
 
-    async fn invitations(
-        &self,
-        path: &[&str],
-        room: Option<&str>,
-    ) -> Result<RoomInvitationList, HyperCliError> {
-        let value = Self::read(self.request(Method::GET, path)?).await?;
+    async fn invitations(&self, room: Option<&str>) -> Result<RoomInvitationList, HyperCliError> {
+        let value = match room {
+            Some(room) => {
+                self.command("listRoomInvitations", json!({"roomId":room}))
+                    .await?
+            }
+            None => self.command("listMyRoomInvitations", json!({})).await?,
+        };
         let page: RoomInvitationList = serde_json::from_value(value).map_err(|_| invalid())?;
         for row in &page.invitations {
             row.validate(room, None, None, None)?;
@@ -168,34 +175,64 @@ impl RoomsClient<'_> {
         Ok(page)
     }
 
-    pub async fn list_room_invitations(&self, room_id: &str) -> Result<RoomInvitationList, HyperCliError> {
+    pub async fn list_room_invitations(
+        &self,
+        room_id: &str,
+    ) -> Result<RoomInvitationList, HyperCliError> {
         let room = id(room_id)?;
-        self.invitations(&["rooms", &room, "invitations"], Some(&room)).await
+        self.invitations(Some(&room)).await
     }
 
     pub async fn list_my_room_invitations(&self) -> Result<RoomInvitationList, HyperCliError> {
-        self.invitations(&["room-invitations"], None).await
+        self.invitations(None).await
     }
 
-    pub async fn get_room_invitation(&self, invitation_id: &str) -> Result<RoomInvitation, HyperCliError> {
+    pub async fn get_room_invitation(
+        &self,
+        invitation_id: &str,
+    ) -> Result<RoomInvitation, HyperCliError> {
         let invitation = id(invitation_id)?;
-        let request = self.request(Method::GET, &["room-invitations", &invitation])?;
-        Self::invitation(request, None, Some(&invitation), None, None).await
+        let data = self
+            .command("getRoomInvitation", json!({"invitationId":invitation}))
+            .await?;
+        Self::invitation(data, None, Some(&invitation), None, None)
     }
 
     /// Explicit recipient decision: the invited account's login, or its own non-runtime
     /// key with `agents:*` or `*:*` access.
-    pub async fn accept_room_invitation(&self, invitation_id: &str) -> Result<RoomInvitation, HyperCliError> {
+    pub async fn accept_room_invitation(
+        &self,
+        invitation_id: &str,
+    ) -> Result<RoomInvitation, HyperCliError> {
         let invitation = id(invitation_id)?;
-        let request = self.request(Method::POST, &["room-invitations", &invitation, "accept"])?;
-        Self::invitation(request, None, Some(&invitation), Some(RoomInvitationStatus::Accepted), None).await
+        let data = self
+            .command("acceptRoomInvitation", json!({"invitationId":invitation}))
+            .await?;
+        Self::invitation(
+            data,
+            None,
+            Some(&invitation),
+            Some(RoomInvitationStatus::Accepted),
+            None,
+        )
     }
 
     /// Explicit recipient decision; the same caller rule as `accept_room_invitation`.
-    pub async fn decline_room_invitation(&self, invitation_id: &str) -> Result<RoomInvitation, HyperCliError> {
+    pub async fn decline_room_invitation(
+        &self,
+        invitation_id: &str,
+    ) -> Result<RoomInvitation, HyperCliError> {
         let invitation = id(invitation_id)?;
-        let request = self.request(Method::POST, &["room-invitations", &invitation, "decline"])?;
-        Self::invitation(request, None, Some(&invitation), Some(RoomInvitationStatus::Declined), None).await
+        let data = self
+            .command("declineRoomInvitation", json!({"invitationId":invitation}))
+            .await?;
+        Self::invitation(
+            data,
+            None,
+            Some(&invitation),
+            Some(RoomInvitationStatus::Declined),
+            None,
+        )
     }
 
     pub async fn cancel_room_invitation(
@@ -204,8 +241,19 @@ impl RoomsClient<'_> {
         invitation_id: &str,
     ) -> Result<RoomInvitation, HyperCliError> {
         let (room, invitation) = (id(room_id)?, id(invitation_id)?);
-        let request = self.request(Method::POST, &["rooms", &room, "invitations", &invitation, "cancel"])?;
-        Self::invitation(request, Some(&room), Some(&invitation), Some(RoomInvitationStatus::Cancelled), None).await
+        let data = self
+            .command(
+                "cancelRoomInvitation",
+                json!({"roomId":room,"invitationId":invitation}),
+            )
+            .await?;
+        Self::invitation(
+            data,
+            Some(&room),
+            Some(&invitation),
+            Some(RoomInvitationStatus::Cancelled),
+            None,
+        )
     }
 
     pub async fn resend_room_invitation(
@@ -214,7 +262,18 @@ impl RoomsClient<'_> {
         invitation_id: &str,
     ) -> Result<RoomInvitation, HyperCliError> {
         let (room, invitation) = (id(room_id)?, id(invitation_id)?);
-        let request = self.request(Method::POST, &["rooms", &room, "invitations", &invitation, "resend"])?;
-        Self::invitation(request, Some(&room), Some(&invitation), Some(RoomInvitationStatus::Pending), None).await
+        let data = self
+            .command(
+                "resendRoomInvitation",
+                json!({"roomId":room,"invitationId":invitation}),
+            )
+            .await?;
+        Self::invitation(
+            data,
+            Some(&room),
+            Some(&invitation),
+            Some(RoomInvitationStatus::Pending),
+            None,
+        )
     }
 }

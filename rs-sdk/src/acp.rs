@@ -4342,15 +4342,10 @@ mod tests {
             )
             .expect(2)
             .create();
-        let body = Arc::new(Mutex::new(detail_old.clone()));
-        let served = Arc::clone(&body);
-        let detail = http
-            .mock("GET", "/agents/sessions/room-child")
-            .with_status(200)
-            .with_body_from_request(move |_| served.lock().unwrap().clone().into_bytes())
-            .expect(2)
-            .create();
-        let platform = HyperCliClient::with_http_builders(
+        let peer = crate::room_peer::Server::new("test-key");
+        let request = json!({"op":"getSession","sessionId":"room-child"});
+        let detail = peer.mock(request.clone()).with_body(detail_old).create();
+        let mut platform = HyperCliClient::with_http_builders(
             crate::ClientConfig {
                 api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
                 api_key: secrecy::SecretString::from("test-key"),
@@ -4363,6 +4358,11 @@ mod tests {
         )
         .unwrap();
 
+        platform.room_commands = Arc::new(crate::room_commands::RoomCommands::new(
+            Url::parse(&peer.url()).unwrap(),
+            platform.api_key.clone(),
+            platform.request_timeout,
+        ));
         let wire_a = room_resume_detail("old-model");
         let wire_old = room_resume_detail("old-model");
         let wire_new = room_resume_detail("new-model");
@@ -4451,11 +4451,12 @@ mod tests {
             // native set. A's own retained catalog is stale (old-model);
             // the platform record read must see the set B's connection
             // made.
-            *body.lock().unwrap() = detail_new.clone();
+            let changed = peer.mock(request).with_body(detail_new).create();
             assert_eq!(
                 a.get_room_model("room-child").await.unwrap().as_deref(),
                 Some("new-model")
             );
+            changed.assert();
             a.close();
             b.close();
             server_a.await.unwrap();

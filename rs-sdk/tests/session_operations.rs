@@ -1,3 +1,5 @@
+#[path = "support/room_peer.rs"]
+mod room_peer;
 use hypercli_sdk::{ClientConfig, HyperCliClient, SessionOperationError};
 use serde_json::{json, Value};
 
@@ -27,7 +29,26 @@ async fn operations() {
     let mut server = mockito::Server::new_async().await;
     let cli = client(&format!("{}/agents", server.url()));
     let api = cli.sessions();
-    let rooms = cli.rooms();
+    let peer = room_peer::Server::new("fixture");
+    let product = client(&peer.url());
+    let rooms = product.rooms();
+    let deleted = peer
+        .mock(json!({"op":"deleteSession","sessionId":s}))
+        .expect(1)
+        .with_body(f["sessionDeleted"][1].to_string())
+        .create();
+    assert_eq!(
+        json!(rooms.delete_session(s).await.unwrap()),
+        f["sessionDeleted"][1]
+    );
+    deleted.assert();
+    let renamed = peer
+        .mock(json!({"op":"renameSession","sessionId":s}))
+        .match_body(mockito::Matcher::Json(json!({"title":null})))
+        .with_body(json!({"id":s}).to_string())
+        .create();
+    rooms.rename_session(s, None).await.unwrap();
+    renamed.assert();
     macro_rules! route {
         ($verb:expr,$path:expr,$status:expr,$body:expr) => {{
             server
@@ -85,14 +106,12 @@ async fn operations() {
     let m = route!("POST", format!("/sessions/{s}/import"), 202, "");
     api.request_session_import(s).await.unwrap();
     m.assert_async().await;
-    let m = route!(
-        "GET",
-        format!("/sessions/{s}/room/events"),
-        200,
-        f["events"].to_string()
-    );
+    let m = peer
+        .mock(json!({"op":"getRoomEvents","sessionId":s}))
+        .with_body(f["events"].to_string())
+        .create();
     assert_eq!(json!(rooms.get_room_events(s).await.unwrap()), f["events"]);
-    m.assert_async().await;
+    m.assert();
     for c in f["capabilities"].as_array().unwrap() {
         let m = route!(
             "GET",
@@ -106,16 +125,14 @@ async fn operations() {
         );
         m.assert_async().await;
     }
-    let m = route!(
-        "DELETE",
-        format!("/rooms/{r}"),
-        200,
-        f["deleted"].to_string()
-    );
+    let m = peer
+        .mock(json!({"op":"deleteRoom","roomId":r}))
+        .with_body(f["deleted"].to_string())
+        .create();
     let deleted = rooms.delete_room_with_prompt(r).await.unwrap();
     assert_eq!(deleted.room.status, "deleted");
     assert_eq!(deleted.prompt_conflict, Some(true));
-    m.assert_async().await;
+    m.assert();
 
     for case in f["invalidImport"].as_array().unwrap() {
         let m = route!(
@@ -137,14 +154,12 @@ async fn operations() {
     );
     assert!(api.resubmit_session_message(s, 7, None).await.is_err());
     m.assert_async().await;
-    let m = route!(
-        "GET",
-        format!("/sessions/{s}/room/events"),
-        200,
-        "[{\"seq\":7}]"
-    );
+    let m = peer
+        .mock(json!({"op":"getRoomEvents","sessionId":s}))
+        .with_body("[{\"seq\":7}]")
+        .create();
     assert!(rooms.get_room_events(s).await.is_err());
-    m.assert_async().await;
+    m.assert();
     let mut bad = f["capabilities"][0].clone();
     bad["agent_id"] = json!(r);
     let m = route!(
@@ -158,9 +173,12 @@ async fn operations() {
     for (field, wrong) in [("id", s), ("status", "live")] {
         let mut bad = f["deleted"].clone();
         bad[field] = json!(wrong);
-        let m = route!("DELETE", format!("/rooms/{r}"), 200, bad.to_string());
+        let m = peer
+            .mock(json!({"op":"deleteRoom","roomId":r}))
+            .with_body(bad.to_string())
+            .create();
         assert!(rooms.delete_room(r).await.is_err());
-        m.assert_async().await;
+        m.assert();
     }
 }
 
@@ -171,6 +189,8 @@ async fn writes_preserve_errors_without_replay_or_redirect() {
     let r = f["room"].as_str().unwrap();
     let mut server = mockito::Server::new_async().await;
     let cli = client(&format!("{}/agents", server.url()));
+    let peer = room_peer::Server::new("fixture");
+    let product = client(&peer.url());
     let target = server.mock("POST", "/other").expect(0).create_async().await;
     for status in f["errors"]
         .as_array()
@@ -179,10 +199,18 @@ async fn writes_preserve_errors_without_replay_or_redirect() {
         .map(|n| n.as_u64().unwrap() as usize)
         .chain([307, 308, 421])
     {
+        let receipt = peer
+            .mock(json!({"op":"deleteRoom","roomId":r}))
+            .with_status(status)
+            .with_body(json!({"detail":f["detail"]}).to_string())
+            .create();
+        let error = product.rooms().delete_room(r).await.unwrap_err();
+        assert_eq!(error.status().unwrap().as_u16() as usize, status);
+        assert!(matches!(error,SessionOperationError::Http{detail,..} if detail==f["detail"]));
+        receipt.assert();
         for (verb, path) in [
             ("POST", format!("/agents/sessions/{s}/import")),
             ("POST", format!("/agents/sessions/{s}/messages/7/resubmit")),
-            ("DELETE", format!("/agents/rooms/{r}")),
         ] {
             let mock = server
                 .mock(verb, path.as_str())
@@ -192,9 +220,7 @@ async fn writes_preserve_errors_without_replay_or_redirect() {
                 .expect(1)
                 .create_async()
                 .await;
-            let error = if verb == "DELETE" {
-                cli.rooms().delete_room(r).await.unwrap_err()
-            } else if path.ends_with("/import") {
+            let error = if path.ends_with("/import") {
                 cli.sessions().request_session_import(s).await.unwrap_err()
             } else {
                 cli.sessions()
@@ -217,6 +243,8 @@ async fn reject_non_object_records_and_non_literal_discriminators() {
     let a = f["agent"].as_str().unwrap();
     let mut server = mockito::Server::new_async().await;
     let cli = client(&format!("{}/agents", server.url()));
+    let peer = room_peer::Server::new("fixture");
+    let product = client(&peer.url());
     let mut accepted = Vec::new();
     for (group, method, suffix) in [
         ("invalidResubmit", "POST", "messages/7/resubmit".to_owned()),
@@ -229,6 +257,20 @@ async fn reject_non_object_records_and_non_literal_discriminators() {
     ] {
         let path = format!("/agents/sessions/{s}/{suffix}");
         for (index, body) in f[group].as_array().unwrap().iter().enumerate() {
+            if group == "invalidEvents" {
+                let m = peer
+                    .mock(json!({"op":"getRoomEvents","sessionId":s}))
+                    .with_body(body.to_string())
+                    .create();
+                assert!(matches!(
+                    product.rooms().get_room_events(s).await,
+                    Err(SessionOperationError::Client(
+                        hypercli_sdk::HyperCliError::InvalidResponse(_)
+                    ))
+                ));
+                m.assert();
+                continue;
+            }
             let mock = server
                 .mock(method, path.as_str())
                 .with_body(body.to_string())
@@ -246,7 +288,7 @@ async fn reject_non_object_records_and_non_literal_discriminators() {
                     .get_session_prompt_capabilities(s, a)
                     .await
                     .map(drop),
-                _ => cli.rooms().get_room_events(s).await.map(drop),
+                _ => unreachable!(),
             };
             mock.assert_async().await;
             if !matches!(

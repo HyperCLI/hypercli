@@ -1,6 +1,7 @@
 use super::{RoomCreateOptions, RoomMemberTarget, RoomParticipantReceipt};
+use crate::room_peer::Server;
 use crate::{ClientConfig, HyperCliClient};
-use mockito::{Matcher, Server};
+use mockito::Matcher;
 use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
@@ -17,7 +18,7 @@ fn client(server: &Server) -> HyperCliClient {
 
 #[test]
 fn participant_access_checks_scope_and_rows() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let rooms = client.rooms();
@@ -32,9 +33,9 @@ fn participant_access_checks_scope_and_rows() {
         parent["participants"][1]["access"] = json!("room");
         parent["participants"][1]["can_read"] = json!(false);
         parent["participants"][1]["session_grant_id"] = json!(null);
-        let path = format!("/agents/rooms/{rid}/participants");
+        let path = json!({"op":"listRoomParticipants","roomId":rid});
         let mock = server
-            .mock("GET", path.as_str())
+            .mock(path.clone())
             .with_body(parent.to_string())
             .create();
         let result = rooms
@@ -46,24 +47,31 @@ fn participant_access_checks_scope_and_rows() {
         mock.assert();
         parent["room_id"] = json!(sid);
         let mock = server
-            .mock("GET", path.as_str())
+            .mock(path.clone())
             .with_body(parent.to_string())
             .create();
         assert!(rooms.list_room_participants(rid).await.is_err());
         mock.assert();
         assert!(rooms.list_room_participants("bad/path").await.is_err());
-        let path = format!("/agents/sessions/{sid}/room/participant-access");
+        let path = json!({"op":"listRoomSessionParticipants","sessionId":sid});
         let mock = server
-            .mock("GET", path.as_str())
+            .mock(path.clone())
             .with_body(child.to_string())
             .create();
         let result = rooms.list_room_session_participants(sid).await.unwrap();
         assert_eq!(result.participants[1].handle, "atlas");
         mock.assert();
-        let denied = server.mock("GET", path.as_str()).with_status(403).create();
+        let denied = server
+            .mock(path.clone())
+            .with_status(403)
+            .expect(1)
+            .create();
         assert!(matches!(
             rooms.list_room_session_participants(sid).await,
-            Err(crate::HyperCliError::Status(reqwest::StatusCode::FORBIDDEN))
+            Err(crate::HyperCliError::RoomStatus {
+                status: reqwest::StatusCode::FORBIDDEN,
+                ..
+            })
         ));
         denied.assert();
         for (pointer, value) in [
@@ -76,7 +84,7 @@ fn participant_access_checks_scope_and_rows() {
             let mut bad = child.clone();
             *bad.pointer_mut(pointer).unwrap() = value;
             let mock = server
-                .mock("GET", path.as_str())
+                .mock(path.clone())
                 .with_body(bad.to_string())
                 .create();
             assert!(rooms.list_room_session_participants(sid).await.is_err());
@@ -87,7 +95,7 @@ fn participant_access_checks_scope_and_rows() {
 
 #[test]
 fn child_pages_and_budgets_cannot_fabricate_absence() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let rooms = client.rooms();
@@ -98,7 +106,7 @@ fn child_pages_and_budgets_cannot_fabricate_absence() {
             json!({"items":[],"next_cursor":false}),
         ] {
             let mock = server
-                .mock("GET", "/agents/rooms/r/sessions")
+                .mock(json!({"roomId": "r", "op": "listRoomSessions"}))
                 .with_body(value.to_string())
                 .create();
             assert!(rooms.list_room_sessions("r", None).await.is_err());
@@ -116,13 +124,13 @@ fn child_pages_and_budgets_cannot_fabricate_absence() {
             });
             value.as_object_mut().unwrap().remove(key);
             let mock = server
-                .mock("GET", "/agents/sessions/c/budgets")
+                .mock(json!({"sessionId": "c", "op": "getSessionBudgets"}))
                 .with_body(value.to_string())
                 .create();
             assert!(rooms.get_session_budgets("c").await.is_err());
             mock.assert();
             let patch = server
-                .mock("PATCH", "/agents/sessions/c/budgets")
+                .mock(json!({"sessionId": "c", "op": "updateSessionBudgets"}))
                 .with_body(value.to_string())
                 .create();
             let changes = super::SessionBudgetPatch {
@@ -186,11 +194,11 @@ fn budgets_are_required_only_on_visible_records() {
 
 #[test]
 fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let client = client(&server);
     let rt = tokio::runtime::Runtime::new().unwrap();
     let rooms = client.rooms();
-    let path = "/agents/sessions/c/grants/g";
+    let path = json!({"op":"issueSessionMember","sessionId":"c","grantId":"g"});
     let mut period = json!({"id":"g","session_id":"c","subject_type":"agent","subject_id":"a",
         "role":"member","created_at":"2026-01-01","created_by_type":"user","created_by_id":"creator"});
     let subject = super::RoomGrantSubject {
@@ -207,7 +215,7 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
     ] {
         period["member_grant_id"] = binding.clone();
         let post = server
-            .mock("POST", path)
+            .mock(path.clone())
             .with_body(period.to_string())
             .create();
         let result =
@@ -218,7 +226,7 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
     period["subject_type"] = json!("user");
     period["member_grant_id"] = json!("original");
     let post = server
-        .mock("POST", path)
+        .mock(path.clone())
         .with_body(period.to_string())
         .create();
     let human = super::RoomGrantSubject {
@@ -247,7 +255,7 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
             let mut bad = period.clone();
             bad[key] = value;
             let revoke = server
-                .mock("POST", "/agents/sessions/c/grants/g/revoke")
+                .mock(json!({"sessionId": "c", "grantId": "g", "op": "revokeSessionMember"}))
                 .with_body(bad.to_string())
                 .create();
             assert!(rt
@@ -260,12 +268,12 @@ fn grant_bindings_and_revocation_fields_are_not_interchangeable() {
 
 #[test]
 fn mismatched_write_receipts_are_rejected() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let rooms = client.rooms();
         let patch = server
-            .mock("PATCH", "/agents/rooms/r")
+            .mock(json!({"roomId": "r", "op": "updateRoom"}))
             .with_body(r#"{"id":"other","status":"live","rules":[],"token_limit":null,"agent_turn_limit":null}"#)
             .create();
         assert!(rooms.update_room("r", &Default::default()).await.is_err());
@@ -276,7 +284,7 @@ fn mismatched_write_receipts_are_rejected() {
             json!({"id":" ","room_id":"r","token_limit":null,"agent_turn_limit":null}),
         ] {
             let post = server
-                .mock("POST", "/agents/rooms/r/sessions")
+                .mock(json!({"roomId": "r", "op": "createRoomSession"}))
                 .with_body(value.to_string())
                 .create();
             assert!(rooms
@@ -294,14 +302,14 @@ fn mismatched_write_receipts_are_rejected() {
             let mut bad = receipt.clone();
             bad[key] = json!("other");
             let post = server
-                .mock("POST", "/agents/rooms/r/grants/g")
+                .mock(json!({"roomId": "r", "grantId": "g", "op": "issueRoomMember"}))
                 .with_body(bad.to_string())
                 .create();
             assert!(rooms.issue_room_admin("r", "g", "u", "p").await.is_err());
             post.assert();
         }
         let post = server
-            .mock("POST", "/agents/rooms/r/grants/g/revoke")
+            .mock(json!({"roomId": "r", "grantId": "g", "op": "revokeRoomMember"}))
             .with_body(receipt.to_string())
             .create();
         assert!(rooms
@@ -315,7 +323,7 @@ fn mismatched_write_receipts_are_rejected() {
                 "sender_id":"u","sender_name":"A","epoch_id":"e","fanout":{"a":"false"}}),
         ] {
             let post = server
-                .mock("POST", "/agents/sessions/c/room/messages")
+                .mock(json!({"sessionId": "c", "op": "createRoomMessage"}))
                 .with_body(value.to_string())
                 .create();
             assert!(rooms
@@ -329,10 +337,10 @@ fn mismatched_write_receipts_are_rejected() {
 
 #[test]
 fn guided_creation_preserves_parent_prompt_and_child_id() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let text = "  調査\r\n";
     let request = server
-        .mock("POST", "/agents/rooms")
+        .mock(json!({"op": "createRoom"}))
         .match_body(Matcher::Json(json!({
             "agents":["a"], "title":null, "purpose":"ops", "style":"", "rules":[],
             "token_limit":null, "agent_turn_limit":null, "firstMessage":text
@@ -367,10 +375,10 @@ fn guided_creation_preserves_parent_prompt_and_child_id() {
 
 #[test]
 fn granular_patch_preserves_null_zero_and_empty_prompt() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let body = json!({"prompt":"", "token_limit":null, "agent_turn_limit":0});
     let request = server
-        .mock("PATCH", "/agents/rooms/p")
+        .mock(json!({"roomId": "p", "op": "updateRoom"}))
         .match_body(Matcher::Json(body.clone()))
         .with_body(
             json!({
@@ -398,9 +406,9 @@ fn granular_patch_preserves_null_zero_and_empty_prompt() {
 
 #[test]
 fn participant_receipt_preserves_period_and_conflict() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let request = server
-        .mock("POST", "/agents/sessions/c/room/participants")
+        .mock(json!({"sessionId": "c", "op": "addRoomParticipant"}))
         .match_body(Matcher::Json(
             json!({"email":"a@example.org", "member_grant_id":"period"}),
         ))
@@ -432,9 +440,9 @@ fn participant_receipt_preserves_period_and_conflict() {
 
 #[test]
 fn unjoined_participant_receipt_omits_prompt_metadata() {
-    let mut server = Server::new();
+    let server = Server::new("test-key");
     let request = server
-        .mock("POST", "/agents/sessions/c/room/participants")
+        .mock(json!({"sessionId": "c", "op": "addRoomParticipant"}))
         .match_body(Matcher::Json(json!({"user_id":"u"})))
         .with_body(
             json!({

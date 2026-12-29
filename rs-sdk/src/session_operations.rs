@@ -1,9 +1,9 @@
-//! Explicit product REST actions and request-local session evidence.
+//! Explicit product actions and request-local session evidence.
 use crate::rooms::{canonical_uuid, room_parent_from_wire, with_prompt};
 use crate::{HyperCliError, RoomParent, RoomWithPrompt, RoomsClient, SessionsClient};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionOperationError {
@@ -339,17 +339,40 @@ impl SessionsClient<'_> {
     }
 }
 
+fn command_error(e: HyperCliError) -> SessionOperationError {
+    match e {
+        HyperCliError::RoomStatus { status, detail } => {
+            SessionOperationError::Http { status, detail }
+        }
+        other => other.into(),
+    }
+}
 impl RoomsClient<'_> {
+    /// Delete only this Room child. For a DM use `sessions().delete_session`.
+    pub async fn delete_session(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDeleted, SessionOperationError> {
+        let session = canonical_uuid(session_id).ok_or_else(invalid)?;
+        let receipt: SessionDeleted = self
+            .command("deleteSession", json!({"sessionId":session}))
+            .await
+            .map_err(command_error)?;
+        if receipt.id != session || receipt.room_id.is_none() {
+            return Err(invalid());
+        }
+        Ok(receipt)
+    }
+
     /// Ordered policy evidence for a child session.
     pub async fn get_room_events(
         &self,
         session_id: &str,
     ) -> Result<Vec<RoomEvent>, SessionOperationError> {
-        let events: Vec<RoomEvent> = read(self.request(
-            Method::GET,
-            &["sessions", &id(session_id)?, "room", "events"],
-        )?)
-        .await?;
+        let events: Vec<RoomEvent> = self
+            .command("getRoomEvents", json!({"sessionId":id(session_id)?}))
+            .await
+            .map_err(command_error)?;
         if events
             .iter()
             .any(|e| e.seq == 0 || e.created_at.trim().is_empty())
@@ -370,8 +393,10 @@ impl RoomsClient<'_> {
         room_id: &str,
     ) -> Result<RoomWithPrompt<RoomParent>, SessionOperationError> {
         let room = id(room_id)?;
-        let row: Map<String, Value> =
-            read(self.request(Method::DELETE, &["rooms", &room])?).await?;
+        let row: Map<String, Value> = self
+            .command("deleteRoom", json!({"roomId":room}))
+            .await
+            .map_err(command_error)?;
         let parent = room_parent_from_wire(&row)?;
         if parent.id != room
             || parent.status != "deleted"

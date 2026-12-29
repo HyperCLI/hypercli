@@ -10,6 +10,8 @@ use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
 
+#[path = "support/room_peer.rs"]
+mod room_peer;
 fn client(server: &mockito::ServerGuard) -> HyperCliClient {
     client_at(&server.url())
 }
@@ -104,8 +106,17 @@ fn shared_session_context_dtos() {
         assert_eq!(persona.persona_id.as_deref(), Some("reviewer"));
         assert_eq!(persona.soul.as_deref(), data["persona"]["soul"].as_str());
         request.assert();
+        let peer = room_peer::Server::new("test-key");
+        let room_api = client_at(&peer.url());
+        let sessions = room_api.sessions();
+        let roster = |data: &serde_json::Value, status| {
+            peer.mock(json!({"op":"getRoomParticipants","sessionId":sid}))
+                .with_status(status)
+                .with_body(data.to_string())
+                .create()
+        };
         assert!(sessions.get_room_participants("..").await.is_err());
-        let request = get("room/participants", &data["roster"], 200);
+        let request = roster(&data["roster"], 200);
         let result = sessions
             .get_room_participants(&sid.to_uppercase())
             .await
@@ -121,11 +132,11 @@ fn shared_session_context_dtos() {
         ] {
             let mut bad = data["roster"].clone();
             bad["participants"][1][key] = value;
-            let request = get("room/participants", &bad, 200);
+            let request = roster(&bad, 200);
             assert!(sessions.get_room_participants(sid).await.is_err());
             request.assert();
         }
-        let request = get("room/participants", &data["roster"], 403);
+        let request = roster(&data["roster"], 403);
         assert!(sessions.get_room_participants(sid).await.is_err());
         request.assert();
     });
@@ -638,18 +649,13 @@ fn session_messages_reject_malformed_reaction_metadata_at_the_rest_boundary() {
 
 #[test]
 fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/session-reactions.json")).unwrap();
     let add = server
-        .mock(
-            "POST",
-            "/agents/sessions/session-1/room/messages/message-1/reactions",
-        )
-        .match_header("authorization", "Bearer test-key")
+        .mock(json!({"sessionId": "session-1", "messageId": "message-1", "op": "addRoomReaction"}))
         .match_body(mockito::Matcher::Json(serde_json::json!({ "emoji": "👍" })))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             serde_json::json!({
                 "message_id": "message-1",
@@ -659,14 +665,8 @@ fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
         )
         .create();
     let remove = server
-        .mock(
-            "DELETE",
-            "/agents/sessions/session-1/room/messages/message-1/reactions",
-        )
-        .match_query(mockito::Matcher::UrlEncoded("emoji".into(), "👍".into()))
-        .match_header("authorization", "Bearer test-key")
+        .mock(json!({"sessionId": "session-1", "messageId": "message-1", "query": {"emoji": "👍"}, "op": "removeRoomReaction"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             serde_json::json!({
                 "message_id": "message-1",
@@ -677,18 +677,13 @@ fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
         )
         .create();
     let invalid = server
-        .mock(
-            "DELETE",
-            "/agents/sessions/session-1/room/messages/message-1/reactions",
-        )
-        .match_query(mockito::Matcher::UrlEncoded("emoji".into(), "👍".into()))
+        .mock(json!({"sessionId": "session-1", "messageId": "message-1", "query": {"emoji": "👍"}, "op": "removeRoomReaction"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(r#"{"message_id": "message-1"}"#)
         .expect(0)
         .create();
     drop(invalid);
-    let client = client(&server);
+    let client = client_at(&server.url());
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let sessions = client.sessions();
         let receipt = sessions
@@ -717,7 +712,7 @@ fn room_reaction_endpoints_use_bearer_auth_validate_and_refresh_metadata() {
 
 #[test]
 fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/session-reactions.json")).unwrap();
     for (index, body) in [
@@ -737,17 +732,12 @@ fn room_reaction_receipts_fail_closed_on_missing_or_malformed_metadata() {
     .enumerate()
     {
         let mock = server
-            .mock(
-                "POST",
-                "/agents/sessions/session-1/room/messages/message-1/reactions",
-            )
-            .match_header("authorization", "Bearer test-key")
+            .mock(json!({"sessionId": "session-1", "messageId": "message-1", "op": "addRoomReaction"}))
             .match_body(mockito::Matcher::Json(serde_json::json!({ "emoji": "👍" })))
             .with_status(200)
-            .with_header("content-type", "application/json")
             .with_body(body.clone())
             .create();
-        let client = client(&server);
+        let client = client_at(&server.url());
         let error = tokio::runtime::Runtime::new()
             .unwrap()
             .block_on(client.sessions().add_room_reaction("session-1", "message-1", "👍"))
@@ -1033,7 +1023,7 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         assert_eq!(
             subscribe,
             json!({"type":"sessionSubscribe","requestId":"1",
-            "sessionId":"s","roomRecentActivity":true})
+            "sessionId":"s","roomRecentActivity":true,"roomSync":1})
         );
         let mut ack = subscribe;
         ack["type"] = json!("sessionSubscribed");
@@ -1046,13 +1036,45 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         wrong["requestId"] = json!("wrong");
         let mut invalid = frame.clone();
         invalid["event"]["score"] = json!(2);
-        let mut frames = vec![ack, wrong, invalid];
+        ws.send(Message::text(ack.to_string())).await.unwrap();
+        let mut commands = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        commands
+            .send(Message::text(r#"{"type":"ready","roomCommands":1}"#))
+            .await
+            .unwrap();
+        for (op, data) in [
+            ("getMessages", json!({"items":[],"has_more":false})),
+            ("getRoomEvents", json!([])),
+        ] {
+            let request: serde_json::Value =
+                serde_json::from_str(commands.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap();
+            assert_eq!(request["op"], op);
+            commands.send(Message::text(json!({"type":"roomResult","requestId":request["requestId"],"op":op,"status":200,"data":data}).to_string())).await.unwrap();
+        }
+        let recovery = tokio::spawn(async move {
+            while let Some(Ok(Message::Text(text))) = commands.next().await {
+                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let data = match request["op"].as_str().unwrap() {
+                    "getMessages" => json!({"items":[],"has_more":false}),
+                    "getRoomEvents" => json!([]),
+                    _ => panic!("unexpected command"),
+                };
+                if commands.send(Message::text(json!({"type":"roomResult","requestId":request["requestId"],"op":request["op"],"status":200,"data":data}).to_string())).await.is_err(){break}
+            }
+        });
+        let mut frames = vec![wrong, invalid];
         let invalid_times: Vec<String> = serde_json::from_str(include_str!(
             "fixtures/room-activity-invalid-timestamps.json"
         ))
         .unwrap();
         let mut turn = frame.clone();
-        turn["event"] = json!({"kind":"turn","agentId":"a","seq":5,
+        let evidence: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/session-operations.json")).unwrap();
+        turn["events"] = json!([evidence["events"][2], evidence["events"][4]]);
+        turn["event"] = json!({"kind":"turn","agentId":"a","seq":5,"messageSeq":null,
             "createdAt":"2026-12-01T00:00:02.123456+00:00"});
         for created_at in invalid_times {
             for mut malformed in [frame.clone(), turn.clone()] {
@@ -1063,15 +1085,17 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         frames.extend([
             frame,
             turn,
-            json!({"type":"sessionMessage","sessionId":"s",
+            json!({"type":"sessionMessage","sessionId":"s","requestId":"1","previousMessageSeq":null,
             "message":{"session_id":"s","seq":6,"role":"assistant","acp":{}}}),
         ]);
-        for item in frames {
+        for (i, mut item) in frames.into_iter().enumerate() {
+            item["streamSeq"] = json!(i);
             ws.send(Message::Text(item.to_string().into()))
                 .await
                 .unwrap();
         }
         ws.close(None).await.unwrap();
+        recovery.await.unwrap();
     });
     let config = ClientConfig {
         api_base: Url::parse(&format!("http://{address}/agents")).unwrap(),
@@ -1089,11 +1113,13 @@ async fn recent_room_activity_is_independently_negotiated_and_scoped() {
         .subscribe_session_with_observers("s", Default::default(), None, Some(tx), |event| {
             match event {
                 SessionObserverEvent::Message(row) => messages.push(row.seq),
+                SessionObserverEvent::RoomEvents(rows) => assert_eq!(rows.len(), 2),
                 _ => panic!("unexpected presence"),
             }
         })
         .await
         .unwrap();
+    drop(client);
     server.await.unwrap();
     assert_eq!(messages, [6]);
     let decision = rx.recv().await.unwrap();

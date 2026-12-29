@@ -219,6 +219,7 @@ pub struct HyperCliClient {
     pub(crate) http: HttpClient,
     pub(crate) request_timeout: Duration,
     pub(crate) async_http: AsyncHttpClient,
+    pub(crate) room_commands: std::sync::Arc<crate::room_commands::RoomCommands>,
     pub(crate) model_selections: std::sync::Mutex<BTreeSet<(String, String)>>,
     trace_file: Option<PathBuf>,
 }
@@ -232,6 +233,8 @@ pub enum HyperCliError {
     Transport(String),
     #[error("HyperCLI returned HTTP {0}")]
     Status(StatusCode),
+    #[error("Room command returned {status}")]
+    RoomStatus { status: StatusCode, detail: Value },
     /// The server may have committed the credit before the error.
     #[error("HTTP {0}: top-up outcome unknown; check balance and transactions before retrying")]
     TopUpOutcomeUnknown(StatusCode),
@@ -249,7 +252,7 @@ impl HyperCliError {
     pub fn status(&self) -> Option<StatusCode> {
         match self {
             Self::Status(status) | Self::TopUpOutcomeUnknown(status) => Some(*status),
-            Self::FileStatus { status, .. } => Some(*status),
+            Self::FileStatus { status, .. } | Self::RoomStatus { status, .. } => Some(*status),
             _ => None,
         }
     }
@@ -776,6 +779,11 @@ impl HyperCliClient {
             product_base,
             api_base: crate::config::normalize_explicit_agents_api_base(config.api_base.as_str())
                 .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?,
+            room_commands: std::sync::Arc::new(crate::room_commands::RoomCommands::new(
+                config.api_base.clone(),
+                config.api_key.clone(),
+                config.timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT),
+            )),
             api_key: config.api_key,
             request_timeout: config.timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT),
             http,
@@ -4382,7 +4390,10 @@ impl HyperCliError {
     fn outcome(&self) -> &'static str {
         match self {
             Self::Transport(_) | Self::RenderWaitTimeout { .. } => "transport_error",
-            Self::Status(_) | Self::TopUpOutcomeUnknown(_) | Self::FileStatus { .. } => "http_error",
+            Self::Status(_) | Self::TopUpOutcomeUnknown(_) | Self::FileStatus { .. } => {
+                "http_error"
+            }
+            Self::RoomStatus { .. } => "room_error",
             Self::InvalidResponse(_) => "decode_error",
         }
     }

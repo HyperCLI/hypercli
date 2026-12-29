@@ -39,13 +39,20 @@ mod reactions;
 mod renders;
 mod room_prompt;
 pub use room_prompt::{format_room_prompt, unroll_room_prompt, RoomPromptDraft};
+mod room_commands;
+mod room_sync;
+pub use room_sync::RoomObserverOptions;
+#[cfg(test)]
+#[path = "../tests/support/room_peer.rs"]
+mod room_peer;
 mod rooms;
 pub use rooms::invitations::{
     RoomInvitation, RoomInvitationEmailStatus, RoomInvitationList, RoomInvitationSessionGrant,
     RoomInvitationStatus,
 };
 pub use rooms::{
-    RoomAccessRoster, RoomAgentReceipt, RoomParticipantAccess, RoomParticipantReceipt,
+    RoomAccessRoster, RoomAgentReceipt, RoomMemberReceipt, RoomParticipantAccess,
+    RoomParticipantReceipt,
 };
 mod first_message;
 mod routines;

@@ -2211,7 +2211,7 @@ pub struct RoomCreatedEvent {
     pub title: Option<String>,
 }
 
-/// A committed child-title fill (`roomSessionTitleChanged`). Read the title over REST.
+/// A committed child-title fill (`roomSessionTitleChanged`). Read the title over product WS.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct RoomSessionTitleChangedEvent {
     pub room_id: String,
@@ -2231,10 +2231,12 @@ pub enum DeploymentEvent {
     RunnerPresence(RunnerPresenceEvent),
     /// A multiparty room was created.
     RoomCreated(RoomCreatedEvent),
-    /// Payload-free invalidation; refresh invitation lists over REST.
+    /// Payload-free invalidation; refresh invitation lists over product WS.
     RoomInvitationsChanged,
-    /// Payload-free invalidation; refresh room access over REST.
+    /// Payload-free invalidation; refresh room access over product WS.
     RoomAccessChanged,
+    /// Re-read the visible Room catalog.
+    RoomCatalogChanged,
     /// A committed native title filled one Room child.
     RoomSessionTitleChanged(RoomSessionTitleChangedEvent),
     /// Reaction snapshot tick for one room message.
@@ -2254,6 +2256,7 @@ impl DeploymentEvent {
             Self::RunnerPresence(_) => "runner.presence",
             Self::RoomCreated(_) => "roomCreated",
             Self::RoomInvitationsChanged => "roomInvitationsChanged",
+            Self::RoomCatalogChanged => "roomCatalogChanged",
             Self::RoomAccessChanged => "roomAccessChanged",
             Self::RoomSessionTitleChanged(_) => "roomSessionTitleChanged",
             Self::ReactionTick(_) => "roomReaction",
@@ -2336,6 +2339,7 @@ pub fn deployment_event_from_wire(
         "roomInvitationsChanged" if record.len() == 1 => {
             Ok(Some(DeploymentEvent::RoomInvitationsChanged))
         }
+        "roomCatalogChanged" if record.len() == 1 => Ok(Some(DeploymentEvent::RoomCatalogChanged)),
         "roomAccessChanged" if record.len() == 1 => Ok(Some(DeploymentEvent::RoomAccessChanged)),
         "roomSessionTitleChanged" if record.len() == 3 => {
             if string_field("room_id").is_none_or(str::is_empty)
@@ -2353,7 +2357,7 @@ pub fn deployment_event_from_wire(
                 return Ok(None);
             }
             match record.get("session_id") {
-                None => {}
+                None | Some(Value::Null) => {}
                 Some(Value::String(session)) if !session.is_empty() => {}
                 _ => return Ok(None),
             }

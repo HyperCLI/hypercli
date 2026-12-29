@@ -1,4 +1,6 @@
-//! Multiparty-room REST contract tests over mockito.
+//! Multiparty Room command and binary upload contracts.
+#[path = "support/room_peer.rs"]
+mod room_peer;
 
 use hypercli_sdk::{
     canonical_uuid, ClientConfig, GrantResource, HyperCliClient, RoomCreateOptions,
@@ -9,7 +11,7 @@ use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
 
-fn client(server: &mockito::ServerGuard) -> HyperCliClient {
+fn client(server: &room_peer::Server) -> HyperCliClient {
     HyperCliClient::new(ClientConfig {
         api_base: Url::parse(&format!("{}/agents", server.url())).unwrap(),
         api_key: SecretString::from("test-key"),
@@ -28,7 +30,7 @@ const PARENT: &str = r#"{
 
 #[test]
 fn rename_room_and_session() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let client = client(&server);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     for title in [Some(" 文 "), None] {
@@ -37,23 +39,19 @@ fn rename_room_and_session() {
         parent["id"] = json!("r/id");
         parent["title"] = json!(stored);
         let room = server
-            .mock("PATCH", "/agents/rooms/r%2Fid")
+            .mock(json!({"roomId": "r/id", "op": "updateRoom"}))
             .match_body(Matcher::Json(json!({"title": title})))
             .with_body(parent.to_string())
             .create();
         let child = server
-            .mock("PATCH", "/agents/sessions/s%2Fid")
+            .mock(json!({"sessionId": "s/id", "op": "renameSession"}))
             .match_body(Matcher::Json(json!({"title": title})))
             .with_body(json!({"id":"s/id","summary_text":stored}).to_string())
             .create();
         runtime.block_on(async {
             let row = client.rooms().rename_room("r/id", title).await.unwrap();
             assert_eq!(row.title.as_deref(), stored);
-            let session = client
-                .sessions()
-                .rename_session("s/id", title)
-                .await
-                .unwrap();
+            let session = client.rooms().rename_session("s/id", title).await.unwrap();
             assert_eq!(session.summary_text.as_deref(), stored);
         });
         room.assert();
@@ -88,16 +86,16 @@ fn shared_room_draft_vectors() {
 
 #[test]
 fn additional_child_and_participant_settings() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let child = server
-        .mock("POST", "/agents/rooms/p/sessions")
+        .mock(json!({"roomId": "p", "op": "createRoomSession"}))
         .match_body(Matcher::Json(
             json!({"agents":["a"],"title":null,"token_limit":0,"agent_turn_limit":null}),
         ))
         .with_body(r#"{"id":"c","room_id":"p","title":null,"has_access":true,"token_limit":0,"agent_turn_limit":null}"#)
         .create();
     let legacy = server
-        .mock("POST", "/agents/rooms/p/sessions")
+        .mock(json!({"roomId": "p", "op": "createRoomSession"}))
         .match_body(Matcher::Json(
             json!({"agents":["a"],"title":null,"purpose":"","rules":["one"],
                                          "token_limit":0,"agent_turn_limit":null}),
@@ -105,7 +103,7 @@ fn additional_child_and_participant_settings() {
         .with_body(r#"{"id":"c","room_id":"p","title":null,"has_access":true,"token_limit":0,"agent_turn_limit":null}"#)
         .create();
     let participant = server
-        .mock("POST", "/agents/sessions/c/room/participants")
+        .mock(json!({"sessionId": "c", "op": "addRoomParticipant"}))
         .expect(2)
         .with_body(
             json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
@@ -169,12 +167,12 @@ fn additional_child_and_participant_settings() {
 
 #[test]
 fn raw_room_markdown_is_parent_only_and_verbatim() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let text = "  # 調査\r\n\n- text  \n";
     let parent = json!({"id":"p","status":"live","prompt":text,"prompt_conflict":false,
                         "token_limit":null,"agent_turn_limit":null});
     let create = server
-        .mock("POST", "/agents/rooms")
+        .mock(json!({"op": "createRoom"}))
         .match_body(Matcher::Json(
             json!({"agents":[],"title":"Title","prompt":text,
                                        "token_limit":null,"agent_turn_limit":null}),
@@ -182,26 +180,26 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
         .with_body(parent.to_string())
         .create();
     let patch = server
-        .mock("PATCH", "/agents/rooms/p")
+        .mock(json!({"roomId": "p", "op": "updateRoom"}))
         .match_body(Matcher::Json(json!({"prompt":"","token_limit":0})))
         .with_body(json!({"id":"p","status":"live","prompt":"","rules":["legacy"],"token_limit":0,"agent_turn_limit":null}).to_string())
         .create();
     let partial = server
-        .mock("PATCH", "/agents/rooms/p")
+        .mock(json!({"roomId": "p", "op": "updateRoom"}))
         .match_body(Matcher::Json(json!({"purpose":"one"})))
         .with_body(parent.to_string())
         .create();
     let detail = server
-        .mock("GET", "/agents/rooms/p")
+        .mock(json!({"roomId": "p", "op": "getRoom"}))
         .with_body(parent.to_string())
         .create();
-    let child = server.mock("GET", "/agents/sessions/c/room")
+    let child = server.mock(json!({"sessionId": "c", "op": "getRoomSession"}))
         .with_body(json!({"id":"c","session_id":"c","room_id":"p","kind":"room","status":"live",
                          "agents":[],"users":[],"agent_turn_limit":25,"token_limit":null,"setup_revision":1,"prompt":text,
                          "configured_agent_turn_limit":null,"configured_token_limit":null})
                    .to_string()).create();
     let list = server
-        .mock("GET", "/agents/rooms")
+        .mock(json!({"op": "listRooms"}))
         .with_body(
             json!({"items":[parent,serde_json::from_str::<serde_json::Value>(PARENT).unwrap()],
                           "next_cursor":"more"})
@@ -310,17 +308,15 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
 
 #[test]
 fn room_catalog_creates_reads_and_pages_with_validation() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let create = server
-        .mock("POST", "/agents/rooms")
-        .match_header("authorization", "Bearer test-key")
+        .mock(json!({"op": "createRoom"}))
         .match_body(Matcher::PartialJson(json!({
             "agents": ["11111111-1111-1111-1111-111111111111"],
             "title": "Ops", "purpose": "", "style": "", "rules": [],
             "token_limit": null, "agent_turn_limit": 0,
         })))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "11111111-2222-3333-4444-555555555555",
@@ -335,33 +331,25 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
         )
         .create();
     let bad_create = server
-        .mock("POST", "/agents/rooms")
+        .mock(json!({"op": "createRoom"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(PARENT)
         .expect(0)
         .create();
     drop(bad_create);
     let detail = server
-        .mock("GET", "/agents/rooms/11111111-2222-3333-4444-555555555555")
+        .mock(json!({"roomId": "11111111-2222-3333-4444-555555555555", "op": "getRoom"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(PARENT)
         .create();
     let list = server
-        .mock("GET", "/agents/rooms")
-        .match_query(Matcher::UrlEncoded("cursor".into(), "page-2".into()))
+        .mock(json!({"op": "listRooms","query":{"cursor":"page-2"}}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(json!({"items": [serde_json::from_str::<serde_json::Value>(PARENT).unwrap()], "next_cursor": null}).to_string())
         .create();
     let child = server
-        .mock(
-            "GET",
-            "/agents/rooms/11111111-2222-3333-4444-555555555555/sessions",
-        )
+        .mock(json!({"roomId": "11111111-2222-3333-4444-555555555555", "op": "listRoomSessions"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "items": [{
@@ -379,9 +367,8 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
         )
         .create();
     let room_session = server
-        .mock("GET", "/agents/sessions/room%20session/room")
+        .mock(json!({"sessionId": "room session", "op": "getRoomSession"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "room session", "room_id": "11111111-2222-3333-4444-555555555555",
@@ -397,15 +384,11 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
         )
         .create();
     let update = server
-        .mock(
-            "PATCH",
-            "/agents/rooms/11111111-2222-3333-4444-555555555555",
-        )
+        .mock(json!({"roomId": "11111111-2222-3333-4444-555555555555", "op": "updateRoom"}))
         .match_body(Matcher::PartialJson(json!({
             "purpose": "runbook", "status": "archived", "token_limit": 1000,
         })))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(PARENT)
         .create();
     let client = client(&server);
@@ -482,7 +465,7 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
 
 #[test]
 fn grant_pages_distinguish_empty_arrays_from_invalid_responses() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for (cursor, body) in [
@@ -491,8 +474,7 @@ fn grant_pages_distinguish_empty_arrays_from_invalid_responses() {
             ("bad", "[{}]"),
         ] {
             let page = server
-                .mock("GET", "/agents/rooms/room-9/grants")
-                .match_query(Matcher::UrlEncoded("cursor".into(), cursor.into()))
+                .mock(json!({"roomId": "room-9", "op": "listRoomGrants","query":{"cursor":cursor}}))
                 .with_body(body)
                 .create();
             let result = client
@@ -514,7 +496,7 @@ fn grant_pages_distinguish_empty_arrays_from_invalid_responses() {
 
 #[test]
 fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let body = json!({
         "subject_type": "user", "subject_id": "user-1",
         "member_grant_id": "member-1", "role": "admin",
@@ -526,14 +508,14 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
     receipt["created_by_type"] = json!("user");
     receipt["created_by_id"] = json!("owner-1");
     let appoint = server
-        .mock("POST", "/agents/rooms/room-9/grants/admin-1")
+        .mock(json!({"roomId": "room-9", "grantId": "admin-1", "op": "issueRoomMember"}))
         .match_body(Matcher::Json(body.clone()))
         .with_body(receipt.to_string())
         .create();
     receipt["id"] = json!("member-2");
     receipt["role"] = json!("member");
     let demote = server
-        .mock("POST", "/agents/rooms/room-9/grants/member-2")
+        .mock(json!({"roomId": "room-9", "grantId": "member-2", "op": "issueRoomMember"}))
         .match_body(Matcher::Json(json!({
             "subject_type": "user", "subject_id": "user-1",
             "member_grant_id": "admin-1", "role": "member",
@@ -541,7 +523,7 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
         .with_body(receipt.to_string())
         .create();
     let denied = server
-        .mock("POST", "/agents/rooms/room-9/grants/admin-2")
+        .mock(json!({"roomId": "room-9", "grantId": "admin-2", "op": "issueRoomMember"}))
         .match_body(Matcher::Json(body))
         .with_status(403)
         .create();
@@ -571,7 +553,7 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
             rooms
                 .issue_room_admin("room-9", "admin-2", "user-1", "member-1")
                 .await,
-            Err(hypercli_sdk::HyperCliError::Status(status)) if status == 403
+            Err(hypercli_sdk::HyperCliError::RoomStatus{status,..}) if status == 403
         ));
     });
     appoint.assert();
@@ -581,9 +563,9 @@ fn room_admin_appointment_uses_the_current_membership_and_propagates_denial() {
 
 #[test]
 fn unjoined_admin_adds_a_member_without_receiving_the_roster() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let participant = server
-        .mock("POST", "/agents/sessions/child/room/participants")
+        .mock(json!({"sessionId": "child", "op": "addRoomParticipant"}))
         .match_body(Matcher::Json(json!({
             "user_id": "user-1", "member_grant_id": "admin-1"
         })))
@@ -614,15 +596,12 @@ fn unjoined_admin_adds_a_member_without_receiving_the_roster() {
 
 #[test]
 fn all_participant_methods_match_sparse_receipts_by_uuid() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let id = "2f5d8a10-97c3-4a1e-8b4d-9a2f6c0e7d31";
     let upper = id.to_uppercase();
     let compact = id.replace('-', "");
     let post = server
-        .mock(
-            "POST",
-            Matcher::Regex("^/agents/sessions/[^/]+/room/participants$".into()),
-        )
+        .mock(json!({"op":"addRoomParticipant"}))
         .with_body(json!({"id":id,"room_id":"parent","title":null,"has_access":false}).to_string())
         .expect(6)
         .create();
@@ -668,10 +647,10 @@ fn all_participant_methods_match_sparse_receipts_by_uuid() {
 
 #[test]
 fn agent_chat_join_checks_the_child_and_agent_receipt() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let session = "11111111-2222-3333-4444-555555555555";
     let agent = "88888888-8888-8888-8888-888888888888";
-    let path = format!("/agents/sessions/{session}/room/agents");
+
     let receipt = json!({
         "session_id": session, "agent_id": agent,
         "member_grant_id": "11111111-1111-1111-1111-111111111111",
@@ -686,7 +665,7 @@ fn agent_chat_join_checks_the_child_and_agent_receipt() {
                 response[field] = json!("invalid");
             }
             let join = server
-                .mock("POST", path.as_str())
+                .mock(json!({"op":"addRoomAgent","sessionId":session}))
                 .match_body(Matcher::Json(json!({"agent_id": agent})))
                 .with_body(response.to_string())
                 .create();
@@ -706,11 +685,10 @@ fn agent_chat_join_checks_the_child_and_agent_receipt() {
 
 #[test]
 fn budgets_and_members_reference_the_grant_and_budget_contracts() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let budgets = server
-        .mock("GET", "/agents/sessions/session-1/budgets")
+        .mock(json!({"sessionId": "session-1", "op": "getSessionBudgets"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "agent_turn_limit": null, "token_limit": 2000,
@@ -720,12 +698,11 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         )
         .create();
     let patch_budgets = server
-        .mock("PATCH", "/agents/sessions/session-1/budgets")
+        .mock(json!({"sessionId": "session-1", "op": "updateSessionBudgets"}))
         .match_body(Matcher::Json(
             json!({"agent_turn_limit": 5, "token_limit": null}),
         ))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "agent_turn_limit": 5, "token_limit": null,
@@ -735,16 +712,15 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         )
         .create();
     let enroll = server
-        .mock("POST", "/agents/rooms/room-9/members")
+        .mock(json!({"roomId": "room-9", "op": "enrollRoomMember"}))
         .expect(0)
         .create();
     let participant = server
-        .mock("POST", "/agents/sessions/session-1/room/participants")
+        .mock(json!({"sessionId": "session-1", "op": "addRoomParticipant"}))
         .match_body(Matcher::Json(
             json!({"user_id": "user-1", "member_grant_id": "grant-1"}),
         ))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
@@ -758,10 +734,9 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         )
         .create();
     let participant_email = server
-        .mock("POST", "/agents/sessions/session-1/room/participants")
+        .mock(json!({"sessionId": "session-1", "op": "addRoomParticipant"}))
         .match_body(Matcher::Json(json!({"email": "uma@example.test"})))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "session-1", "room_id": "room-9", "session_id": "session-1", "kind": "room",
@@ -775,9 +750,8 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         )
         .create();
     let grants = server
-        .mock("GET", "/agents/sessions/session-1/grants")
+        .mock(json!({"sessionId": "session-1", "op": "listSessionGrants"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!([{
                 "id": "period-1", "room_id": "room-9", "session_id": "session-1",
@@ -792,12 +766,11 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         )
         .create();
     let issue = server
-        .mock("POST", "/agents/rooms/room-9/grants/grant-1")
+        .mock(json!({"roomId": "room-9", "grantId": "grant-1", "op": "issueRoomMember"}))
         .match_body(Matcher::Json(json!({
             "subject_type": "agent", "subject_id": "agent-2", "member_grant_id": null,
         })))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "grant-1", "room_id": "room-9", "session_id": null,
@@ -812,9 +785,8 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
         )
         .create();
     let revoke = server
-        .mock("POST", "/agents/rooms/room-9/grants/grant-1/revoke")
+        .mock(json!({"roomId": "room-9", "grantId": "grant-1", "op": "revokeRoomMember"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "grant-1", "room_id": "room-9", "session_id": null,
@@ -910,9 +882,9 @@ fn budgets_and_members_reference_the_grant_and_budget_contracts() {
 
 #[test]
 fn room_messages_commit_with_identity_checks_and_attachments_upload() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let message = server
-        .mock("POST", "/agents/sessions/77777777-7777-7777-7777-777777777777/room/messages")
+        .mock(json!({"sessionId": "77777777-7777-7777-7777-777777777777", "op": "createRoomMessage"}))
         .match_body(Matcher::Json(json!({
             "body": "Ship it",
             "message_id": "77777777777777777777777777777777",
@@ -921,7 +893,6 @@ fn room_messages_commit_with_identity_checks_and_attachments_upload() {
             "attachment_ids": ["attachment-1"],
         })))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(json!({
             "session_id": "77777777-7777-7777-7777-777777777777",
             "message_id": "77777777-7777-7777-7777-777777777777",
@@ -932,7 +903,15 @@ fn room_messages_commit_with_identity_checks_and_attachments_upload() {
             "fanout": {"11111111-1111-1111-1111-111111111111": true},
         }).to_string())
         .create();
-    let attachment = server
+    let mut http = mockito::Server::new();
+    let binary = HyperCliClient::new(ClientConfig {
+        api_base: Url::parse(&format!("{}/agents", http.url())).unwrap(),
+        api_key: SecretString::from("test-key"),
+        trace_file: None,
+        timeout: None,
+    })
+    .unwrap();
+    let attachment = http
         .mock("POST", "/agents/sessions/session-1/room/attachments")
         .match_query(Matcher::AllOf(vec![
             Matcher::UrlEncoded("name".into(), "brief.md".into()),
@@ -950,6 +929,7 @@ fn room_messages_commit_with_identity_checks_and_attachments_upload() {
             ],
         }).to_string())
         .create();
+
     let client = client(&server);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let posted = client
@@ -973,7 +953,7 @@ fn room_messages_commit_with_identity_checks_and_attachments_upload() {
             posted.fanout.get("11111111-1111-1111-1111-111111111111"),
             Some(&true)
         );
-        let uploaded = client
+        let uploaded = binary
             .rooms()
             .upload_room_attachment(
                 "session-1",
@@ -1012,11 +992,10 @@ fn canonical_uuid_normalizes_only_public_identities() {
 
 #[test]
 fn receipt_violations_fail_closed() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let echo_three = server
-        .mock("POST", "/agents/rooms")
+        .mock(json!({"op": "createRoom"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "id": "room-1", "title": null, "purpose": "", "style": "", "rules": [],
@@ -1028,9 +1007,8 @@ fn receipt_violations_fail_closed() {
         )
         .create();
     let message_mismatch = server
-        .mock("POST", "/agents/sessions/session-1/room/messages")
+        .mock(json!({"sessionId": "session-1", "op": "createRoomMessage"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "session_id": "session-1", "message_id": "different-message", "seq": 1,
@@ -1040,12 +1018,8 @@ fn receipt_violations_fail_closed() {
         )
         .create();
     let invalid_member = server
-        .mock(
-            "GET",
-            "/agents/room-invitations/11111111-2222-3333-4444-555555555555",
-        )
+        .mock(json!({"op": "getRoomInvitation", "invitationId": "11111111-2222-3333-4444-555555555555"}))
         .with_status(200)
-        .with_header("content-type", "application/json")
         .with_body(
             json!({
                 "invitation_id": "11111111-2222-3333-4444-555555555555",
@@ -1071,7 +1045,7 @@ fn receipt_violations_fail_closed() {
                 "session-1",
                 "x",
                 &RoomMessageOptions {
-                    message_id: Some("requested-message"),
+                    message_id: Some("11111111-2222-3333-4444-555555555555"),
                     ..Default::default()
                 },
             )
@@ -1092,7 +1066,7 @@ fn receipt_violations_fail_closed() {
 
 #[test]
 fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
-    let mut server = mockito::Server::new();
+    let server = room_peer::Server::new("test-key");
     let verbatim = "  \tFirst message text\r\n  ";
     let parent_with_session = json!({
         "id": "11111111-2222-3333-4444-555555555555",
@@ -1102,7 +1076,7 @@ fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
         "token_limit": null, "agent_turn_limit": null,
     });
     let create = server
-        .mock("POST", "/agents/rooms")
+        .mock(json!({"op": "createRoom"}))
         .match_body(Matcher::Json(json!({
             "agents": ["a"], "title": null, "purpose": "", "style": "", "rules": [],
             "token_limit": null, "agent_turn_limit": null, "firstMessage": verbatim,
@@ -1111,7 +1085,7 @@ fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
         .with_body(parent_with_session.to_string())
         .create();
     let create_prompt = server
-        .mock("POST", "/agents/rooms")
+        .mock(json!({"op": "createRoom"}))
         .match_body(Matcher::Json(json!({
             "agents": ["a"], "prompt": "## Rules", "title": null,
             "token_limit": null, "agent_turn_limit": null, "firstMessage": "   ",
@@ -1120,7 +1094,7 @@ fn room_and_child_creation_send_verbatim_first_message_and_reject_nul() {
         .with_body(parent_with_session.to_string())
         .create();
     let child = server
-        .mock("POST", "/agents/rooms/p/sessions")
+        .mock(json!({"roomId": "p", "op": "createRoomSession"}))
         .match_body(Matcher::Json(json!({
             "agents": ["a"], "title": null,
             "token_limit": null, "agent_turn_limit": null, "firstMessage": verbatim,

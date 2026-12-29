@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use reqwest::Method;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::{canonical_uuid, HyperCliError, RoomsClient};
 
@@ -59,12 +59,13 @@ impl RoomsClient<'_> {
     ) -> Result<RoomAccessRoster, HyperCliError> {
         let invalid = || HyperCliError::InvalidResponse("Invalid Room participant access".into());
         let id = canonical_uuid(id).ok_or_else(invalid)?;
-        let path: &[&str] = if child {
-            &["sessions", &id, "room", "participant-access"]
+        let data: Value = if child {
+            self.command("listRoomSessionParticipants", json!({"sessionId":id}))
+                .await?
         } else {
-            &["rooms", &id, "participants"]
+            self.command("listRoomParticipants", json!({"roomId":id}))
+                .await?
         };
-        let data = Self::read(self.request(Method::GET, path)?).await?;
         // Nullable IDs must be explicit. Serde alone also accepts positional arrays.
         if data.get("session_id").is_none()
             || !data["participants"]
