@@ -1360,6 +1360,7 @@ impl RoomsClient<'_> {
         name: &str,
         mime_type: &str,
     ) -> Result<RoomAttachment, HyperCliError> {
+        crate::client::check_upload_size(data.len() as u64, crate::RUNNER_FILE_MAX_BYTES, "Room")?;
         let request = self
             .request(
                 Method::POST,

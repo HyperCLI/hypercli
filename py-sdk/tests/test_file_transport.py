@@ -6,11 +6,27 @@ import httpx
 import pytest
 
 from hypercli.agents import RUNNER_FILE_MAX_BYTES, Agent, Deployments
+from hypercli import file_limits
 from hypercli.http import APIError, HTTPClient
 
 VECTORS = json.loads((Path(__file__).parents[2] / "rs-sdk/tests/fixtures/agent-file-contract.json").read_text())
 NATIVE = {"transport": "runner", "executor": "process", "max_bytes": RUNNER_FILE_MAX_BYTES, "chunk_bytes": 262144}
 REEF = {"url": "https://reef.example.test/_reef", "token": "reef-secret", "expires_at": "2026-10-01T00:00:00Z"}
+
+
+def test_file_size_contract():
+    assert VECTORS["limits"] == {
+        "runner": RUNNER_FILE_MAX_BYTES,
+        "session_original": file_limits.SESSION_FILE_MAX_BYTES,
+        "hosted_read": file_limits.AGENT_FILE_MAX_BYTES,
+        "hosted_write": file_limits.AGENT_FILE_WRITE_MAX_BYTES,
+        "inline_image": file_limits.ATTACHMENT_INLINE_IMAGE_MAX_BYTES,
+    }
+    for limit in (RUNNER_FILE_MAX_BYTES, file_limits.SESSION_FILE_MAX_BYTES):
+        file_limits.check_upload_size(limit, limit, "test")
+        for size in (0, limit + 1):
+            with pytest.raises(ValueError):
+                file_limits.check_upload_size(size, limit, "test")
 
 
 def setup(monkeypatch, handler):

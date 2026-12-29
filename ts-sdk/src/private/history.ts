@@ -1,4 +1,5 @@
 import type { KeychainKeybag } from '../keychain.js';
+import { RUNNER_FILE_MAX_BYTES } from '../file-limits.js';
 import type { EncryptedSessionAttachment, SessionAttachment } from '../acp.js';
 import type { AcpSessionMessage, AcpSessionMessagePage } from '../sessions.js';
 import { validActivityTimestamp } from '../session-subscription.js';
@@ -138,7 +139,7 @@ function attachmentContent(content: unknown): asserts content is AttachmentConte
       typeof file.uri !== 'string' || !file.uri.startsWith('file:///') ||
       typeof file.mimeType !== 'string' || !['application/octet-stream', 'application/pdf', 'application/zip',
         'image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mimeType) ||
-      typeof file.size !== 'number' || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 50 * 1024 * 1024 ||
+      typeof file.size !== 'number' || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > RUNNER_FILE_MAX_BYTES ||
       typeof file.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(file.sha256)) {
     throw new Error('Invalid private attachment');
   }

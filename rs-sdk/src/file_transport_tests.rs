@@ -6,6 +6,22 @@ fn vectors() -> Value {
     serde_json::from_str(include_str!("../tests/fixtures/agent-file-contract.json")).unwrap()
 }
 
+#[test]
+fn file_size_contract() {
+    assert_eq!(vectors()["limits"], json!({
+        "runner": RUNNER_FILE_MAX_BYTES,
+        "session_original": SESSION_FILE_MAX_BYTES,
+        "hosted_read": AGENT_FILE_READ_MAX_BYTES,
+        "hosted_write": AGENT_FILE_WRITE_MAX_BYTES,
+        "inline_image": ATTACHMENT_INLINE_IMAGE_MAX_BYTES,
+    }));
+    for limit in [RUNNER_FILE_MAX_BYTES, SESSION_FILE_MAX_BYTES] {
+        assert!(check_upload_size(0, limit, "test").is_err());
+        assert!(check_upload_size(limit as u64, limit, "test").is_ok());
+        assert!(check_upload_size(limit as u64 + 1, limit, "test").is_err());
+    }
+}
+
 fn fixture_bytes(hex: &Value) -> Vec<u8> {
     hex.as_str()
         .unwrap()

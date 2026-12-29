@@ -15,6 +15,7 @@
  * contract change and throws a loud `TypeError`.
  */
 import type { HTTPClient } from './http.js';
+import { checkUploadSize, SESSION_FILE_MAX_BYTES } from './file-limits.js';
 
 /** The five independent processing states, shared by `tomd_status` and `summary_status`. */
 export type SessionFileProcessingState = 'notrun' | 'queued' | 'running' | 'errored' | 'done';
@@ -395,7 +396,7 @@ export class SessionFilesAPI {
     const { fileId, revisionId, filename, sizeBytes, sha256 } = pin;
     const credential = this.http.credential;
     if (!origin || !credential || !UUID.test(sessionId) || !fileId || !revisionId ||
-        !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > 100_000_000 || !HEX64.test(sha256)) {
+        !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > SESSION_FILE_MAX_BYTES || !HEX64.test(sha256)) {
       throw new TypeError('Invalid session file request');
     }
     const signal = options.signal;
@@ -468,6 +469,7 @@ export class SessionFilesAPI {
     // with an opaque specifier so browser bundles skip these imports.
     const fs = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:fs')>('node:fs');
     const path = await SessionFilesAPI.loadNodeBuiltin<typeof import('node:path')>('node:path');
+    checkUploadSize(fs.statSync(localPath).size, 'session');
     const content = fs.readFileSync(localPath);
     const filename = options.filename ?? path.basename(localPath);
     return this.uploadBytes(sessionId, content, destPath, { ...options, filename });
@@ -502,6 +504,7 @@ export class SessionFilesAPI {
     operation: 'publish' | 'publish-catalog', isCurrent?: () => boolean,
   ): Promise<SessionFileStat> {
     if (!this.http.postRaw || !this.http.post) throw new Error('Session file upload requires a writable HTTP client');
+    checkUploadSize(content.byteLength, 'session');
     checkedRelativePath(destPath);
     const requestId = SessionFilesAPI.requestId(options.requestId);
     const filename = options.filename ?? defaultUploadFilename(destPath);

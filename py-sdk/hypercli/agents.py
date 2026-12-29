@@ -46,6 +46,9 @@ from .config import (
     _default_agents_ws_url,
 )
 from .http import HTTPClient, APIError, _handle_response, request_with_retry
+from .file_limits import (
+    AGENT_FILE_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, RUNNER_FILE_MAX_BYTES, check_upload_size,
+)
 from .personas import PersonaResolution, _persona_resolution_from_data
 from .room_prompt import _check_room_settings, _text as _room_text
 from .room_access import RoomAccessRoster
@@ -286,13 +289,6 @@ DEFAULT_HERMES_AGENT_SYNC_ROOT = "/home/hermes"
 DEFAULT_HERMES_AGENT_SYNC_UID = 10000
 DEFAULT_HERMES_AGENT_SYNC_GID = 10000
 DEFAULT_CODING_AGENT_SYNC_ROOT = "/home/node"
-AGENT_FILE_MAX_BYTES = 250 * 1024 * 1024
-RUNNER_FILE_MAX_BYTES = 50 * 1024 * 1024
-# Reef file writes traverse the Cloudflare-proxied agent hostname
-# (https://<agent>.hypercli.app/_reef/...), whose edge rejects request bodies
-# above 100 MB. Enforced client-side so oversized writes fail fast with a
-# clear error instead of an opaque edge ``413 Payload Too Large``.
-AGENT_FILE_WRITE_MAX_BYTES = 100 * 1024 * 1024
 AGENT_FILE_TRANSFER_CHUNK_BYTES = 64 * 1024
 AGENT_FILE_OPERATION_TIMEOUT_SECONDS = 300
 AGENT_EXEC_OUTPUT_MAX_BYTES = 1_048_576
@@ -5081,6 +5077,7 @@ class Deployments:
     def upload_room_attachment(self, session_id: str, data: bytes, name: str, mime_type: str) -> RoomAttachment:
         """Upload one room attachment: raw octet-stream bytes in, identity and
         the backend-owned per-agent delivery report out. Delivery is not awaited."""
+        check_upload_size(len(data), RUNNER_FILE_MAX_BYTES, "Room")
         path = (f"/sessions/{quote(session_id, safe='')}/room/attachments"
                 f"?name={quote(name, safe='')}&mime_type={quote(mime_type, safe='')}")
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/octet-stream"}
@@ -5465,10 +5462,8 @@ class Deployments:
     def file_write_bytes(self, pod: Agent | str, path: str, content: bytes) -> dict:
         """Write bytes to a root-relative path through the discovered transport.
 
-        Per-file writes are limited to 100 MiB (``AGENT_FILE_WRITE_MAX_BYTES``,
-        the Cloudflare edge request-body cap on the agent hostname). Larger
-        data should be split across files or synced via the agent's own
-        tooling. Native runner writes are limited to 100 MiB.
+        Hosted writes use ``AGENT_FILE_WRITE_MAX_BYTES``. Runner writes use
+        the smaller of ``RUNNER_FILE_MAX_BYTES`` and the advertised limit.
         """
         path = normalize_writable_backend_file_path(path)
         if not path:
@@ -5477,8 +5472,7 @@ class Deployments:
             raise ValueError(
                 "Agent file writes are limited to "
                 f"{AGENT_FILE_WRITE_MAX_BYTES // 1024 // 1024} MiB "
-                "(Cloudflare request-body cap on the agent hostname); "
-                "split larger data or sync it via the agent's own tooling"
+                f"hosted or up to {RUNNER_FILE_MAX_BYTES // 1024 // 1024} MiB on a Runner"
             )
         agent_id = self._agent_id_for_target(pod)
         access = self._file_access(agent_id)
@@ -5513,7 +5507,7 @@ class Deployments:
     def file_write(self, pod: Agent | str, path: str, content: str) -> dict:
         """Write a UTF-8 text file to an agent.
 
-        Subject to the 100 MiB per-file write limit; see ``file_write_bytes``.
+        Subject to the destination's file limit; see ``file_write_bytes``.
         """
         return self.file_write_bytes(pod, path, content.encode())
 
@@ -5558,7 +5552,7 @@ class Deployments:
     def cp_to(self, pod: Agent | str, local_path: str | Path, remote_path: str) -> dict:
         """Copy a local file to an agent.
 
-        Subject to the 100 MiB per-file write limit; see ``file_write_bytes``.
+        Subject to the destination's file limit; see ``file_write_bytes``.
         """
         source = Path(local_path)
         return self.file_write_bytes(pod, remote_path, source.read_bytes())

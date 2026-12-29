@@ -526,14 +526,25 @@ pub(crate) fn encode_path_key(key: &str) -> String {
         .replace('+', "%20")
 }
 
-/// Reef file writes traverse the Cloudflare-proxied agent hostname
-/// (`https://<agent>.hypercli.app/_reef/...`), whose edge rejects request
-/// bodies above 100 MB. Enforced client-side so oversized writes fail fast
-/// with a clear error instead of an opaque edge `413 Payload Too Large`.
+/// Decoded byte limits checked across SDKs against agent-file-contract.json.
 pub const AGENT_FILE_WRITE_MAX_BYTES: usize = 100 * 1024 * 1024;
 pub const AGENT_FILE_READ_MAX_BYTES: usize = 250 * 1024 * 1024;
-/// Decoded byte cap for the existing native-runner control transport.
 pub const RUNNER_FILE_MAX_BYTES: usize = 50 * 1024 * 1024;
+pub const SESSION_FILE_MAX_BYTES: usize = 100_000_000;
+pub const ATTACHMENT_INLINE_IMAGE_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn check_upload_size(
+    size: u64,
+    limit: usize,
+    destination: &str,
+) -> Result<(), HyperCliError> {
+    if size == 0 || size > limit as u64 {
+        return Err(HyperCliError::InvalidResponse(format!(
+            "{destination} uploads must contain 1 to {limit} bytes"
+        )));
+    }
+    Ok(())
+}
 
 /// Validate a minted Reef locator down to its exact `/_reef` root.
 ///
@@ -3318,9 +3329,8 @@ impl HyperCliClient {
     /// Write bytes through the backend-selected Reef or native runner transport.
     /// Content is never placed in argv, query strings, or HTTP traces.
     ///
-    /// Per-file writes are limited to 100 MiB
-    /// ([`AGENT_FILE_WRITE_MAX_BYTES`], the Cloudflare edge request-body cap
-    /// on the agent hostname). Native runner writes are limited to 100 MiB.
+    /// Hosted writes use [`AGENT_FILE_WRITE_MAX_BYTES`]. Runner writes use
+    /// the smaller of [`RUNNER_FILE_MAX_BYTES`] and the advertised limit.
     /// Requests are never automatically replayed after an uncertain outcome.
     pub fn put_deployment_file(
         &self,
@@ -3330,8 +3340,9 @@ impl HyperCliClient {
     ) -> Result<DeploymentFileWriteResponse, HyperCliError> {
         if content.len() > AGENT_FILE_WRITE_MAX_BYTES {
             return Err(HyperCliError::InvalidResponse(format!(
-                "agent file writes are limited to {} MiB (Cloudflare request-body cap on the agent hostname); split larger data or sync it via the agent's own tooling",
-                AGENT_FILE_WRITE_MAX_BYTES / 1024 / 1024
+                "agent file writes are limited to {} MiB hosted or up to {} MiB on a Runner",
+                AGENT_FILE_WRITE_MAX_BYTES / 1024 / 1024,
+                RUNNER_FILE_MAX_BYTES / 1024 / 1024,
             )));
         }
         let path = reef_relative_path(path, false)?;

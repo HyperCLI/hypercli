@@ -7,8 +7,22 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Deployments, RUNNER_FILE_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES } from '../src/agents.js';
 import { HTTPClient } from '../src/http.js';
+import { AGENT_FILE_MAX_BYTES, SESSION_FILE_MAX_BYTES, ATTACHMENT_INLINE_IMAGE_MAX_BYTES, checkUploadSize } from '../src/file-limits.js';
 
 const vectors = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/agent-file-contract.json', import.meta.url), 'utf8'));
+
+it('matches decoded file limits and accepts each inclusive upload boundary', () => {
+  expect(vectors.limits).toEqual({
+    runner: RUNNER_FILE_MAX_BYTES, session_original: SESSION_FILE_MAX_BYTES,
+    hosted_read: AGENT_FILE_MAX_BYTES, hosted_write: AGENT_FILE_WRITE_MAX_BYTES,
+    inline_image: ATTACHMENT_INLINE_IMAGE_MAX_BYTES,
+  });
+  for (const [destination, limit] of [['room', RUNNER_FILE_MAX_BYTES], ['session', SESSION_FILE_MAX_BYTES]] as const) {
+    expect(() => checkUploadSize(0, destination)).toThrow(RangeError);
+    checkUploadSize(limit, destination);
+    expect(() => checkUploadSize(limit + 1, destination)).toThrow(RangeError);
+  }
+});
 const id = 'agent-contract';
 const native = { transport: 'runner', executor: 'process', max_bytes: RUNNER_FILE_MAX_BYTES, chunk_bytes: 262144 };
 const reef = { url: 'https://reef.example.test/_reef', token: 'reef-secret', expires_at: '2026-10-01T00:00:00Z' };

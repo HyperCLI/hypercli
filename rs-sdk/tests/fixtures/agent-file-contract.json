@@ -1,4 +1,11 @@
 {
+  "limits": {
+    "runner": 52428800,
+    "session_original": 100000000,
+    "hosted_read": 262144000,
+    "hosted_write": 104857600,
+    "inline_image": 4194304
+  },
   "paths": [
     {"input": "./notes//./a.txt", "normalized": "notes/a.txt"},
     {"input": "notes\\a.txt", "normalized": "notes/a.txt"},

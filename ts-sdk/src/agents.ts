@@ -6,6 +6,9 @@
 import { randomFillSync } from 'node:crypto';
 import NodeWebSocket from 'ws';
 import { SessionsAPI, sessionMessageMetaFromWire } from './sessions.js';
+import { AGENT_FILE_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, RUNNER_FILE_MAX_BYTES } from './file-limits.js';
+export { AGENT_FILE_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, RUNNER_FILE_MAX_BYTES,
+  SESSION_FILE_MAX_BYTES, ATTACHMENT_INLINE_IMAGE_MAX_BYTES } from './file-limits.js';
 
 // undici's native WebSocket (Node 18+) drops a permessage-deflate frame when
 // the peer's close frame and FIN land in the same TCP chunk, surfacing as a
@@ -290,12 +293,6 @@ export const DEFAULT_HERMES_AGENT_SYNC_ROOT = '/home/hermes';
 export const DEFAULT_HERMES_AGENT_SYNC_EXCLUDE = [] as const;
 export const DEFAULT_HERMES_AGENT_SYNC_UID = 10000;
 export const DEFAULT_HERMES_AGENT_SYNC_GID = 10000;
-export const AGENT_FILE_MAX_BYTES = 250 * 1024 * 1024;
-// Reef file writes traverse the Cloudflare-proxied agent hostname
-// (https://<agent>.hypercli.app/_reef/...), whose edge rejects request bodies
-// above 100 MB. Enforced client-side so oversized writes fail fast with a
-// clear error instead of an opaque edge `413 Payload Too Large`.
-export const AGENT_FILE_WRITE_MAX_BYTES = 100 * 1024 * 1024;
 export const AGENT_FILE_TRANSFER_CHUNK_BYTES = 64 * 1024;
 export const AGENT_FILE_OPERATION_TIMEOUT_MS = 300_000;
 
@@ -1537,8 +1534,6 @@ export interface AgentFileTokenResponse {
 
 type ReefFileAccess = { url: string; token: string };
 type AgentFileAccess = ReefFileAccess | { transport: 'runner'; maxBytes: number; chunkBytes: number };
-/** Maximum decoded bytes for the native runner file transport. */
-export const RUNNER_FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 function nativeFilePath(path: string): string {
   if (!path || encodeUtf8(path).byteLength > 4096 || /[\\:\0]/.test(path)
@@ -5510,10 +5505,8 @@ export class Deployments {
   /**
    * Write bytes to a relative path through Reef or the native runner transport.
    *
-   * Per-file writes are limited to 100 MiB (`AGENT_FILE_WRITE_MAX_BYTES`,
-   * the Cloudflare edge request-body cap on the agent hostname). Larger data
-   * should be split across files or synced via the agent's own tooling.
-   * Native runner files are limited to 100 MiB under the retained assignment root.
+   * Hosted writes use `AGENT_FILE_WRITE_MAX_BYTES`. Runner writes use the
+   * smaller of `RUNNER_FILE_MAX_BYTES` and the advertised limit.
    */
   async fileWriteBytes(
     target: Agent | string,
@@ -5528,8 +5521,7 @@ export class Deployments {
     if (bytes.byteLength > AGENT_FILE_WRITE_MAX_BYTES) {
       throw new Error(
         `Agent file writes are limited to ${AGENT_FILE_WRITE_MAX_BYTES / 1024 / 1024} MiB `
-        + '(Cloudflare request-body cap on the agent hostname); '
-        + 'split larger data or sync it via the agent\'s own tooling',
+        + `hosted or up to ${RUNNER_FILE_MAX_BYTES / 1024 / 1024} MiB on a Runner`,
       );
     }
     const agentId = await this.agentIdFor(target);
@@ -5576,7 +5568,7 @@ export class Deployments {
   /**
    * Write a UTF-8 text file to an agent.
    *
-   * Subject to the 100 MiB per-file write limit; see `fileWriteBytes`.
+   * Subject to the destination's file limit; see `fileWriteBytes`.
    */
   async fileWrite(target: Agent | string, path: string, content: string): Promise<Record<string, any>> {
     return this.fileWriteBytes(target, path, content);

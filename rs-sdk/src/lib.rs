@@ -103,7 +103,7 @@ pub use client::{
     build_browser_desktop_url, DeploymentLogsSubscribeOptions, DeploymentWaitOutcome,
     FileApiReadyOptions, HyperCliClient, HyperCliError, AGENT_FILE_READ_MAX_BYTES,
     AGENT_FILE_WRITE_MAX_BYTES, DEFAULT_HOSTNAME_SETTLE_DELAY, DEFAULT_REQUEST_TIMEOUT,
-    RUNNER_FILE_MAX_BYTES,
+    ATTACHMENT_INLINE_IMAGE_MAX_BYTES, RUNNER_FILE_MAX_BYTES, SESSION_FILE_MAX_BYTES,
 };
 pub use comfyui::{
     apply_graph_modes, apply_params, expand_subgraphs, find_node, find_nodes, graph_to_api,

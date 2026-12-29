@@ -7,6 +7,7 @@
  * returns a list: pass the last period ID as cursor for the next page.
  */
 import type { HTTPClient } from './http.js';
+import { checkUploadSize } from './file-limits.js';
 import { defaultAgentsWsUrl } from './agent-urls.js';
 import { sessionGoalFromWire, type SessionGoal, type SessionObjective } from './session-goal.js';
 import { subscribeSession } from './session-subscription.js';
@@ -1915,6 +1916,7 @@ export class SessionsAPI {
    */
   async uploadRoomAttachment(sessionId: string, data: Uint8Array, name: string, mimeType: string, options: { signal?: AbortSignal } = {}): Promise<RoomAttachment> {
     if (!this.http.postRaw) throw new Error('Room attachments require a writable HTTP client');
+    checkUploadSize(data.byteLength, 'room');
     const payload = await this.http.postRaw<Record<string, unknown>>(
       `/sessions/${encodeURIComponent(sessionId)}/room/attachments?name=${encodeURIComponent(name)}&mime_type=${encodeURIComponent(mimeType)}`,
       data,

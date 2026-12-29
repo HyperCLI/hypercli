@@ -28,6 +28,7 @@ from urllib.parse import quote
 import httpx
 
 from .http import APIError, HTTPClient, request_with_retry
+from .file_limits import SESSION_FILE_MAX_BYTES, check_upload_size
 
 PROCESSING_STATES = ("notrun", "queued", "running", "errored", "done")
 _RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
@@ -445,7 +446,8 @@ class SessionFiles:
     ) -> SessionFileStat:
         """Publish a local file at a session-relative destination."""
         with open(local_path, "rb") as handle:
-            content = handle.read()
+            check_upload_size(os.fstat(handle.fileno()).st_size, SESSION_FILE_MAX_BYTES, "Session")
+            content = handle.read(SESSION_FILE_MAX_BYTES + 1)
         return self.upload_bytes(
             session_id, content, dest_path,
             request_id=request_id,
@@ -464,6 +466,7 @@ class SessionFiles:
         content_type: str | None = None,
     ) -> SessionFileStat:
         """Publish in-memory bytes; returns only the publication-committed stat."""
+        check_upload_size(len(content), SESSION_FILE_MAX_BYTES, "Session")
         _checked_relative_path(dest_path)
         request_id = _request_id(request_id)
         filename = filename or dest_path.split("/")[-1]

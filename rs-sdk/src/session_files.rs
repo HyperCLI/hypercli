@@ -588,6 +588,9 @@ impl SessionFilesClient<'_> {
         request_id: Option<&str>,
     ) -> Result<SessionFileStat, HyperCliError> {
         let local_path = local_path.as_ref();
+        let size = std::fs::metadata(local_path)
+            .map_err(|error| HyperCliError::Transport(error.to_string()))?.len();
+        crate::client::check_upload_size(size, crate::SESSION_FILE_MAX_BYTES, "Session")?;
         let content = std::fs::read(local_path)
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
         let filename = local_path
@@ -607,6 +610,7 @@ impl SessionFilesClient<'_> {
         content_type: Option<&str>,
         request_id: Option<&str>,
     ) -> Result<SessionFileStat, HyperCliError> {
+        crate::client::check_upload_size(content.len() as u64, crate::SESSION_FILE_MAX_BYTES, "Session")?;
         checked_relative_path(dest_path)?;
         let request_id = request_key(request_id)?;
         let filename = filename.unwrap_or_else(|| dest_path.rsplit('/').next().unwrap_or("file"));
