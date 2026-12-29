@@ -51,11 +51,7 @@ Rust callers: `GradioJob::auth_header()` now returns
 
 ## CLI
 
-The TypeScript CLI ships the `hyper` binary and reads `~/.hypercli` credentials.
-
-| Directory | Package | Status |
-|---|---|---|
-| [`ts-cli/`](ts-cli) | `@hypercli.com/cli` | Current CLI (`npm install -g @hypercli.com/cli`) |
+Use the native Rust `hyper` binary. See the [CLI guide](docs/cli/index.mdx).
 
 To let one hosted agent reach a local service or run one command on your
 machine, see [Host ports and commands](docs/cli/commands/host.mdx).

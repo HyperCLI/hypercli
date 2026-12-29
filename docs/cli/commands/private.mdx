@@ -3,8 +3,7 @@ title: hyper private
 description: Register devices, manage pairing requests and grant private session access with the Rust CLI.
 ---
 
-This guide covers the **Rust CLI**. The [npm package](/cli/index) installs
-the TypeScript CLI, whose custody and preview behavior can differ. Check
+This guide covers the **Rust CLI**. Check
 `hyper private --help` before working with keys.
 
 `hyper private` manages devices on your account and access to individual
@@ -24,7 +23,7 @@ to overwrite an existing file. The Rust CLI prints a confirmation or, with
 `--json`, the path in `out`. It never prints private keys. Never share a
 custody file or send it to `authorize`.
 
-**TypeScript CLI warning:** The npm CLI's `mint` prints private key material
+**Older installations:** The retired npm CLI's `mint` prints private key material
 to stdout when `--out` is omitted and can overwrite an existing `--out` file.
 Check which `hyper` you are running before minting keys.
 
@@ -85,8 +84,7 @@ identity before sending another request. Once installed, no backup remains.
 
 If replacement was refused and you then reset the account separately, run
 plain `hyper private create` to finish registration. On Windows, use the
-native Rust CLI for replacement and post-reset renewal. The TypeScript CLI
-cannot enforce owner-only permissions for staged keys on Windows.
+native Rust CLI for replacement and post-reset renewal.
 
 ## Reset the account keychain
 

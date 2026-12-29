@@ -1,21 +1,15 @@
 ---
 title: CLI
-description: Identify your hyper CLI, install the TypeScript package and explore command groups.
+description: Check the native hyper CLI and explore command groups.
 ---
 
-Both the native Rust CLI and the TypeScript CLI use the command name `hyper`.
+Use the native Rust CLI. If you previously installed the retired npm CLI,
+check that your shell resolves `hyper` to the native binary.
 Run `hyper --help` to check the commands available in your installation.
 The [private access](/cli/commands/private) and
 [session deletion](/cli/commands/sessions) guides describe the Rust CLI.
 
-## Install the TypeScript CLI with npm
-
-```bash
-npm install -g @hypercli.com/cli
-```
-
-This package requires Node.js 22+ and installs the TypeScript `hyper` command.
-It does not install the Rust CLI or `hyper-proxy`. It reads your
+The CLI reads your
 key from the environment or from the config file (`$HYPER_HOME/config`, or
 `~/.hypercli/config` when `HYPER_HOME` is unset). Confirm the version with
 `hyper --version`.
@@ -36,9 +30,6 @@ identifiers, so keep it out of public logs. See
 
 ## Universal Flags
 
-For the TypeScript CLI, put flags after the command, for example
-`hyper agents ls --json`.
-
 | Flag | Effect |
 | --- | --- |
 | `--json` | Print one JSON value on stdout. Progress and diagnostics go to stderr. |
@@ -46,10 +37,7 @@ For the TypeScript CLI, put flags after the command, for example
 | `--help`, `-h` | Print the usage for that group and exit. Makes no request. |
 | `--version` | Print the installed CLI version and exit. `-v` does the same when it is the first token; help does not list it. |
 
-`hyper` with no arguments prints the same help as `hyper --help`. In the TypeScript CLI, `--dev` and
-`--prod` are rejected: select another environment with the `HYPER_API_BASE`
-and `HYPER_AGENTS_API_BASE` settings instead. Errors print as
-`error: <message>` on stderr. The Rust CLI also provides structured help
+The Rust CLI provides structured help
 and errors with `--json`. Streaming commands can emit multiple JSON records.
 
 | Exit code | Meaning |

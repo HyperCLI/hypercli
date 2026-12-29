@@ -42,23 +42,21 @@ class VersionContract(unittest.TestCase):
         self.assertEqual(self.sync("0.9.1", check=False), [])
         self.assertEqual(self.sync("0.9.1"), [])
         # Runtime identity and package manifests change together without parent files.
-        for name in ("ts-sdk", "ts-cli"):
-            package = json.loads((self.root / name / "package.json").read_text())
-            self.assertEqual(package["version"], "0.9.1")
-            self.assertIn("'0.9.1'", (self.root / name / "src/version.ts").read_text())
+        self.assertIn("'0.9.1'", (self.root / "ts-sdk/src/version.ts").read_text())
         self.assertIn('version = "0.9.1"', (self.root / "Cargo.toml").read_text())
         # Release synchronization must leave the external ACP dependency alone.
         manifest = Path("ts-sdk/package.json")
         original = json.loads(before[str(manifest)])
         updated = json.loads((self.root / manifest).read_text())
+        self.assertEqual(updated["version"], "0.9.1")
         self.assertEqual(updated["dependencies"]["@agentclientprotocol/sdk"],
                          original["dependencies"]["@agentclientprotocol/sdk"])
 
     def test_check_detects_drift_without_mutation(self):
         for name, old, new in (
-            ("ts-cli/package.json", '"0.8.0"', '"2026.10.6"'),
-            ("ts-cli/src/version.ts", "'0.8.0'", "'0.1.0'"),
-            ("ts-cli/package-lock.json", '"0.8.0"', '"0.7.0"'),
+            ("ts-sdk/package.json", '"0.8.0"', '"2026.10.6"'),
+            ("ts-sdk/src/version.ts", "'0.8.0'", "'0.1.0'"),
+            ("ts-sdk/package-lock.json", '"0.8.0"', '"0.7.0"'),
             ("Cargo.lock", 'name = "hypercli-sdk"\nversion = "0.8.0"', 'name = "hypercli-sdk"\nversion = "0.1.0"'),
         ):
             with self.subTest(name=name):

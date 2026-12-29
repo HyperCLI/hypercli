@@ -215,8 +215,7 @@ fn exec_failure_reason(failure: &ExecFailure) -> &'static str {
     }
 }
 
-/// Read all of stdin before claiming, bounded like the TS CLI's
-/// `collectExecStdin`.
+/// Read bounded stdin before claiming.
 async fn read_stdin() -> Result<Binary, Box<dyn std::error::Error>> {
     const MAX_STDIN: usize = 262_144;
     let mut collected = Vec::new();

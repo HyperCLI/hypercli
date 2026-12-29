@@ -109,7 +109,7 @@ The base image carries the bundled HyperCLI toolchain:
 
 | Command | Implementation | Location |
 | --- | --- | --- |
-| `hyper` | TypeScript `@hypercli.com/cli`, built from `ts-sdk` + `ts-cli` and bundled into one executable | `/opt/hypercli/bin/hyper` |
+| `hyper` | Native Rust CLI from the agent Rust image | `/opt/hypercli/bin/hyper` |
 
 The toolchain image builds from the checked-out public source. The CLI
 fetches skills through the authenticated API. Agents discover and read
@@ -124,9 +124,9 @@ storage; no global Node loader or environment override is needed. Toolchain and
 base builds run offline bare-import and artifact `htmlPreview()` construction
 probes. The base test mounts a fresh `/home/node`, imports with and without the
 default entrypoint, and verifies that a nearer user-owned package keeps normal
-precedence. The single-file CLI bundle alone is not the agent authoring package.
+precedence.
 The source checkout is not retained in the runtime image.
-The TypeScript CLI owns the `hyper` name on `PATH`; every
+The Rust CLI owns the `hyper` name on `PATH`; every
 agent image layered on the base (OpenClaw, Hermes, ACP/coding providers)
 inherits it. The base build fails unless `hyper --version` and
 `hyper --help` succeed.

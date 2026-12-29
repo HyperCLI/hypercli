@@ -15,17 +15,12 @@ The explicit `version-ownership.json` map covers:
 | Package | Release projections |
 | --- | --- |
 | TypeScript SDK | npm manifest/lock, exported `APP_VERSION` |
-| TypeScript CLI | npm manifest/lock/local SDK entry, `--version`, MCP client identity |
 | Python SDK | pyproject, `hypercli.__version__` |
 | Rust SDK | workspace version, local Cargo lock entry; `APP_VERSION` uses Cargo metadata |
 
-All projections are committed. The legacy Python CLI has been removed; the
-TypeScript CLI is the only CLI release. The Python SDK remains supported.
-npm packages, supported wheels,
+All projections are committed. The TypeScript SDK, supported wheels,
 and the Cargo package need neither this script nor the mono checkout to report
 or build their release version.
-The TS CLI's existing `file:../ts-sdk` dependency remains a source-layout packaging
-constraint; this change does not redesign npm distribution.
 
 A standalone App checkout checks its generated `VERSION`, SDK pin and package
 projections with `python3 hypercli/tools/sync_versions.py --check --parent .`.

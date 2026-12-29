@@ -6,13 +6,12 @@ description: Discover GPU capacity and launch jobs with supported interfaces.
 There is no `hyper instances` command. GPU inventory is `hyper jobs gpus` and launching a job is `hyper jobs create`. Both are documented on the [hyper jobs](/cli/commands/jobs) page.
 
 ```bash
-npm install -g @hypercli.com/cli
 hyper jobs gpus
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> --dry-run -- nvidia-smi
 hyper jobs create --image nvidia/cuda:12.6.3-runtime-ubuntu22.04 --gpu <gpu-type> -- nvidia-smi
 ```
 
-Node.js 22 or later is required. The former `hyper instances` and `hyper launch` commands were removed with the Python CLI.
+The former `hyper instances` and `hyper launch` commands were removed with the Python CLI.
 
 ## Choose a GPU
 

@@ -3,7 +3,6 @@
     "Cargo.toml": "app",
     "rs-sdk/Cargo.toml": "inherits:Cargo.toml",
     "py-sdk/pyproject.toml": "app",
-    "ts-cli/package.json": "app",
     "ts-sdk/package.json": "app"
   },
   "projections": [
@@ -12,10 +11,7 @@
     {"path": "py-sdk/pyproject.toml", "kind": "toml", "table": "project"},
     {"path": "py-sdk/hypercli/__init__.py", "kind": "regex", "pattern": "^__version__ = \"(?P<version>[^\"]+)\""},
     {"path": "ts-sdk/package.json", "kind": "json", "keys": [["version"]]},
-    {"path": "ts-cli/package.json", "kind": "json", "keys": [["version"]]},
     {"path": "ts-sdk/package-lock.json", "kind": "json", "keys": [["version"], ["packages", "", "version"]]},
-    {"path": "ts-cli/package-lock.json", "kind": "json", "keys": [["version"], ["packages", "", "version"], ["packages", "../ts-sdk", "version"]]},
-    {"path": "ts-sdk/src/version.ts", "kind": "generated", "content": "// Generated from hypercli-mono/VERSION. Do not edit.\nexport const APP_VERSION = '{appVersion}';\n"},
-    {"path": "ts-cli/src/version.ts", "kind": "generated", "content": "// Generated from hypercli-mono/VERSION. Do not edit.\nexport const APP_VERSION = '{appVersion}';\n"}
+    {"path": "ts-sdk/src/version.ts", "kind": "generated", "content": "// Generated from hypercli-mono/VERSION. Do not edit.\nexport const APP_VERSION = '{appVersion}';\n"}
   ]
 }

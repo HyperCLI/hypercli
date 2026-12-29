@@ -452,8 +452,7 @@ def test_configure_prunes_legacy_keys_on_write(monkeypatch, tmp_path):
 
 
 def test_hyper_home_tilde_is_used_verbatim(monkeypatch):
-    """HYPER_HOME is not tilde-expanded: matches ts-cli `cliConfigDir` and
-    rs-sdk `config_dir_from_home`, which treat the value as a literal path."""
+    """Treat HYPER_HOME as a literal path, matching rs-sdk `config_dir_from_home`."""
     monkeypatch.setenv("HYPER_HOME", "~/hyper-tilde-test")
 
     import hypercli.config as config

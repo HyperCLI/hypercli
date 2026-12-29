@@ -5,8 +5,7 @@ from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 
 def _hyper_home() -> Path:
-    # HYPER_HOME is used verbatim (no `~` expansion), matching ts-cli
-    # `cliConfigDir` and rs-sdk `config_dir_from_home`.
+    # Use HYPER_HOME verbatim, matching rs-sdk `config_dir_from_home`.
     configured = os.getenv("HYPER_HOME", "").strip()
     return Path(configured) if configured else Path.home() / ".hypercli"
 
@@ -223,7 +222,7 @@ def get_agents_admin_api_base_url_from_product_base(product_base: str) -> str:
 
 
 # Legacy keys pruned on write so stale config-file values cannot shadow the
-# derive-only resolution (mirrors the ts-cli `saveCliConfig` scrub).
+# derive-only resolution.
 _LEGACY_CONFIG_KEYS = (
     "HYPERCLI_API_KEY",
     "HYPERCLI_API_URL",

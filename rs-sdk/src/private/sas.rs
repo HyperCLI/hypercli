@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn the_ceremony_core_agrees_through_the_exchange_lines() {
         // B6's product path: the exchange-line ferry (the exact JSON the
-        // CLI/runner/ts-cli print and consume) yields the SAME code on
+        // CLI and runner print and consume) yields the SAME code on
         // both sides — the role parameter fixes the ephemeral order.
         let admitter = PairingSide::new(Some([3u8; 32]));
         let applicant = PairingSide::new(Some([4u8; 32]));

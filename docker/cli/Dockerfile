@@ -2,8 +2,7 @@
 
 # Builds the HyperCLI agent toolchain from THIS repo's checked-out tree and
 # ships only what agent images need at runtime:
-#   /opt/hypercli/bin/hyper   — ts-cli bundled+minified into a single file
-#                               (esbuild; ts-sdk inlined)
+# The parent agent image installs the native hyper binary separately.
 #   /opt/hypercli/bin/worker.js — forked Linux host publisher exec worker
 #   /opt/hypercli/sdk         — importable @hypercli.com/sdk + production deps
 
@@ -13,41 +12,20 @@ FROM ${NODE_IMAGE} AS builder
 
 WORKDIR /opt/hypercli
 COPY ts-sdk/package.json ts-sdk/package-lock.json ./ts-sdk/
-COPY ts-cli/package.json ts-cli/package-lock.json ./ts-cli/
 RUN --mount=type=cache,target=/root/.npm \
-    npm --prefix ts-sdk ci && \
-    npm --prefix ts-cli ci
+    npm --prefix ts-sdk ci
 
 COPY ts-sdk ./ts-sdk
-COPY ts-cli ./ts-cli
-
-RUN --mount=type=cache,target=/root/.npm \
-    npm --prefix ts-sdk run build && \
-    npm --prefix ts-cli run build && \
-    node /opt/hypercli/ts-cli/dist/index.js --help >/dev/null
-
-# Bundle to a single minified entrypoint. The banner supplies `require` for
-# bundled CJS deps (ws) in the ESM output.
-RUN --mount=type=cache,target=/root/.npm \
-    npx -y esbuild /opt/hypercli/ts-cli/dist/index.js \
-      --bundle --minify --platform=node --target=node24 --format=esm \
-      '--banner:js=import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' \
-      --outfile=/bundle/opt/hypercli/bin/hyper && \
-    chmod 0755 /bundle/opt/hypercli/bin/hyper && \
+RUN npm --prefix ts-sdk run build && \
+    mkdir -p /bundle/opt/hypercli/bin && \
     cp /opt/hypercli/ts-sdk/dist/hosts/worker.js /bundle/opt/hypercli/bin/worker.js && \
-    cp /opt/hypercli/ts-cli/package.json /bundle/opt/hypercli/package.json && \
-    node /bundle/opt/hypercli/bin/hyper --help >/dev/null
+    echo '{"type":"module"}' > /bundle/opt/hypercli/package.json
 
 # Ship the real package entry points and only their production dependencies.
-# The CLI bundle alone is not resolvable as @hypercli.com/sdk by agent code.
 RUN npm --prefix /opt/hypercli/ts-sdk prune --omit=dev && \
     mkdir -p /bundle/opt/hypercli/sdk && \
     cp /opt/hypercli/ts-sdk/package.json /opt/hypercli/ts-sdk/package-lock.json /opt/hypercli/ts-sdk/README.md /bundle/opt/hypercli/sdk/ && \
     cp -a /opt/hypercli/ts-sdk/dist /opt/hypercli/ts-sdk/runtime /opt/hypercli/ts-sdk/generated /opt/hypercli/ts-sdk/node_modules /bundle/opt/hypercli/sdk/
-
-# Verify the shipped executable without access to the API or source tree.
-RUN --network=none test ! -e /bundle/opt/hypercli/lib/cli-skills && \
-    node /bundle/opt/hypercli/bin/hyper skills --help | grep -q 'hyper skills get'
 
 # Resolve the package by name from a clean offline workspace and construct a
 # semantic preview without changing the exact publication envelope.
@@ -68,8 +46,3 @@ FROM scratch AS toolchain
 COPY --from=builder /bundle/opt/hypercli /opt/hypercli
 COPY py-sdk/pyproject.toml py-sdk/README.md /opt/hypercli/python-src/
 COPY py-sdk/hypercli /opt/hypercli/python-src/hypercli
-
-FROM ${NODE_IMAGE} AS runtime
-COPY --from=toolchain /opt/hypercli /opt/hypercli
-RUN ln -s /opt/hypercli/bin/hyper /usr/local/bin/hyper
-ENTRYPOINT ["/usr/local/bin/hyper"]

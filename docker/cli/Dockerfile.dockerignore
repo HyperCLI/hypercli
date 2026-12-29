@@ -1,8 +1,6 @@
 **
 !ts-sdk/
 !ts-sdk/**
-!ts-cli/
-!ts-cli/**
 !py-sdk/
 !py-sdk/pyproject.toml
 !py-sdk/README.md

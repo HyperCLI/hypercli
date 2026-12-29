@@ -6,8 +6,7 @@ Agents CI and `pulumi/pulumi-docker` consume that checked-out public source.
 
 | image | Dockerfile | context | notes |
 |---|---|---|---|
-| hypercli-agent-tools | `hypercli/docker/cli/Dockerfile` | `hypercli/` | CLI/SDK/skills toolchain; feeds agent-base as `TOOLCHAIN_IMAGE`. |
-| hypercli-cli-ci | `hypercli/docker/cli/ci.Dockerfile` | `hypercli/` | CLI CI image; parent CI runner scripts are bind-mounted at `/tests`. |
+| hypercli-agent-tools | `hypercli/docker/cli/Dockerfile` | `hypercli/` | SDKs and host worker; feeds agent-base as `TOOLCHAIN_IMAGE`. |
 | hypercli-acp | `acp/hyper-acp/Dockerfile` | `acp/hyper-acp/` | compiled hyper-acp binary (scratch file-server image). Feeds agent-base as `ACP_IMAGE` (digest-pinned in CI/pulumi; build it first). |
 | hypercli-agent-base | `docker/agent-base/Dockerfile` | `docker/agent-base` | runtime floor, the ACP carrier (hyper-acp, Buzz Sprig, shared entrypoint), plus the X11 agent desktop stack |
 | hypercli-openclaw | `hypercli/docker/openclaw/Dockerfile` | `hypercli/docker/openclaw` (public submodule) | OpenClaw runtime on agent-base; public-safe, so it lives with the other public image sources in the submodule |

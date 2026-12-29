@@ -527,8 +527,7 @@ fn load_kv_file(path: &Path) -> Result<BTreeMap<String, String>, ConfigError> {
         .collect())
 }
 
-/// Strip one pair of matching surrounding quotes, mirroring the ts-cli
-/// config-file parser (`export`-style values round-trip unchanged).
+/// Strip one pair of matching surrounding quotes so `export`-style values round-trip.
 fn unquote(value: &str) -> &str {
     let quoted =
         |quote: &str| value.starts_with(quote) && value.ends_with(quote) && value.len() > 1;
