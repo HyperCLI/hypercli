@@ -170,6 +170,8 @@ async def test_recent_room_activity_is_independently_negotiated_and_scoped():
                     hold=True, firstMessageArmed=False, mode="enforce", choice="informational",
                     score=0.1, margin=0.7, reason="score", disposition="held")
     turn = dict(kind="turn", agentId="a", seq=4, createdAt="2026-12-01T00:00:02.123456+00:00")
+    compaction = dict(kind="compaction", agentId="a", createdAt="2026-12-01T00:00:03Z",
+                      occurrenceId="6f1c1f3e-3b3a-4c4b-9d2e-0a1b2c3d4e5f", status="completed")
 
     async def peer(ws):
         await ws.send(json.dumps({"type": "ready"}))
@@ -178,10 +180,14 @@ async def test_recent_room_activity_is_independently_negotiated_and_scoped():
         await ws.send(json.dumps({**registration, "type": "sessionSubscribed"}))
         frame = dict(type="roomRecentActivity", requestId="1", sessionId="s", event=decision)
         for created_at in invalid_times:
-            for event in (decision, turn):
+            for event in (decision, turn, compaction):
                 await ws.send(json.dumps(dict(frame, event=dict(event, createdAt=created_at))))
         for item in [dict(frame, sessionId="other"), dict(frame, requestId="0"),
-                     dict(frame, event=dict(decision, score=-1)), frame, dict(frame, event=turn)]:
+                     dict(frame, event=dict(decision, score=-1)),
+                     dict(frame, event=dict(compaction, status="done")),
+                     dict(frame, event=dict(compaction, occurrenceId="6F1C1F3E-3B3A-4C4B-9D2E-0A1B2C3D4E5F")),
+                     dict(frame, event=dict(compaction, extra=1)), dict(frame, event=dict(compaction, seq=1)),
+                     frame, dict(frame, event=turn), dict(frame, event=compaction)]:
             await ws.send(json.dumps(item))
         await ws.send(json.dumps(dict(type="sessionMessage", sessionId="s", message=MESSAGE)))
         await ws.wait_closed()
@@ -196,7 +202,7 @@ async def test_recent_room_activity_is_independently_negotiated_and_scoped():
         await asyncio.wait_for(client.deployments.subscribe_session("s", message, stop_event=stop,
                                on_room_recent_activity=updates.append), 3)
     assert messages == [MESSAGE["seq"]]
-    assert updates == [decision, turn, None]
+    assert updates == [decision, turn, compaction, None]
 
 
 @pytest.mark.asyncio

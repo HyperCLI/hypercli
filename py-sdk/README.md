@@ -370,7 +370,9 @@ or null value) takes precedence over legacy `meta.ui.soul`.
 JSON operations. `client.agent.agents_me()` shares that connection. Sync calls
 are serialized; use `await asyncio.to_thread(api.list_rooms)` in async code.
 `api.close_room_commands()` releases the connection when finished. An older
-server without `roomCommands:1` fails negotiation. Binary uploads stay on HTTP.
+server without `roomCommands:1` fails negotiation. Binary transfers, Files,
+event-ticket bootstrap, protected prompt context and retained per-agent setup
+keep their separate HTTP authorization. Native ACP stays on `/ws/acp`.
 
 Select the child-specific API explicitly. Use `get_room_session` for the Room
 record, `get_room_session_detail` for session metadata, `get_room_messages`
@@ -393,15 +395,30 @@ Save the UUID and original inputs before sending. A missing receipt leaves the
 outcome unknown. Retry only by explicit action with identical inputs and UUID.
 Success confirms commit; runtime delivery is separate.
 
+Use `await api.subscribe(handler, room_changes=True, on_ready=reload_catalog)`
+to negotiate `roomChanges:1` on the event-only account feed. Reload visible
+catalogs and pending invitations on ready and their corresponding invalidations.
+`RoomTitleChangedEvent` identifies a parent to refresh with `get_room`.
+`RoomMessageCommittedEvent` contains only parent, child, message ID and sequence.
+Match it against the same child's receipt or speech; it never opens or reads a
+child. Neither account notice requires reloading a healthy selected stream.
+
 `await api.subscribe_room_session(child_id, receive, refresh_event=refresh)`
+requires exact `roomSync:1` and `roomChanges:1` on the child registration and
 delivers ordered `RoomSnapshot` values. Replace the displayed state on each
 snapshot and clear it on `None` (access lost). Pass an `asyncio.Event` and
 call `refresh.set()` on focus or manual refresh to recover missed publications.
 The observer reconciles child history and evidence on registration and gaps;
-history and detail reads have normal read-receipt effects. Roster changes
-populate `detail` and `participants`. On `RoomCatalogChangedEvent` from
-`api.subscribe`, reload the visible catalog. Use `subscribe_session` for
-ordinary DM observation.
+history and detail reads have normal read-receipt effects. Reconciliation is
+bounded to ten pages per pass, stopping at prior coverage once missing links
+are resolved. `RoomSnapshot.incomplete` marks partial coverage or missing links.
+`change` names the affected projection: title, metadata and permission updates
+refresh `detail`; settings refresh `room`; roster and access changes refresh
+`detail` and `participants`. Retired Rooms can keep authorized history with
+no live participant context. Reactions merge into `messages`. Decisions,
+compactions and verified turns arrive through `on_room_recent_activity`;
+`on_goal`, `on_room_permission`, `on_room_activity` and `on_typing_channel`
+enable their respective optional channels. Use `subscribe_session` for DM observation.
 
 ## Platform session metadata
 

@@ -6,15 +6,24 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from .sessions import SessionMessage, SessionMessageEvent
+from .sessions import (SessionMessage, SessionMessageEvent, newer_session_message_meta,
+                       session_message_meta_from_wire)
 from .http import APIError
 from .room_commands import observe_url
+
+# One reconciliation never reads more than this many history pages. The
+# Backend places no depth bound on getMessages, so the client must.
+_RECOVERY_PAGES = 10
+_COMPACTION_STATUSES = frozenset({"in_progress", "completed", "failed", "cancelled"})
+_UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
 
 _ACTIVITY_TIMESTAMP = re.compile(
     r"(\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2})"
@@ -23,12 +32,8 @@ _ACTIVITY_TIMESTAMP = re.compile(
 )
 
 
-def _recent_activity(item) -> bool:
-    if (not isinstance(item, dict) or type(item.get("seq")) is not int or not 0 < item["seq"] < 2**53
-            or not isinstance(item.get("agentId"), str) or not item["agentId"]
-            or not isinstance(item.get("createdAt"), str)):
-        return False
-    timestamp = _ACTIVITY_TIMESTAMP.fullmatch(item["createdAt"])
+def _valid_timestamp(value) -> bool:
+    timestamp = _ACTIVITY_TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
     if not timestamp:
         return False
     try:
@@ -36,9 +41,24 @@ def _recent_activity(item) -> bool:
         datetime.fromisoformat(timestamp[1])
     except ValueError:
         return False
-    if item.get("kind") == "turn":
+    return True
+
+
+def _recent_activity(item) -> bool:
+    if (not isinstance(item, dict) or not isinstance(item.get("agentId"), str) or not item["agentId"]
+            or not _valid_timestamp(item.get("createdAt"))):
+        return False
+    kind = item.get("kind")
+    if kind == "compaction":
+        # Status-only notice: no sequence, history row or evidence to reconcile.
+        return (set(item) == {"agentId", "createdAt", "kind", "occurrenceId", "status"}
+                and isinstance(item["occurrenceId"], str) and _UUID4.fullmatch(item["occurrenceId"]) is not None
+                and isinstance(item["status"], str) and item["status"] in _COMPACTION_STATUSES)
+    if type(item.get("seq")) is not int or not 0 < item["seq"] < 2**53:
+        return False
+    if kind == "turn":
         return len(item) == 4
-    if item.get("kind") != "decision" or set(item) != {
+    if kind != "decision" or set(item) != {
         "agentId", "seq", "createdAt", "kind", "mode", "choice", "score", "margin",
         "reason", "hold", "firstMessageArmed", "disposition",
     }:
@@ -55,6 +75,34 @@ def _recent_activity(item) -> bool:
                  else not hold and choice is None and score is None and margin is None))
 
 
+def _instant(value):
+    if not _valid_timestamp(value):
+        raise ValueError("Invalid Room timestamp")
+    return datetime.fromisoformat(value.upper().replace("Z", "+00:00"))
+
+
+def _merge_message(rows, row):
+    old = rows.get(row.seq)
+    if old is not None:
+        if (old.message_id, old.role, old.participant_id) != (row.message_id, row.role, row.participant_id):
+            raise ValueError("Conflicting Room message identity")
+        row = replace(row, meta=newer_session_message_meta(old.meta, row.meta))
+    rows[row.seq] = row
+
+
+def _speech_matches(row, admission):
+    acp = row.acp
+    return (row.role == acp.get("role") == "assistant" and acp.get("type") == "room_message"
+            and row.participant_kind == acp.get("senderKind") == "agent"
+            and row.participant_id == acp.get("authorId") == admission["agent_id"]
+            and acp.get("epochId") == admission["epoch_id"] and acp.get("attemptId") == admission["attempt_id"]
+            and bool(row.message_id and row.message_id.strip()) and row.message_id == acp.get("messageId"))
+
+
+class _RoomDenied(Exception):
+    """A matching denial interrupted an outstanding command read."""
+
+
 class RoomSync:
     """One child per observer. Serialize reconciliation with live frame delivery."""
 
@@ -65,10 +113,61 @@ class RoomSync:
         self.refresh_event = refresh_event
         self.messages = {}
         self.events = {}
-        self.detail = self.participants = None
+        self.detail = self.participants = self.room = None
         self.ordinal = 0
+        self.unresolved = {}
+        self.compactions = {}
+        # False until a reconciliation has reached the start of history.
+        self.complete = False
+        self.checkpoint = None
+        self.pending = None
+
+    async def reconcile(self, change, recover, links):
+        await self.projections(change, recover)
+        if recover:
+            await self.recover(links)
+
+    async def read_changes(self, change, recover, links):
+        """Watch for denial during a read, stopping at the first other FIFO frame."""
+        if self.pending is not None:
+            await self.reconcile(change, recover, links)
+            return
+        read = asyncio.create_task(self.reconcile(change, recover, links))
+        watch = None
+        try:
+            while not read.done():
+                watch = asyncio.create_task(self.ws.recv())
+                await asyncio.wait((read, watch), return_when=asyncio.FIRST_COMPLETED)
+                if not watch.done():
+                    break
+                raw = watch.result()
+                frame = json.loads(raw)
+                if (isinstance(frame, dict) and frame.get("requestId") == self.request_id
+                        and frame.get("sessionId") == self.sid):
+                    if (frame.get("type") == "sessionSubscriptionError"
+                            or frame.get("type") == "roomSyncGap" and frame.get("reason") == "revoked"):
+                        raise _RoomDenied(frame)
+                    if recover and frame.get("type") == "roomSyncGap" and frame.get("reason") == "incomplete":
+                        # One pending refresh covers this burst, including commits
+                        # that happened after the in-flight snapshot was taken.
+                        self.follow_up = raw
+                        continue
+                self.pending = raw
+                break
+            await read
+        finally:
+            read.cancel()
+            if watch is not None:
+                watch.cancel()
+            await asyncio.gather(read, *([watch] if watch is not None else []), return_exceptions=True)
 
     async def receive(self, ws):
+        if self.follow_up:
+            raw, self.follow_up = self.follow_up, None
+            return raw
+        if self.pending is not None:
+            raw, self.pending = self.pending, None
+            return raw
         if self.refresh_event is None:
             return await ws.recv()
         if self.refresh_event.is_set():
@@ -87,27 +186,72 @@ class RoomSync:
             refresh.cancel()
             await asyncio.gather(read, refresh, return_exceptions=True)
 
-    async def recover(self):
-        # Older pages can overlap, and live frames may already be queued on
-        # the observer. Never replace the child map with a single page.
+    async def recover(self, links):
+        # Stage a whole recovery before publishing. A held live row isn't proof
+        # that a missing predecessor or linked speech below it is covered.
         cursor = None
         cursors = set()
-        rows = {}
-        while True:
+        rows = self.messages.copy()
+        complete = self.complete
+        checkpoint = None
+        for _ in range(_RECOVERY_PAGES):
             page = await asyncio.to_thread(self.api.get_room_messages, self.sid, cursor=cursor, limit=200)
             for row in page.items:
-                rows.setdefault(row.seq, row)
+                if checkpoint is None or row.seq > checkpoint:
+                    checkpoint = row.seq
+                _merge_message(rows, row)
             if not page.has_more:
+                complete = True
+                break
+            if (any(row.seq == self.checkpoint for row in page.items) and not links.difference(rows)):
                 break
             cursor = page.next_cursor
             if cursor in cursors:
                 raise ValueError("Repeated Room history cursor")
             cursors.add(cursor)
+        else:
+            # The cap ended coverage: older rows may be missing, so the next
+            # snapshot says so instead of implying a whole history.
+            complete = False
         events = await asyncio.to_thread(self.api.get_room_events, self.sid)
-        self.messages.update(rows)
+        self.checkpoint = checkpoint
+        self.messages, self.complete = rows, complete
         self.events.update((row["seq"], row) for row in events)
+        missing = (links | self.unresolved.keys()).difference(rows)
+        if len(missing) > 100:
+            self.complete = False
+        self.unresolved = dict.fromkeys(sorted(missing)[-100:])
+
+    async def projections(self, change, recover):
+        detail, participants, room = self.detail, self.participants, self.room
+        roster = change in ("roster", "access", "created")
+        if change == "settings" or (recover and room is not None):
+            room = await asyncio.to_thread(self.api.get_room_session, self.sid)
+        if roster or change in ("title", "meta", "permission") or (recover and detail is not None):
+            detail = await asyncio.to_thread(self.api.get_room_session_detail, self.sid)
+        if roster or (recover and participants is not None):
+            try:
+                participants = await asyncio.to_thread(self.api.get_room_participants, self.sid)
+            except APIError as exc:
+                if exc.status_code != 404:
+                    raise
+                # Deleted parents lose live context while entitled history
+                # remains readable. Only the exact retained record proves it.
+                room = await asyncio.to_thread(self.api.get_room_session, self.sid)
+                if room.status != "deleted":
+                    raise
+                participants = None
+        self.detail, self.participants, self.room = detail, participants, room
+        if self.on_goal is not None and (recover or change == "access"):
+            self.goal = await asyncio.to_thread(self.api.get_room_session_goal, self.sid)
 
     def turn(self, event, evidence):
+        """Validate one completed turn against its admission and completion rows.
+
+        Returns the two evidence rows and the committed speech sequence
+        to reconcile (None for silence). Raises when the evidence is not one
+        attempt of one agent in one epoch with that speech strictly between.
+        """
         if not isinstance(event, dict) or set(event) != {
                 "agentId", "seq", "createdAt", "kind", "messageSeq"}:
             raise ValueError("Invalid Room turn")
@@ -118,24 +262,29 @@ class RoomSync:
         if ((link is not None and (type(link) is not int or link < 1))
                 or [row["type"] for row in rows] != ["room_turn_admitted", "room_turn_completed"]
                 or not rows[0]["seq"] < rows[1]["seq"] == event["seq"]
-                or any(row["agent_id"] != event["agentId"] for row in rows)):
+                or any(row["agent_id"] != event["agentId"] for row in rows)
+                or not rows[0]["attempt_id"] or rows[0]["attempt_id"] != rows[1]["attempt_id"]
+                or not rows[0]["epoch_id"] or rows[0]["epoch_id"] != rows[1]["epoch_id"]
+                or not rows[0]["attempt_id"].strip() or not rows[0]["epoch_id"].strip()
+                or not _instant(rows[0]["created_at"]) <= _instant(rows[1]["created_at"]) == _instant(event["createdAt"])
+                or (link is not None and not rows[0]["seq"] < link < rows[1]["seq"])):
             raise ValueError("Invalid Room turn evidence")
-        self.events.update((row["seq"], row) for row in rows)
-        return link is not None and link not in self.messages
+        if link in self.messages and not _speech_matches(self.messages[link], rows[0]):
+            raise ValueError("Invalid linked Room speech")
+        return rows, link
 
     async def apply(self, frame, callback, recent, on_recent):
         from .agents import RoomSnapshot
         kind = frame["type"]
         recover = kind in ("sessionSubscribed", "refresh", "roomSyncGap")
         activity = None
+        change = None
+        links = set(self.unresolved) if kind in ("refresh", "sessionSubscribed") else set()
+        turn = None
         if kind == "sessionSubscribed":
             self.ordinal = 0
-        if kind == "roomRosterChanged" or (recover and self.detail is not None):
-            self.detail = await asyncio.to_thread(self.api.get_room_session_detail, self.sid)
-            if self.detail.id != self.sid:
-                raise ValueError("Room detail belongs to another session")
-            self.participants = await asyncio.to_thread(self.api.get_room_participants, self.sid)
-        elif kind in ("sessionMessage", "roomRecentActivity"):
+            self.compactions.clear()
+        if kind in ("sessionMessage", "roomRecentActivity", "roomSessionChanged", "roomReaction"):
             seq = frame.get("streamSeq")
             if type(seq) is not int or not 0 < seq < 2**53:
                 recover = True
@@ -151,31 +300,80 @@ class RoomSync:
                         if row.session_id != self.sid or (previous is not None and (
                                 type(previous) is not int or not 0 < previous < row.seq)):
                             raise ValueError("Invalid Room message link")
-                        recover |= previous is not None and previous not in self.messages
-                        self.messages.setdefault(row.seq, row)
+                        if (previous is not None and previous not in self.messages
+                                and previous not in self.unresolved):
+                            recover = True
+                            links.add(previous)
+                        _merge_message(self.messages, row)
+                        self.unresolved.pop(row.seq, None)
+                    elif kind == "roomSessionChanged":
+                        if frame.get("change") not in ("title", "meta", "permission", "settings", "roster", "access", "created"):
+                            raise ValueError("Unknown Room change")
+                        change = frame["change"]
+                    elif kind == "roomReaction":
+                        pos, mid = frame["seq"], frame["messageId"]
+                        if type(pos) is not int or pos < 1 or not isinstance(mid, str) or not mid.strip():
+                            raise ValueError("Invalid Room reaction identity")
+                        meta = session_message_meta_from_wire(frame["meta"], legacy_read=False)
+                        held = self.messages.get(pos)
+                        if held is None or held.message_id != mid:
+                            if not recover:
+                                return
+                        else:
+                            _merge_message(self.messages, replace(held, meta=meta))
                     elif recent:
                         event = frame["event"]
-                        if event.get("kind") == "turn":
-                            recover |= self.turn(event, frame["events"])
+                        if isinstance(event, dict) and event.get("kind") == "turn":
+                            turn = self.turn(event, frame["events"])
+                            _, link = turn
+                            if link is not None and link not in self.messages and link not in self.unresolved:
+                                recover = True
+                                links.add(link)
                         elif not _recent_activity(event):
-                            raise ValueError("Invalid Room decision")
+                            if not recover:
+                                return
+                            event = None
+                        elif event["kind"] == "compaction":
+                            key = (event["agentId"], event["occurrenceId"])
+                            status = self.compactions.get(key)
+                            if status is not None and (status != "in_progress" or status == event["status"]):
+                                event = None
+                                if not recover:
+                                    return
+                            else:
+                                self.compactions[key] = event["status"]
+                                if len(self.compactions) > 100:
+                                    del self.compactions[next(iter(self.compactions))]
                         activity = event
                 except (KeyError, TypeError, ValueError, AttributeError):
                     recover = True
-        if recover:
-            await self.recover()
+        if recover or change is not None:
+            await self.read_changes(change, recover, links)
+            if self.on_goal is not None and (recover or change == "access"):
+                await callback(self.on_goal, self.goal)
+        if turn is not None:
+            rows, link = turn
+            if link is None or (link in self.messages and _speech_matches(self.messages[link], rows[0])):
+                self.events.update((row["seq"], row) for row in rows)
+            else:
+                activity = None
         if activity is not None:
             await callback(on_recent, activity)
-        if not recover and activity is not None and activity["kind"] == "decision":
+        if not recover and activity is not None and activity["kind"] != "turn":
             return
-        await callback(self.handler, RoomSnapshot(
+        await callback(self.handler, deepcopy(RoomSnapshot(
             self.sid, tuple(self.messages[k] for k in sorted(self.messages)),
-            tuple(self.events[k] for k in sorted(self.events)), self.detail, self.participants))
+            tuple(self.events[k] for k in sorted(self.events)), self.detail, self.participants,
+            incomplete=not self.complete or bool(self.unresolved), room=self.room, change=change)))
 
     async def revoke(self, callback):
         self.messages.clear()
         self.events.clear()
-        self.detail = self.participants = None
+        self.detail = self.participants = self.room = None
+        self.goal = self.checkpoint = None
+        self.compactions.clear()
+        self.unresolved.clear()
+        self.complete = False
         await callback(self.handler, None)
 
 
@@ -244,12 +442,18 @@ async def subscribe_session(
                     request_id = str(request)
                     wants_activity = on_room_activity is not None or on_typing_channel is not None
                     await ws.send(json.dumps({"type": "sessionSubscribe", "requestId": request_id, "sessionId": session_id,
-                                              **({"roomSync": 1} if room_sync else {}),
+                                              **({"roomSync": 1, "roomChanges": 1} if room_sync else {}),
                                               **({"roomPermissions": True} if on_room_permission is not None else {}),
                                               **({"sessionGoal": True} if on_goal is not None else {}),
                                               **({"roomRecentActivity": True} if room_sync or on_room_recent_activity is not None else {}),
                                               **({"roomActivity": True} if wants_activity else {})}))
-                    ack = json.loads(await asyncio.wait_for(ws.recv(), 10))
+                    deadline = asyncio.get_running_loop().time() + 10
+                    while True:
+                        ack = json.loads(await asyncio.wait_for(ws.recv(), deadline - asyncio.get_running_loop().time()))
+                        if (isinstance(ack, dict) and ack.get("type") == "sessionSubscriptionError"
+                                and (ack.get("requestId") != request_id or ack.get("sessionId") != session_id)):
+                            continue
+                        break
                     if (not isinstance(ack, dict) or ack.get("requestId") != request_id
                             or ack.get("sessionId") != session_id):
                         raise ValueError("Invalid session subscription acknowledgement")
@@ -261,8 +465,10 @@ async def subscribe_session(
                         raise ValueError("Invalid session subscription acknowledgement")
                     enabled = wants_activity and ack.get("roomActivity") is True
                     goals = on_goal is not None and ack.get("sessionGoal") is True
-                    if room_sync and (type(ack.get("roomSync")) is not int or ack["roomSync"] != 1):
-                        raise ValueError("Server did not negotiate roomSync:1")
+                    if room_sync:
+                        for flag in ("roomSync", "roomChanges"):
+                            if type(ack.get(flag)) is not int or ack[flag] != 1:
+                                raise ValueError(f"Server did not negotiate {flag}:1")
                     recent = (room_sync is not None or on_room_recent_activity is not None) and ack.get("roomRecentActivity") is True
                     permissions = on_room_permission is not None and ack.get("roomPermissions") is True
                     retired = asyncio.Event()
@@ -279,6 +485,9 @@ async def subscribe_session(
                         if enabled:
                             await callback(on_typing_channel, typing)
                         if room_sync:
+                            room_sync.ws, room_sync.request_id = ws, request_id
+                            room_sync.pending = room_sync.follow_up = None
+                            room_sync.on_goal = on_goal if goals else None
                             await room_sync.apply(ack, callback, recent, on_room_recent_activity)
                         await callback(on_ready)
                         while stop_event is None or not stop_event.is_set():
@@ -299,7 +508,7 @@ async def subscribe_session(
                             if not isinstance(frame, dict):
                                 raise ValueError("Invalid session observer event")
                             if room_sync and frame.get("type") in (
-                                    "sessionMessage", "roomRecentActivity", "roomSyncGap", "roomRosterChanged"):
+                                    "sessionMessage", "roomRecentActivity", "roomSyncGap", "roomSessionChanged", "roomReaction"):
                                 if frame.get("sessionId") != session_id or frame.get("requestId") != request_id:
                                     continue
                                 if frame["type"] == "roomSyncGap" and frame.get("reason") == "revoked":
@@ -331,7 +540,8 @@ async def subscribe_session(
                             if frame.get("type") == "sessionGoal":
                                 if goals and frame.get("sessionId") == session_id:
                                     from .sessions import SessionGoal
-                                    await callback(on_goal, SessionGoal.from_dict(frame))
+                                    from .agents import _room_goal
+                                    await callback(on_goal, _room_goal(session_id, frame) if room_sync else SessionGoal.from_dict(frame))
                                 continue
                             if frame.get("type") == "roomRecentActivity":
                                 if (recent and frame.get("sessionId") == session_id and frame.get("requestId") == request_id
@@ -354,9 +564,10 @@ async def subscribe_session(
                                 continue
                             frame_type = frame.get("type")
                             if frame_type == "sessionSubscriptionError":
-                                # A canonical server rejection stays terminal.
-                                if frame.get("sessionId") != session_id:
-                                    raise ValueError("Invalid session observer event")
+                                # Only this registration's own rejection is terminal. A
+                                # foreign error (other request or session) is not its verdict.
+                                if frame.get("requestId") != request_id or frame.get("sessionId") != session_id:
+                                    continue
                                 if room_sync:
                                     await room_sync.revoke(callback)
                                 raise ValueError(frame.get("message") or "Session subscription rejected")
@@ -370,6 +581,12 @@ async def subscribe_session(
                             if message.session_id != session_id:
                                 raise ValueError("Session message does not match selected session")
                             await callback(handler, SessionMessageEvent("sessionMessage", session_id, message))
+                    except _RoomDenied as denied:
+                        frame = denied.args[0]
+                        await room_sync.revoke(callback)
+                        if frame["type"] == "sessionSubscriptionError":
+                            raise ValueError(frame.get("message") or "Session subscription rejected") from None
+                        return
                     finally:
                         cleaning_up = True
                         retired.set()

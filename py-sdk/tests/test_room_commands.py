@@ -81,11 +81,12 @@ async def test_incremental_room_recovery_and_revocation(monkeypatch):
     sid = F["session"]
     row = dict(session_id=sid, role="assistant", acp={}, seq=1)
     evidence = [dict(F["events"][2], seq=6), dict(F["events"][2], type="room_turn_completed", seq=9)]
-    turn = dict(kind="turn", agentId=F["agent"], seq=9, createdAt="2026-01-01T00:00:00Z",
+    turn = dict(kind="turn", agentId=F["agent"], seq=9, createdAt=evidence[1]["created_at"],
                 messageSeq=None)
     calls = []
     snapshots = []
     refresh = asyncio.Event()
+    recovered = asyncio.Event()
 
     def command(op, **fields):
         assert fields["sessionId"] == sid
@@ -93,40 +94,52 @@ async def test_incremental_room_recovery_and_revocation(monkeypatch):
         if op == "getMessages":
             if "cursor" in fields["query"]:
                 return dict(items=[row], has_more=False)
-            return dict(items=[row, dict(row, seq=4)], has_more=True, next_cursor="older")
+            return dict(items=[dict(row, seq=4), row], has_more=True, next_cursor="older")
         assert op == "getRoomEvents"
         return []
 
     async def peer(ws):
         await ws.send('{"type":"ready"}')
         sub = json.loads(await ws.recv())
-        assert sub["roomSync"] == 1 and sub["roomRecentActivity"] is True
+        assert sub["roomSync"] == sub["roomChanges"] == 1 and sub["roomRecentActivity"] is True
         scope = dict(sessionId=sid, requestId=sub["requestId"])
 
         async def send(kind, **fields):
             await ws.send(json.dumps({**scope, "type": kind, **fields}))
 
-        await send("sessionSubscribed", roomSync=1, roomRecentActivity=True)
+        await send("sessionSubscribed", roomSync=1, roomChanges=1, roomRecentActivity=True)
         await send("roomSyncGap", requestId="stale", reason="revoked")
         await send("sessionMessage", streamSeq=1, previousMessageSeq=4, message=dict(row, seq=7))
         await send("roomRecentActivity", streamSeq=2, event=turn, events=evidence)
         await send("sessionMessage", streamSeq=3, previousMessageSeq=8, message=dict(row, seq=10))
         await send("sessionMessage", streamSeq=5, previousMessageSeq=10, message=dict(row, seq=15))
-        await send("roomRecentActivity", streamSeq=6, event=dict(turn, messageSeq=14), events=evidence)
+        await send("roomRecentActivity", streamSeq=6, event=dict(turn, messageSeq=14, seq=16),
+                   events=[dict(evidence[0], seq=13, attempt_id="second"),
+                           dict(evidence[1], seq=16, attempt_id="second")])
         await send("roomSyncGap", reason="incomplete")
+        await asyncio.wait_for(recovered.wait(), 4)
         await send("roomSyncGap", reason="revoked")
         await ws.wait_closed()
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if len(snapshots) == 7:
+            recovered.set()
 
     async with serve(peer, "127.0.0.1", 0) as server:
         api = client(server).deployments
         monkeypatch.setattr(api._room_commands, "call", command)
-        await asyncio.wait_for(api.subscribe_room_session(sid, snapshots.append, refresh_event=refresh), 5)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, refresh_event=refresh), 5)
     assert snapshots[-1] is None
     assert [m.seq for m in snapshots[0].messages] == [1, 4]
     assert [m.seq for m in snapshots[2].messages] == [1, 4, 7]
     assert [e["seq"] for e in snapshots[2].events] == [6, 9]
     assert [m.seq for m in snapshots[-2].messages] == [1, 4, 7, 10, 15]
-    assert calls == ["getMessages", "getMessages", "getRoomEvents"] * 5
+    # Missing links require looking past a known page. Ordinary gaps stop there.
+    full = ["getMessages", "getMessages", "getRoomEvents"]
+    overlap = ["getMessages", "getRoomEvents"]
+    assert calls == full + full + overlap + full + overlap
+    assert [s.incomplete for s in snapshots if s is not None] == [False] * 3 + [True] * 4
 
 
 @pytest.mark.asyncio
@@ -216,15 +229,16 @@ async def test_redirect_never_forwards_bearer():
 
 
 @pytest.mark.asyncio
-async def test_room_sync_requires_integer_ack():
+@pytest.mark.parametrize("flag,value", [("roomSync", True), ("roomChanges", None), ("roomChanges", True), ("roomChanges", 1.0)])
+async def test_room_sync_requires_integer_ack(flag, value):
     async def peer(ws):
         await ws.send('{"type":"ready"}')
         sub = json.loads(await ws.recv())
-        await ws.send(json.dumps({**sub, "type": "sessionSubscribed", "roomSync": True}))
+        await ws.send(json.dumps({**sub, "type": "sessionSubscribed", flag: value}))
         await ws.wait_closed()
 
     async with serve(peer, "127.0.0.1", 0) as server:
-        with pytest.raises(ValueError, match="roomSync"):
+        with pytest.raises(ValueError, match=flag):
             await client(server).deployments.subscribe_room_session(F["session"], pytest.fail)
 
 
@@ -256,7 +270,7 @@ async def test_roster_refresh_focus_reconnect_and_denial(monkeypatch):
         await ws.send(json.dumps({**sub, "type": "sessionSubscribed"}))
         if len(registrations) == 1:
             for rid in ("stale", sub["requestId"]):
-                await ws.send(json.dumps(dict(type="roomRosterChanged", sessionId=sid, requestId=rid)))
+                await ws.send(json.dumps(dict(type="roomSessionChanged", change="roster", streamSeq=1, sessionId=sid, requestId=rid)))
         await ws.wait_closed()
 
     async def changed(snapshot):
@@ -275,6 +289,558 @@ async def test_roster_refresh_focus_reconnect_and_denial(monkeypatch):
     assert calls.count("getMessages") == calls.count("getRoomEvents") == 2
     assert snapshots[1].detail.id == sid and snapshots[1].participants.room_url == "room"
     assert snapshots[-1] is None
+
+
+def room_row(sid, seq):
+    return dict(session_id=sid, role="assistant", acp={}, seq=seq)
+
+
+ADMITTED = dict(F["events"][2], seq=6)  # room_turn_admitted: attempt "try", epoch "epoch"
+COMPLETED = dict(F["events"][2], type="room_turn_completed", seq=9)
+TURN = dict(kind="turn", agentId=F["agent"], seq=9, createdAt=COMPLETED["created_at"], messageSeq=None)
+OTHER_AGENT = "00000000-0000-4000-8000-000000000009"
+COMPACTION = dict(kind="compaction", agentId=F["agent"], createdAt="2026-01-01T00:00:00Z",
+                  occurrenceId="6f1c1f3e-3b3a-4c4b-9d2e-0a1b2c3d4e5f", status="in_progress")
+SMALL_HISTORY = lambda sid: dict(items=[room_row(sid, 4), room_row(sid, 1)], has_more=False)  # noqa: E731
+
+
+def agent_speech(sid):
+    return dict(session_id=sid, role="assistant", seq=7, message_id="speech", participant_kind="agent",
+                participant_id=F["agent"], acp=dict(type="room_message", role="assistant", senderKind="agent",
+                authorId=F["agent"], attemptId=ADMITTED["attempt_id"], epochId=ADMITTED["epoch_id"], messageId="speech"))
+
+
+def keyset_history(sid, total):
+    """Newest-first keyset pages like the Backend: has_more is true exactly when an older row exists."""
+    def history(cursor, limit):
+        head = total if cursor is None else int(cursor) - 1
+        low = max(head - 200 + 1, 1)
+        items = [room_row(sid, s) for s in range(head, low - 1, -1)]
+        more = low > 1
+        return dict(items=items, has_more=more, next_cursor=str(low) if more else None)
+    return history
+
+
+def room_peer(script):
+    """Observer lane that ACKs roomSync:1 and hands the scripted server `send(kind, **fields)`."""
+    async def peer(ws):
+        await ws.send('{"type":"ready"}')
+        sub = json.loads(await ws.recv())
+        assert sub["roomSync"] == sub["roomChanges"] == 1 and sub["roomRecentActivity"] is True
+        scope = dict(sessionId=sub["sessionId"], requestId=sub["requestId"])
+
+        async def send(kind, **fields):
+            await ws.send(json.dumps({**scope, "type": kind, **fields}))
+
+        await send("sessionSubscribed", roomSync=1, roomChanges=1, roomRecentActivity=True)
+        await script(send)
+        await ws.wait_closed()
+    return peer
+
+
+@pytest.mark.asyncio
+async def test_selected_changes_share_ordinals_and_preserve_freshness(monkeypatch):
+    sid = F["session"]
+    calls, snapshots, goals = [], [], []
+    refresh, done = asyncio.Event(), asyncio.Event()
+
+    def meta(n):
+        return dict(reactionSupport="supported", reactionsComplete=True, reactions={},
+                    reactionUpdatedAt=f"2026-10-17T12:00:00.00000{n}Z")
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        if op == "getMessages":
+            return dict(items=[dict(agent_speech(sid), meta=meta(1))], has_more=False)
+        if op == "getRoomEvents":
+            return []
+        if op == "getSession":
+            return detail_row(summary_text="exact")
+        if op == "getSessionGoal":
+            return dict(sessionId=sid, goal="new" if calls.count(op) == 3 else None,
+                        goalActive=calls.count(op) == 3, private=False, stale=False, canEdit=True)
+        if op == "getRoomParticipants":
+            return dict(roomUrl="current", participants=[])
+        assert op == "getRoomSession"
+        return dict(id=sid, session_id=sid, room_id=F["room"], kind="room", title=None,
+                    purpose="", style="", rules=[], agents=[], users=[], owner_id=F["agent"],
+                    configured_agent_turn_limit=None, agent_turn_limit=25, token_limit=None,
+                    configured_token_limit=None, status="live", setup_revision=4,
+                    created_at=TURN["createdAt"], updated_at=TURN["createdAt"])
+
+    async def peer(ws):
+        await ws.send('{"type":"ready"}')
+        sub = json.loads(await ws.recv())
+        assert sub["sessionGoal"] and sub["roomChanges"] == sub["roomSync"] == 1
+        await ws.send(json.dumps(dict(sub, type="sessionSubscriptionError", requestId="foreign")))
+        await ws.send(json.dumps(dict(sub, type="sessionSubscribed")))
+
+        async def send(kind, ordinal, **values):
+            frame = dict(type=kind, sessionId=sid, requestId=sub["requestId"], streamSeq=ordinal)
+            await ws.send(json.dumps({**frame, **values}))
+
+        await send("roomReaction", 1, requestId="old", seq=7, messageId="speech", meta=meta(9))
+        await send("roomReaction", 1, seq=7, messageId="speech", meta=meta(3))
+        await send("roomReaction", 2, seq=7, messageId="other", meta=meta(8))
+        await send("roomReaction", 3, seq=7, messageId="speech", meta=meta(2))
+        for n, change in enumerate(("title", "permission", "meta", "settings", "roster", "access", "created"), 4):
+            await send("roomSessionChanged", n, change=change)
+        await send("roomRecentActivity", 11, event=dict(TURN, messageSeq=7), events=[ADMITTED, COMPLETED])
+        await ws.send(json.dumps(dict(type="sessionGoal", sessionId=sid, goal="new", goalActive=True,
+                                      private=False, stale=False, canEdit=True)))
+        await send("sessionMessage", 12, message=room_row(sid, 10), previousMessageSeq=7)
+        await asyncio.wait_for(done.wait(), 4)
+        await send("roomSyncGap", None, reason="revoked")
+        await ws.wait_closed()
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if snapshot and snapshot.messages[-1].seq == 10:
+            if calls.count("getMessages") == 1:
+                refresh.set()
+            else:
+                done.set()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, refresh_event=refresh, on_goal=goals.append), 6)
+    assert snapshots[-1] is None
+    assert [s.change for s in snapshots[:-1] if s.change] == [
+        "title", "permission", "meta", "settings", "roster", "access", "created"]
+    assert all(s.messages[0].meta == meta(3) for s in snapshots[1:-1])
+    assert snapshots[0].messages[0].meta == meta(1)
+    assert snapshots[-2].room.setup_revision == 4 and snapshots[-2].participants.room_url == "current"
+    assert [g.goal for g in goals] == [None, None, "new", "new"]
+    roster = ["getSession", "getRoomParticipants"]
+    assert calls == (["getSessionGoal", "getMessages", "getRoomEvents"] + ["getSession"] * 3 + ["getRoomSession"]
+                     + roster * 2 + ["getSessionGoal"] + roster
+                     + ["getRoomSession", *roster, "getSessionGoal", "getMessages", "getRoomEvents"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["deleted", "denied", "failed"])
+async def test_retired_context_is_distinct_from_lost_child_access(monkeypatch, outcome):
+    from hypercli import RoomRecord
+    sid = F["session"]
+    snapshots = []
+    done = asyncio.Event()
+
+    def command(op, **fields):
+        if op == "getMessages":
+            return SMALL_HISTORY(sid)
+        if op == "getRoomEvents":
+            return []
+        if op == "getSession":
+            return detail_row()
+        assert op == "getRoomParticipants"
+        raise APIError(404, "context gone")
+
+    def record(child):
+        assert child == sid
+        if outcome != "deleted":
+            raise APIError(403 if outcome == "denied" else 503, "read failed")
+        return RoomRecord(id=sid, session_id=sid, room_id=F["room"], status="deleted")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if len(snapshots) == 2:
+            done.set()
+
+    async def script(send):
+        await send("roomSessionChanged", streamSeq=1, change="access")
+        if outcome == "deleted":
+            await asyncio.wait_for(done.wait(), 3)
+            await send("roomSyncGap", reason="revoked")
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        monkeypatch.setattr(api, "get_room_session", record)
+        run = asyncio.wait_for(api.subscribe_room_session(sid, changed), 4)
+        if outcome == "deleted":
+            await run
+            assert snapshots[1].room.status == "deleted" and snapshots[1].participants is None
+            assert snapshots[1].messages == snapshots[0].messages and snapshots[-1] is None
+        else:
+            with pytest.raises(APIError) as error:
+                await run
+            assert error.value.status_code == (403 if outcome == "denied" else 503)
+            assert len(snapshots) == (2 if outcome == "denied" else 1)
+            assert (snapshots[-1] is None) == (outcome == "denied")
+
+
+@pytest.mark.asyncio
+async def test_incomplete_burst_coalesces_behind_one_read(monkeypatch):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    done = asyncio.Event()
+    calls, snapshots = [], []
+
+    def command(op, **fields):
+        calls.append(op)
+        if op == "getRoomEvents":
+            return []
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(4)
+        return SMALL_HISTORY(F["session"])
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if snapshot and snapshot.messages[-1].seq == 7:
+            done.set()
+
+    async def script(send):
+        assert await asyncio.to_thread(started.wait, 3)
+        for _ in range(12):
+            await send("roomSyncGap", reason="incomplete")
+        await send("sessionMessage", streamSeq=1, previousMessageSeq=4, message=agent_speech(F["session"]))
+        await asyncio.wait_for(buffered.wait(), 3)
+        release.set()
+        await asyncio.wait_for(done.wait(), 3)
+        await send("roomSyncGap", reason="revoked")
+
+    from hypercli.session_subscription import _ObserverConnect
+    buffered = asyncio.Event()
+    original = _ObserverConnect.__aenter__
+
+    async def observe(self):
+        ws = await original(self)
+        recv = ws.recv
+
+        async def receive():
+            raw = await recv()
+            if json.loads(raw)["type"] == "sessionMessage":
+                buffered.set()
+            return raw
+
+        monkeypatch.setattr(ws, "recv", receive)
+        return ws
+
+    monkeypatch.setattr(_ObserverConnect, "__aenter__", observe)
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(F["session"], changed), 6)
+    assert calls == ["getMessages", "getRoomEvents"] * 2
+    assert snapshots[-2].messages[-1].seq == 7 and snapshots[-1] is None
+
+
+@pytest.mark.asyncio
+async def test_revoke_during_read_prevents_late_snapshot(monkeypatch):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    snapshots = []
+
+    def command(op, **fields):
+        assert op == "getMessages"
+        started.set()
+        assert release.wait(5)
+        return SMALL_HISTORY(F["session"])
+
+    async def script(send):
+        assert await asyncio.to_thread(started.wait, 3)
+        await send("roomSyncGap", reason="revoked")
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        try:
+            await asyncio.wait_for(api.subscribe_room_session(F["session"], snapshots.append), 4)
+        finally:
+            release.set()
+    assert snapshots == [None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["agent", "attempt", "epoch", "role", "message", "time"])
+async def test_linked_speech_and_completion_must_match(monkeypatch, bad):
+    sid = F["session"]
+    row = agent_speech(sid)
+    event = dict(TURN, messageSeq=7)
+    if bad == "time":
+        event["createdAt"] = "2026-01-01T00:00:00Z"
+    elif bad == "role":
+        row["role"] = "user"
+    else:
+        row["acp"][{"agent": "authorId", "attempt": "attemptId", "epoch": "epochId", "message": "messageId"}[bad]] = "other"
+    snapshots, recent = [], []
+    done = asyncio.Event()
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if len(snapshots) == 2:
+            done.set()
+
+    async def script(send):
+        await send("roomRecentActivity", streamSeq=1, event=event, events=[ADMITTED, COMPLETED])
+        await asyncio.wait_for(done.wait(), 3)
+        await send("roomSyncGap", reason="revoked")
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", lambda op, **kw:
+                            dict(items=[row], has_more=False) if op == "getMessages" else [])
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, on_room_recent_activity=recent.append), 4)
+    assert recent == [None] and snapshots[1].events == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total,pages,incomplete", [(5000, 10, True), (1500, 8, False)])
+async def test_room_recovery_stops_at_known_rows_or_the_page_cap(monkeypatch, total, pages, incomplete):
+    sid = F["session"]
+    calls, snapshots, synced = [], [], asyncio.Event()
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        return keyset_history(sid, total)(fields["query"].get("cursor"), fields["query"]["limit"]) if op == "getMessages" else []
+
+    async def script(send):
+        await asyncio.wait_for(synced.wait(), 5)
+        synced.clear()
+        await send("roomSyncGap", reason="incomplete")  # no new rows: one page, already held
+        await asyncio.wait_for(synced.wait(), 5)
+        await send("roomSyncGap", reason="revoked")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed), 20)
+    # Registration pages to the cap or to the start of history; a gap with no new rows reads one page.
+    assert calls == ["getMessages"] * pages + ["getRoomEvents", "getMessages", "getRoomEvents"]
+    assert [len(s.messages) for s in snapshots[:-1]] == [min(total, 2000)] * 2
+    # incomplete is honest, and stays until a reconciliation reaches the start of history.
+    assert [s.incomplete for s in snapshots[:-1]] == [incomplete] * 2
+    assert snapshots[-1] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cursors", [None, ["A", "A"], ["A", "B", "A"]])
+async def test_room_recovery_never_walks_an_endless_history(monkeypatch, cursors):
+    sid = F["session"]
+    calls, snapshots, asked, synced = [], [], [], asyncio.Event()
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        if op != "getMessages":
+            return []
+        cursor = fields["query"].get("cursor")
+        if cursors is None:  # a fresh cursor on every page, has_more forever
+            following = str(int(cursor) + 1 if cursor else 1)
+        else:
+            following = cursors[len(asked)] if len(asked) < len(cursors) else None
+        asked.append(cursor)
+        return dict(items=[room_row(sid, len(asked))], has_more=following is not None, next_cursor=following)
+
+    async def script(send):
+        if cursors is None:
+            await asyncio.wait_for(synced.wait(), 5)
+            await send("roomSyncGap", reason="revoked")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        if cursors is None:
+            await asyncio.wait_for(api.subscribe_room_session(sid, changed), 10)
+            assert calls == ["getMessages"] * 10 + ["getRoomEvents"]
+            assert len(snapshots[0].messages) == 10 and snapshots[0].incomplete is True and snapshots[-1] is None
+        else:
+            with pytest.raises(ValueError, match="Repeated Room history cursor"):
+                await asyncio.wait_for(api.subscribe_room_session(sid, changed), 10)
+            assert calls == ["getMessages"] * len(cursors)
+
+
+@pytest.mark.asyncio
+async def test_unresolved_links_never_repeat_a_walk(monkeypatch):
+    sid = F["session"]
+    calls, snapshots, synced = [], [], asyncio.Event()
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        return SMALL_HISTORY(sid) if op == "getMessages" else []
+
+    async def script(send):
+        await asyncio.wait_for(synced.wait(), 5)
+        # Rows 2, 3 and 8 are filtered for this reader: no history read can produce them.
+        await send("sessionMessage", streamSeq=1, previousMessageSeq=3, message=room_row(sid, 7))
+        await send("roomRecentActivity", streamSeq=2, event=dict(TURN, messageSeq=8),
+                   events=[dict(ADMITTED, seq=5), COMPLETED])
+        await send("roomRecentActivity", streamSeq=3, event=dict(TURN, messageSeq=8),
+                   events=[dict(ADMITTED, seq=5), COMPLETED])
+        await send("sessionMessage", streamSeq=4, previousMessageSeq=3, message=room_row(sid, 15))
+        await send("roomSyncGap", reason="revoked")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed), 10)
+    # Registration, then one walk per distinct unresolved link (3, then 8); never again.
+    assert calls == ["getMessages", "getRoomEvents"] * 3
+    assert [[m.seq for m in s.messages] if s else None for s in snapshots] == [[1, 4], [1, 4, 7], [1, 4, 7], [1, 4, 7], [1, 4, 7, 15], None]
+    assert snapshots[-2].incomplete and not snapshots[-2].events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows,link,valid", [
+    ([ADMITTED, COMPLETED], 7, True),
+    ([ADMITTED, COMPLETED], None, True),
+    ([dict(ADMITTED, attempt_id="other"), COMPLETED], 7, False),
+    ([dict(ADMITTED, epoch_id="other"), COMPLETED], 7, False),
+    ([dict(ADMITTED, attempt_id=None), dict(COMPLETED, attempt_id=None)], 7, False),
+    ([dict(ADMITTED, epoch_id=""), dict(COMPLETED, epoch_id="")], 7, False),
+    ([dict(ADMITTED, created_at="2026-12-01 10:00:00"), COMPLETED], 7, False),
+    ([ADMITTED, COMPLETED], 5, False),  # speech before the admission row
+    ([ADMITTED, COMPLETED], 6, False),
+    ([ADMITTED, COMPLETED], 9, False),  # speech at the completion row
+    ([dict(COMPLETED, seq=6), dict(ADMITTED, seq=9)], 7, False),
+])
+async def test_turn_evidence_binds_one_attempt_epoch_and_bounded_speech(monkeypatch, rows, link, valid):
+    sid = F["session"]
+    calls, snapshots, recent, synced = [], [], [], asyncio.Event()
+    speech = agent_speech(sid)
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        return dict(items=[speech, *SMALL_HISTORY(sid)["items"]], has_more=False) if op == "getMessages" else []
+
+    async def script(send):
+        await asyncio.wait_for(synced.wait(), 5)
+        synced.clear()
+        await send("roomRecentActivity", streamSeq=1, event=dict(TURN, messageSeq=link), events=rows)
+        await asyncio.wait_for(synced.wait(), 5)
+        await send("roomSyncGap", reason="revoked")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, on_room_recent_activity=recent.append), 10)
+    assert snapshots[-1] is None
+    if valid:
+        assert calls == ["getMessages", "getRoomEvents"]
+        assert [e["seq"] for e in snapshots[1].events] == [6, 9] and [e["kind"] for e in recent if e] == ["turn"]
+    else:  # the evidence is not merged or announced; one bounded reconciliation decides
+        assert calls == ["getMessages", "getRoomEvents"] * 2
+        assert snapshots[1].events == () and recent == [None]
+
+
+@pytest.mark.asyncio
+async def test_compaction_notices_arrive_without_a_history_reread(monkeypatch):
+    sid = F["session"]
+    calls, snapshots, recent, synced = [], [], [], asyncio.Event()
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        return SMALL_HISTORY(sid) if op == "getMessages" else []
+
+    async def script(send):
+        await asyncio.wait_for(synced.wait(), 5)
+        for n, status in enumerate(("in_progress", "completed", "failed"), 1):
+            await send("roomRecentActivity", streamSeq=n, event=dict(COMPACTION, status=status))
+        await send("roomSyncGap", reason="revoked")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, on_room_recent_activity=recent.append), 10)
+    assert calls == ["getMessages", "getRoomEvents"]
+    assert len(snapshots) == 2 and snapshots[-1] is None
+    assert [(e["kind"], e["status"]) for e in recent if e] == [
+        ("compaction", "in_progress"), ("compaction", "completed")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", [
+    dict(COMPACTION, status="done"),
+    dict(COMPACTION, occurrenceId="6F1C1F3E-3B3A-4C4B-9D2E-0A1B2C3D4E5F"),
+    dict(COMPACTION, occurrenceId="00000000-0000-0000-0000-000000000000"),
+    dict(COMPACTION, extra=1),
+    dict(COMPACTION, seq=1),
+    dict(COMPACTION, createdAt="2026-02-30T00:00:00Z"),
+])
+async def test_malformed_compaction_notices_are_not_delivered(monkeypatch, event):
+    sid = F["session"]
+    calls, snapshots, recent, synced = [], [], [], asyncio.Event()
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        return SMALL_HISTORY(sid) if op == "getMessages" else []
+
+    async def script(send):
+        await asyncio.wait_for(synced.wait(), 5)
+        await send("roomRecentActivity", streamSeq=1, event=event)
+        await send("roomSyncGap", reason="revoked")
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, on_room_recent_activity=recent.append), 10)
+    assert calls == ["getMessages", "getRoomEvents"] and recent == [None]
+    assert [s is None for s in snapshots] == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_foreign_subscription_errors_do_not_end_the_registration(monkeypatch):
+    sid = F["session"]
+    calls, snapshots, synced = [], [], asyncio.Event()
+
+    def command(op, **fields):
+        assert fields["sessionId"] == sid
+        calls.append(op)
+        return SMALL_HISTORY(sid) if op == "getMessages" else []
+
+    async def script(send):
+        await asyncio.wait_for(synced.wait(), 5)
+        rows = ((4, 7), (7, 10), (10, 15))
+        for n, error in enumerate((dict(requestId="stale"), dict(sessionId=OTHER_AGENT), dict(requestId=None))):
+            await send("sessionSubscriptionError", message="rejected", **error)
+            synced.clear()
+            await send("sessionMessage", streamSeq=n + 1, previousMessageSeq=rows[n][0], message=room_row(sid, rows[n][1]))
+            await asyncio.wait_for(synced.wait(), 5)
+        await send("sessionSubscriptionError", message="rejected")  # this registration's own rejection
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        synced.set()
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        with pytest.raises(ValueError, match="^rejected$"):
+            await asyncio.wait_for(api.subscribe_room_session(sid, changed), 10)
+    assert calls == ["getMessages", "getRoomEvents"]  # a foreign error neither revokes nor walks
+    assert [[m.seq for m in s.messages] if s else None for s in snapshots] == [[1, 4], [1, 4, 7], [1, 4, 7, 10], [1, 4, 7, 10, 15], None]
 
 
 def test_wrong_room_receipts_are_rejected(monkeypatch):

@@ -1914,13 +1914,19 @@ class RoomTitleChangedEvent:
 
 @dataclass(frozen=True)
 class RoomSnapshot:
-    """Ordered durable rows for one child. Treat the contained DTOs as read-only."""
+    """Ordered durable rows for one child. Treat the contained DTOs as read-only.
+
+    ``incomplete`` marks bounded history or unresolved visible links.
+    """
 
     session_id: str
     messages: tuple[SessionMessage, ...]
     events: tuple[RoomEvent, ...]
     detail: SessionRecord | None
     participants: RoomParticipants | None
+    incomplete: bool = False
+    room: RoomRecord | None = None
+    change: Literal["title", "meta", "settings", "permission", "roster", "access", "created"] | None = None
 
 
 @dataclass(frozen=True)
@@ -4747,7 +4753,10 @@ class Deployments:
         """Observe one Room child. Replace state on each snapshot; clear it on None.
 
         Set refresh_event on focus or manual refresh. History reconciliation
-        has normal read-cursor effects. DM observation uses subscribe_session.
+        has normal read-cursor effects and is bounded: it pages only until it
+        meets rows the snapshot already holds, or a fixed page cap. While the
+        cap keeps older history unread, snapshots carry incomplete=True. DM
+        observation uses subscribe_session.
         """
         from .session_subscription import RoomSync, subscribe_session
         sid = _context_session_id(session_id)
@@ -5442,8 +5451,11 @@ class Deployments:
 
     @staticmethod
     def _room_events(data) -> List[RoomEvent]:
+        from .session_subscription import _valid_timestamp
+
         events = TypeAdapter(list[RoomEvent]).validate_python(data, strict=True)
-        if any(event["seq"] < 1 or not event["created_at"].strip() for event in events):
+        if (any(event["seq"] < 1 or not _valid_timestamp(event["created_at"]) for event in events)
+                or any(a["seq"] >= b["seq"] for a, b in zip(events, events[1:]))):
             raise ValueError("Invalid room event")
         return events
 
