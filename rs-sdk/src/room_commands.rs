@@ -130,7 +130,11 @@ impl RoomCommands {
                         detail: row["data"].get("detail").cloned().unwrap_or(Value::Null),
                     });
                 }
-                if !matches!(status.as_u16(), 200 | 201) {
+                let expected = match op {
+                    "createRoom" | "createRoomSession" | "createRoomMessage" => 201,
+                    _ => 200,
+                };
+                if status.as_u16() != expected {
                     return Err(invalid());
                 }
                 return Ok(row["data"].take());

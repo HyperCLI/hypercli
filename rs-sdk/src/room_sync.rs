@@ -75,6 +75,7 @@ fn speech(row: &SessionMessage) -> Option<Speech> {
 }
 
 struct Seen {
+    message_id: Option<String>,
     stamp: Option<String>,
     speech: Option<Speech>,
 }
@@ -86,6 +87,8 @@ type Links = HashMap<u64, Option<Speech>>;
 pub(crate) struct Coverage {
     ordinal: u64,
     messages: BTreeMap<u64, Seen>,
+    // A reaction may arrive before the initial history command returns.
+    pending: BTreeMap<(u64, String), crate::RoomChildReaction>,
     missing: Links,
     events: BTreeSet<u64>,
     // Only successful history reads establish a checkpoint. Live rows
@@ -100,7 +103,7 @@ pub(crate) struct Coverage {
 }
 impl Coverage {
     pub fn advance(&mut self, ordinal: Option<u64>) -> bool {
-        let Some(n) = ordinal.filter(|n| *n > 0) else {
+        let Some(n) = ordinal.filter(|n| (1..(1 << 53)).contains(n)) else {
             self.dirty = true;
             return false;
         };
@@ -211,7 +214,39 @@ impl Coverage {
             self.dirty = true;
         }
     }
-    pub fn message(&mut self, row: SessionMessage, handler: &mut impl FnMut(SessionObserverEvent)) {
+    pub fn reaction(
+        &mut self,
+        tick: crate::RoomChildReaction,
+        handler: &mut impl FnMut(SessionObserverEvent),
+    ) {
+        let stamp = &tick.meta.reaction_updated_at;
+        if let Some(seen) = self.messages.get_mut(&tick.seq) {
+            if seen.message_id.as_ref() != Some(&tick.message_id) || &seen.stamp >= stamp {
+                return;
+            }
+            seen.stamp.clone_from(stamp);
+        } else if tick.seq > self.retired_message {
+            let identity = (tick.seq, tick.message_id.clone());
+            if self
+                .pending
+                .get(&identity)
+                .is_some_and(|prior| &prior.meta.reaction_updated_at >= stamp)
+            {
+                return;
+            }
+            self.pending.insert(identity, tick.clone());
+            if self.pending.len() > WINDOW {
+                self.pending.pop_first();
+            }
+        }
+        handler(SessionObserverEvent::RoomReaction(Box::new(tick)));
+    }
+
+    pub fn message(
+        &mut self,
+        mut row: SessionMessage,
+        handler: &mut impl FnMut(SessionObserverEvent),
+    ) {
         let speech = speech(&row);
         if let Some(Some(expected)) = self.missing.get(&row.seq) {
             if speech.as_ref() != Some(expected) {
@@ -222,15 +257,25 @@ impl Coverage {
         if row.seq <= self.retired_message {
             return;
         }
+        if !self.pending.is_empty() {
+            if let Some(tick) = row
+                .message_id
+                .as_ref()
+                .and_then(|id| self.pending.remove(&(row.seq, id.clone())))
+            {
+                tick.apply_to(&mut row);
+            }
+        }
         let stamp = version(&row);
         if self
             .messages
             .get(&row.seq)
-            .is_some_and(|seen| seen.stamp.as_deref() >= stamp)
+            .is_some_and(|seen| seen.message_id != row.message_id || seen.stamp.as_deref() >= stamp)
         {
             return;
         }
         let seen = Seen {
+            message_id: row.message_id.clone(),
             stamp: stamp.map(str::to_owned),
             speech,
         };

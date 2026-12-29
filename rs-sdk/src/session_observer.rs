@@ -33,8 +33,69 @@ pub enum SessionObserverEvent {
     RoomEvents(Vec<crate::RoomEvent>),
     /// Invalidate the selected detail and participant lists for this registration.
     RoomRosterChanged,
+    /// Registration-scoped invalidation; refresh only the affected projection.
+    RoomSessionChanged(RoomSessionChange),
+    /// A complete reaction snapshot, never a new transcript row.
+    RoomReaction(Box<RoomChildReaction>),
     /// Clear all protected data for this child immediately.
     RoomRevoked,
+}
+
+/// Projection invalidated by an exact Room child registration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoomSessionChange {
+    Title,
+    Meta,
+    Settings,
+    Permission,
+    Roster,
+    Access,
+    Created,
+}
+
+/// Unlike an account tick, an exact child reaction also identifies a speech position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomChildReaction {
+    pub session_id: String,
+    pub message_id: String,
+    pub seq: u64,
+    pub meta: crate::SessionMessageMeta,
+}
+
+impl RoomChildReaction {
+    fn decode(frame: &Map<String, Value>) -> Option<Self> {
+        let seq = frame.get("seq")?.as_u64()?;
+        let id = frame.get("messageId")?.as_str()?;
+        if frame.len() != 7 || !(1..(1 << 53)).contains(&seq) || id.trim().is_empty() {
+            return None;
+        }
+        let meta = crate::session_message_meta_from_wire(frame.get("meta")?, false).ok()?;
+        meta.reaction_updated_at.as_ref()?;
+        Some(Self {
+            session_id: frame.get("sessionId")?.as_str()?.to_owned(),
+            message_id: id.to_owned(),
+            seq,
+            meta,
+        })
+    }
+
+    /// Merge with history and account ticks at full UTC microsecond precision.
+    pub fn apply_to(&self, row: &mut SessionMessage) -> bool {
+        if row.session_id != self.session_id
+            || row.seq != self.seq
+            || row.message_id.as_deref() != Some(self.message_id.as_str())
+            || row
+                .meta
+                .as_ref()
+                .and_then(|m| m.reaction_updated_at.as_ref())
+                >= self.meta.reaction_updated_at.as_ref()
+        {
+            return false;
+        }
+        row.meta = Some(self.meta.clone());
+        true
+    }
 }
 
 /// One room-activity presence hint actor.
@@ -142,6 +203,7 @@ where
     }
     if sync {
         subscribe["roomSync"] = json!(1);
+        subscribe["roomChanges"] = json!(1);
     }
     if sync || recent.is_some() {
         subscribe["roomRecentActivity"] = Value::Bool(true);
@@ -194,9 +256,11 @@ where
                 "Invalid session subscription acknowledgement".into(),
             ));
         }
-        if sync && ack.get("roomSync") != Some(&json!(1)) {
+        if sync
+            && (ack.get("roomSync") != Some(&json!(1)) || ack.get("roomChanges") != Some(&json!(1)))
+        {
             return Err(HyperCliError::InvalidResponse(
-                "Room sync v1 unavailable".into(),
+                "Room sync v1 unavailable: expected roomSync:1 and roomChanges:1".into(),
             ));
         }
         // Presence is only enabled when the server confirms the opt-in.
@@ -396,7 +460,8 @@ where
                         "sessionMessage"
                             | "roomRecentActivity"
                             | "roomSyncGap"
-                            | "roomRosterChanged"
+                            | "roomSessionChanged"
+                            | "roomReaction"
                     )
                 {
                     if frame_type == "roomRecentActivity" && !turns {
@@ -407,27 +472,37 @@ where
                     {
                         continue;
                     }
-                    match frame_type {
-                        "roomSyncGap" => {
-                            if frame.get("reason").and_then(Value::as_str) == Some("revoked") {
-                                revoke(&mut handler);
-                                return Ok(());
-                            }
-                            coverage.dirty = true;
-                            continue;
+                    if frame_type == "roomSyncGap" {
+                        if frame.get("reason").and_then(Value::as_str) == Some("revoked") {
+                            revoke(&mut handler);
+                            return Ok(());
                         }
-                        "roomRosterChanged" => {
-                            handler(SessionObserverEvent::RoomRosterChanged);
-                            continue;
-                        }
-                        _ => {
-                            if !coverage.advance(frame.get("streamSeq").and_then(Value::as_u64)) {
-                                continue;
-                            }
-                        }
+                        coverage.dirty = true;
+                        continue;
+                    }
+                    if !coverage.advance(frame.get("streamSeq").and_then(Value::as_u64)) {
+                        continue;
                     }
                 }
                 match frame_type {
+                    "roomSessionChanged" if sync => {
+                        let change = frame
+                            .get("change")
+                            .filter(|kind| kind.is_string() && frame.len() == 5)
+                            .and_then(|kind| serde::Deserialize::deserialize(kind).ok());
+                        if let Some(change) = change {
+                            handler(SessionObserverEvent::RoomSessionChanged(change));
+                        } else {
+                            coverage.dirty = true;
+                        }
+                    }
+                    "roomReaction" if sync => {
+                        if let Some(tick) = RoomChildReaction::decode(&frame) {
+                            coverage.reaction(tick, &mut handler);
+                        } else {
+                            coverage.dirty = true;
+                        }
+                    }
                     "sessionMessage" => match session_message_event(&frame, session_id) {
                         Ok(message) => {
                             if sync {

@@ -215,7 +215,8 @@ pub use runtime_auth::{
 };
 pub use self_update::{ReleaseTag, SelfUpdateError, SelfUpdateReport, SelfUpdateSpec};
 pub use session_observer::{
-    RoomPermissionChannel, SessionObserverEvent, SessionObserverOptions, SessionRoomActor,
+    RoomChildReaction, RoomPermissionChannel, RoomSessionChange, SessionObserverEvent,
+    SessionObserverOptions, SessionRoomActor,
 };
 // Compatibility exports for callers using the original correlation API.
 pub use first_message::{

@@ -178,6 +178,7 @@ fn additional_child_and_participant_settings() {
     let server = room_peer::Server::new("test-key");
     let child = server
         .mock(json!({"roomId": "p", "op": "createRoomSession"}))
+        .with_status(201)
         .match_body(Matcher::Json(
             json!({"agents":["a"],"title":null,"token_limit":0,"agent_turn_limit":null}),
         ))
@@ -185,6 +186,7 @@ fn additional_child_and_participant_settings() {
         .create();
     let legacy = server
         .mock(json!({"roomId": "p", "op": "createRoomSession"}))
+        .with_status(201)
         .match_body(Matcher::Json(
             json!({"agents":["a"],"title":null,"purpose":"","rules":["one"],
                                          "token_limit":0,"agent_turn_limit":null}),
@@ -262,6 +264,7 @@ fn raw_room_markdown_is_parent_only_and_verbatim() {
                         "token_limit":null,"agent_turn_limit":null});
     let create = server
         .mock(json!({"op": "createRoom"}))
+        .with_status(201)
         .match_body(Matcher::Json(
             json!({"agents":[],"title":"Title","prompt":text,
                                        "token_limit":null,"agent_turn_limit":null}),
@@ -405,7 +408,7 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
             "title": "Ops", "purpose": "", "style": "", "rules": [],
             "token_limit": null, "agent_turn_limit": 0,
         })))
-        .with_status(200)
+        .with_status(201)
         .with_body(
             json!({
                 "id": "11111111-2222-3333-4444-555555555555",
@@ -421,7 +424,7 @@ fn room_catalog_creates_reads_and_pages_with_validation() {
         .create();
     let bad_create = server
         .mock(json!({"op": "createRoom"}))
-        .with_status(200)
+        .with_status(201)
         .with_body(PARENT)
         .expect(0)
         .create();
@@ -981,7 +984,7 @@ fn room_messages_commit_with_identity_checks_and_attachments_upload() {
             "mentions": ["11111111-1111-1111-1111-111111111111"],
             "attachment_ids": ["attachment-1"],
         })))
-        .with_status(200)
+        .with_status(201)
         .with_body(json!({
             "session_id": "77777777-7777-7777-7777-777777777777",
             "message_id": "77777777-7777-7777-7777-777777777777",
@@ -1084,7 +1087,7 @@ fn receipt_violations_fail_closed() {
     let server = room_peer::Server::new("test-key");
     let echo_three = server
         .mock(json!({"op": "createRoom"}))
-        .with_status(200)
+        .with_status(201)
         .with_body(
             json!({
                 "id": "room-1", "title": null, "purpose": "", "style": "", "rules": [],
@@ -1097,7 +1100,7 @@ fn receipt_violations_fail_closed() {
         .create();
     let message_mismatch = server
         .mock(json!({"sessionId": "session-1", "op": "createRoomMessage"}))
-        .with_status(200)
+        .with_status(201)
         .with_body(
             json!({
                 "session_id": "session-1", "message_id": "different-message", "seq": 1,
