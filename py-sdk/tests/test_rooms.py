@@ -44,6 +44,44 @@ def parent_row(**overrides):
             "token_limit": None, "agent_turn_limit": None, "created_at": "2026-11-12T10:00:00Z", **overrides}
 
 
+def child_row(**overrides):
+    return {"id": ROOM_ID, "room_id": OWNER_ID, "title": None, "has_access": True,
+            "token_limit": None, "agent_turn_limit": None, **overrides}
+
+
+@pytest.mark.parametrize("op,result", [
+    ("getRoom", parent_row(id=ROOM_ID)),
+    ("getRoom", parent_row(created_at="garbage")),
+    ("getRoom", parent_row(status="deleted")),
+    ("updateRoom", parent_row(title="other")),
+    ("updateRoom", parent_row(id=ROOM_ID, title="requested")),
+    ("createRoomSession", child_row(room_id=AGENT_A)),
+    ("createRoomSession", child_row(has_access=False)),
+    ("createRoomSession", child_row(has_access=1)),
+    ("createRoomSession", child_row(id=OWNER_ID)),
+    ("createRoomSession", child_row(id="")),
+    ("createRoomSession", child_row(token_limit=False)),
+    ("createRoomSession", child_row(agent_turn_limit=0)),
+    ("createRoomSession", child_row(title="other")),
+])
+def test_parent_and_child_receipt_identity(monkeypatch, op, result):
+    patch_transport(monkeypatch, {(op, OWNER_ID): result})
+    api = make_api()
+    with pytest.raises(ValueError):
+        if op == "getRoom":
+            api.get_room(OWNER_ID)
+        elif op == "updateRoom":
+            api.rename_room(OWNER_ID, " requested ")
+        else:
+            api.create_room_session(OWNER_ID, [])
+
+
+def test_child_creation_normalized_title_and_explicit_zero(monkeypatch):
+    child = child_row(title="Second", agent_turn_limit=0)
+    patch_transport(monkeypatch, {("createRoomSession", OWNER_ID): child})
+    assert make_api().create_room_session(OWNER_ID, [], title=" Second ", agent_turn_limit=0) == child
+
+
 def message_row(**overrides):
     row = {
         "session_id": ROOM_ID,
@@ -132,7 +170,7 @@ def test_room_conflicts_and_additional_child_fields(monkeypatch):
     child = room_row(prompt="", prompt_conflict=True, purpose="older")
     requests = patch_transport(monkeypatch, {
         ("getRoom", OWNER_ID): parent_row(prompt="", prompt_conflict=False),
-        ("createRoomSession", OWNER_ID): {"id": ROOM_ID},
+        ("createRoomSession", OWNER_ID): child_row(token_limit=0),
         ("getRoomSession", ROOM_ID): child,
         ("addRoomParticipant", ROOM_ID): child,
     })
@@ -162,7 +200,7 @@ def test_invalid_room_settings_before_dispatch(monkeypatch, fields):
 
 @pytest.mark.parametrize("prompt", ["", "  # 調査\r\n\n- text  \n"])
 def test_parent_markdown_is_verbatim_and_never_a_child_override(monkeypatch, prompt):
-    parent = {"id": OWNER_ID, "prompt": prompt}
+    parent = parent_row(prompt=prompt, token_limit=0)
     child = room_row(prompt=prompt)
     for key in ("purpose", "style", "rules"):
         del child[key]
@@ -367,7 +405,7 @@ def test_create_room_passes_explicit_policy_knobs(monkeypatch):
 def test_create_room_and_child_send_verbatim_first_message_and_reject_nul(monkeypatch):
     requests = patch_transport(monkeypatch, {
         ("createRoom",): {"id": OWNER_ID, "session_id": ROOM_ID},
-        ("createRoomSession", OWNER_ID): {"id": ROOM_ID, "room_id": OWNER_ID},
+        ("createRoomSession", OWNER_ID): child_row(),
     })
     api = make_api()
     verbatim = "  \tFirst message text\r\n  "
@@ -396,14 +434,14 @@ def test_get_room_exact_wire(monkeypatch):
 def test_rename_room_and_session(monkeypatch, title):
     stored = title.strip() if title else None
     requests = patch_transport(monkeypatch, {
-        ("updateRoom", "r/id"): parent_row(id="r/id", title=stored),
+        ("updateRoom", OWNER_ID): parent_row(title=stored),
         ("renameSession", ROOM_ID): dict(id=ROOM_ID, summary_text=stored, private=False, participants=[],
                                          meta={}, created_at="2026-01-01T00:00:00Z", updated_at="2026-01-01T00:00:00Z"),
     })
     api = make_api()
-    assert api.rename_room("r/id", title)["title"] == stored
+    assert api.rename_room(OWNER_ID, title)["title"] == stored
     assert api.rename_room_session(ROOM_ID, title).summary_text == stored
-    assert requests[0]["roomId"] == "r/id" and requests[1]["sessionId"] == ROOM_ID
+    assert requests[0]["roomId"] == OWNER_ID and requests[1]["sessionId"] == ROOM_ID
     assert [r["body"] for r in requests] == [{"title": title}, {"title": title}]
 
 
@@ -428,7 +466,7 @@ def test_update_room_omits_unsupplied_fields(monkeypatch):
     ({"agent_turn_limit": 5}, {"agent_turn_limit": 5}),
 ])
 def test_update_room_null_semantics(monkeypatch, patch, expected):
-    requests = patch_transport(monkeypatch, {("updateRoom", OWNER_ID): parent_row()})
+    requests = patch_transport(monkeypatch, {("updateRoom", OWNER_ID): parent_row(agent_turn_limit=patch.get("agent_turn_limit"))})
     make_api().update_room(OWNER_ID, **patch)
     assert requests[0]["body"] == expected
 

@@ -969,6 +969,39 @@ def test_wrong_room_receipts_are_rejected(monkeypatch):
             method(*args, **kwargs)
 
 
+@pytest.mark.parametrize("patch", [
+    dict(receipts=[False]), dict(created_at="garbage"), dict(updated_at="2026-02-31T00:00:00Z"),
+    dict(participants=[dict(kind="agent", participant_id="")]),
+    dict(receipts=[dict(role="user", message_id="m", created_at="garbage")]),
+])
+def test_malformed_room_detail(monkeypatch, patch):
+    api = HyperCLI(api_key="agent").deployments
+    monkeypatch.setattr(api._room_commands, "call", lambda *a, **kw: detail_row(**patch))
+    with pytest.raises(ValueError):
+        api.get_room_session_detail(F["session"])
+
+
+def test_goal_read_only_cannot_confirm_mutation(monkeypatch):
+    api = HyperCLI(api_key="agent").deployments
+    state = dict(sessionId=F["session"], goal="target", goalActive=True, private=False, stale=False, canEdit=False)
+    monkeypatch.setattr(api._room_commands, "call", lambda *a, **kw: state)
+    assert not api.get_room_session_goal(F["session"]).can_edit
+    with pytest.raises(ValueError):
+        api.set_room_session_goal(F["session"], "target")
+    state["canEdit"] = True
+    assert api.set_room_session_goal(F["session"], "target").can_edit
+
+
+def test_valid_room_detail_with_receipts(monkeypatch):
+    api = HyperCLI(api_key="agent").deployments
+    row = detail_row(participants=[dict(kind="agent", participant_id=F["agent"])],
+                     head_seq=7, message_count=1,
+                     receipts=[dict(message_id="speech", role="assistant", participant_id=F["agent"],
+                                    created_at=TURN["createdAt"], delivered_at=None, completed_at=TURN["createdAt"])])
+    monkeypatch.setattr(api._room_commands, "call", lambda *a, **kw: row)
+    assert api.get_room_session_detail(F["session"]).id == F["session"]
+
+
 def test_shared_room_variants_and_membership(monkeypatch):
     api = HyperCLI(api_key="agent").deployments
     sid, rid, aid = F["session"], F["room"], F["agent"]

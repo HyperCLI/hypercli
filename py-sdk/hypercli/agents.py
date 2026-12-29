@@ -315,23 +315,50 @@ def _room_goal(sid, data, expected=None):
     state = SessionGoal.from_dict(data)
     if (_context_session_id(state.session_id) != _context_session_id(sid) or state.private or state.stale
             or (state.goal is not None and not state.goal.strip())
-            or expected is not None and (state.goal != expected["goal"]
+            or expected is not None and (not state.can_edit or state.goal != expected["goal"]
                                          or state.goal_active is not expected["goal_active"])):
         raise ValueError("Invalid Room goal result")
     return state
 
 
+def _room_parent(room_id, data, patch=None) -> RoomParent:
+    from .session_subscription import _valid_timestamp
+
+    parent = TypeAdapter(RoomParent).validate_python(_room_brief_from_wire(data), strict=True)
+    if (_context_session_id(parent["id"]) != _context_session_id(room_id)
+            or parent["status"] == "deleted" or not _valid_timestamp(parent["created_at"])
+            or any(value is not None and value < 0 for value in (parent["token_limit"], parent["agent_turn_limit"]))
+            or patch and "title" in patch and parent["title"] != ((patch["title"] or "").strip() or None)
+            or patch and patch.get("status") is not None and parent["status"] != patch["status"]
+            or patch and any(parent[k] != patch[k] for k in ("token_limit", "agent_turn_limit") if k in patch)):
+        raise ValueError("Invalid Room parent result")
+    return parent
+
+
+def _valid_room_receipt(row):
+    from .session_subscription import _valid_timestamp
+
+    return (isinstance(row, dict) and row.get("role") in ("user", "assistant")
+            and isinstance(row.get("message_id"), str) and bool(row["message_id"].strip())
+            and (row.get("participant_id") is None or _context_session_id(row["participant_id"]))
+            and _valid_timestamp(row.get("created_at"))
+            and all(row.get(k) is None or _valid_timestamp(row[k]) for k in ("delivered_at", "completed_at")))
+
+
 def _room_detail(sid, data, *, title=_UNSET, detail=False):
-    if (_context_session_id(data.get("id")) != _context_session_id(sid)
+    from .session_subscription import _valid_timestamp
+
+    if (not isinstance(data, dict) or _context_session_id(data.get("id")) != _context_session_id(sid)
             or data.get("private") is not False or not isinstance(data.get("meta"), dict)
             or not isinstance(data.get("participants"), list)
             or any(not isinstance(p, dict) or p.get("kind") not in ("agent", "user")
-                   or not isinstance(p.get("participant_id"), str) for p in data["participants"])
-            or not all(isinstance(data.get(k), str) and data[k] for k in ("created_at", "updated_at"))
+                   or not _context_session_id(p.get("participant_id")) for p in data["participants"])
+            or not all(_valid_timestamp(data.get(k)) for k in ("created_at", "updated_at"))
             or "summary_text" not in data or not isinstance(data["summary_text"], (str, type(None)))
             or title is not _UNSET and data["summary_text"] != ((title or "").strip() or None)
             or detail and (any(type(data.get(k)) is not int or data[k] < 0 for k in ("head_seq", "message_count"))
-                           or not isinstance(data.get("receipts"), list) or data.get("mode") is not None)):
+                           or not isinstance(data.get("receipts"), list) or data.get("mode") is not None
+                           or not all(_valid_room_receipt(row) for row in data["receipts"]))):
         raise ValueError("Invalid Room session result")
     return SessionRecord.from_dict(data)
 
@@ -4974,7 +5001,7 @@ class Deployments:
         return cast(RoomCreated, _room_brief_from_wire(self._room_commands.call("createRoom", body=body)))
 
     def get_room(self, room_id: str) -> RoomParent:
-        return cast(RoomParent, _room_brief_from_wire(self._room_commands.call("getRoom", roomId=room_id)))
+        return _room_parent(room_id, self._room_commands.call("getRoom", roomId=room_id))
 
     def get_room_session_budgets(self, session_id: str) -> SessionBudgets:
         return self._room_commands.call("getSessionBudgets", sessionId=session_id)
@@ -5008,7 +5035,14 @@ class Deployments:
         extra = {"firstMessage": first_message} if first_message is not None else {}
         body = _room_settings(agents=list(agents), title=title, purpose=purpose, style=style,
                               rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit, **extra)
-        return self._room_commands.call("createRoomSession", roomId=room_id, body=body)
+        row = self._room_commands.call("createRoomSession", roomId=room_id, body=body)
+        child = TypeAdapter(RoomChild).validate_python(row, strict=True)
+        if (_context_session_id(child["room_id"]) != _context_session_id(room_id)
+                or _context_session_id(child["id"]) == _context_session_id(room_id)
+                or row.get("has_access") is not True or child["title"] != ((title or "").strip() or None)
+                or child["token_limit"] != token_limit or child["agent_turn_limit"] != agent_turn_limit):
+            raise ValueError("Invalid Room child result")
+        return child
 
     def get_room_session(self, session_id: str) -> RoomRecord:
         record = RoomRecord.from_dict(self._room_commands.call("getRoomSession", sessionId=session_id))
@@ -5131,7 +5165,7 @@ class Deployments:
         body = _room_settings(patch=True, prompt=prompt, title=title, purpose=purpose, style=style,
                               rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit, status=status)
         row = self._room_commands.call("updateRoom", roomId=room_id, body=body)
-        return cast(RoomParent, _room_brief_from_wire(row))
+        return _room_parent(room_id, row, body)
 
     def delete_room(self, room_id: str) -> RoomParent:
         """Owner-delete a room: a terminal tombstone with retained history.
