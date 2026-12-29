@@ -1462,10 +1462,14 @@ export class SessionsAPI {
     );
     if (!payload || payload.session_id !== sessionId || payload.agent_id !== agentId ||
         (payload.setup !== null && (!payload.setup || typeof payload.setup !== 'object' || Array.isArray(payload.setup) ||
-          typeof payload.setup.cwd !== 'string' || !Array.isArray(payload.setup.mcpServers)))) {
+          typeof payload.setup.cwd !== 'string' ||
+          ('mcpServers' in payload.setup && !Array.isArray(payload.setup.mcpServers))))) {
       throw new TypeError('Invalid session setup response');
     }
-    return structuredClone(payload);
+    // Retained session/resume params may omit the server list.
+    const result = structuredClone(payload);
+    if (result.setup) result.setup.mcpServers ??= [];
+    return result;
   }
 
   /** Read discovery evidence; an empty stored catalog alone is not discovery success. */

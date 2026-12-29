@@ -38,6 +38,8 @@ pub struct SessionGoal {
 #[serde(rename_all = "camelCase")]
 pub struct SessionSetup {
     pub cwd: String,
+    // Retained session/resume params may omit the server list.
+    #[serde(default)]
     pub mcp_servers: Vec<Value>,
 }
 

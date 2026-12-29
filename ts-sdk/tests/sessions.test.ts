@@ -1161,9 +1161,15 @@ describe('stored session setup', () => {
     expect(await new SessionsAPI({ get }).getSetup('session/id', 'agent')).toEqual(payload);
     expect(get).toHaveBeenCalledExactlyOnceWith('/sessions/session%2Fid/setup', { agent_id: 'agent' });
   });
+  it('defaults omitted MCP servers on retained resume setup without changing the response', async () => {
+    const payload = { session_id: 's', agent_id: 'agent', setup: { cwd: '/original', additionalDirectories: ['/other'] } };
+    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(payload) });
+    expect((await api.getSetup('s', 'agent')).setup).toEqual({ ...payload.setup, mcpServers: [] });
+    expect(payload.setup).not.toHaveProperty('mcpServers');
+  });
   it.each([null, {}, { session_id: 'other', agent_id: 'agent', setup: null },
     { session_id: 's', agent_id: 'other', setup: null },
-    ...[undefined, {}, [], { cwd: '/a' }, { cwd: 1, mcpServers: [] }, { cwd: '/a', mcpServers: null }]
+    ...[undefined, {}, [], { cwd: '/a', mcpServers: {} }, { cwd: 1, mcpServers: [] }, { cwd: '/a', mcpServers: null }]
       .map(setup => ({ session_id: 's', agent_id: 'agent', setup }))])('rejects malformed or mismatched setup: %j', async payload => {
     const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(payload) });
     await expect(api.getSetup('s', 'agent')).rejects.toThrow('Invalid session setup response');
