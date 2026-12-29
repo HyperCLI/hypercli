@@ -1873,9 +1873,15 @@ impl HyperCliClient {
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))
     }
 
-    async fn connect_deployment_events(&self) -> Result<DeploymentEventSocket, HyperCliError> {
+    async fn connect_deployment_events(
+        &self,
+        changes: bool,
+    ) -> Result<(DeploymentEventSocket, bool), HyperCliError> {
         let token = self.create_deployment_event_token().await?;
-        let ws_url = deployment_event_ws_url(&token.ws_url, &token.token)?;
+        let mut ws_url = deployment_event_ws_url(&token.ws_url, &token.token)?;
+        if changes {
+            ws_url.query_pairs_mut().append_pair("roomChanges", "1");
+        }
         let (socket, _) = connect_async(ws_url.as_str()).await.map_err(|_| {
             HyperCliError::Transport("deployment event websocket connection failed".to_owned())
         })?;
@@ -1892,12 +1898,13 @@ impl HyperCliClient {
         };
         let ready: Value = serde_json::from_str(ready.as_ref())
             .map_err(|error| HyperCliError::InvalidResponse(error.to_string()))?;
-        if ready != json!({"type": "ready"}) {
+        let exact = changes && ready == json!({"type":"ready", "roomChanges":1});
+        if !exact && ready != json!({"type": "ready"}) {
             return Err(HyperCliError::InvalidResponse(
                 "deployment event socket did not send ready".to_owned(),
             ));
         }
-        Ok(socket)
+        Ok((socket, exact))
     }
 
     /// Hydrate from REST, then invoke `handler` for flat deployment
@@ -1917,8 +1924,26 @@ impl HyperCliClient {
 
     /// A `None` callback after every successful handshake allows the consumer
     /// to hydrate the current snapshot before processing queued events.
-    pub async fn subscribe_deployments_ready<F, Fut>(
+    pub async fn subscribe_deployments_ready<F, Fut>(&self, handler: F) -> Result<(), HyperCliError>
+    where
+        F: FnMut(Option<DeploymentEvent>) -> Fut,
+        Fut: std::future::Future<Output = Result<(), HyperCliError>>,
+    {
+        self.deployment_stream(false, handler).await
+    }
+
+    /// Opt in to account Room notices. None marks each authenticated connection.
+    pub async fn subscribe_room_changes<F, Fut>(&self, handler: F) -> Result<(), HyperCliError>
+    where
+        F: FnMut(Option<DeploymentEvent>) -> Fut,
+        Fut: std::future::Future<Output = Result<(), HyperCliError>>,
+    {
+        self.deployment_stream(true, handler).await
+    }
+
+    async fn deployment_stream<F, Fut>(
         &self,
+        changes: bool,
         mut handler: F,
     ) -> Result<(), HyperCliError>
     where
@@ -1927,7 +1952,7 @@ impl HyperCliClient {
     {
         let mut retry_delay = Duration::from_millis(250);
         loop {
-            let mut socket = match self.connect_deployment_events().await {
+            let (mut socket, exact) = match self.connect_deployment_events(changes).await {
                 Ok(socket) => socket,
                 Err(error) if permanent_deployment_event_error(&error) => return Err(error),
                 Err(_) => {
@@ -1950,6 +1975,10 @@ impl HyperCliClient {
                             }
                         };
                         match crate::deployment_event_from_wire(&frame) {
+                            Ok(Some(
+                                DeploymentEvent::RoomTitleChanged(_)
+                                | DeploymentEvent::RoomMessageCommitted(_),
+                            )) if !exact => {}
                             Ok(Some(event)) => handler(Some(event)).await?,
                             // Unknown or non-qualifying frames are never fatal;
                             // they do not terminate the subscription.
@@ -2403,7 +2432,7 @@ impl HyperCliClient {
                 )? {
                     return Ok(deployment);
                 }
-                let connection = self.connect_deployment_events();
+                let connection = self.connect_deployment_events(false);
                 tokio::pin!(connection);
                 let mut socket = match tokio::select! {
                     connection = &mut connection => Some(connection),
@@ -2411,7 +2440,7 @@ impl HyperCliClient {
                 } {
                     None => continue,
                     Some(result) => match result {
-                        Ok(socket) => {
+                        Ok((socket, _)) => {
                             retry_delay = Duration::from_millis(250);
                             socket
                         }
@@ -5094,12 +5123,19 @@ mod tests {
     }
 
     async fn accept_deployment_event_socket(listener: &TcpListener) -> WebSocketStream<TcpStream> {
+        accept_event_socket(listener, "token=event-token").await
+    }
+
+    async fn accept_event_socket(
+        listener: &TcpListener,
+        query: &str,
+    ) -> WebSocketStream<TcpStream> {
         let (stream, _) = listener.accept().await.unwrap();
         #[allow(clippy::result_large_err)]
         accept_hdr_async(
             stream,
             |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
-                assert_eq!(request.uri().query(), Some("token=event-token"));
+                assert_eq!(request.uri().query(), Some(query));
                 Ok(response)
             },
         )
@@ -5401,9 +5437,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let ws_url = format!("ws://{}/ws/deployments", listener.local_addr().unwrap());
         let websocket = tokio::spawn(async move {
-            let mut socket = accept_deployment_event_socket(&listener).await;
+            let mut socket =
+                accept_event_socket(&listener, "token=event-token&roomChanges=1").await;
             socket
-                .send(Message::Text(json!({"type": "ready"}).to_string().into()))
+                .send(Message::Text(
+                    json!({"type": "ready","roomChanges":1}).to_string().into(),
+                ))
                 .await
                 .unwrap();
             let valid_meta = || {
@@ -5443,6 +5482,9 @@ mod tests {
                 json!({"type": "roomReaction", "session_id": "session-1", "message_id": "message-1", "meta": valid_meta()}),
                 reaction_frame("addReaction", Value::Null),
                 reaction_frame("removeReaction", json!("opaque-receipt")),
+                json!({"type":"roomTitleChanged","room_id":"11111111-2222-3333-4444-555555555555","title":"excluded"}),
+                json!({"type":"roomTitleChanged","room_id":"11111111-2222-3333-4444-555555555555"}),
+                json!({"type":"roomMessageCommitted","room_id":"11111111-2222-3333-4444-555555555555","session_id":"22222222-2222-3333-4444-555555555555","message_id":"native","seq":4}),
                 json!({"type": "deployment.import_status", "agent_id": "agent-1", "status": "ok", "namespace": "prod-agent-example", "observed_at": "2026-10-17T12:00:00.000003Z"}),
                 // unknown product frames and disqualified shapes never teardown
                 json!({"type": "futureProductFrame", "hypothetical": true}),
@@ -5493,17 +5535,20 @@ mod tests {
         .unwrap();
         let until = tokio::time::Instant::now() + Duration::from_secs(5);
         let received = {
-            let subscription = event_client.subscribe_deployments(move |event| {
-                captured.lock().unwrap().push(event);
+            let subscription = event_client.subscribe_room_changes(move |event| {
+                if let Some(event) = event {
+                    captured.lock().unwrap().push(event);
+                }
+                std::future::ready(Ok(()))
             });
             tokio::pin!(subscription);
             loop {
-                if received.lock().unwrap().len() >= 7 {
+                if received.lock().unwrap().len() >= 9 {
                     break;
                 }
                 assert!(
                     tokio::time::Instant::now() < until,
-                    "expected 7 delivered events, got {:?}: {:?}",
+                    "expected 9 delivered events, got {:?}: {:?}",
                     received.lock().unwrap().len(),
                     received
                         .lock()
@@ -5549,6 +5594,8 @@ mod tests {
             other => panic!("expected remove reaction, got {other:?}"),
         };
         assert_eq!(removed.receipt.as_deref(), Some("opaque-receipt"));
+        assert_eq!(received[5].event_type(), "roomTitleChanged");
+        assert_eq!(received[6].event_type(), "roomMessageCommitted");
         token.assert_async().await;
         drop(token);
         tokio::task::spawn_blocking(move || {

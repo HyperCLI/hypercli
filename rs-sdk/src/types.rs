@@ -2218,6 +2218,19 @@ pub struct RoomSessionTitleChangedEvent {
     pub session_id: String,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RoomMessageCommittedEvent {
+    pub room_id: String,
+    pub session_id: String,
+    pub message_id: String,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RoomTitleChangedEvent {
+    pub room_id: String,
+}
+
 /// One frame from the `/ws/deployments` product stream, typed per event kind.
 /// Frames the stream can carry but this enum does not model yet are ignored,
 /// never fatal; unknown product frames never terminate a subscription.
@@ -2237,6 +2250,8 @@ pub enum DeploymentEvent {
     RoomAccessChanged,
     /// Re-read the visible Room catalog.
     RoomCatalogChanged,
+    RoomMessageCommitted(RoomMessageCommittedEvent),
+    RoomTitleChanged(RoomTitleChangedEvent),
     /// A committed native title filled one Room child.
     RoomSessionTitleChanged(RoomSessionTitleChangedEvent),
     /// Reaction snapshot tick for one room message.
@@ -2257,6 +2272,8 @@ impl DeploymentEvent {
             Self::RoomCreated(_) => "roomCreated",
             Self::RoomInvitationsChanged => "roomInvitationsChanged",
             Self::RoomCatalogChanged => "roomCatalogChanged",
+            Self::RoomMessageCommitted(_) => "roomMessageCommitted",
+            Self::RoomTitleChanged(_) => "roomTitleChanged",
             Self::RoomAccessChanged => "roomAccessChanged",
             Self::RoomSessionTitleChanged(_) => "roomSessionTitleChanged",
             Self::ReactionTick(_) => "roomReaction",
@@ -2310,6 +2327,8 @@ pub fn deployment_event_from_wire(
     };
     let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
     let string_field = |key: &str| record.get(key).and_then(Value::as_str);
+    let uuid =
+        |key| string_field(key).is_some_and(|id| crate::canonical_uuid(id).as_deref() == Some(id));
     match kind {
         "deployment.transition" | "deployment.import_status" => {
             if string_field("agent_id").is_none_or(str::is_empty) {
@@ -2340,6 +2359,22 @@ pub fn deployment_event_from_wire(
             Ok(Some(DeploymentEvent::RoomInvitationsChanged))
         }
         "roomCatalogChanged" if record.len() == 1 => Ok(Some(DeploymentEvent::RoomCatalogChanged)),
+        "roomTitleChanged" if record.len() == 2 && uuid("room_id") => {
+            Ok(serde_json::from_value(value.clone())
+                .ok()
+                .map(DeploymentEvent::RoomTitleChanged))
+        }
+        "roomMessageCommitted"
+            if record.len() == 5
+                && uuid("room_id")
+                && uuid("session_id")
+                && string_field("message_id").is_some_and(|id| !id.trim().is_empty())
+                && matches!(value["seq"].as_u64(), Some(1..=9_007_199_254_740_991)) =>
+        {
+            Ok(serde_json::from_value(value.clone())
+                .ok()
+                .map(DeploymentEvent::RoomMessageCommitted))
+        }
         "roomAccessChanged" if record.len() == 1 => Ok(Some(DeploymentEvent::RoomAccessChanged)),
         "roomSessionTitleChanged" if record.len() == 3 => {
             if string_field("room_id").is_none_or(str::is_empty)

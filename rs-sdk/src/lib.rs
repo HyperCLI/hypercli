@@ -266,13 +266,13 @@ pub use types::{
     HyperAgentTypeCatalog, HyperAgentTypePlan, HyperAgentTypePreset, HyperAgentUsageHistory,
     HyperAgentUsageHistoryEntry, HyperAgentUsageSummary, HyperAgentX402CheckoutResponse,
     IntegrationOverride, JobLifecycleEvent, LifecycleActionRequest, ManagedRuntime, Nullable,
-    PlacementKind, RoomCreatedEvent, RoomSessionTitleChangedEvent, RouteConfig,
-    RunnerPresenceEvent, RunnerTargetSpec, RuntimeIdentity, SessionImportPolicy,
-    SetDeploymentRoutesRequest, SlackInstallStatus, SlackOAuthStartResult, StartDeploymentRequest,
-    UpdateDeploymentRequest, AGENT_RUNTIME_INACTIVE_STATES, AGENT_STOPPING_DELETE_OFFER_SECONDS,
-    AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG, BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES,
-    CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG, DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL,
-    MAX_DOCKER_VOLUMES,
+    PlacementKind, RoomCreatedEvent, RoomMessageCommittedEvent, RoomSessionTitleChangedEvent,
+    RoomTitleChangedEvent, RouteConfig, RunnerPresenceEvent, RunnerTargetSpec, RuntimeIdentity,
+    SessionImportPolicy, SetDeploymentRoutesRequest, SlackInstallStatus, SlackOAuthStartResult,
+    StartDeploymentRequest, UpdateDeploymentRequest, AGENT_RUNTIME_INACTIVE_STATES,
+    AGENT_STOPPING_DELETE_OFFER_SECONDS, AGENT_TRANSITIONAL_STATES, BUZZ_DEPLOYMENT_TAG,
+    BUZZ_RESERVED_ENV, BUZZ_RUNTIME_SCOPES, CANONICAL_AGENT_STATES, DEFAULT_BUZZ_RUST_LOG,
+    DEFAULT_HYPER_ACP_WS_URL, DEV_HYPER_ACP_WS_URL, MAX_DOCKER_VOLUMES,
 };
 pub use user::{ApiUser, UserClient, UserProfile, UserProfileImage, UserProfilePatch, UserUpdate};
 pub use voice::{
