@@ -227,6 +227,54 @@ it('discovers grouped Room choices and verifies the exact managed leg on the bor
   expect(lane.client.connected).toBe(true);
 });
 
+const modeWithModelId = { ...CATALOG[0], category: 'mode' };
+const duplicateNext = [...CATALOG[0].options, { value: 'next', name: 'Another' }];
+
+it('rejects a model ID shared with another category at discovery', async () => {
+  const lane = await roomLane({ reply: () => ({ configOptions: [...CATALOG, modeWithModelId] }) });
+  await expect(discoverSessionModel(lane.client, platform().sessions, target)).rejects.toThrow(/model/i);
+  expect(lane.calls('session/set_config_option')).toHaveLength(0);
+});
+
+it.each([
+  { options: duplicateNext, value: 'next' },
+  { options: [
+    { group: 'a', name: 'A', options: CATALOG[0].options },
+    { group: 'b', name: 'B', options: duplicateNext.slice(2) },
+  ], value: 'next' },
+  { options: [...CATALOG[0].options, CATALOG[0].options[0]], value: 'first' },
+])('rejects duplicate advertised values even after a unique update (case %#)', async ({ options, value }) => {
+  const lane = await roomLane({ reply: (frame, notify) => {
+    if (frame.method === 'session/resume') return { configOptions: [{ ...CATALOG[0], options }] };
+    if (frame.method === 'session/list') notify(CATALOG);
+  } });
+  const selector = await discoverSessionModel(lane.client, platform().sessions, target);
+  expect(() => selector.assertChoice(value)).toThrow(/choices/i);
+  await lane.client.listSessions();
+  await expect(selector.set(value)).rejects.toThrow(/choices/i);
+  expect(lane.calls('session/set_config_option')).toHaveLength(0);
+  await selector.set(value === 'next' ? 'first' : 'next');
+  expect(lane.calls('session/set_config_option')).toHaveLength(value === 'next' ? 0 : 1);
+});
+
+it.each([
+  { update: [...CATALOG, modeWithModelId] },
+  { update: [{ ...CATALOG[0], options: duplicateNext }] },
+])('refuses newly ambiguous choices during the binding check (case %#)', async ({ update }) => {
+  const lane = await roomLane({ reply: (frame, notify) => {
+    if (frame.method === 'session/list') notify(update);
+  } });
+  const { sessions } = platform();
+  const selector = await discoverSessionModel(lane.client, sessions, target);
+  const getSession = sessions.getSession.bind(sessions);
+  vi.spyOn(sessions, 'getSession').mockImplementationOnce(async id => {
+    await lane.client.listSessions();
+    return getSession(id);
+  });
+  await expect(selector.set('next')).rejects.toThrow(/choices/i);
+  expect(lane.calls('session/set_config_option')).toHaveLength(0);
+});
+
 it('sets a DM model immediately with exact paginated catalog recovery, never a connection default', async () => {
   let page = 0;
   const lane = await roomLane({ reply: frame => frame.method === 'session/list' && !page++
@@ -316,6 +364,10 @@ it.each([
   { setter: SWITCHED, resume: CATALOG, update: undefined, accepts: true },
   { setter: CATALOG, resume: CATALOG, update: SWITCHED, accepts: true },
   { setter: SWITCHED, resume: SWITCHED, update: [], accepts: false },
+  { setter: [...SWITCHED, modeWithModelId], resume: SWITCHED, update: undefined, accepts: false },
+  { setter: [{ ...SWITCHED[0], options: duplicateNext }], resume: SWITCHED, update: undefined, accepts: false },
+  { setter: SWITCHED, resume: SWITCHED, update: [{ ...SWITCHED[0], options: CATALOG[0].options.slice(0, 1) }], accepts: false },
+  { setter: SWITCHED, resume: SWITCHED, update: [{ ...SWITCHED[0], options: duplicateNext }], accepts: false },
 ])('attributes confirmation during the final binding read (case %#)', async ({ setter, resume, update, accepts }) => {
   let release!: () => void;
   let started!: () => void;

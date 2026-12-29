@@ -48,11 +48,16 @@ function modelOption(catalog: readonly SessionConfigOption[]) {
   const models = catalog.filter(option => option.category === 'model');
   const option = models[0];
   if (models.length !== 1 || option.type !== 'select' || !option.id || !option.currentValue) return;
+  if (catalog.some(other => other !== option && other.id === option.id)) return;
   return option;
 }
 
 function choices(option: ModelOption) {
   return option.options.flatMap(item => 'group' in item ? item.options : [item]);
+}
+
+function hasUniqueChoice(options: readonly SessionConfigSelectOption[], value: string) {
+  return options.filter(choice => choice.value === value).length === 1;
 }
 
 // Two helpers on a shared lease cannot attribute interleaved replies to one
@@ -102,52 +107,49 @@ export async function discoverSessionModel(client: CodingAgentAcpClient, session
     await binding(sessions, pinned);
     checkConnection();
     const option = modelOption(client.sessionConfigOptions(sessionId));
-    if (!option || !choices(option).length) throw new Error('No models advertised for this session');
+    const advertised = option ? choices(option) : [];
+    if (!option || !advertised.length) throw new Error('No models advertised for this session');
     const { id, currentValue } = option;
-    const advertised = choices(option);
-    function assertChoice(value: string) {
+    function checkedOption(value: string) {
       checkConnection();
       const current = modelOption(client.sessionConfigOptions(sessionId));
       if (!current || current.id !== id || current.currentValue !== currentValue ||
-          !advertised.some(choice => choice.value === value) ||
-          !choices(current).some(choice => choice.value === value)) {
+          !hasUniqueChoice(advertised, value) || !hasUniqueChoice(choices(current), value)) {
         throw new Error('Model choices changed or unavailable');
       }
+      return current;
     }
     return {
-      ...leg, option: structuredClone(option), choices: structuredClone(advertised), assertChoice,
+      ...leg, option: structuredClone(option), choices: structuredClone(advertised),
+      assertChoice(value) { checkedOption(value); },
       async set(value: string): Promise<ModelOption> {
         return exclusive(client, sessionId, async () => {
-          assertChoice(value);
+          checkedOption(value);
           await binding(sessions, pinned);
-          assertChoice(value);
-          let catalog: readonly SessionConfigOption[];
-          if (value === currentValue) {
-            catalog = client.sessionConfigOptions(sessionId);
-          } else {
-            // An unrelated resume can replace the shared catalog during the
-            // binding read. Only same-session updates supersede this reply.
-            let updated: SessionConfigOption[] | undefined;
-            const unsubscribe = client.addUpdateListener(notification => {
-              if (notification.sessionId === sessionId && notification.update.sessionUpdate === 'config_option_update') {
-                updated = notification.update.configOptions;
-              }
-            });
-            try {
-              const reply = await client.setConfigOption(sessionId, id, value);
-              checkConnection();
-              await binding(sessions, pinned);
-              checkConnection();
-              catalog = updated ?? reply.configOptions;
-            } finally {
-              unsubscribe();
+          const current = checkedOption(value);
+          if (value === currentValue) return structuredClone(current);
+
+          // An unrelated resume can replace the shared catalog during the
+          // binding read. Only same-session updates supersede this reply.
+          let updated: SessionConfigOption[] | undefined;
+          const unsubscribe = client.addUpdateListener(notification => {
+            if (notification.sessionId === sessionId && notification.update.sessionUpdate === 'config_option_update') {
+              updated = notification.update.configOptions;
             }
+          });
+          try {
+            const reply = await client.setConfigOption(sessionId, id, value);
+            checkConnection();
+            await binding(sessions, pinned);
+            checkConnection();
+            const confirmed = modelOption(updated ?? reply.configOptions);
+            if (confirmed?.id !== id || confirmed.currentValue !== value || !hasUniqueChoice(choices(confirmed), value)) {
+              throw new Error('The agent did not confirm the selected model');
+            }
+            return structuredClone(confirmed);
+          } finally {
+            unsubscribe();
           }
-          const confirmed = modelOption(catalog);
-          if (confirmed?.id !== id || confirmed.currentValue !== value) {
-            throw new Error('The agent did not confirm the selected model');
-          }
-          return structuredClone(confirmed);
         });
       },
     };
