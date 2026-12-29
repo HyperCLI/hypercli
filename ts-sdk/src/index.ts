@@ -571,6 +571,7 @@ export {
   type ArtifactRevision,
   type ArtifactResolutionRequest,
   type SessionSubscribeOptions,
+  type RoomSessionChange,
   type RoomPermission,
   type RoomPermissionEvent,
   type RoomRecentActivity,

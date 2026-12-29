@@ -1,7 +1,7 @@
 import { sessionGoalFromWire } from './session-goal.js';
 import { checkedEvent, type RoomEvent } from './room-events.js';
 import type { SessionSnapshot } from './acp.js';
-import type { RoomRecentActivity, SessionSubscribeOptions } from './sessions.js';
+import { sessionMessageMetaFromWire, type RoomRecentActivity, type SessionSubscribeOptions } from './sessions.js';
 
 const activityTimestamp = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 
@@ -105,6 +105,8 @@ export async function subscribeSession(
       let goalsEnabled = false;
       let permissionsEnabled = false;
       let sync = false;
+      const wantsChanges = !!options.onRoomSync && !!(options.onRoomSessionChanged || options.onRoomReaction);
+      let changes = false;
       let revoked = false;
       let lastOrdinal = 0;
       let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -174,6 +176,7 @@ export async function subscribeSession(
             ready = true;
             ws.send(JSON.stringify({ type: 'sessionSubscribe', requestId, sessionId,
               ...(options.onRoomSync && { roomSync: 1 }),
+              ...(wantsChanges && { roomChanges: 1 }),
               ...(options.onGoal && { sessionGoal: true }),
               ...(options.onRoomRecentActivity && { roomRecentActivity: true }),
               ...(options.onRoomPermission && { roomPermissions: true }), ...(wantsActivity && { roomActivity: true }) }));
@@ -190,6 +193,7 @@ export async function subscribeSession(
             subscribed = true;
             clearTimeout(timer);
             sync = !!options.onRoomSync && frame.roomSync === 1;
+            changes = sync && wantsChanges && frame.roomChanges === 1;
             options.onRoomSync?.(sync ? 'ready' : 'legacy');
             permissionsEnabled = !!options.onRoomPermission && frame.roomPermissions === true;
             goalsEnabled = !!options.onGoal && frame.sessionGoal === true;
@@ -207,9 +211,11 @@ export async function subscribeSession(
           }
           if (revoked) return;
           const invalidation = frame.type === 'roomRosterChanged' || frame.type === 'roomSyncGap';
+          const change = frame.type === 'roomSessionChanged' || frame.type === 'roomReaction';
+          if (change && !changes) return;
           if (invalidation && !sync) return;
           if (frame.type === 'roomRecentActivity' && !recentEnabled) return;
-          if (sync && (invalidation || frame.type === 'sessionMessage' || frame.type === 'roomRecentActivity')) {
+          if (sync && (change || invalidation || frame.type === 'sessionMessage' || frame.type === 'roomRecentActivity')) {
             if (typeof frame.sessionId !== 'string' || !frame.sessionId || typeof frame.requestId !== 'string' || !frame.requestId) {
               options.onRoomSync?.('incomplete');
               return;
@@ -234,6 +240,26 @@ export async function subscribeSession(
             if (ordinal <= lastOrdinal) return;
             if (ordinal !== lastOrdinal + 1) options.onRoomSync?.('incomplete');
             lastOrdinal = ordinal;
+            if (frame.type === 'roomSessionChanged') {
+              const kind = frame.change;
+              if (Object.keys(frame).length !== 5 || (kind !== 'title' && kind !== 'meta' && kind !== 'permission' &&
+                  kind !== 'roster' && kind !== 'settings' && kind !== 'access' && kind !== 'created')) {
+                options.onRoomSync?.('incomplete');
+              } else if (options.onRoomSessionChanged) options.onRoomSessionChanged(kind);
+              else options.onRoomRosterChanged?.();
+              return;
+            }
+            if (frame.type === 'roomReaction') {
+              const { messageId, seq } = frame;
+              let meta;
+              try { meta = sessionMessageMetaFromWire(frame.meta, false); }
+              catch { options.onRoomSync?.('incomplete'); return; }
+              if (!meta?.reactionUpdatedAt || Object.keys(frame).length !== 7 ||
+                  typeof messageId !== 'string' || !messageId.trim() || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) {
+                options.onRoomSync?.('incomplete');
+              } else options.onRoomReaction?.({ type: 'roomReaction', session_id: sessionId, message_id: messageId, seq, meta });
+              return;
+            }
           }
           if (frame.type === 'roomPermissionRequest' || frame.type === 'roomPermissionWithdrawn') {
             const { type, permissionId, agentId, toolCallId, title, options: choices } = frame;

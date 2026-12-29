@@ -416,13 +416,31 @@ async function observe(deliveries: object[], ack: object = { roomSync: 1, roomRe
     send({ type: 'sessionSnapshot', fingerprint: null });
   }, 1, true);
   const messages = vi.fn(), activity = vi.fn(), roster = vi.fn(), sync = vi.fn();
+  const changes = vi.fn(), reactions = vi.fn();
   await api.subscribe(sessionId, messages, {
+    onRoomSessionChanged: changes, onRoomReaction: reactions,
     signal: stop.signal, onRoomSync: sync, onRoomRecentActivity: activity, onRoomRosterChanged: roster,
     onSessionActivity: () => stop.abort(),
   });
-  expect(frames[0]).toMatchObject({ sessionId, roomSync: 1, roomRecentActivity: true });
-  return { messages, activity, roster, states: sync.mock.calls.flat(), turns: activity.mock.calls.flat().filter(Boolean) };
+  expect(frames[0]).toMatchObject({ sessionId, roomSync: 1, roomChanges: 1, roomRecentActivity: true });
+  return { changes, reactions, messages, activity, roster, states: sync.mock.calls.flat(), turns: activity.mock.calls.flat().filter(Boolean) };
 }
+
+it('orders exact Room changes and reactions with speech only on an echoed registration', async () => {
+  const meta = { reactions: {}, reactionSupport: 'supported', reactionsComplete: true, reactionUpdatedAt: '2026-01-01T00:00:00.000001Z' };
+  const change = { type: 'roomSessionChanged', streamSeq: 1, change: 'permission' };
+  const tick = { type: 'roomReaction', streamSeq: 2, messageId, seq: 4, meta };
+  const deliveries = [{ ...change, requestId: 'stale' }, change, tick, tick,
+    { type: 'sessionMessage', streamSeq: 3, message: row, previousMessageSeq: 5 }];
+  const exact = await observe(deliveries, { roomSync: 1, roomChanges: 1 });
+  expect(exact.changes.mock.calls).toEqual([['permission']]);
+  expect(exact.reactions.mock.calls).toEqual([[{ type: 'roomReaction', session_id: sessionId, message_id: messageId, seq: 4, meta }]]);
+  expect(exact.states).toEqual(['ready', 'disconnected']);
+  expect(exact.messages).toHaveBeenCalledOnce();
+  const legacy = await observe([change, tick], { roomSync: 1, roomChanges: true });
+  expect(legacy.changes).not.toHaveBeenCalled();
+  expect(legacy.reactions).not.toHaveBeenCalled();
+});
 
 it('shares ordinals across messages and turn evidence for the exact registration', async () => {
   const { messages, roster, states, turns } = await observe([

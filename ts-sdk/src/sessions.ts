@@ -256,6 +256,8 @@ export function newerSessionMessageMeta(current: SessionMessageMeta | undefined,
 /** Read-only subscriber operation, separate from ACP and from native write requests. */
 export interface RoomReactionTick {
   type: 'roomReaction';
+  /** Present on the exact child stream; account notices have no speech position. */
+  seq?: number;
   session_id: string;
   message_id: string;
   meta: SessionMessageMeta;
@@ -276,7 +278,7 @@ export interface SessionReactionOperation {
 
 /** Apply the resulting snapshot, never increment counts or replay actor deltas. */
 export function applySessionReactionOperation<T extends AcpSessionMessage>(rows: T[], event: SessionReactionOperation | RoomReactionTick): T[] {
-  const index = rows.findIndex(row => row.sessionId === event.session_id && (event.type === 'roomReaction' || row.seq === event.seq) && row.messageId === event.message_id);
+  const index = rows.findIndex(row => row.sessionId === event.session_id && (event.seq === undefined || row.seq === event.seq) && row.messageId === event.message_id);
   if (index < 0) return rows;
   const row = rows[index];
   const meta = newerSessionMessageMeta(row.meta, event.meta);
@@ -389,7 +391,12 @@ export type RoomRecentActivity = { agentId: string; createdAt: string } & (
 
 type SubagentObserverOptions = { loginToken?: string; signal?: AbortSignal };
 
+export type RoomSessionChange = 'title' | 'meta' | 'permission' | 'roster' | 'settings' | 'access' | 'created';
+
 export interface SessionSubscribeOptions {
+  /** With onRoomSync, opt in to exact child changes and reaction snapshots. */
+  onRoomSessionChanged?: (change: RoomSessionChange) => void;
+  onRoomReaction?: (event: RoomReactionTick & { seq: number }) => void;
   onRoomRosterChanged?: () => void;
   /** Requests registration-scoped Room delivery. Recover from durable WS reads on incomplete. */
   onRoomSync?: (state: 'ready' | 'legacy' | 'incomplete' | 'revoked' | 'disconnected') => void;
