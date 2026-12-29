@@ -602,26 +602,25 @@ def _hyper_agent():
                       agents_api_base_url="https://api.hypercli.com/agents"), http
 
 
-def test_agents_me_reads_the_account_view():
+def test_agents_me_reads_the_account_view(monkeypatch):
     from hypercli.agent import AgentsMe
 
     agent, http = _hyper_agent()
-    http._session.get.return_value.raise_for_status = lambda: None
-    http._session.get.return_value.json.return_value = {
+    call = Mock(return_value={
         "user_id": "u-1", "orchestra_user_id": "u-1", "team_id": "t-1",
         "plan_id": "pro", "auth_type": "user",
         "capabilities": ["render"], "auth_capabilities": ["self:agents"],
         "has_active_subscription": True, "key_id": "k-1", "key_name": "primary",
         "tags": ["a"],
-    }
+    })
+    monkeypatch.setattr(agent._room_commands, "call", call)
     me = agent.agents_me()
     assert isinstance(me, AgentsMe)
     assert me.user_id == "u-1" and me.plan_id == "pro"
     assert me.auth_capabilities == ["self:agents"]
     assert me.has_active_subscription is True
-    assert http._session.get.call_args.args[0] == "https://api.hypercli.com/agents/me"
-    assert http._session.get.call_args.kwargs["headers"]["Authorization"] == \
-        "Bearer sk-hyper-test"
+    call.assert_called_once_with("me")
+    http._session.get.assert_not_called()
 
 
 def test_entitlement_instances_parses_envelope_and_rows():

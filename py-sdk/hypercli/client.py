@@ -156,6 +156,7 @@ class HyperCLI:
             agent_api_key=resolved_agent_api_key,
             dev=agent_dev,
             agents_api_base_url=resolved_agents_api_base,
+            room_commands=self.deployments._room_commands,
         )
 
     @property

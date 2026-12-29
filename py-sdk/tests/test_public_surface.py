@@ -76,6 +76,8 @@ EXPECTED_PUBLIC_SURFACE = frozenset(
         "DeploymentEvent",
         "DeploymentEventStreamError",
         "RoomAccessChangedEvent",
+        "RoomCatalogChangedEvent",
+        "RoomSnapshot",
         "RoomCreatedEvent",
         "RoomInvitationsChangedEvent",
         "RoomSessionTitleChangedEvent",

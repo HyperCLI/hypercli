@@ -3,7 +3,7 @@
 Rooms accept ``session/resume`` and ``session/set_config_option`` on the
 managed ``/ws/acp`` lane; their turns stay on the roomTurn path (backend
 d027afeeb refuses prompt/close/cancel for room children with -32602). These
-tests mock the wire and pin the composition: the room REST read that
+tests mock the wire and pin the composition: the Room command that
 resolves the bound leg, the lane's initialize/resume/set frames addressed
 by the child's platform session id, the full catalog the setters return —
 and that wire refusals surface honestly instead of a synthesized success.
@@ -149,7 +149,7 @@ def session_detail_row(native_config, agent_id=AGENT_A):
 
 
 def rest(monkeypatch, *, room_agents, setup="keep", detail=None):
-    """Route the room REST reads; returns the recorded requests.
+    """Route the Room commands and retained setup read.
 
     ``setup="keep"`` answers the retained-setup read with a stored setup;
     ``setup=None`` answers with no retained setup.
@@ -158,16 +158,19 @@ def rest(monkeypatch, *, room_agents, setup="keep", detail=None):
     if setup == "keep":
         setup = {"cwd": "/work", "mcpServers": []}
 
+    def command(self, op, **fields):
+        assert fields == {"sessionId": CHILD}
+        requests.append((op, CHILD))
+        return {"getRoomSession": room_view_row(room_agents), "getSession": detail}[op]
+
+    monkeypatch.setattr("hypercli.room_commands.RoomCommands.call", command)
+
     def send(self, request, **kwargs):
         requests.append(request)
-        if request.method == "GET" and request.url.path == f"/agents/sessions/{CHILD}/room":
-            return httpx.Response(200, json=room_view_row(room_agents), request=request)
         if request.method == "GET" and request.url.path == f"/agents/sessions/{CHILD}/setup":
             agent_id = dict(request.url.params)["agent_id"]
             return httpx.Response(200, json={"session_id": CHILD, "agent_id": agent_id,
                                             "setup": setup}, request=request)
-        if request.method == "GET" and request.url.path == f"/agents/sessions/{CHILD}":
-            return httpx.Response(200, json=detail, request=request)
         return httpx.Response(404, json={"detail": f"unrouted {request.method} {request.url.path}"},
                              request=request)
 
@@ -184,7 +187,7 @@ def sent(peer):
 
 
 def routes(requests):
-    return [(request.method, request.url.path) for request in requests]
+    return [request if isinstance(request, tuple) else (request.method, request.url.path) for request in requests]
 
 
 async def test_resume_room_session_composes_room_read_lane_and_retained_setup(monkeypatch):
@@ -200,7 +203,7 @@ async def test_resume_room_session_composes_room_read_lane_and_retained_setup(mo
     assert f"agent_id={AGENT_A}" in peer.paths[0]
     # The composition reads the room view to resolve the bound leg, then the
     # retained setup to resume with the stored cwd.
-    assert ("GET", f"/agents/sessions/{CHILD}/room") in routes(requests)
+    assert ("getRoomSession", CHILD) in routes(requests)
     assert ("GET", f"/agents/sessions/{CHILD}/setup") in routes(requests)
     entry = next(option for option in result["configOptions"] if option.get("category") == "model")
     assert entry["id"] == "model" and entry["currentValue"] == "old-model"
@@ -235,7 +238,7 @@ async def test_a_multi_agent_child_names_its_leg(monkeypatch):
         await api.resume_room_session(CHILD, agent_id=AGENT_B)
     assert f"agent_id={AGENT_B}" in peer.paths[0]
     setup_reads = [request for request in requests
-                   if request.url.path == f"/agents/sessions/{CHILD}/setup"]
+                   if isinstance(request, httpx.Request) and request.url.path == f"/agents/sessions/{CHILD}/setup"]
     assert dict(setup_reads[-1].url.params)["agent_id"] == AGENT_B
     assert [frame["method"] for frame in sent(peer)] == ["initialize", "session/resume"]
 
@@ -329,8 +332,7 @@ async def test_get_room_model_reads_native_config_from_the_session_detail(
     assert await make_api().get_room_model(CHILD) == expected
     # The same leg resolution as the lane: the room read picks the leg, the
     # session detail carries its native-confirmed catalog.
-    assert ("GET", f"/agents/sessions/{CHILD}/room") in routes(requests)
-    assert ("GET", f"/agents/sessions/{CHILD}") in routes(requests)
+    assert routes(requests) == [("getRoomSession", CHILD), ("getSession", CHILD)]
 
 
 @pytest.mark.parametrize("native_config", [
@@ -366,7 +368,7 @@ async def test_get_room_model_reads_the_named_leg_of_a_multi_agent_child(monkeyp
     assert await make_api().get_room_model(CHILD, agent_id=AGENT_B) == "leg-b-model"
 
 
-async def test_get_room_model_is_rest_only(monkeypatch):
+async def test_get_room_model_uses_no_native_lane(monkeypatch):
     rest(monkeypatch, room_agents=[bound_leg(AGENT_A)],
          detail=session_detail_row({"configOptions": [model_option(current="gpt-5")]}))
     # No lane is dialed for the native-confirmed read; a stray connection

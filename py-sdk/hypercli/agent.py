@@ -10,7 +10,8 @@ from math import isfinite
 from typing import Any, Dict, List
 from urllib.parse import quote, urlsplit
 
-from .config import get_agents_api_base_url, get_api_url, _normalize_agents_api_base
+from .config import get_agents_api_base_url, get_api_url, _normalize_agents_api_base, _default_agents_ws_url
+from .room_commands import RoomCommands
 from .agents import AgentSlot
 from .http import HTTPClient
 
@@ -362,7 +363,7 @@ class HyperAgentSubscription:
 class AgentsMe:
     """The agent product's view of the authenticated account.
 
-    ``GET {agents}/me``: identity, plan, capability projections and
+    Product ``me``: identity, plan, capability projections and
     key-derived auth capabilities for the current credential.
     """
 
@@ -1119,6 +1120,7 @@ class HyperAgent:
         agent_api_key: str = None,
         dev: bool = False,
         agents_api_base_url: str | None = None,
+        room_commands: RoomCommands | None = None,
     ):
         self._http = http
         self._api_key = agent_api_key or http.api_key
@@ -1127,6 +1129,8 @@ class HyperAgent:
             product_base = get_api_url()
         self._base_url = self._resolve_base_url(product_base, dev)
         self._control_base_url = self._resolve_control_base_url(product_base, agents_api_base_url, dev)
+        self._room_commands = room_commands or RoomCommands(
+            _default_agents_ws_url(self._control_base_url), self._api_key, getattr(http, "timeout", 30.0))
 
     @classmethod
     def _resolve_base_url(cls, product_api_base_url: str | None, dev: bool) -> str:
@@ -1258,8 +1262,8 @@ class HyperAgent:
         return [HyperAgentEntitlement.from_dict(item) for item in items or []]
 
     def agents_me(self) -> AgentsMe:
-        """The agent product's view of the authenticated account (``GET {agents}/me``)."""
-        return AgentsMe.from_dict(self._control_get("/me"))
+        """The agent product's view of the authenticated account."""
+        return AgentsMe.from_dict(self._room_commands.call("me"))
 
     def usage(self) -> HyperAgentUsageSummary:
         """Return the high-level 30-day usage summary for dashboard cards."""

@@ -60,11 +60,13 @@ def test_authenticated_room_participants(monkeypatch):
     api = HyperCLI(api_key="test", agents_api_base_url=base).deployments
     requests = []
 
-    def send(self, request, **kwargs):
-        requests.append(request)
-        return httpx.Response(200, json=roster) if len(requests) == 1 else httpx.Response(403, json={"detail": "denied"})
+    def send(op, **fields):
+        requests.append((op, fields))
+        if len(requests) == 1:
+            return roster
+        raise APIError(403, "denied")
 
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(api._room_commands, "call", send)
     with pytest.raises(ValueError):
         api.get_room_participants("..")
     assert not requests
@@ -75,14 +77,12 @@ def test_authenticated_room_participants(monkeypatch):
         api.get_room_participants(sid)
     assert e.value.status_code == 403
     assert len(requests) == 2
-    for request in requests:
-        assert request.method == "GET" and request.headers["Authorization"] == "Bearer test"
-        assert str(request.url) == f"{base}/sessions/{sid}/room/participants"
+    assert requests == [("getRoomParticipants", {"sessionId": sid})] * 2
     owner = roster["participants"][0]
     for invalid in [None, {}, {"roomUrl": "", "participants": []}, {"roomUrl": "room", "participants": None},
                     *[dict(roster, participants=[owner, dict(owner, **override)]) for override in
                       ({"kind": "other"}, {"role": "agent"}, {"handle": ""}, {"name": None}, {"id": 2})]]:
-        monkeypatch.setattr(api, "_get", MagicMock(return_value=invalid))
+        monkeypatch.setattr(api._room_commands, "call", MagicMock(return_value=invalid))
         with pytest.raises(ValueError):
             api.get_room_participants(sid)
 

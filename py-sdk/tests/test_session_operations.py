@@ -26,6 +26,17 @@ def api(monkeypatch):
         return reply
 
     monkeypatch.setattr(httpx.Client, "send", send)
+
+    def command(op, **ids):
+        calls.append((op, ids))
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if reply.status_code != 200:
+            raise APIError(reply.status_code, reply.json()["detail"])
+        return reply.json()
+
+    monkeypatch.setattr(client._room_commands, "call", command)
     return client, replies, calls
 
 
@@ -35,7 +46,7 @@ def test_contract(api):
     def check(method, path, result, run):
         replies.append(httpx.Response(200, json=result) if result is not None else httpx.Response(202))
         assert run() == result
-        assert calls == [(method, "https://gateway.invalid/agents" + path)]
+        assert calls == [(method, path if isinstance(path, dict) else "https://gateway.invalid/agents" + path)]
         calls.clear()
 
     check("POST", f"/sessions/{S}/messages/7/resubmit?agent_id={A}", F["queued"],
@@ -44,12 +55,14 @@ def test_contract(api):
           lambda: client.resubmit_session_message(S, 7))
     check("POST", f"/sessions/{S}/import", None, lambda: client.request_session_import(S))
     for events in [[], F["events"]]:
-        check("GET", f"/sessions/{S}/room/events", events, lambda: client.get_room_events(S))
+        check("getRoomEvents", {"sessionId": S}, events, lambda: client.get_room_events(S))
     for caps in F["capabilities"]:
         check("GET", f"/sessions/{S}/capabilities?agent_id={A}", caps,
               lambda: client.get_session_prompt_capabilities(S, A))
-    check("DELETE", f"/rooms/{R}", F["deleted"], lambda: client.delete_room(R))
+    check("deleteRoom", {"roomId": R}, F["deleted"], lambda: client.delete_room(R))
     for receipt in F["sessionDeleted"]:
+        if receipt["room_id"]:
+            check("deleteSession", {"sessionId": S}, receipt, lambda: client.delete_room_session(S))
         check("DELETE", f"/sessions/{S}", receipt, lambda: client.delete_session(S))
         for patch in (dict(id=R), dict(room_id=S), dict(status="live"), dict(extra=1)):
             replies.append(httpx.Response(200, json={**receipt, **patch}))

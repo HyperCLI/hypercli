@@ -364,6 +364,45 @@ The public `canonical_soul(meta)` helper reads stored canonical SOUL, not the
 selected persona's effective SOUL. An explicit `meta.soul` (including an empty
 or null value) takes precedence over legacy `meta.ui.soul`.
 
+## Rooms
+
+`client.deployments` uses authenticated product WebSocket commands for Room
+JSON operations. `client.agent.agents_me()` shares that connection. Sync calls
+are serialized; use `await asyncio.to_thread(api.list_rooms)` in async code.
+`api.close_room_commands()` releases the connection when finished. An older
+server without `roomCommands:1` fails negotiation. Binary uploads stay on HTTP.
+
+Select the child-specific API explicitly. Use `get_room_session` for the Room
+record, `get_room_session_detail` for session metadata, `get_room_messages`
+for history, `rename_room_session`, `delete_room_session`, and the
+`get_room_session_goal` / `set_room_session_goal` and
+`get_room_session_budgets` / `update_room_session_budgets` pairs. Grant
+methods take `"rooms"` for parents, `"room_sessions"` for children, and
+`"sessions"` for standalone sessions. After `set_room_permission` returns
+503, read back `get_room_session_detail` before acting again.
+
+```python
+from uuid import uuid4
+
+api = client.deployments
+message_id = str(uuid4())
+receipt = api.create_room_message(child_id, text, message_id=message_id)
+```
+
+Save the UUID and original inputs before sending. A missing receipt leaves the
+outcome unknown. Retry only by explicit action with identical inputs and UUID.
+Success confirms commit; runtime delivery is separate.
+
+`await api.subscribe_room_session(child_id, receive, refresh_event=refresh)`
+delivers ordered `RoomSnapshot` values. Replace the displayed state on each
+snapshot and clear it on `None` (access lost). Pass an `asyncio.Event` and
+call `refresh.set()` on focus or manual refresh to recover missed publications.
+The observer reconciles child history and evidence on registration and gaps;
+history and detail reads have normal read-receipt effects. Roster changes
+populate `detail` and `participants`. On `RoomCatalogChangedEvent` from
+`api.subscribe`, reload the visible catalog. Use `subscribe_session` for
+ordinary DM observation.
+
 ## Platform session metadata
 
 ```python

@@ -33,7 +33,7 @@ from typing import (
     get_args,
 )
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from pydantic import TypeAdapter
@@ -52,6 +52,7 @@ from .file_limits import (
 from .personas import PersonaResolution, _persona_resolution_from_data
 from .room_prompt import _check_room_settings, _text as _room_text
 from .room_access import RoomAccessRoster
+from .room_commands import RoomCommands
 from .runners import Runner
 from .room_invitations import (
     RoomInvitation, RoomInvitationList, RoomInvitationSessionGrant, invitation_list, invitation_receipt, invitation_uuid,
@@ -70,6 +71,7 @@ from .sessions import (
     SessionRecord,
     SessionSetup,
     SessionMessagePage,
+    SessionMessage,
     SessionMessageEvent,
     SessionReactionError,
     SessionReactionOperation,
@@ -1802,7 +1804,7 @@ class RoomCreatedEvent:
 
 @dataclass(frozen=True)
 class RoomInvitationsChangedEvent:
-    """Payload-free hint to refresh room invitations over REST."""
+    """Payload-free hint to refresh Room invitations."""
 
     type: Literal["roomInvitationsChanged"] = "roomInvitationsChanged"
 
@@ -1813,7 +1815,7 @@ class RoomInvitationsChangedEvent:
 
 @dataclass(frozen=True)
 class RoomAccessChangedEvent:
-    """Payload-free hint to refresh room access over REST."""
+    """Payload-free hint to refresh Room access."""
 
     type: Literal["roomAccessChanged"] = "roomAccessChanged"
 
@@ -1823,8 +1825,30 @@ class RoomAccessChangedEvent:
 
 
 @dataclass(frozen=True)
+class RoomCatalogChangedEvent:
+    """Refresh the visible catalog without inferring which Room changed."""
+
+    type: Literal["roomCatalogChanged"] = "roomCatalogChanged"
+
+    @property
+    def agent_id(self) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class RoomSnapshot:
+    """Ordered durable rows for one child. Treat the contained DTOs as read-only."""
+
+    session_id: str
+    messages: tuple[SessionMessage, ...]
+    events: tuple[RoomEvent, ...]
+    detail: SessionRecord | None
+    participants: RoomParticipants | None
+
+
+@dataclass(frozen=True)
 class RoomSessionTitleChangedEvent:
-    """Committed child-title fill; refresh the exact child catalog over REST."""
+    """Committed child-title fill; refresh the exact child catalog."""
 
     type: Literal["roomSessionTitleChanged"] = "roomSessionTitleChanged"
     room_id: str = ""
@@ -2372,6 +2396,8 @@ def _deployment_event_frame(frame: Any):
         return RoomInvitationsChangedEvent() if len(frame) == 1 else None
     if frame_type == "roomAccessChanged":
         return RoomAccessChangedEvent() if len(frame) == 1 else None
+    if frame_type == "roomCatalogChanged":
+        return RoomCatalogChangedEvent() if len(frame) == 1 else None
     if frame_type == "roomSessionTitleChanged":
         room_id, session_id = frame.get("room_id"), frame.get("session_id")
         if (len(frame) != 3 or not isinstance(room_id, str) or not room_id
@@ -2672,6 +2698,11 @@ class Deployments:
             if agents_ws_url
             else _default_agents_ws_url(self._api_base)
         )
+        self._room_commands = RoomCommands(self._agents_ws_url, self._api_key, self._timeout)
+
+    def close_room_commands(self) -> None:
+        """Release the shared command connection. The next explicit call opens a new one."""
+        self._room_commands.close()
 
     def _hydrate_agent(self, data: dict) -> Agent:
         # One flat Agent for every runtime: capability gates at call time
@@ -3610,7 +3641,7 @@ class Deployments:
     async def subscribe(
         self,
         handler: Callable[[DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
-                           | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation], Any],
+                           | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation], Any],
         *,
         stop_event: asyncio.Event | None = None,
         on_ready: Callable[[], Any] | None = None,
@@ -3746,7 +3777,7 @@ class Deployments:
             return None
 
         def on_event(event: DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
-                     | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation) -> None:
+                     | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation) -> None:
             if event.agent_id == agent_id:
                 wake.set()
 
@@ -4513,7 +4544,8 @@ class Deployments:
 
     def get_room_participants(self, session_id: str) -> RoomParticipants:
         """Current child roster, with the Backend's handles and Room address."""
-        return RoomParticipants.from_dict(self._get(f"/sessions/{_context_session_id(session_id)}/room/participants"))
+        return RoomParticipants.from_dict(self._room_commands.call(
+            "getRoomParticipants", sessionId=_context_session_id(session_id)))
 
     def get_session_persona(self, session_id: str) -> PersonaResolution:
         """Resolve the authenticated session participant's current USER and effective SOUL."""
@@ -4570,6 +4602,15 @@ class Deployments:
             return _revision(wire, session_id, artifact_id, body["rev"], evidence=True)
         raise APIError(status, "Artifact resolution failed")
 
+    def get_room_messages(self, session_id: str, *, cursor: str | None = None, limit: int = 20) -> SessionMessagePage:
+        """Read one canonical child history page over product WS."""
+        sid = _operation_id(session_id)
+        query = {"limit": limit, **({"cursor": cursor} if cursor is not None else {})}
+        page = SessionMessagePage.from_dict(self._room_commands.call("getMessages", sessionId=sid, query=query))
+        if any(row.session_id != sid for row in page.items):
+            raise ValueError("Room message page belongs to another session")
+        return page
+
     def get_session_messages(self, session_id: str, *, cursor: str | None = None, limit: int = 20) -> SessionMessagePage:
         """Canonical history, newest first. Feed next_cursor back unchanged for older rows.
 
@@ -4589,6 +4630,30 @@ class Deployments:
         """Observe one DM with its session credential or an explicit API key or JWT."""
         credential = self._api_key if login_token is None else login_token
         return await SubagentObserver.connect(self._agents_ws_url, session_id, login_token=credential)
+
+    async def subscribe_room_session(
+        self, session_id: str, handler: Callable[[RoomSnapshot | None], Any], *,
+        refresh_event: asyncio.Event | None = None, stop_event: asyncio.Event | None = None,
+        on_ready: Callable[[], Any] | None = None,
+        on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+        on_goal: Callable[[SessionGoal], Any] | None = None,
+        on_room_recent_activity: Callable[[dict[str, Any] | None], Any] | None = None,
+        on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
+        on_typing_channel: Callable[[Callable[[bool], Awaitable[None]] | None], Any] | None = None,
+    ) -> None:
+        """Observe one Room child. Replace state on each snapshot; clear it on None.
+
+        Set refresh_event on focus or manual refresh. History reconciliation
+        has normal read-cursor effects. DM observation uses subscribe_session.
+        """
+        from .session_subscription import RoomSync, subscribe_session
+        sid = _context_session_id(session_id)
+        sync = RoomSync(self, sid, handler, refresh_event)
+        await subscribe_session(self._agents_ws_url, self._api_key, sid, None, room_sync=sync,
+                                stop_event=stop_event, on_ready=on_ready,
+                                on_room_activity=on_room_activity, on_typing_channel=on_typing_channel,
+                                on_goal=on_goal, on_room_recent_activity=on_room_recent_activity,
+                                on_room_permission=on_room_permission)
 
     async def subscribe_session(
         self, session_id: str, handler: Callable[[SessionMessageEvent], Any], *,
@@ -4620,19 +4685,39 @@ class Deployments:
                                 on_goal=on_goal, on_room_recent_activity=on_room_recent_activity,
                                 on_room_permission=on_room_permission)
 
+    def get_room_session_goal(self, session_id: str) -> SessionGoal:
+        return SessionGoal.from_dict(self._room_commands.call("getSessionGoal", sessionId=session_id))
+
     def get_session_goal(self, session_id: str) -> SessionGoal:
         """Read on selection and on each subscription acknowledgement."""
         return SessionGoal.from_dict(self._get(f"/sessions/{quote(session_id, safe='')}/goal"))
 
-    def set_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
-                         *, active: bool | None = None, expected: SessionGoal | None = None) -> SessionGoal:
-        """Pass the last read state as expected for conditional pause, resume or clear."""
+    @staticmethod
+    def _goal_body(session_id, goal, active, expected):
         body = {"goal": goal, "goal_active": goal is not None if active is None else active}
         if expected is not None:
             if expected.session_id != session_id:
                 raise ValueError("Goal belongs to another conversation")
             body["expected"] = {"goal": expected.goal, "goal_active": expected.goal_active}
+        return body
+
+    def set_room_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
+                              *, active: bool | None = None, expected: SessionGoal | None = None) -> SessionGoal:
+        return SessionGoal.from_dict(self._room_commands.call(
+            "setSessionGoal", sessionId=session_id, body=self._goal_body(session_id, goal, active, expected)))
+
+    def set_session_goal(self, session_id: str, goal: str | dict[str, Any] | None,
+                         *, active: bool | None = None, expected: SessionGoal | None = None) -> SessionGoal:
+        """Pass the last read state as expected for conditional pause, resume or clear."""
+        body = self._goal_body(session_id, goal, active, expected)
         return SessionGoal.from_dict(self._put(f"/sessions/{quote(session_id, safe='')}/goal", body))
+
+    def get_room_session_detail(self, session_id: str) -> SessionRecord:
+        return SessionRecord.from_dict(self._room_commands.call("getSession", sessionId=session_id))
+
+    def rename_room_session(self, session_id: str, title: str | None) -> SessionRecord:
+        return SessionRecord.from_dict(self._room_commands.call(
+            "renameSession", sessionId=session_id, body={"title": title}))
 
     def get_session(self, platform_session_id: str) -> SessionRecord:
         """Read stored metadata by platform session ID, never a runtime/leg ID.
@@ -4682,27 +4767,34 @@ class Deployments:
     def list_room_participants(self, room_id: str) -> RoomAccessRoster:
         """List current parent membership as a Room owner or admin."""
         rid = _context_session_id(room_id)
-        return RoomAccessRoster.from_wire(self._get(f"/rooms/{rid}/participants"), room_id=rid)
+        return RoomAccessRoster.from_wire(self._room_commands.call("listRoomParticipants", roomId=rid), room_id=rid)
 
     def list_room_session_participants(self, session_id: str) -> RoomAccessRoster:
         """List current access to one conversation, including observation-only grants."""
         sid = _context_session_id(session_id)
-        return RoomAccessRoster.from_wire(self._get(f"/sessions/{sid}/room/participant-access"), session_id=sid)
+        return RoomAccessRoster.from_wire(self._room_commands.call(
+            "listRoomSessionParticipants", sessionId=sid), session_id=sid)
 
-    def list_grants(self, resource: Literal["rooms", "sessions"], resource_id: str, cursor: str | None = None) -> list[GrantPeriod]:
-        if resource not in ("rooms", "sessions"):
+    def list_grants(self, resource: Literal["rooms", "room_sessions", "sessions"], resource_id: str,
+                    cursor: str | None = None) -> list[GrantPeriod]:
+        query = {"cursor": cursor} if cursor else {}
+        if resource == "rooms":
+            return self._room_commands.call("listRoomGrants", roomId=resource_id, query=query)
+        if resource == "room_sessions":
+            return self._room_commands.call("listSessionGrants", sessionId=resource_id, query=query)
+        if resource != "sessions":
             raise ValueError("Unknown grant resource")
-        return self._get(f"/{resource}/{quote(resource_id, safe='')}/grants", params={"cursor": cursor} if cursor else {})
+        return self._get(f"/sessions/{quote(resource_id, safe='')}/grants", params=query)
 
-    def issue_member(self, resource: Literal["rooms", "sessions"], resource_id: str, grant_id: str,
+    def issue_member(self, resource: Literal["rooms", "room_sessions", "sessions"], resource_id: str, grant_id: str,
                      *, subject_type: Literal["user", "agent"], subject_id: str,
                      member_grant_id: str | None = None,
                      role: Literal["member", "admin"] | None = None) -> GrantPeriod:
         """Reuse grant_id on retry. Pass the current Room grant ID for role changes and child
         access. The returned member_grant_id can refer to the original admission.
         """
-        if resource not in ("rooms", "sessions"):
-            raise ValueError("Expected rooms or sessions")
+        if resource not in ("rooms", "room_sessions", "sessions"):
+            raise ValueError("Unknown grant resource")
         if role not in (None, "member", "admin"):
             raise ValueError("Grant role must be member or admin")
         if resource == "rooms" and subject_type == "user":
@@ -4712,14 +4804,23 @@ class Deployments:
                 raise ValueError("Room role changes require the current member grant ID")
         elif role == "admin":
             raise ValueError("A room admin appointment requires a human room member")
-        return self._post(f"/{resource}/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}",
-                          json={"subject_type": subject_type, "subject_id": subject_id,
-                                "member_grant_id": member_grant_id, **({"role": role} if role else {})})
+        body = {"subject_type": subject_type, "subject_id": subject_id,
+                "member_grant_id": member_grant_id, **({"role": role} if role else {})}
+        if resource == "rooms":
+            return self._room_commands.call("issueRoomMember", roomId=resource_id, grantId=grant_id, body=body)
+        if resource == "room_sessions":
+            return self._room_commands.call("issueSessionMember", sessionId=resource_id, grantId=grant_id, body=body)
+        return self._post(f"/sessions/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}", json=body)
 
-    def revoke_member(self, resource: Literal["rooms", "sessions"], resource_id: str, grant_id: str) -> GrantPeriod:
-        if resource not in ("rooms", "sessions"):
-            raise ValueError("Expected rooms or sessions")
-        return self._post(f"/{resource}/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}/revoke")
+    def revoke_member(self, resource: Literal["rooms", "room_sessions", "sessions"], resource_id: str,
+                      grant_id: str) -> GrantPeriod:
+        if resource == "rooms":
+            return self._room_commands.call("revokeRoomMember", roomId=resource_id, grantId=grant_id)
+        if resource == "room_sessions":
+            return self._room_commands.call("revokeSessionMember", sessionId=resource_id, grantId=grant_id)
+        if resource != "sessions":
+            raise ValueError("Unknown grant resource")
+        return self._post(f"/sessions/{quote(resource_id, safe='')}/grants/{quote(grant_id, safe='')}/revoke")
 
     def create_room(
         self,
@@ -4739,7 +4840,7 @@ class Deployments:
         ``agents`` are agent UUID strings the authenticated owner is authorized
         to use; the backend validates the roster, brief, and both policy knobs.
         The receipt reports configured parent limits (None when omitted). If
-        ``session_id`` is not None, ``get_session_budgets(session_id)`` reports
+        ``session_id`` is not None, ``get_room_session_budgets(session_id)`` reports
         effective limits: session override, then parent, then platform default.
         Supply ``prompt`` for exact parent Markdown instead of purpose/style/rules.
         """
@@ -4751,10 +4852,19 @@ class Deployments:
             body.setdefault("purpose", "")
             body.setdefault("style", "")
             body.setdefault("rules", [])
-        return cast(RoomCreated, _room_brief_from_wire(self._post("/rooms", json=body)))
+        return cast(RoomCreated, _room_brief_from_wire(self._room_commands.call("createRoom", body=body)))
 
     def get_room(self, room_id: str) -> RoomParent:
-        return cast(RoomParent, _room_brief_from_wire(self._get(f"/rooms/{quote(room_id, safe='')}")))
+        return cast(RoomParent, _room_brief_from_wire(self._room_commands.call("getRoom", roomId=room_id)))
+
+    def get_room_session_budgets(self, session_id: str) -> SessionBudgets:
+        return self._room_commands.call("getSessionBudgets", sessionId=session_id)
+
+    def update_room_session_budgets(self, session_id: str, *, agent_turn_limit: int | None | object = _UNSET,
+                                    token_limit: int | None | object = _UNSET) -> SessionBudgets:
+        fields = {"agent_turn_limit": agent_turn_limit, "token_limit": token_limit}
+        return self._room_commands.call("updateSessionBudgets", sessionId=session_id,
+                                        body={k: v for k, v in fields.items() if v is not _UNSET})
 
     def get_session_budgets(self, session_id: str) -> SessionBudgets:
         return self._get(f"/sessions/{quote(session_id, safe='')}/budgets")
@@ -4765,11 +4875,11 @@ class Deployments:
             {"agent_turn_limit":agent_turn_limit,"token_limit":token_limit}.items() if v is not _UNSET})
 
     def list_rooms(self, cursor: str | None = None) -> RoomPage:
-        page = self._get("/rooms", params={"cursor": cursor} if cursor else {})
+        page = self._room_commands.call("listRooms", query={"cursor": cursor} if cursor else {})
         return {**page, "items": [cast(RoomParent, _room_brief_from_wire(row)) for row in page["items"]]}
 
     def list_room_sessions(self, room_id: str, cursor: str | None = None) -> ChildPage:
-        return self._get(f"/rooms/{quote(room_id, safe='')}/sessions", params={"cursor": cursor} if cursor else {})
+        return self._room_commands.call("listRoomSessions", roomId=room_id, query={"cursor": cursor} if cursor else {})
 
     def create_room_session(self, room_id: str, agents: Sequence[str], *, title: str | None = None,
                             purpose: str = cast(str, _UNSET), style: str = cast(str, _UNSET),
@@ -4779,10 +4889,10 @@ class Deployments:
         extra = {"firstMessage": first_message} if first_message is not None else {}
         body = _room_settings(agents=list(agents), title=title, purpose=purpose, style=style,
                               rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit, **extra)
-        return self._post(f"/rooms/{quote(room_id, safe='')}/sessions", json=body)
+        return self._room_commands.call("createRoomSession", roomId=room_id, body=body)
 
     def get_room_session(self, session_id: str) -> RoomRecord:
-        return RoomRecord.from_dict(self._get(f"/sessions/{quote(session_id, safe='')}/room"))
+        return RoomRecord.from_dict(self._room_commands.call("getRoomSession", sessionId=session_id))
 
     def _resolve_room_child_agent(self, room_session_id: str, agent_id: str | None) -> str:
         """Pick the bound agent leg of a room child that owns the managed lane.
@@ -4807,7 +4917,7 @@ class Deployments:
         """Resume a room child's session to hydrate its live config catalog.
 
         Composes the existing primitives: resolve the child's bound agent leg
-        over the room REST read, connect the managed lane with
+        over the Room command connection, connect the managed lane with
         :meth:`acp_connect`, and resume the child's platform session id —
         the model selector's connect+resume. Returns the native
         ``session/resume`` response, whose ``configOptions`` is the live
@@ -4846,7 +4956,7 @@ class Deployments:
     async def get_room_model(self, room_session_id: str, *, agent_id: str | None = None) -> str | None:
         """Get the current native-confirmed model for a room child (from native_config).
 
-        Reads the session detail over REST — the platform's record of what
+        Reads the session detail over product WS — the platform's record of what
         the native runtime has confirmed — and returns the model option's
         current value for the child's bound leg. ``None`` means no native
         model confirmation exists yet (no binding, no catalog, or no model
@@ -4856,7 +4966,7 @@ class Deployments:
         (the same loud failure as the ts SDK's nativeConfigFromWire).
         """
         leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
-        record = await asyncio.to_thread(self.get_session, room_session_id)
+        record = await asyncio.to_thread(self.get_room_session_detail, room_session_id)
         for participant in record.participants:
             if participant.get("kind") != "agent" or participant.get("participant_id") != leg:
                 continue
@@ -4898,7 +5008,7 @@ class Deployments:
         """
         body = _room_settings(patch=True, prompt=prompt, title=title, purpose=purpose, style=style,
                               rules=rules, token_limit=token_limit, agent_turn_limit=agent_turn_limit, status=status)
-        row = self._patch(f"/rooms/{quote(room_id, safe='')}", json=body)
+        row = self._room_commands.call("updateRoom", roomId=room_id, body=body)
         return cast(RoomParent, _room_brief_from_wire(row))
 
     def delete_room(self, room_id: str) -> RoomParent:
@@ -4910,7 +5020,7 @@ class Deployments:
         """
         room_id = _operation_id(room_id)
         row = TypeAdapter(RoomParent).validate_python(
-            self._session_operation("DELETE", f"/rooms/{quote(room_id, safe='')}"), strict=True)
+            self._room_commands.call("deleteRoom", roomId=room_id), strict=True)
         if (row["id"] != room_id or row["status"] != "deleted" or row.get("viewer_role", "owner") != "owner"
                 or not row["created_at"].strip() or any(limit is not None and limit < 0 for limit in
                                                        (row["token_limit"], row["agent_turn_limit"]))):
@@ -4929,45 +5039,72 @@ class Deployments:
         ``attachment_ids`` reference room attachments; neither is sent unless
         non-empty.
         """
-        payload: dict[str, Any] = {"body": body}
-        if message_id is not None:
-            payload["message_id"] = message_id
+        if message_id is None:
+            message_id = str(uuid4())
+        if not isinstance(message_id, str) or not _SESSION_UUID.fullmatch(message_id):
+            raise ValueError("Expected a message UUID")
+        payload: dict[str, Any] = {"body": body, "message_id": message_id}
         if reply_to is not None:
             payload["reply_to"] = reply_to
         if mentions:
             payload["mentions"] = [str(agent) for agent in mentions]
         if attachment_ids:
             payload["attachment_ids"] = [str(attachment) for attachment in attachment_ids]
-        receipt = self._post(f"/sessions/{quote(session_id, safe='')}/room/messages", json=payload)
+        try:
+            receipt = self._room_commands.call("createRoomMessage", sessionId=session_id, body=payload)
+        except APIError as exc:
+            if exc.status_code >= 500 or exc.status_code < 400:
+                # Preserve status and detail while making an explicit retry possible.
+                exc.method = f"createRoomMessage {message_id}"
+            raise
+        except ConnectionError as exc:
+            raise ConnectionError(f"Outcome unknown for Room message {message_id}") from exc
         try:
             message = RoomMessage.from_dict(receipt)
             if (not message.message_id.strip()
                     or (message.session_id != session_id and UUID(message.session_id) != UUID(session_id))
-                    or (message_id is not None and UUID(message.message_id) != UUID(message_id))):
+                    or UUID(message.message_id) != UUID(message_id)):
                 raise ValueError("Receipt identity mismatch")
         except ValueError as exc:
-            raise ValueError("Outcome unknown: invalid room message receipt") from exc
+            raise ValueError(f"Outcome unknown: invalid room message receipt for {message_id}") from exc
         return message
 
     def add_room_reaction(self, session_id: str, message_id: str, emoji: str) -> RoomReaction:
-        """Add the caller's reaction (product REST; never an ACP command).
+        """Add the caller's reaction over product WS.
 
         The reply carries the message's refreshed session-style reaction
         metadata snapshot.
         """
-        receipt = self._post(
-            f"/sessions/{quote(session_id, safe='')}/room/messages/{quote(message_id, safe='')}/reactions",
-            json={"emoji": emoji},
-        )
-        return RoomReaction.from_dict(receipt)
+        receipt = self._room_commands.call("addRoomReaction", sessionId=session_id, messageId=message_id,
+                                           body={"emoji": emoji})
+        return self._reaction_receipt(receipt, message_id)
 
     def remove_room_reaction(self, session_id: str, message_id: str, emoji: str) -> RoomReaction:
-        """Remove the caller's reaction (product REST; never an ACP command)."""
-        receipt = self._delete(
-            f"/sessions/{quote(session_id, safe='')}/room/messages/{quote(message_id, safe='')}/reactions"
-            f"?emoji={quote(emoji, safe='')}"
-        )
-        return RoomReaction.from_dict(receipt)
+        """Remove the caller's reaction over product WS."""
+        receipt = self._room_commands.call("removeRoomReaction", sessionId=session_id, messageId=message_id,
+                                           query={"emoji": emoji})
+        return self._reaction_receipt(receipt, message_id)
+
+    @staticmethod
+    def _reaction_receipt(receipt, message_id):
+        reaction = RoomReaction.from_dict(receipt)
+        if reaction.message_id != message_id:
+            raise ValueError("Invalid Room reaction message identity")
+        return reaction
+
+    def enroll_room_member(self, room_id: str, *, email: str | None = None,
+                           user_id: str | None = None) -> dict[str, Any]:
+        """Look up an existing effective membership. Does not grant access."""
+        rid = invitation_uuid(room_id)
+        if (email is None) == (user_id is None):
+            raise ValueError("Provide exactly one of email or user_id")
+        body = {"email": email.strip()} if email is not None else {"user_id": invitation_uuid(user_id)}
+        row = self._room_commands.call("enrollRoomMember", roomId=rid, body=body)
+        if (row.get("room_id") != rid or type(row.get("email_sent")) is not bool
+                or (user_id is not None and row.get("subject_id") != body["user_id"])):
+            raise ValueError("Invalid Room membership receipt")
+        return {"room_id": rid, "subject_id": invitation_uuid(row.get("subject_id")),
+                "member_grant_id": invitation_uuid(row.get("member_grant_id")), "email_sent": row["email_sent"]}
 
     def invite_room_member(self, room_id: str, *, email: str | None = None, user_id: str | None = None,
                            session_ids: Sequence[str] = ()) -> RoomInvitation:
@@ -4984,41 +5121,42 @@ class Deployments:
         if len(set(selected)) != len(selected):
             raise ValueError("Duplicate room invitation session")
         body = {**target, "session_ids": selected}
-        return invitation_receipt(self._post(f"/rooms/{room_id}/invitations", json=body),
+        return invitation_receipt(self._room_commands.call("inviteRoomMember", roomId=room_id, body=body),
                                   room_id=room_id, status="pending", selected=selected)
 
     def list_room_invitations(self, room_id: str) -> RoomInvitationList:
         room_id = invitation_uuid(room_id)
-        return invitation_list(self._get(f"/rooms/{room_id}/invitations"), room_id)
+        return invitation_list(self._room_commands.call("listRoomInvitations", roomId=room_id), room_id)
 
     def list_my_room_invitations(self) -> RoomInvitationList:
-        return invitation_list(self._get("/room-invitations"))
+        return invitation_list(self._room_commands.call("listMyRoomInvitations"))
 
     def get_room_invitation(self, invitation_id: str) -> RoomInvitation:
         invitation_id = invitation_uuid(invitation_id)
-        return invitation_receipt(self._get(f"/room-invitations/{invitation_id}"), invitation_id=invitation_id)
+        return invitation_receipt(self._room_commands.call("getRoomInvitation", invitationId=invitation_id),
+                                  invitation_id=invitation_id)
 
     def accept_room_invitation(self, invitation_id: str) -> RoomInvitation:
         """Explicitly accept as the invited account: its login, or its own non-runtime
         key with ``agents:*`` or ``*:*`` access."""
         invitation_id = invitation_uuid(invitation_id)
-        return invitation_receipt(self._post(f"/room-invitations/{invitation_id}/accept"),
+        return invitation_receipt(self._room_commands.call("acceptRoomInvitation", invitationId=invitation_id),
                                   invitation_id=invitation_id, status="accepted")
 
     def decline_room_invitation(self, invitation_id: str) -> RoomInvitation:
         """Explicitly decline as the invited account; the same caller rule as accept."""
         invitation_id = invitation_uuid(invitation_id)
-        return invitation_receipt(self._post(f"/room-invitations/{invitation_id}/decline"),
+        return invitation_receipt(self._room_commands.call("declineRoomInvitation", invitationId=invitation_id),
                                   invitation_id=invitation_id, status="declined")
 
     def cancel_room_invitation(self, room_id: str, invitation_id: str) -> RoomInvitation:
         room_id, invitation_id = invitation_uuid(room_id), invitation_uuid(invitation_id)
-        return invitation_receipt(self._post(f"/rooms/{room_id}/invitations/{invitation_id}/cancel"),
+        return invitation_receipt(self._room_commands.call("cancelRoomInvitation", roomId=room_id, invitationId=invitation_id),
                                   room_id=room_id, invitation_id=invitation_id, status="cancelled")
 
     def resend_room_invitation(self, room_id: str, invitation_id: str) -> RoomInvitation:
         room_id, invitation_id = invitation_uuid(room_id), invitation_uuid(invitation_id)
-        return invitation_receipt(self._post(f"/rooms/{room_id}/invitations/{invitation_id}/resend"),
+        return invitation_receipt(self._room_commands.call("resendRoomInvitation", roomId=room_id, invitationId=invitation_id),
                                   room_id=room_id, invitation_id=invitation_id, status="pending")
 
     def add_room_agent(self, session_id: str, agent_id: str) -> RoomAgentReceipt:
@@ -5027,7 +5165,7 @@ class Deployments:
         if not isinstance(agent_id, str) or not _SESSION_UUID.fullmatch(agent_id):
             raise ValueError("Invalid agent UUID")
         agent_id = str(UUID(agent_id))
-        row = self._post(f"/sessions/{session_id}/room/agents", json={"agent_id": agent_id})
+        row = self._room_commands.call("addRoomAgent", sessionId=session_id, body={"agent_id": agent_id})
         if (not isinstance(row, dict) or row.get("session_id") != session_id or row.get("agent_id") != agent_id
                 or any(not isinstance(row.get(key), str) or not _SESSION_UUID.fullmatch(row[key])
                        for key in ("member_grant_id", "grant_id"))):
@@ -5040,7 +5178,7 @@ class Deployments:
             if not member_grant_id.strip():
                 raise ValueError("Expected a member grant ID")
             payload["member_grant_id"] = member_grant_id
-        row = self._post(f"/sessions/{quote(session_id, safe='')}/room/participants", json=payload)
+        row = self._room_commands.call("addRoomParticipant", sessionId=session_id, body=payload)
         if isinstance(row, dict) and row.get("has_access") is False:
             def identity(value: str) -> str:
                 return str(UUID(value)) if _SESSION_UUID.fullmatch(value) else value
@@ -5154,10 +5292,18 @@ class Deployments:
             raise ValueError("Invalid resubmit receipt")
         return row
 
+    def delete_room_session(self, session_id: str) -> SessionDeleted:
+        sid = _context_session_id(session_id)
+        return self._deleted_session(sid, self._room_commands.call("deleteSession", sessionId=sid))
+
     def delete_session(self, session_id: str) -> SessionDeleted:
         """Delete one platform conversation, leaving its parent and siblings intact."""
         sid = _context_session_id(session_id)
         data = self._session_operation("DELETE", f"/sessions/{sid}")
+        return self._deleted_session(sid, data)
+
+    @staticmethod
+    def _deleted_session(sid, data) -> SessionDeleted:
         row = TypeAdapter(SessionDeleted).validate_python(data, strict=True)
         room = row["room_id"]
         if (len(data) != 4 or row["id"] != sid or room == sid
@@ -5178,7 +5324,11 @@ class Deployments:
 
     def get_room_events(self, session_id: str) -> list[RoomEvent]:
         """Read the selected child session's ordered room evidence."""
-        data = self._session_operation("GET", f"/sessions/{quote(_operation_id(session_id), safe='')}/room/events")
+        data = self._room_commands.call("getRoomEvents", sessionId=_operation_id(session_id))
+        return self._room_events(data)
+
+    @staticmethod
+    def _room_events(data) -> list[RoomEvent]:
         events = TypeAdapter(list[RoomEvent]).validate_python(data, strict=True)
         if any(event["seq"] < 1 or not event["created_at"].strip() for event in events):
             raise ValueError("Invalid room event")
@@ -5212,11 +5362,14 @@ class Deployments:
         self, platform_session_id: str, *, agent_id: str, native_session_id: str,
         grant_id: str, expected_revision: int, mode: str,
     ) -> SessionRecord:
-        """Change one owned Room agent using the current participant binding and revision."""
+        """Change one owned Room agent using its current binding and revision.
+
+        A 503 may follow persistence. Read get_room_session_detail before acting again.
+        """
         if mode not in ("ask", "auto", "none"):
             raise ValueError("mode must be one of ask, auto, none")
         return SessionRecord.from_dict(
-            self._patch(f"/sessions/{quote(platform_session_id, safe='')}", json={
+            self._room_commands.call("setRoomPermission", sessionId=platform_session_id, body={
                 "agent_id": agent_id, "native_session_id": native_session_id,
                 "grant_id": grant_id, "expected_revision": expected_revision, "mode": mode,
             })

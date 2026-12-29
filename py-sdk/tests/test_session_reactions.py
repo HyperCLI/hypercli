@@ -1,4 +1,4 @@
-"""Session reaction metadata, product event frames and room REST surface.
+"""Session reaction metadata, product event frames and Room commands.
 
 Mirrors ts-sdk tests/session-reactions.test.ts and the room reactions /
 attachments / mentions suites of tests/rooms.test.ts, plus the deployment
@@ -19,6 +19,7 @@ from hypercli.agents import (
     RoomCreatedEvent,
     RoomInvitationsChangedEvent,
     RoomAccessChangedEvent,
+    RoomCatalogChangedEvent,
     RoomSessionTitleChangedEvent,
     RunnerPresenceEvent,
 )
@@ -257,7 +258,7 @@ def test_display_derenders_reaction_keys():
 
 
 # ---------------------------------------------------------------------------
-# Room REST: reactions, mentions, attachments, members, window and search
+# Session reactions
 def test_applies_confirmed_operations_without_folding_counts():
     rows = [SessionMessage.from_dict(MESSAGE_ROW)]
     event = parse_session_reaction_operation(REACTION_EVENT)
@@ -414,13 +415,15 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
         {"type": "roomSessionTitleChanged", "room_id": "room-1", "session_id": "session-1", "title": "excluded"},
         {"type": "roomSessionTitleChanged", "room_id": "room-1"},
         title_tick,
+        {"type": "roomCatalogChanged", "session_id": "unexpected"},
+        {"type": "roomCatalogChanged"},
     ]
     events = await run_event_stream(frames)
     by_type = [getattr(event, "type", None) for event in events]
     assert by_type == [
         "deployment.transition", "runner.presence", "roomCreated",
         "addReaction", "removeReaction", "roomReaction", "roomInvitationsChanged", "roomAccessChanged",
-        "roomSessionTitleChanged",
+        "roomSessionTitleChanged", "roomCatalogChanged",
     ]
     assert isinstance(events[1], RunnerPresenceEvent) and events[1].runner_id == "runner-1"
     assert isinstance(events[2], RoomCreatedEvent) and events[2].room_id == "room-1"
@@ -431,6 +434,7 @@ async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
     assert events[6] == RoomInvitationsChangedEvent()
     assert events[7] == RoomAccessChangedEvent()
     assert events[8] == RoomSessionTitleChangedEvent(room_id="room-1", session_id="session-1")
+    assert events[9] == RoomCatalogChangedEvent()
 
 
 @pytest.mark.asyncio
@@ -460,49 +464,33 @@ async def test_malformed_known_reaction_metadata_fails_the_stream():
 
 
 # ---------------------------------------------------------------------------
-# Room REST: reactions, mentions, attachments, members, window and search
+# Room commands, binary attachments and session search
 # ---------------------------------------------------------------------------
 
 
-def test_add_room_reaction_posts_and_parses_the_refreshed_snapshot(monkeypatch):
+def test_room_reaction_snapshots_and_query(monkeypatch):
+    api = make_deployments("https://example.test/agents")
     calls = []
 
-    def send(self, request, **kwargs):
-        calls.append(request)
-        return httpx.Response(200, json={"message_id": "msg-1", "meta": ROOM_META}, request=request)
+    def command(op, **fields):
+        calls.append((op, fields))
+        return {"message_id": "msg-1", "meta": ROOM_META}
 
-    monkeypatch.setattr(httpx.Client, "send", send)
-    api = make_deployments("https://example.test/agents")
+    monkeypatch.setattr(api._room_commands, "call", command)
     result = api.add_room_reaction("r-1", "msg-1", "👍")
-    assert calls[0].method == "POST"
-    assert str(calls[0].url) == "https://example.test/agents/sessions/r-1/room/messages/msg-1/reactions"
-    assert json.loads(calls[0].content) == {"emoji": "👍"}
     assert result.message_id == "msg-1"
     assert result.meta.reactions["unicode:👍"].count == 1
-
-
-def test_remove_room_reaction_deletes_with_query_emoji(monkeypatch):
-    calls = []
-
-    def send(self, request, **kwargs):
-        calls.append(request)
-        return httpx.Response(200, json={"message_id": "msg-1", "meta": ROOM_META}, request=request)
-
-    monkeypatch.setattr(httpx.Client, "send", send)
-    api = make_deployments("https://example.test/agents")
     result = api.remove_room_reaction("r-1", "msg-1", "👍")
-    assert calls[0].method == "DELETE"
-    assert str(calls[0].url).endswith(
-        "/sessions/r-1/room/messages/msg-1/reactions?emoji=%F0%9F%91%8D")
     assert result.meta.reaction_updated_at == "2026-11-12T10:06:00.000000Z"
+    assert calls == [
+        ("addRoomReaction", dict(sessionId="r-1", messageId="msg-1", body={"emoji": "👍"})),
+        ("removeRoomReaction", dict(sessionId="r-1", messageId="msg-1", query={"emoji": "👍"})),
+    ]
 
 
 def test_room_reaction_rejects_malformed_response(monkeypatch):
-    def send(self, request, **kwargs):
-        return httpx.Response(200, json={"message_id": "msg-1", "meta": None}, request=request)
-
-    monkeypatch.setattr(httpx.Client, "send", send)
     api = make_deployments("https://example.test/agents")
+    monkeypatch.setattr(api._room_commands, "call", lambda *a, **kw: {"message_id": "msg-1", "meta": None})
     with pytest.raises(ValueError, match="Invalid room reaction response"):
         api.add_room_reaction("r-1", "msg-1", "👍")
 
@@ -510,24 +498,23 @@ def test_room_reaction_rejects_malformed_response(monkeypatch):
 def test_mentions_and_attachment_ids_are_sent_only_when_supplied(monkeypatch):
     calls = []
 
-    def send(self, request, **kwargs):
-        calls.append(request)
-        return httpx.Response(200, json={
-            "session_id": "r-1", "message_id": "11111111-1111-4111-8111-111111111112", "seq": 5,
-            "epoch_id": "e", "sender_id": "u", "sender_kind": "user", "sender_name": "u",
-            "body": "hello", "mentions": ["agent-1"], "fanout": {}}, request=request)
+    def command(op, *, sessionId, body):
+        assert op == "createRoomMessage"
+        calls.append(body)
+        return {"session_id": sessionId, "message_id": body["message_id"], "seq": 5,
+                "epoch_id": "e", "sender_id": "u", "sender_kind": "user", "sender_name": "u",
+                "body": body["body"], "mentions": body.get("mentions", []), "fanout": {}}
 
-    monkeypatch.setattr(httpx.Client, "send", send)
     api = make_deployments("https://example.test/agents")
-
+    monkeypatch.setattr(api._room_commands, "call", command)
     message = api.create_room_message("r-1", "Atlas, look at this.",
                                       mentions=["agent-1"], attachment_ids=["att-1"])
-    assert json.loads(calls[0].content) == {
-        "body": "Atlas, look at this.", "mentions": ["agent-1"], "attachment_ids": ["att-1"]}
+    assert calls[0] == {"message_id": message.message_id, "body": "Atlas, look at this.",
+                        "mentions": ["agent-1"], "attachment_ids": ["att-1"]}
     assert message.mentions == ["agent-1"]
-
-    api.create_room_message("r-1", "hello")
-    assert json.loads(calls[1].content) == {"body": "hello"}
+    second = api.create_room_message("r-1", "hello")
+    assert calls[1] == {"message_id": second.message_id, "body": "hello"}
+    assert second.message_id != message.message_id
 
 
 def test_upload_room_attachment_posts_octet_stream_and_parses_deliveries(monkeypatch):
@@ -575,9 +562,6 @@ def test_upload_room_attachment_rejects_malformed_payload(monkeypatch):
 
 def test_room_invitations_and_decisions(monkeypatch):
     room, invitation, child = (f"{n:08d}-2222-3333-4444-555555555555" for n in range(1, 4))
-    owner = f"/agents/rooms/{room}/invitations"
-    inbox = "/agents/room-invitations"
-    detail = f"{inbox}/{invitation}"
     pending = {"invitation_id": invitation, "room_id": room, "session_ids": [child],
                "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-08T00:00:00Z",
                "status": "pending", "email_sent": False, "member_grant_id": None}
@@ -587,39 +571,40 @@ def test_room_invitations_and_decisions(monkeypatch):
     page = {"invitations": [pending]}
     calls = []
 
-    def send(self, request, **kwargs):
-        path = request.url.path
-        calls.append((request.method, path, json.loads(request.content or b"null")))
-        if request.method == "GET" and path in (owner, inbox):
-            return httpx.Response(200, json=page, request=request)
-        status = {"accept": "accepted", "decline": "declined", "cancel": "cancelled"}.get(
-            path.rsplit("/", 1)[-1], "pending")
-        if status == "accepted":
-            return httpx.Response(200, json=accepted, request=request)
-        return httpx.Response(200, json={**pending, "status": status, "private": "omit"}, request=request)
+    def command(op, **fields):
+        calls.append((op, fields))
+        if op in ("listRoomInvitations", "listMyRoomInvitations"):
+            return page
+        if op == "acceptRoomInvitation":
+            return accepted
+        status = {"declineRoomInvitation": "declined", "cancelRoomInvitation": "cancelled"}.get(op, "pending")
+        return {**pending, "status": status, "private": "omit"}
 
-    monkeypatch.setattr(httpx.Client, "send", send)
     api = make_deployments("https://example.test/agents")
+    monkeypatch.setattr(api._room_commands, "call", command)
     assert api.invite_room_member(room, email=" guest@example.test ", session_ids=[child]) == pending
     assert api.list_room_invitations(room) == api.list_my_room_invitations() == page
     assert api.get_room_invitation(invitation) == pending
-    assert calls == [("POST", owner, {"email": "guest@example.test", "session_ids": [child]}),
-                     ("GET", owner, None), ("GET", inbox, None), ("GET", detail, None)]
+    assert calls == [("inviteRoomMember", dict(roomId=room, body={"email": "guest@example.test", "session_ids": [child]})),
+                     ("listRoomInvitations", dict(roomId=room)), ("listMyRoomInvitations", {}),
+                     ("getRoomInvitation", dict(invitationId=invitation))]
     assert api.accept_room_invitation(invitation) == accepted
     assert api.decline_room_invitation(invitation)["status"] == "declined"
     assert api.cancel_room_invitation(room, invitation)["status"] == "cancelled"
     assert api.resend_room_invitation(room, invitation) == pending
-    assert calls[4:] == [("POST", path, None) for path in (
-        f"{detail}/accept", f"{detail}/decline", f"{owner}/{invitation}/cancel", f"{owner}/{invitation}/resend")]
+    assert calls[4:] == [("acceptRoomInvitation", dict(invitationId=invitation)),
+                         ("declineRoomInvitation", dict(invitationId=invitation)),
+                         ("cancelRoomInvitation", dict(roomId=room, invitationId=invitation)),
+                         ("resendRoomInvitation", dict(roomId=room, invitationId=invitation))]
     with pytest.raises(ValueError, match="invitation receipt"):
         api.get_room_invitation(child)
 
-    monkeypatch.setattr(api, "_post", lambda *args, **kwargs: pytest.fail("unexpected write"))
+    monkeypatch.setattr(api._room_commands, "call", lambda *args, **kwargs: pytest.fail("unexpected write"))
     with pytest.raises(ValueError, match="Duplicate"):
         api.invite_room_member(room, user_id=member, session_ids=[child, child.replace("-", "")])
     for bad in ({"status": "expired"}, {"room_id": child}, {"session_ids": []},
                 {"session_ids": [room]}, {"session_ids": [child, child]}, {"member_grant_id": member}):
-        monkeypatch.setattr(api, "_post", lambda *args, **kwargs: {**pending, **bad})
+        monkeypatch.setattr(api._room_commands, "call", lambda *args, **kwargs: {**pending, **bad})
         with pytest.raises(ValueError):
             api.invite_room_member(room, user_id=member, session_ids=[child])
     for bad in (pending, {**accepted, "invitation_id": child}, {**accepted, "member_grant_id": None},
@@ -629,10 +614,10 @@ def test_room_invitations_and_decisions(monkeypatch):
                 {**accepted, "session_grants": accepted["session_grants"] * 2},
                 {**accepted, "session_ids": [child, room], "session_grants": [
                     {"session_id": child, "grant_id": grant}, {"session_id": room, "grant_id": grant}]}):
-        monkeypatch.setattr(api, "_post", lambda *args, **kwargs: bad)
+        monkeypatch.setattr(api._room_commands, "call", lambda *args, **kwargs: bad)
         with pytest.raises(ValueError):
             api.accept_room_invitation(invitation)
-    monkeypatch.setattr(api, "_post", lambda *args, **kwargs: {**pending, "status": "expired"})
+    monkeypatch.setattr(api._room_commands, "call", lambda *args, **kwargs: {**pending, "status": "expired"})
     with pytest.raises(ValueError):
         api.cancel_room_invitation(room, invitation)
     with pytest.raises(ValueError):
@@ -647,11 +632,6 @@ def test_validate_members_window_search_and_set_mode(monkeypatch):
     def send(self, request, **kwargs):
         calls.append((request.method, str(request.url), json.loads(request.content or b"null")))
         url = request.url.path
-        if url.endswith("/invitations"):
-            return httpx.Response(200, json={"room_id": room, "invitation_id": invitation,
-                                            "session_ids": [], "status": "pending",
-                                            "created_at": "2026-01-01T00:00:00Z",
-                                            "expires_at": "2026-01-08T00:00:00Z"}, request=request)
         if url.endswith("/messages/around"):
             return httpx.Response(200, json={"session_id": "s-1", "focus_seq": 12,
                                              "items": [MESSAGE_ROW]}, request=request)
@@ -666,13 +646,20 @@ def test_validate_members_window_search_and_set_mode(monkeypatch):
             return httpx.Response(200, json={"id": "s-1", "mode": "auto",
                                              "created_at": "2026-01-01", "updated_at": "2026-01-02"},
                                    request=request)
-        if url == "/agents/sessions/s-1/room/participants":
-            return httpx.Response(200, json=ROOM_RECORD, request=request)
         raise AssertionError(f"unexpected request: {request.method} {url}")
 
     monkeypatch.setattr(httpx.Client, "send", send)
     api = make_deployments("https://example.test/agents")
 
+    def command(op, **fields):
+        calls.append((op, fields, fields["body"]))
+        if op == "inviteRoomMember":
+            return {"room_id": room, "invitation_id": invitation, "session_ids": [], "status": "pending",
+                    "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-08T00:00:00Z"}
+        assert op == "addRoomParticipant"
+        return ROOM_RECORD
+
+    monkeypatch.setattr(api._room_commands, "call", command)
     room, invitation, user = (f"{n:08d}-2222-3333-4444-555555555555" for n in range(1, 4))
     with pytest.raises(ValueError, match="invite_room_member"):
         api.issue_member("rooms", room, invitation, subject_type="user", subject_id=user)
