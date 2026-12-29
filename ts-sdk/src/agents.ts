@@ -6,6 +6,7 @@
 import { randomFillSync } from 'node:crypto';
 import NodeWebSocket from 'ws';
 import { SessionsAPI, sessionMessageMetaFromWire } from './sessions.js';
+import { isHostedAgent } from './agent-placement.js';
 import { AGENT_FILE_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, RUNNER_FILE_MAX_BYTES } from './file-limits.js';
 export { AGENT_FILE_MAX_BYTES, AGENT_FILE_WRITE_MAX_BYTES, RUNNER_FILE_MAX_BYTES,
   SESSION_FILE_MAX_BYTES, ATTACHMENT_INLINE_IMAGE_MAX_BYTES } from './file-limits.js';
@@ -3026,6 +3027,11 @@ export class Agent {
   /** True only for an explicitly included deletion tombstone. */
   get isDeleted(): boolean {
     return this.state.toUpperCase() === 'DELETED';
+  }
+
+  /** True for platform-hosted agents, regardless of runtime state. */
+  get isHosted(): boolean {
+    return isHostedAgent(this);
   }
 
   get hasDesktop(): boolean {

@@ -170,6 +170,7 @@ export {
 
 // User API
 export { canonicalSoul } from './agents.js';
+export { isHostedAgent } from './agent-placement.js';
 export type { UserUi, UpdateUserOptions } from './user.js';
 export {
   PersonasAPI,

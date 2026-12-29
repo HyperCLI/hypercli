@@ -2636,6 +2636,11 @@ impl Serialize for Deployment {
 }
 
 impl Deployment {
+    /// Runner targets remain self-hosted even before a Runner is assigned.
+    pub fn is_hosted(&self) -> bool {
+        self.runner.is_none()
+    }
+
     /// Live routes replace stored routes even when empty. Redact before display.
     pub fn routes(&self) -> &serde_json::Map<String, Value> {
         static EMPTY: std::sync::LazyLock<serde_json::Map<String, Value>> =
@@ -3798,6 +3803,16 @@ mod tests {
         assert!(deployment(&[BUZZ_DEPLOYMENT_TAG]).is_buzz_managed());
         assert!(deployment(&["buzz_agent=public-key"]).is_buzz_managed());
         assert!(!deployment(&["app=openclaw"]).is_buzz_managed());
+    }
+
+    #[test]
+    fn hosted_placement_depends_on_target_not_runner_assignment() {
+        let mut agent = Deployment::default();
+        assert!(agent.is_hosted());
+        agent.runner = Some(RunnerTargetSpec::default());
+        assert!(!agent.is_hosted());
+        agent.runner.as_mut().unwrap().runner_id = Some("runner-1".into());
+        assert!(!agent.is_hosted());
     }
 
     #[test]

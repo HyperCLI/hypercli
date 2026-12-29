@@ -26,6 +26,16 @@ import { APIError } from '../src/errors.js';
 import { HTTPClient } from '../src/http.js';
 
 describe('Agents SDK', () => {
+  it.each([
+    [undefined, true],
+    [null, true],
+    [{ tags: ['local'], runner_id: null }, false],
+    [{ tags: [], runner_id: 'runner-1' }, false],
+  ])('reports hosted placement for runner %j', (runner, hosted) => {
+    const agent = Agent.fromDict({ id: 'a', user_id: 'u', state: 'STOPPED', runner });
+    expect(agent.isHosted).toBe(hosted);
+  });
+
   const installReadySubscription = (deployments: Deployments) => {
     vi.spyOn(deployments, 'subscribe').mockImplementation(async (_handler, options = {}) => {
       await options.onReady?.();
