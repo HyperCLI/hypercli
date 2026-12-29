@@ -118,9 +118,20 @@ persist on 503: read the Room session again before taking another action.
 Use `rooms().subscribe_session` with `RoomObserverOptions` for a caller-owned
 Room stream. Send `()` through the refresh channel on focus or manual reload.
 Merge messages and `RoomEvents` by child and sequence. On `RoomRevoked`, clear
-that child's data and discard queued activity. On `RoomRosterChanged`, refresh
-its detail and authorized participants. `DeploymentEvent::RoomCatalogChanged`
+that child's data and discard queued activity. On `RoomSessionChanged`, refresh
+the affected projection: `get_session` for title, metadata or permissions,
+`get_room_session` for settings, and applicable detail and authorized participants
+for roster, access or creation changes. `DeploymentEvent::RoomCatalogChanged`
 invalidates the visible Room catalog. The caller owns resubscription.
+
+For exports, `rooms().subscribe_session_window(id, limit, options, handler)`
+hydrates the latest 1–200 messages. The callback receives the typed event and
+the original JSON row for each `Message`, including unknown fields and explicit
+nulls. Use the typed event for merged delivery state and apply `RoomReaction`
+by child, sequence and message ID. A delivery-only update can omit stale
+reaction metadata; retain the newer projection. Gap recovery can read beyond
+the initial window. `session_document` and `history_document` return the raw
+documents for one-shot reads.
 
 `client.rooms().get_room()` reports `viewer_role`. In `list_room_sessions`,
 `has_access == Some(false)` marks an unjoined child summary without budget or

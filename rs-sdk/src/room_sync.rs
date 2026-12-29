@@ -27,19 +27,54 @@ impl RoomsClient<'_> {
         &self,
         session_id: &str,
         options: RoomObserverOptions,
-        handler: F,
+        mut handler: F,
     ) -> Result<(), HyperCliError>
     where
         F: FnMut(SessionObserverEvent),
     {
         self.client
             .sessions()
-            .observe(session_id, options, true, handler)
+            .observe(session_id, options, Observation::Room, |event, _| {
+                handler(event)
+            })
+            .await
+    }
+
+    /// Observe the latest `limit` messages (1–200) and subsequent changes.
+    /// Each `Message` includes its original JSON row as the second argument,
+    /// preserving unknown fields and explicit nulls. The typed event carries
+    /// merged delivery and reaction updates. Other events have no raw row.
+    /// Gap recovery can read beyond this initial window to prove coverage.
+    pub async fn subscribe_session_window<F>(
+        &self,
+        session_id: &str,
+        limit: u32,
+        options: RoomObserverOptions,
+        handler: F,
+    ) -> Result<(), HyperCliError>
+    where
+        F: FnMut(SessionObserverEvent, Option<Value>),
+    {
+        if !(1..=200).contains(&limit) {
+            return Err(HyperCliError::InvalidResponse(
+                "Room window must contain 1 to 200 messages".into(),
+            ));
+        }
+        self.client
+            .sessions()
+            .observe(session_id, options, Observation::Window(limit), handler)
             .await
     }
 }
 
-// Reserve half the window for live delivery during a checkpoint read.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Observation {
+    Legacy,
+    Room,
+    Window(u32),
+}
+
+// Bound registration-local identities, unresolved links and racing activity.
 const WINDOW: usize = 2048;
 
 // Only a committed agent Room message can satisfy a speaking completion.
@@ -61,7 +96,7 @@ fn speech(row: &SessionMessage) -> Option<Speech> {
         || frame["role"] != "assistant"
         || frame["senderKind"] != "agent"
         || frame["authorId"] != author
-        || id.is_empty()
+        || crate::rooms::canonical_uuid(id).is_none()
         || frame["messageId"] != id
         || frame["body"].as_str()?.is_empty()
     {
@@ -78,6 +113,35 @@ struct Seen {
     message_id: Option<String>,
     stamp: Option<String>,
     speech: Option<Speech>,
+    delivery: Delivery,
+}
+
+#[derive(Clone, PartialEq)]
+struct Delivery {
+    delivered: Option<String>,
+    completed: Option<String>,
+    stop: Option<String>,
+}
+
+impl Delivery {
+    fn from_row(row: &SessionMessage) -> Self {
+        Self {
+            delivered: row.delivered_at.clone(),
+            completed: row.completed_at.clone(),
+            stop: row.stop_reason.clone(),
+        }
+    }
+
+    fn retain(&self, row: &mut SessionMessage) {
+        row.delivered_at = row.delivered_at.take().or_else(|| self.delivered.clone());
+        row.completed_at = row.completed_at.take().or_else(|| self.completed.clone());
+        row.stop_reason = row.stop_reason.take().or_else(|| self.stop.clone());
+    }
+}
+
+struct LinkedTurn {
+    event: Value,
+    evidence: [RoomEvent; 2],
 }
 
 // None requires a visible predecessor; Some requires this exact turn.
@@ -90,18 +154,26 @@ pub(crate) struct Coverage {
     // A reaction may arrive before the initial history command returns.
     pending: BTreeMap<(u64, String), crate::RoomChildReaction>,
     missing: Links,
+    waiting: BTreeMap<u64, LinkedTurn>,
+    recent: Option<mpsc::Sender<Value>>,
     events: BTreeSet<u64>,
-    // Only successful history reads establish a checkpoint. Live rows
-    // beyond it can have holes, even with consecutive delivery ordinals.
+    // History and a chain of visible predecessors can prove overlap.
+    // Consecutive delivery ordinals alone cannot.
     checkpoint: u64,
-    event_checkpoint: u64,
+    linked_through: u64,
     retired_message: u64,
     retired_event: u64,
-    unconfirmed: usize,
     incomplete: bool,
     pub dirty: bool,
 }
 impl Coverage {
+    pub fn new(recent: Option<mpsc::Sender<Value>>) -> Self {
+        Self {
+            recent,
+            dirty: true,
+            ..Default::default()
+        }
+    }
     pub fn advance(&mut self, ordinal: Option<u64>) -> bool {
         let Some(n) = ordinal.filter(|n| (1..(1 << 53)).contains(n)) else {
             self.dirty = true;
@@ -118,6 +190,9 @@ impl Coverage {
     }
     pub fn link(&mut self, value: Option<&Value>, before: u64) -> bool {
         if matches!(value, Some(Value::Null)) {
+            if self.linked_through == 0 {
+                self.linked_through = before;
+            }
             return true;
         }
         let Some(seq) = value
@@ -127,6 +202,9 @@ impl Coverage {
             self.dirty = true;
             return false;
         };
+        if seq == self.linked_through && self.messages.contains_key(&seq) {
+            self.linked_through = before;
+        }
         self.require(seq, None)
     }
     fn require(&mut self, seq: u64, expected: Option<Speech>) -> bool {
@@ -134,7 +212,6 @@ impl Coverage {
         if cached.is_some_and(|seen| expected.is_none() || seen.speech == expected) {
             return true;
         }
-        self.dirty = true;
         if self.missing.len() >= WINDOW && !self.missing.contains_key(&seq) {
             self.incomplete = true;
             return false;
@@ -149,6 +226,9 @@ impl Coverage {
         }
         cached.is_none()
     }
+    pub fn needs_recovery(&self) -> bool {
+        self.dirty || self.incomplete || !self.missing.is_empty()
+    }
     pub fn begin_recovery(&mut self) -> Result<Recovery, HyperCliError> {
         if self.incomplete {
             return Err(incomplete());
@@ -162,11 +242,12 @@ impl Coverage {
     pub fn apply(
         &mut self,
         recovered: Recovered,
-        handler: &mut impl FnMut(SessionObserverEvent),
+        handler: &mut impl FnMut(SessionObserverEvent, Option<Value>),
     ) -> Result<(), HyperCliError> {
         let Recovered {
             required,
             rows,
+            mut raw,
             mut events,
         } = recovered;
         // A link arriving after this pass began belongs to the next pass.
@@ -185,34 +266,28 @@ impl Coverage {
         }
         if let Some((&seq, _)) = rows.last_key_value() {
             self.checkpoint = self.checkpoint.max(seq);
+            self.linked_through = self.linked_through.max(seq);
         }
         events.sort_unstable_by_key(|row| row.seq);
-        if let Some(last) = events.last() {
-            self.event_checkpoint = self.event_checkpoint.max(last.seq);
-        }
-        self.unconfirmed = self
-            .messages
-            .keys()
-            .rev()
-            .take_while(|&&n| n > self.checkpoint)
-            .count()
-            + self
-                .events
-                .iter()
-                .rev()
-                .take_while(|&&n| n > self.event_checkpoint)
-                .count();
         for row in rows.into_values() {
-            self.message(row, handler);
+            let mut original = raw.remove(&row.seq);
+            self.message(row, &mut |event| handler(event, original.take()));
         }
-        self.evidence(events, handler);
+        // A live turn can arrive while a history pass is in flight. Its
+        // evidence must not escape through that pass's getRoomEvents result.
+        if !self.waiting.is_empty() {
+            let held: HashSet<_> = self
+                .waiting
+                .values()
+                .flat_map(|t| t.evidence.iter().map(|e| e.seq))
+                .collect();
+            events.retain(|e| !held.contains(&e.seq));
+        }
+        if self.incomplete {
+            return Err(incomplete());
+        }
+        self.evidence(events, &mut |event| handler(event, None));
         Ok(())
-    }
-    fn note_live(&mut self) {
-        self.unconfirmed += 1;
-        if self.unconfirmed >= WINDOW / 2 {
-            self.dirty = true;
-        }
     }
     pub fn reaction(
         &mut self,
@@ -253,8 +328,12 @@ impl Coverage {
                 return;
             }
         }
-        self.missing.remove(&row.seq);
         if row.seq <= self.retired_message {
+            if self.waiting.contains_key(&row.seq) {
+                self.incomplete = true;
+                self.dirty = true;
+            }
+            self.missing.remove(&row.seq);
             return;
         }
         if !self.pending.is_empty() {
@@ -266,24 +345,37 @@ impl Coverage {
                 tick.apply_to(&mut row);
             }
         }
-        let stamp = version(&row);
-        if self
-            .messages
-            .get(&row.seq)
-            .is_some_and(|seen| seen.message_id != row.message_id || seen.stamp.as_deref() >= stamp)
-        {
-            return;
+        let mut stamp = version(&row).map(str::to_owned);
+        if let Some(seen) = self.messages.get(&row.seq) {
+            if seen.message_id != row.message_id || seen.speech != speech {
+                self.incomplete = true;
+                self.dirty = true;
+                return;
+            }
+            seen.delivery.retain(&mut row);
+            if seen.stamp >= stamp && seen.delivery == Delivery::from_row(&row) {
+                return;
+            }
+            if seen.stamp > stamp {
+                // Omit an older projection on a delivery-only update.
+                row.meta = None;
+                stamp.clone_from(&seen.stamp);
+            }
         }
+        self.missing.remove(&row.seq);
         let seen = Seen {
             message_id: row.message_id.clone(),
-            stamp: stamp.map(str::to_owned),
+            stamp,
             speech,
+            delivery: Delivery::from_row(&row),
         };
-        if self.messages.insert(row.seq, seen).is_none() && row.seq > self.checkpoint {
-            self.note_live();
-        }
+        let seq = row.seq;
+        self.messages.insert(seq, seen);
         if self.messages.len() > WINDOW {
             let (seq, _) = self.messages.pop_first().unwrap();
+            // A visible predecessor chain can extend confirmed coverage.
+            // Neither a delivery ordinal nor a large sequence proves this.
+            self.checkpoint = self.checkpoint.max(self.linked_through);
             if seq > self.checkpoint {
                 self.incomplete = true;
                 self.dirty = true;
@@ -291,7 +383,17 @@ impl Coverage {
             }
             self.retired_message = seq;
         }
-        handler(SessionObserverEvent::Message(Box::new(row)))
+        handler(SessionObserverEvent::Message(Box::new(row)));
+        if let Some(turn) = self.waiting.remove(&seq) {
+            if turn.evidence[1].seq <= self.retired_event {
+                self.incomplete = true;
+                return;
+            }
+            self.evidence(turn.evidence.into(), handler);
+            if let Some(channel) = &self.recent {
+                let _ = channel.try_send(turn.event);
+            }
+        }
     }
     pub fn evidence(
         &mut self,
@@ -303,17 +405,8 @@ impl Coverage {
             if row.seq <= self.retired_event || !self.events.insert(row.seq) {
                 continue;
             }
-            if row.seq > self.event_checkpoint {
-                self.note_live();
-            }
             if self.events.len() > WINDOW {
-                let seq = self.events.pop_first().unwrap();
-                if seq > self.event_checkpoint {
-                    self.incomplete = true;
-                    self.dirty = true;
-                    return;
-                }
-                self.retired_event = seq;
+                self.retired_event = self.events.pop_first().unwrap();
             }
             fresh.push(row);
         }
@@ -364,13 +457,32 @@ impl Coverage {
             self.dirty = true;
             return false;
         }
-        if let Some(seq) = event["messageSeq"].as_u64() {
-            let expected = Speech {
-                agent: agent.clone(),
-                attempt: attempt.clone(),
-                epoch: epoch.clone(),
-            };
-            if !self.require(seq, Some(expected)) {
+        let expected = Speech {
+            agent: agent.clone(),
+            attempt: attempt.clone(),
+            epoch: epoch.clone(),
+        };
+        let linked = event["messageSeq"].as_u64();
+        if self
+            .messages
+            .iter()
+            .any(|(&seq, seen)| seen.speech.as_ref() == Some(&expected) && Some(seq) != linked)
+            || self
+                .missing
+                .iter()
+                .any(|(&seq, pending)| pending.as_ref() == Some(&expected) && Some(seq) != linked)
+        {
+            self.dirty = true;
+            return false;
+        }
+        if let Some(seq) = linked {
+            if !self.require(seq, Some(expected)) || !self.messages.contains_key(&seq) {
+                if !self.incomplete {
+                    self.waiting.entry(seq).or_insert_with(|| LinkedTurn {
+                        event: event.clone(),
+                        evidence: [first, last],
+                    });
+                }
                 return false;
             }
         }
@@ -399,6 +511,7 @@ pub(crate) struct Recovery {
 pub(crate) struct Recovered {
     required: Links,
     rows: BTreeMap<u64, SessionMessage>,
+    raw: BTreeMap<u64, Value>,
     events: Vec<RoomEvent>,
 }
 
@@ -407,6 +520,8 @@ pub(crate) struct Recovered {
 pub(crate) async fn recover(
     rooms: RoomsClient<'_>,
     id: &str,
+    window: Option<u32>,
+    initial: bool,
     Recovery {
         checkpoint,
         required,
@@ -415,33 +530,67 @@ pub(crate) async fn recover(
     // Distinct opaque cursors alone do not prove progress.
     const MAX_PAGES: usize = 256;
     const PAGE_SIZE: u32 = 200;
-    let mut rows = BTreeMap::new();
+    let mut rows = BTreeMap::<u64, SessionMessage>::new();
+    let mut raw = BTreeMap::new();
     let mut cursors = HashSet::new();
+    let limit = if initial {
+        window.unwrap_or(PAGE_SIZE)
+    } else {
+        PAGE_SIZE
+    };
     let mut options = SessionMessagesOptions {
-        limit: Some(PAGE_SIZE),
+        limit: Some(limit),
         cursor: None,
     };
     loop {
-        let page = rooms.get_messages(id, &options).await?.page;
+        let (page, mut originals) = if window.is_some() {
+            let mut document = rooms.history_document(id, &options).await?;
+            let page: crate::SessionMessagePage =
+                serde_json::from_value(document.clone()).map_err(|_| incomplete())?;
+            let originals =
+                std::mem::take(document["items"].as_array_mut().ok_or_else(incomplete)?);
+            (page.page, originals.into_iter())
+        } else {
+            (
+                rooms.get_messages(id, &options).await?.page,
+                Vec::new().into_iter(),
+            )
+        };
         let previous_len = rows.len();
-        if page.items.len() > PAGE_SIZE as usize {
+        if page.items.len() > limit as usize {
             return Err(incomplete());
         }
         for row in page.items {
+            let original = originals.next();
             if row.seq == 0
                 || !row.acp.is_object()
                 || !matches!(row.role.as_str(), "user" | "assistant" | "tool")
             {
                 return Err(incomplete());
             }
-            if rows
-                .get(&row.seq)
-                .is_none_or(|old| version(&row) > version(old))
-            {
+            if let Some(old) = rows.get_mut(&row.seq) {
+                if old.message_id != row.message_id || speech(old) != speech(&row) {
+                    return Err(incomplete());
+                }
+                if version(&row) <= version(old) {
+                    Delivery::from_row(&row).retain(old);
+                    continue;
+                }
+                let mut row = row;
+                Delivery::from_row(old).retain(&mut row);
+                *old = row;
+                if let Some(original) = original {
+                    raw.insert(old.seq, original);
+                }
+            } else {
+                if let Some(original) = original {
+                    raw.insert(row.seq, original);
+                }
                 rows.insert(row.seq, row);
             }
         }
-        if !page.has_more
+        if (initial && window.is_some())
+            || !page.has_more
             || (rows.contains_key(&checkpoint) && required.keys().all(|n| rows.contains_key(n)))
         {
             break;
@@ -464,6 +613,7 @@ pub(crate) async fn recover(
     Ok(Recovered {
         required,
         rows,
+        raw,
         events,
     })
 }
@@ -500,21 +650,15 @@ mod tests {
         for seq in 1..=10000 {
             row.seq = seq;
             event.seq = seq;
+            let previous = if seq == 1 {
+                Value::Null
+            } else {
+                json!(seq - 1)
+            };
+            assert!(coverage.link(Some(&previous), seq));
             coverage.message(row.clone(), &mut |_| count += 1);
             coverage.evidence(vec![event.clone()], &mut |_| count += 1);
-            if coverage.dirty {
-                let pass = coverage.begin_recovery().unwrap();
-                coverage
-                    .apply(
-                        Recovered {
-                            required: pass.required,
-                            rows: BTreeMap::from([(seq, row.clone())]),
-                            events: vec![event.clone()],
-                        },
-                        &mut |_| panic!("replayed live row"),
-                    )
-                    .unwrap();
-            }
+            assert!(!coverage.needs_recovery(), "routine read at {seq}");
         }
         assert_eq!(count, 20000);
         assert!(coverage.messages.len() <= 2048);

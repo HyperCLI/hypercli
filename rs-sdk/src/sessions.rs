@@ -1008,7 +1008,7 @@ impl SessionsClient<'_> {
         permissions: Option<RoomPermissionChannel>,
         recent: Option<tokio::sync::mpsc::Sender<Value>>,
         goals: Option<tokio::sync::watch::Sender<Option<SessionGoal>>>,
-        handler: F,
+        mut handler: F,
     ) -> Result<(), HyperCliError>
     where
         F: FnMut(SessionObserverEvent),
@@ -1022,8 +1022,8 @@ impl SessionsClient<'_> {
                 goals,
                 refresh: None,
             },
-            false,
-            handler,
+            crate::room_sync::Observation::Legacy,
+            |event, _| handler(event),
         )
         .await
     }
@@ -1031,11 +1031,11 @@ impl SessionsClient<'_> {
         &self,
         session_id: &str,
         options: crate::RoomObserverOptions,
-        sync: bool,
+        observation: crate::room_sync::Observation,
         handler: F,
     ) -> Result<(), HyperCliError>
     where
-        F: FnMut(SessionObserverEvent),
+        F: FnMut(SessionObserverEvent, Option<Value>),
     {
         let mut ws_url = crate::agents_ws_url_from_product_base(self.client.api_base.as_str())
             .map_err(|error| HyperCliError::Transport(error.to_string()))?;
@@ -1047,7 +1047,7 @@ impl SessionsClient<'_> {
             self.client,
             &session_id,
             options,
-            sync,
+            observation,
             handler,
         )
         .await
