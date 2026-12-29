@@ -161,6 +161,8 @@ pub(crate) struct Coverage {
     // Consecutive delivery ordinals alone cannot.
     checkpoint: u64,
     linked_through: u64,
+    // Live successors that arrived before their history anchor.
+    detached: BTreeMap<u64, u64>,
     retired_message: u64,
     retired_event: u64,
     incomplete: bool,
@@ -204,6 +206,12 @@ impl Coverage {
         };
         if seq == self.linked_through && self.messages.contains_key(&seq) {
             self.linked_through = before;
+        } else if before > self.linked_through {
+            if self.detached.len() == WINDOW && !self.detached.contains_key(&before) {
+                self.incomplete = true;
+                return false;
+            }
+            self.detached.insert(before, seq);
         }
         self.require(seq, None)
     }
@@ -268,6 +276,14 @@ impl Coverage {
             self.checkpoint = self.checkpoint.max(seq);
             self.linked_through = self.linked_through.max(seq);
         }
+        // Every predecessor is smaller than its successor, so one ascending
+        // pass joins all chains proven by this snapshot.
+        for (&next, &previous) in &self.detached {
+            if previous == self.linked_through && self.messages.contains_key(&next) {
+                self.linked_through = next;
+            }
+        }
+        self.detached.retain(|seq, _| *seq > self.linked_through);
         events.sort_unstable_by_key(|row| row.seq);
         for row in rows.into_values() {
             let mut original = raw.remove(&row.seq);
@@ -667,6 +683,38 @@ mod tests {
         event.seq = 1;
         coverage.message(row, &mut |_| panic!("replayed retired message"));
         coverage.evidence(vec![event], &mut |_| panic!("replayed retired evidence"));
+    }
+
+    #[test]
+    fn live_chain_can_join_an_in_flight_history_read_without_periodic_recovery() {
+        let mut coverage = Coverage::new(None);
+        let pass = coverage.begin_recovery().unwrap();
+        let row = |seq| {
+            serde_json::from_value::<SessionMessage>(json!({
+                "session_id":"s","seq":seq,"role":"user","acp":{}
+            }))
+            .unwrap()
+        };
+        for seq in 2..=4 {
+            assert!(coverage.link(Some(&json!(seq - 1)), seq));
+            coverage.message(row(seq), &mut |_| {});
+        }
+        coverage
+            .apply(
+                Recovered {
+                    required: pass.required,
+                    rows: BTreeMap::from([(1, row(1))]),
+                    raw: BTreeMap::new(),
+                    events: vec![],
+                },
+                &mut |_, _| {},
+            )
+            .unwrap();
+        for seq in 5..=5000 {
+            assert!(coverage.link(Some(&json!(seq - 1)), seq));
+            coverage.message(row(seq), &mut |_| {});
+            assert!(!coverage.needs_recovery(), "unexpected recovery at {seq}");
+        }
     }
 
     #[test]
