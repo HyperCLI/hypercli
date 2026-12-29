@@ -915,7 +915,7 @@ function roomMessageFromWire(row: Record<string, unknown>, sessionId: string, me
     seq: typeof seq === 'number' ? seq : Number(seq ?? 0),
     epochId: String(pick<unknown>(row, 'epoch_id', 'epochId') ?? ''),
     senderId: String(pick<unknown>(row, 'sender_id', 'senderId') ?? ''),
-    // The REST surface commits authenticated owner messages only; the wire
+    // The Room command commits authenticated owner messages only; the wire
     // kind is 'user' today and any other value is a contract change.
     senderKind: 'user',
     senderName: pick<string>(row, 'sender_name', 'senderName') ?? '',
@@ -1310,21 +1310,19 @@ function checkedParentUpdate(row: RoomParent, roomId: string, patch: ParentPatch
 }
 
 export class SessionsAPI {
-  private readonly commands?: RoomCommands;
+  private readonly commands: RoomCommands;
   constructor(private readonly http: Pick<HTTPClient, 'get'> & Partial<Pick<HTTPClient, 'put' | 'post' | 'postAccepted' | 'patch' | 'postRaw' | 'delete' | 'base' | 'credential'>>, private readonly wsUrl?: string) {
-    // Explicit, credential-less transport adapters supply their own implementation.
-    if (http.base && http.credential) this.commands = new RoomCommands(() => this.observerUrl(http.credential));
+    this.commands = new RoomCommands(() => this.observerUrl(http.credential));
   }
 
   /** Permanently discard this client's Room command channel, including unsent calls. */
-  closeRoomCommands() { this.commands?.close(); }
+  closeRoomCommands() { this.commands.close(); }
 
   async getRoomIdentity(): Promise<{ user_id: string }> {
-    return this.commands ? this.commands.call('me') : this.http.get('/me');
+    return this.commands.call('me');
   }
 
   async getRoomMessages(sessionId: string, options: AcpSessionMessagesOptions & { signal?: AbortSignal } = {}) {
-    if (!this.commands) return this.getMessages(sessionId, options);
     const query = { cursor: options.cursor ?? undefined, limit: options.limit ?? 20 };
     const page = messagePageFromWire(await this.commands.call('getMessages', { sessionId, query }, options.signal));
     if (page.items.some(item => operationId(item.sessionId) !== operationId(sessionId))) {
@@ -1334,26 +1332,22 @@ export class SessionsAPI {
   }
 
   async getRoomSessionDetail(sessionId: string) {
-    if (!this.commands) return this.getSession(sessionId);
     const row = await this.commands.call<Record<string, unknown>>('getSession', { sessionId });
     if (row.id !== operationId(sessionId)) throw new TypeError('Unexpected Room session detail');
     return sessionStateFromWire(row);
   }
 
   async renameRoomSession(sessionId: string, title: string | null) {
-    if (!this.commands) return this.renameSession(sessionId, title);
     const row = await this.commands.call<Record<string, unknown>>('renameSession', { sessionId, body: { title } });
     if (row.id !== operationId(sessionId)) throw new TypeError('Unexpected conversation rename receipt');
     return sessionFromWire(row);
   }
 
   async getRoomGoal(sessionId: string) {
-    if (!this.commands) return this.getSessionGoal(sessionId);
     return sessionGoalFromWire(sessionId, await this.commands.call('getSessionGoal', { sessionId }));
   }
 
   async setRoomGoal(sessionId: string, goal: SessionObjective | null, active = goal !== null, expected?: SessionGoal) {
-    if (!this.commands) return this.setSessionGoal(sessionId, goal, active, expected);
     if (expected && expected.sessionId !== sessionId) throw new Error('Goal belongs to another conversation');
     const body = { goal, goal_active: active,
       ...(expected && { expected: { goal: expected.goal, goal_active: expected.goalActive } }) };
@@ -1362,10 +1356,10 @@ export class SessionsAPI {
 
   /** Delete one platform conversation, leaving its parent and siblings intact. */
   async deleteSession(sessionId: string, room = false): Promise<SessionDeleted> {
-    if (!this.http.delete) throw new Error('Session deletion requires a writable HTTP client');
+    if (!room && !this.http.delete) throw new Error('Session deletion requires a writable HTTP client');
     const id = contextSessionId(sessionId);
-    const row = room && this.commands ? await this.commands.call<SessionDeleted>('deleteSession', { sessionId: id })
-      : await this.http.delete<SessionDeleted>(`/sessions/${id}`, undefined,
+    const row = room ? await this.commands.call<SessionDeleted>('deleteSession', { sessionId: id })
+      : await this.http.delete!<SessionDeleted>(`/sessions/${id}`, undefined,
       { singleTransmission: true, expectedStatus: 200 });
     if (row?.id !== id || Object.keys(row).length !== 4 || row.status !== 'deleted' || (room && row.room_id === null) ||
         (row.room_id !== null && (typeof row.room_id !== 'string' || row.room_id === id ||
@@ -1395,9 +1389,7 @@ export class SessionsAPI {
   }
 
   async getRoomEvents(sessionId: string): Promise<RoomEvent[]> {
-    const events = this.commands ? await this.commands.call<RoomEvent[]>('getRoomEvents', { sessionId: operationId(sessionId) })
-      : await this.http.get<RoomEvent[]>(`/sessions/${encodeURIComponent(operationId(sessionId))}/room/events`,
-      undefined, { retries: 1, expectedStatus: 200, redirect: 'error' });
+    const events = await this.commands.call<RoomEvent[]>('getRoomEvents', { sessionId: operationId(sessionId) });
     if (!Array.isArray(events)) throw new TypeError('Invalid room events');
     return events.map(checkedEvent);
   }
@@ -1449,15 +1441,13 @@ export class SessionsAPI {
   /** List current parent membership as a Room owner or admin. */
   async listRoomParticipants(roomId: string): Promise<RoomAccessRoster> {
     const id = contextSessionId(roomId);
-    return roomAccessRoster(this.commands ? await this.commands.call<RoomAccessRoster>('listRoomParticipants', { roomId: id })
-      : await this.http.get<RoomAccessRoster>(`/rooms/${id}/participants`), id, false);
+    return roomAccessRoster(await this.commands.call<RoomAccessRoster>('listRoomParticipants', { roomId: id }), id, false);
   }
 
   /** List access to one conversation, including observation-only grants. */
   async listRoomSessionParticipants(sessionId: string): Promise<RoomAccessRoster> {
     const id = contextSessionId(sessionId);
-    return roomAccessRoster(this.commands ? await this.commands.call<RoomAccessRoster>('listRoomSessionParticipants', { sessionId: id })
-      : await this.http.get<RoomAccessRoster>(`/sessions/${id}/room/participant-access`), id, true);
+    return roomAccessRoster(await this.commands.call<RoomAccessRoster>('listRoomSessionParticipants', { sessionId: id }), id, true);
   }
 
   /** Look up an existing parent membership. This never invites or admits a person. */
@@ -1465,9 +1455,7 @@ export class SessionsAPI {
     const room = invitationId(roomId);
     const body = 'email' in person ? { email: person.email.trim() } : { user_id: invitationId(person.user_id) };
     type Receipt = { room_id: string; member_grant_id: string; subject_id: string; email_sent: false };
-    if (!this.http.post) throw new Error('Membership lookup requires an authenticated client');
-    const result = await (this.commands ? this.commands.call<Receipt>('enrollRoomMember', { roomId: room, body })
-      : this.http.post<Receipt>(`/rooms/${room}/members`, body));
+    const result = await this.commands.call<Receipt>('enrollRoomMember', { roomId: room, body });
     if (result?.room_id !== room || result.email_sent !== false || !canonicalUuid(result.member_grant_id) ||
         !canonicalUuid(result.subject_id) || (body.user_id && body.user_id !== result.subject_id)) {
       throw new TypeError('Invalid Room membership receipt');
@@ -1476,10 +1464,10 @@ export class SessionsAPI {
   }
 
   async listGrants(resource: 'rooms'|'sessions', resourceId: string, cursor?: string, roomChild = false): Promise<GrantPeriod[]> {
-    if (this.commands && (resource === 'rooms' || roomChild)) return resource === 'rooms'
+    if (resource === 'rooms' || roomChild) return resource === 'rooms'
       ? this.commands.call('listRoomGrants', { roomId: resourceId, query: { cursor } })
       : this.commands.call('listSessionGrants', { sessionId: resourceId, query: { cursor } });
-    return this.http.get(`/${resource}/${encodeURIComponent(resourceId)}/grants`, cursor ? {cursor} : {});
+    return this.http.get(`/sessions/${encodeURIComponent(resourceId)}/grants`, cursor ? {cursor} : {});
   }
   /** For accepted humans, change the room role using the current grant ID.
    * Child issuance also takes the current ID; its receipt can bind to the original admission.
@@ -1493,17 +1481,17 @@ export class SessionsAPI {
     } else if (subject.role === 'admin') {
       throw new TypeError('An admin appointment requires a human room member');
     }
-    if (!this.http.post) throw new Error('Grant issuance requires a writable HTTP client');
     const body = { subject_type: subject.subject_type, subject_id: subject.subject_id, member_grant_id: subject.member_grant_id ?? null,
       ...(subject.role !== undefined ? { role: subject.role } : {}) };
-    if (this.commands && (resource === 'rooms' || roomChild)) return resource === 'rooms'
+    if (resource === 'rooms' || roomChild) return resource === 'rooms'
       ? this.commands.call('issueRoomMember', { roomId: resourceId, grantId, body })
       : this.commands.call('issueSessionMember', { sessionId: resourceId, grantId, body });
-    return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}`, body);
+    if (!this.http.post) throw new Error('Grant issuance requires a writable HTTP client');
+    return this.http.post<GrantPeriod>(`/sessions/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}`, body);
   }
 
   async revokeMember(resource: 'rooms' | 'sessions', resourceId: string, grantId: string, roomChild = false): Promise<GrantPeriod> {
-    if (this.commands && (resource === 'rooms' || roomChild)) {
+    if (resource === 'rooms' || roomChild) {
       const parent = resource === 'rooms';
       const row = parent
         ? await this.commands.call<GrantPeriod>('revokeRoomMember', { roomId: resourceId, grantId })
@@ -1518,7 +1506,7 @@ export class SessionsAPI {
       return row;
     }
     if (!this.http.post) throw new Error('Grant revocation requires a writable HTTP client');
-    return this.http.post<GrantPeriod>(`/${resource}/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}/revoke`);
+    return this.http.post<GrantPeriod>(`/sessions/${encodeURIComponent(resourceId)}/grants/${encodeURIComponent(grantId)}/revoke`);
   }
 
   private observerUrl(credential: string | undefined) {
@@ -1626,10 +1614,8 @@ export class SessionsAPI {
   /** Set only the exact Room leg read in session detail. A 503 can follow persistence. */
   async setRoomPermission(sessionId: string, agentId: string, nativeSessionId: string,
     expected: RoomPermission, mode: RoomPermission['mode']): Promise<AcpSessionRecord> {
-    if (!this.http.post) throw new Error('Room permission updates require a writable HTTP client');
     const body = { mode, agent_id: agentId, native_session_id: nativeSessionId,
       expected_revision: expected.revision, grant_id: expected.grantId };
-    if (!this.commands) return sessionFromWire(await this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}`, body));
     const revision = expected.revision + (mode === expected.mode ? 0 : 1);
     const row = await this.commands.call<Record<string, unknown>>('setRoomPermission', { sessionId, body });
     const legs = Array.isArray(row.participants) ? row.participants.filter(p =>
@@ -1686,8 +1672,7 @@ export class SessionsAPI {
 
   /** Current child roster, with the Backend's handles and Room address. */
   async getRoomParticipants(sessionId: string): Promise<RoomParticipants> {
-    const data = this.commands ? await this.commands.call<RoomParticipants>('getRoomParticipants', { sessionId: contextSessionId(sessionId) })
-      : await this.http.get<RoomParticipants>(`/sessions/${contextSessionId(sessionId)}/room/participants`);
+    const data = await this.commands.call<RoomParticipants>('getRoomParticipants', { sessionId: contextSessionId(sessionId) });
     if (typeof data?.roomUrl !== 'string' || !data.roomUrl.trim() || !Array.isArray(data.participants)) {
       throw new TypeError('Invalid Room participants');
     }
@@ -1782,7 +1767,6 @@ export class SessionsAPI {
    * for its effective limits: session override, then parent, then platform default.
    */
   async createRoom(agents: readonly string[] = [], options: RoomCreateOptions = {}): Promise<RoomCreated> {
-    if (!this.http.post) throw new Error('Room creation requires a writable HTTP client');
     checkRoomSettings(options, 'create');
     const body = {
       title: options.title ?? null,
@@ -1796,8 +1780,7 @@ export class SessionsAPI {
       agent_turn_limit: options.agentTurnLimit ?? null,
       ...(options.firstMessage !== undefined ? { firstMessage: options.firstMessage } : {}),
     };
-    const result = await (this.commands ? this.commands.call<RoomCreated>('createRoom', { body })
-      : this.http.post<RoomCreated>('/rooms', body, { retries: 1, redirect: 'error' })).catch(lostCreationReceipt);
+    const result = await this.commands.call<RoomCreated>('createRoom', { body }).catch(lostCreationReceipt);
     if (!result || typeof result.id !== 'string' || (result.session_id !== null && typeof result.session_id !== 'string') ||
         result.session_id === result.id || (body.agents.length > 0) !== (result.session_id !== null)) {
       throw new TypeError('Invalid room creation receipt');
@@ -1806,29 +1789,23 @@ export class SessionsAPI {
   }
 
   async getRoom(roomId: string): Promise<RoomParent> {
-    const row = this.commands ? await this.commands.call<RoomParent>('getRoom', { roomId })
-      : await this.http.get<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`);
+    const row = await this.commands.call<RoomParent>('getRoom', { roomId });
     return roomParentFromWire(checkedLimits(row));
   }
 
   async getSessionBudgets(sessionId: string, roomChild = false): Promise<SessionBudgets> {
-    return checkedBudgets(roomChild && this.commands ? await this.commands.call<SessionBudgets>('getSessionBudgets', { sessionId })
+    return checkedBudgets(roomChild ? await this.commands.call<SessionBudgets>('getSessionBudgets', { sessionId })
       : await this.http.get<SessionBudgets>(`/sessions/${encodeURIComponent(sessionId)}/budgets`));
   }
   async updateSessionBudgets(sessionId: string, patch: Partial<Pick<SessionBudgets, 'agent_turn_limit'|'token_limit'>>, roomChild = false): Promise<SessionBudgets> {
+    if (roomChild) return checkedBudgets(await this.commands.call<SessionBudgets>('updateSessionBudgets', { sessionId, body: patch }));
     if (!this.http.patch) throw new Error('Session budgets require a writable HTTP client');
-    return checkedBudgets(roomChild && this.commands ? await this.commands.call<SessionBudgets>('updateSessionBudgets', { sessionId, body: patch })
-      : await this.http.patch<SessionBudgets>(`/sessions/${encodeURIComponent(sessionId)}/budgets`, patch));
+    return checkedBudgets(await this.http.patch<SessionBudgets>(`/sessions/${encodeURIComponent(sessionId)}/budgets`, patch));
   }
   async updateRoomParent(roomId: string, patch: ParentPatch): Promise<RoomParent> {
-    if (!this.http.patch) throw new Error('Room updates require a writable HTTP client');
     checkRoomSettings(patch, 'patch');
-    if (this.commands) {
-      const body = { ...patch, rules: patch.rules?.slice() ?? patch.rules };
-      return checkedParentUpdate(await this.commands.call<RoomParent>('updateRoom', { roomId, body }), roomId, body);
-    }
-    const row = await this.http.patch<RoomParent>(`/rooms/${encodeURIComponent(roomId)}`, patch);
-    return roomParentFromWire(checkedLimits(row));
+    const body = { ...patch, rules: patch.rules?.slice() ?? patch.rules };
+    return checkedParentUpdate(await this.commands.call<RoomParent>('updateRoom', { roomId, body }), roomId, body);
   }
 
   /** Rename the parent room. Null clears its label. */
@@ -1837,18 +1814,15 @@ export class SessionsAPI {
   }
 
   async listRooms(cursor?: string): Promise<RoomPage<RoomParent>> {
-    const page = this.commands ? await this.commands.call<RoomPage<RoomParent>>('listRooms', { query: { cursor } })
-      : await this.http.get<RoomPage<RoomParent>>('/rooms', cursor ? { cursor } : {});
+    const page = await this.commands.call<RoomPage<RoomParent>>('listRooms', { query: { cursor } });
     return { ...page, items: page.items.map(roomParentFromWire) };
   }
 
   async listRoomSessions(roomId: string, cursor?: string): Promise<RoomPage<RoomChild>> {
-    if (this.commands) return this.commands.call('listRoomSessions', { roomId, query: { cursor } });
-    return this.http.get<RoomPage<RoomChild>>(`/rooms/${encodeURIComponent(roomId)}/sessions`, cursor ? { cursor } : {});
+    return this.commands.call('listRoomSessions', { roomId, query: { cursor } });
   }
 
   async createRoomSession(roomId: string, agents: readonly string[], options: Omit<RoomCreateOptions, 'prompt'> = {}): Promise<JoinedRoomChild> {
-    if (!this.http.post) throw new Error('Session creation requires a writable HTTP client');
     if ('prompt' in options && options.prompt !== undefined) throw new TypeError('Edit the shared prompt on the parent Room');
     checkRoomSettings(options, 'create');
     const body = {
@@ -1859,22 +1833,17 @@ export class SessionsAPI {
       token_limit: options.tokenLimit ?? null, agent_turn_limit: options.agentTurnLimit ?? null,
       ...(options.firstMessage !== undefined ? { firstMessage: options.firstMessage } : {}),
     };
-    if (this.commands) {
-      const row = await this.commands.call<JoinedRoomChild>('createRoomSession', { roomId, body });
-      if (!receiptId(row.room_id, roomId) || typeof row.id !== 'string' || row.id !== canonicalUuid(row.id) ||
-          row.id === row.room_id || row.has_access !== true || row.title !== (body.title?.trim() || null) ||
-          row.token_limit !== body.token_limit || row.agent_turn_limit !== body.agent_turn_limit) {
-        invalidMutation('Room child creation');
-      }
-      return checkedLimits(row);
+    const row = await this.commands.call<JoinedRoomChild>('createRoomSession', { roomId, body });
+    if (!receiptId(row.room_id, roomId) || typeof row.id !== 'string' || row.id !== canonicalUuid(row.id) ||
+        row.id === row.room_id || row.has_access !== true || row.title !== (body.title?.trim() || null) ||
+        row.token_limit !== body.token_limit || row.agent_turn_limit !== body.agent_turn_limit) {
+      invalidMutation('Room child creation');
     }
-    return checkedLimits(await this.http.post<JoinedRoomChild>(`/rooms/${encodeURIComponent(roomId)}/sessions`, body,
-      { retries: 1, redirect: 'error' }).catch(lostCreationReceipt));
+    return checkedLimits(row);
   }
 
   async getRoomSession(sessionId: string): Promise<RoomRecord> {
-    const payload = this.commands ? await this.commands.call<Record<string, unknown>>('getRoomSession', { sessionId })
-      : await this.http.get<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/room`);
+    const payload = await this.commands.call<Record<string, unknown>>('getRoomSession', { sessionId });
     return roomFromWire(payload);
   }
 
@@ -1900,10 +1869,8 @@ export class SessionsAPI {
    * budget writes refuse. Idempotent: a repeat call returns the same receipt.
    */
   async deleteRoom(roomId: string): Promise<RoomParent> {
-    if (!this.http.delete) throw new Error('Room deletion requires a writable HTTP client');
     const id = operationId(roomId);
-    const row = this.commands ? await this.commands.call<RoomParent>('deleteRoom', { roomId: id })
-      : await this.http.delete<RoomParent>(`/rooms/${encodeURIComponent(id)}`, undefined, { singleTransmission: true, expectedStatus: 200 });
+    const row = await this.commands.call<RoomParent>('deleteRoom', { roomId: id });
     if (row?.id !== id || row.status !== 'deleted' || !nullableText(row.title) ||
         typeof row.purpose !== 'string' || typeof row.style !== 'string' || !Array.isArray(row.rules) ||
         typeof row.created_at !== 'string' || !row.created_at.trim() ||
@@ -1920,36 +1887,27 @@ export class SessionsAPI {
    * supply the same messageId UUID and identical content on both calls.
    */
   async createRoomMessage(sessionId: string, body: string, options: { messageId?: string; replyTo?: string | null; mentions?: string[]; attachmentIds?: string[] } = {}): Promise<RoomMessage> {
-    if (!this.http.post) throw new Error('Room messages require a writable HTTP client');
-    const messageId = options.messageId === undefined && this.commands ? crypto.randomUUID() : options.messageId;
-    if (this.commands && (typeof messageId !== 'string' || !canonicalUuid(messageId))) {
+    const messageId = options.messageId === undefined ? crypto.randomUUID() : options.messageId;
+    if (typeof messageId !== 'string' || !canonicalUuid(messageId)) {
       throw new TypeError('Invalid Room message UUID');
     }
     const submission = {
         body,
-        ...(messageId !== undefined ? { message_id: messageId } : {}),
+        message_id: messageId,
         ...(options.replyTo !== undefined && options.replyTo !== null ? { reply_to: options.replyTo } : {}),
         ...(options.mentions && options.mentions.length > 0 ? { mentions: [...options.mentions] } : {}),
         ...(options.attachmentIds && options.attachmentIds.length > 0 ? { attachment_ids: [...options.attachmentIds] } : {}),
     };
-    const payload = await (this.commands
-      ? this.commands.call<Record<string, unknown>>('createRoomMessage', { sessionId, body: submission })
-      : this.http.post<Record<string, unknown>>(`/sessions/${encodeURIComponent(sessionId)}/room/messages`,
-        submission, { retries: 1, redirect: 'error' })).catch(lostCreationReceipt);
-    const expectedId = messageId === undefined ? undefined : canonicalUuid(messageId);
-    if ((this.commands && (!Number.isSafeInteger(payload?.seq) || (payload.seq as number) < 1)) ||
+    const payload = await this.commands.call<Record<string, unknown>>('createRoomMessage', { sessionId, body: submission }).catch(lostCreationReceipt);
+    const expectedId = canonicalUuid(messageId);
+    if (!Number.isSafeInteger(payload?.seq) || (payload.seq as number) < 1 ||
         typeof payload?.session_id !== 'string' ||
         (canonicalUuid(payload.session_id) ?? payload.session_id) !== (canonicalUuid(sessionId) ?? sessionId) ||
         typeof payload.message_id !== 'string' || !payload.message_id.trim() ||
-        (messageId !== undefined && (!expectedId || expectedId !== canonicalUuid(payload.message_id)))) {
+        !expectedId || expectedId !== canonicalUuid(payload.message_id)) {
       throw new Error('Outcome unknown: room message receipt does not identify the submitted message.');
     }
     return roomMessageFromWire(payload, payload.session_id, payload.message_id);
-  }
-
-  private async postInvitation(path: string, body?: Record<string, unknown>): Promise<RoomInvitation> {
-    if (!this.http.post) throw new Error('Room invitations require a writable HTTP client');
-    return this.http.post<RoomInvitation>(path, body, { retries: 1, redirect: 'error' });
   }
 
   /** Invite an existing account. Mail acceptance is independent of consent. */
@@ -1964,31 +1922,27 @@ export class SessionsAPI {
     const selected = session_ids.map(invitationId);
     if (new Set(selected).size !== selected.length) throw new TypeError('Duplicate room invitation session');
     const body = { ...recipient, session_ids: selected };
-    return invitationReceipt(this.commands ? await this.commands.call('inviteRoomMember', { roomId: room, body })
-      : await this.postInvitation(`/rooms/${room}/invitations`, body), { room, status: 'pending', selected });
+    return invitationReceipt(await this.commands.call('inviteRoomMember', { roomId: room, body }), { room, status: 'pending', selected });
   }
 
-  private async invitationList(path: string, room?: string): Promise<RoomInvitationList> {
-    const page = this.commands
-      ? await this.commands.call<RoomInvitationList>(room ? 'listRoomInvitations' : 'listMyRoomInvitations', { roomId: room })
-      : await this.http.get<RoomInvitationList>(path);
+  private async invitationList(room?: string): Promise<RoomInvitationList> {
+    const page = await this.commands.call<RoomInvitationList>(room ? 'listRoomInvitations' : 'listMyRoomInvitations', { roomId: room });
     if (!Array.isArray(page?.invitations)) throw new TypeError('Invalid room invitation list');
     return { invitations: page.invitations.map(row => invitationReceipt(row, { room })) };
   }
 
   async listRoomInvitations(roomId: string): Promise<RoomInvitationList> {
     const room = invitationId(roomId);
-    return this.invitationList(`/rooms/${room}/invitations`, room);
+    return this.invitationList(room);
   }
 
   async listMyRoomInvitations(): Promise<RoomInvitationList> {
-    return this.invitationList('/room-invitations');
+    return this.invitationList();
   }
 
   async getRoomInvitation(invitation: string): Promise<RoomInvitation> {
     const id = invitationId(invitation);
-    return invitationReceipt(this.commands ? await this.commands.call('getRoomInvitation', { invitationId: id })
-      : await this.http.get<RoomInvitation>(`/room-invitations/${id}`), { id });
+    return invitationReceipt(await this.commands.call('getRoomInvitation', { invitationId: id }), { id });
   }
 
   /**
@@ -1997,38 +1951,31 @@ export class SessionsAPI {
    */
   async acceptRoomInvitation(invitation: string): Promise<RoomInvitation> {
     const id = invitationId(invitation);
-    return invitationReceipt(this.commands ? await this.commands.call('acceptRoomInvitation', { invitationId: id })
-      : await this.postInvitation(`/room-invitations/${id}/accept`), { id, status: 'accepted' });
+    return invitationReceipt(await this.commands.call('acceptRoomInvitation', { invitationId: id }), { id, status: 'accepted' });
   }
 
   /** Explicit recipient decision; the same caller rule as `acceptRoomInvitation`. */
   async declineRoomInvitation(invitation: string): Promise<RoomInvitation> {
     const id = invitationId(invitation);
-    return invitationReceipt(this.commands ? await this.commands.call('declineRoomInvitation', { invitationId: id })
-      : await this.postInvitation(`/room-invitations/${id}/decline`), { id, status: 'declined' });
+    return invitationReceipt(await this.commands.call('declineRoomInvitation', { invitationId: id }), { id, status: 'declined' });
   }
 
   async cancelRoomInvitation(roomId: string, invitation: string): Promise<RoomInvitation> {
     const room = invitationId(roomId), id = invitationId(invitation);
-    return invitationReceipt(this.commands ? await this.commands.call('cancelRoomInvitation', { roomId: room, invitationId: id })
-      : await this.postInvitation(`/rooms/${room}/invitations/${id}/cancel`), { room, id, status: 'cancelled' });
+    return invitationReceipt(await this.commands.call('cancelRoomInvitation', { roomId: room, invitationId: id }), { room, id, status: 'cancelled' });
   }
 
   async resendRoomInvitation(roomId: string, invitation: string): Promise<RoomInvitation> {
     const room = invitationId(roomId), id = invitationId(invitation);
-    return invitationReceipt(this.commands ? await this.commands.call('resendRoomInvitation', { roomId: room, invitationId: id })
-      : await this.postInvitation(`/rooms/${room}/invitations/${id}/resend`), { room, id, status: 'pending' });
+    return invitationReceipt(await this.commands.call('resendRoomInvitation', { roomId: room, invitationId: id }), { room, id, status: 'pending' });
   }
 
   /** Add your agent as a chat participant in this child. */
   async addRoomAgent(sessionId: string, agentId: string): Promise<RoomAgentReceipt> {
-    if (!this.http.post) throw new Error('Room agents require a writable HTTP client');
     const session = contextSessionId(sessionId);
     const agent = canonicalUuid(agentId);
     if (!agent) throw new TypeError('Invalid agent UUID');
-    const row = this.commands ? await this.commands.call<RoomAgentReceipt>('addRoomAgent', { sessionId: session, body: { agent_id: agent } })
-      : await this.http.post<RoomAgentReceipt>(`/sessions/${session}/room/agents`,
-      { agent_id: agent }, { retries: 1, redirect: 'error' });
+    const row = await this.commands.call<RoomAgentReceipt>('addRoomAgent', { sessionId: session, body: { agent_id: agent } });
     if (!row || canonicalUuid(row.session_id) !== session || canonicalUuid(row.agent_id) !== agent ||
         !canonicalUuid(row.member_grant_id) || !canonicalUuid(row.grant_id)) {
       throw new TypeError('Invalid room agent receipt');
@@ -2039,15 +1986,10 @@ export class SessionsAPI {
   /** Grant access to this child only. The user must already be a current parent member;
    * pass the current member_grant_id to require that exact period. */
   async addParticipant(sessionId: string, userId: string, memberGrantId?: string): Promise<RoomRecord | UnjoinedChild> {
-    if (!this.http.post) throw new Error('Room participants require a writable HTTP client');
     if (memberGrantId !== undefined && !memberGrantId.trim()) throw new TypeError('Expected a member grant ID');
-    const payload = this.commands ? await this.commands.call<Record<string, unknown>>('addRoomParticipant', {
+    const payload = await this.commands.call<Record<string, unknown>>('addRoomParticipant', {
       sessionId, body: { user_id: userId, member_grant_id: memberGrantId },
-    }) : await this.http.post<Record<string, unknown>>(
-      `/sessions/${encodeURIComponent(sessionId)}/room/participants`,
-      { user_id: userId, ...(memberGrantId ? { member_grant_id: memberGrantId } : {}) },
-      { retries: 1, redirect: 'error' },
-    );
+    });
     return participantReceipt(payload, sessionId);
   }
 
@@ -2060,15 +2002,10 @@ export class SessionsAPI {
    * refused.
    */
   async addParticipantByEmail(sessionId: string, email: string, memberGrantId?: string): Promise<RoomRecord | UnjoinedChild> {
-    if (!this.http.post) throw new Error('Room participants require a writable HTTP client');
     if (memberGrantId !== undefined && !memberGrantId.trim()) throw new TypeError('Expected a member grant ID');
-    const payload = this.commands ? await this.commands.call<Record<string, unknown>>('addRoomParticipant', {
+    const payload = await this.commands.call<Record<string, unknown>>('addRoomParticipant', {
       sessionId, body: { email: email.trim(), member_grant_id: memberGrantId },
-    }) : await this.http.post<Record<string, unknown>>(
-      `/sessions/${encodeURIComponent(sessionId)}/room/participants`,
-      { email: email.trim(), ...(memberGrantId !== undefined ? { member_grant_id: memberGrantId } : {}) },
-      { retries: 1, redirect: 'error' },
-    );
+    });
     return participantReceipt(payload, sessionId);
   }
 
@@ -2094,13 +2031,9 @@ export class SessionsAPI {
    * carries the message's refreshed session-style reaction metadata.
    */
   async addRoomReaction(sessionId: string, messageId: string, emoji: string): Promise<{ messageId: string; meta: SessionMessageMeta }> {
-    if (!this.http.post) throw new Error('Room reactions require a writable HTTP client');
-    const payload = this.commands ? await this.commands.call<Record<string, unknown>>('addRoomReaction', {
+    const payload = await this.commands.call<Record<string, unknown>>('addRoomReaction', {
       sessionId, messageId, body: { emoji },
-    }) : await this.http.post<Record<string, unknown>>(
-      `/sessions/${encodeURIComponent(sessionId)}/room/messages/${encodeURIComponent(messageId)}/reactions`,
-      { emoji },
-    );
+    });
     return roomReactionFromWire(payload, messageId);
   }
 
@@ -2109,12 +2042,9 @@ export class SessionsAPI {
    * the message's refreshed session-style reaction metadata.
    */
   async removeRoomReaction(sessionId: string, messageId: string, emoji: string): Promise<{ messageId: string; meta: SessionMessageMeta }> {
-    if (!this.http.delete) throw new Error('Room reactions require a writable HTTP client');
-    const payload = this.commands ? await this.commands.call<Record<string, unknown>>('removeRoomReaction', {
+    const payload = await this.commands.call<Record<string, unknown>>('removeRoomReaction', {
       sessionId, messageId, query: { emoji },
-    }) : await this.http.delete<Record<string, unknown>>(
-      `/sessions/${encodeURIComponent(sessionId)}/room/messages/${encodeURIComponent(messageId)}/reactions?emoji=${encodeURIComponent(emoji)}`,
-    );
+    });
     return roomReactionFromWire(payload, messageId);
   }
 

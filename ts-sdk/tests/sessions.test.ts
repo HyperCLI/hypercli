@@ -1,3 +1,4 @@
+import { roomPeer } from './room-peer.js';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { HyperCLI, APIError, goalChange, parseGoalCommand, type AcpSessionRecord } from '../src/index.js';
 import { SessionsAPI, artifactRevisionFromSessionEvent, type AcpSessionState, type ArtifactResolutionRequest, type SessionDiscoveryStatus, type SessionImportOutcome, type SessionMessageEvent } from '../src/sessions.js';
@@ -51,7 +52,7 @@ describe('authenticated session context', () => {
 
   it('rejects invalid IDs, malformed participants and denied reads without falling back', async () => {
     const get = vi.fn();
-    const client = new SessionsAPI({ get });
+    const client = await roomPeer(get);
     await expect(client.getRoomParticipants('..')).rejects.toThrow();
     expect(get).not.toHaveBeenCalled();
     const owner = context.roster.participants[0];
@@ -61,7 +62,6 @@ describe('authenticated session context', () => {
       get.mockResolvedValueOnce(data);
       await expect(client.getRoomParticipants(id)).rejects.toThrow(TypeError);
     }
-    get.mockRejectedValueOnce(new APIError(403, 'denied'));
     await expect(client.getRoomParticipants(id)).rejects.toMatchObject({ statusCode: 403 });
   });
   const id = '0bdf514d-bbf1-4a2d-adfc-f50ca3c8ac92';
@@ -1234,19 +1234,22 @@ describe('durable session import evidence', () => {
   });
 });
 
-describe('product session mode over HTTP', () => {
-  it('keeps the exact owner policy and posts one grant, binding and revision', async () => {
-    const row = { id: 's/id', participants: [{ kind: 'agent', participant_id: 'a', internal_session_id: 'n',
-      room_permission: { mode: 'ask', grant_id: 'g', revision: 2 } }] };
-    const post = vi.fn().mockResolvedValue(row);
-    const api = new SessionsAPI({ get: vi.fn().mockResolvedValue(row), post });
-    const leg = (await api.getSession('s/id')).participants[0];
+describe('product session mode', () => {
+  it('reads the exact owner policy and sends one grant, binding and revision over WS', async () => {
+    const agent = '3f6c9a20-1b4d-4e5f-8a7c-2d0e9f1b3a45';
+    const grant = '8d1f2b34-56a7-48b9-9c01-d23e4f5a6b7c';
+    const row = (mode: string, revision: number) => ({ id: context.sessionId, mode: null,
+      participants: [{ kind: 'agent', participant_id: agent, internal_session_id: 'n',
+        room_permission: { mode, grant_id: grant, revision } }] });
+    const reply = vi.fn().mockResolvedValueOnce(row('ask', 2)).mockResolvedValueOnce(row('none', 3));
+    const api = await roomPeer(reply);
+    const leg = (await api.getRoomSessionDetail(context.sessionId)).participants[0];
     if (!leg.roomPermission) throw new Error('Expected a Room permission for the owner');
-    expect(leg.roomPermission).toEqual({ mode: 'ask', revision: 2, grantId: 'g' });
-    await api.setRoomPermission('s/id', 'a', 'n', leg.roomPermission, 'none');
-    expect(post).toHaveBeenCalledExactlyOnceWith('/sessions/s%2Fid', {
-      mode: 'none', agent_id: 'a', native_session_id: 'n', grant_id: 'g', expected_revision: 2,
-    });
+    expect(leg.roomPermission).toEqual({ mode: 'ask', revision: 2, grantId: grant });
+    await api.setRoomPermission(context.sessionId, agent, 'n', leg.roomPermission, 'none');
+    expect(reply).toHaveBeenLastCalledWith('setRoomPermission', { sessionId: context.sessionId, body: {
+      mode: 'none', agent_id: agent, native_session_id: 'n', grant_id: grant, expected_revision: 2,
+    } });
   });
 
   it('preserves each public method’s read-only client error', async () => {

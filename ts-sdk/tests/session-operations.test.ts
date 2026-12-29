@@ -1,3 +1,4 @@
+import { roomPeer } from './room-peer.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -9,16 +10,12 @@ import f from '../../rs-sdk/tests/fixtures/session-operations.json';
 const { session: s, agent: a, room: r } = f;
 const base = 'https://gateway.invalid/agents';
 function httpAdapter(url: string) {
-  const http = new HTTPClient(url, 'fixture');
-  return new SessionsAPI({
-    get: http.get.bind(http), post: http.post.bind(http),
-    delete: http.delete.bind(http), postAccepted: http.postAccepted.bind(http),
-  });
+  return new SessionsAPI(new HTTPClient(url, 'fixture'));
 }
 const api = httpAdapter(base);
 afterEach(() => vi.unstubAllGlobals());
 
-it('maps the authenticated session and parent contracts', async () => {
+it('maps authenticated standalone session contracts', async () => {
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
   async function check(method: string, path: string, data: unknown, run: () => Promise<unknown>) {
@@ -34,9 +31,7 @@ it('maps the authenticated session and parent contracts', async () => {
   await check('POST', `/sessions/${s}/messages/7/resubmit?agent_id=${a}`, f.queued, () => api.resubmitSessionMessage(s, 7, a));
   await check('POST', `/sessions/${s}/messages/7/resubmit`, { ...f.queued, message_id: 'm' }, () => api.resubmitSessionMessage(s, 7));
   await check('POST', `/sessions/${s}/import`, undefined, () => api.requestSessionImport(s));
-  for (const events of [[], f.events]) await check('GET', `/sessions/${s}/room/events`, events, () => api.getRoomEvents(s));
   for (const c of f.capabilities) await check('GET', `/sessions/${s}/capabilities?agent_id=${a}`, c, () => api.getSessionPromptCapabilities(s, a));
-  await check('DELETE', `/rooms/${r}`, f.deleted, () => api.deleteRoom(r));
   for (const receipt of f.sessionDeleted) {
     await check('DELETE', `/sessions/${s}`, receipt, () => api.deleteSession(s));
     for (const patch of [{ id: r }, { room_id: s }, { status: 'live' }, { extra: 1 }]) {
@@ -75,11 +70,12 @@ it('rejects malformed or mismatched successes and retains status and detail', as
     fetch.mockResolvedValueOnce(Response.json({ ...f.capabilities[0], ...patch }));
     await expect(api.getSessionPromptCapabilities(s, a)).rejects.toThrow();
   }
-  fetch.mockResolvedValueOnce(Response.json([{ ...f.events[0], seq: false }]));
-  await expect(api.getRoomEvents(s)).rejects.toThrow();
+  const reply = vi.fn().mockResolvedValueOnce([{ ...f.events[0], seq: false }]);
+  const rooms = await roomPeer(reply);
+  await expect(rooms.getRoomEvents(s)).rejects.toThrow();
   for (const patch of [{ id: s }, { status: 'live' }, { token_limit: '25' }]) {
-    fetch.mockResolvedValueOnce(Response.json({ ...f.deleted, ...patch }));
-    await expect(api.deleteRoom(r)).rejects.toThrow();
+    reply.mockResolvedValueOnce({ ...f.deleted, ...patch });
+    await expect(rooms.deleteRoom(r)).rejects.toThrow();
   }
 });
 
@@ -94,9 +90,11 @@ it('rejects positional records and externally tagged discriminators', async () =
     fetch.mockResolvedValueOnce(Response.json(body));
     await expect(api.getSessionPromptCapabilities(s, a)).rejects.toThrow();
   }
+  const reply = vi.fn();
+  const rooms = await roomPeer(reply);
   for (const body of f.invalidEvents) {
-    fetch.mockResolvedValueOnce(Response.json(body));
-    await expect(api.getRoomEvents(s)).rejects.toThrow();
+    reply.mockResolvedValueOnce(body);
+    await expect(rooms.getRoomEvents(s)).rejects.toThrow();
   }
 });
 
@@ -126,7 +124,7 @@ it('never replays bodyless writes on Node 421, redirect or disconnect', async ()
   try {
     const client = httpAdapter(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`);
     for (status of [421, 307, 308, 0]) {
-      for (const run of [() => client.requestSessionImport(s), () => client.resubmitSessionMessage(s, 7), () => client.deleteRoom(r)]) {
+      for (const run of [() => client.requestSessionImport(s), () => client.resubmitSessionMessage(s, 7)]) {
         hits = 0;
         if (status === 421) await expect(run()).rejects.toMatchObject({ statusCode: 421 });
         else await expect(run()).rejects.toThrow();

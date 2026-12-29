@@ -1,3 +1,4 @@
+import { roomPeer } from './room-peer.js';
 /**
  * Room model-selector helpers (src/room-config.ts): composition of the pooled
  * client's existing primitives, honest refusal handling, and catalog flow. The
@@ -163,17 +164,17 @@ it('reads the native-confirmed model from the session detail', async () => {
     .mockResolvedValueOnce(detailRow(null))
     // No model-category option confirmed yet: native evidence exists, the model does not.
     .mockResolvedValueOnce(detailRow({ configOptions: [{ id: 'thought', category: 'thought_level', name: 'Thought', type: 'select', currentValue: 'high' }], modes: null }));
-  const sessions = new SessionsAPI({ get });
+  const sessions = await roomPeer(get);
   expect(await getRoomModel(sessions, ROOM_SESSION)).toBe('first');
   expect(await getRoomModel(sessions, ROOM_SESSION)).toBeNull();
   expect(await getRoomModel(sessions, ROOM_SESSION)).toBeNull();
   expect(get).toHaveBeenCalledTimes(3);
-  expect(get).toHaveBeenNthCalledWith(1, `/sessions/${ROOM_SESSION}`);
+  expect(get).toHaveBeenNthCalledWith(1, 'getSession', { sessionId: ROOM_SESSION });
 });
 
-it('reads the catalog through the REST projection after the switch', async () => {
+it('reads the catalog through the Room command after the switch', async () => {
   const get = vi.fn().mockResolvedValueOnce(detailRow({ configOptions: SWITCHED, modes: null }));
-  const sessions = new SessionsAPI({ get });
+  const sessions = await roomPeer(get);
   // The setter response the managed lane persisted: getRoomModel sees the switch.
   expect(await getRoomModel(sessions, ROOM_SESSION)).toBe('next');
 });
@@ -182,7 +183,7 @@ it('names the agent leg on multi-agent children and refuses unknown legs', async
   const native: AcpSessionNativeConfig = { configOptions: CATALOG, modes: null };
   // Every read of this two-leg child serves the same detail row.
   const get = vi.fn().mockResolvedValue(detailRow(native, AGENT_A, true));
-  const sessions = new SessionsAPI({ get });
+  const sessions = await roomPeer(get);
   expect(await getRoomModel(sessions, ROOM_SESSION, AGENT_A)).toBe('first');
   expect(await getRoomModel(sessions, ROOM_SESSION, AGENT_B)).toBeNull();
   await expect(getRoomModel(sessions, ROOM_SESSION, 'not-a-leg')).rejects.toThrow(
@@ -193,8 +194,8 @@ it('names the agent leg on multi-agent children and refuses unknown legs', async
 });
 
 it('returns null for a child with no agent leg', async () => {
-  const sessions = new SessionsAPI({ get: vi.fn().mockResolvedValue({
-    id: ROOM_SESSION, participants: [{ kind: 'user', participant_id: OWNER, internal_session_id: null, cursor_pos: 14 }] }) });
+  const sessions = await roomPeer(vi.fn().mockResolvedValue({
+    id: ROOM_SESSION, participants: [{ kind: 'user', participant_id: OWNER, internal_session_id: null, cursor_pos: 14 }] }));
   expect(await getRoomModel(sessions, ROOM_SESSION)).toBeNull();
 });
 

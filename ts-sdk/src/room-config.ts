@@ -53,9 +53,8 @@ export async function setRoomModel(client: CodingAgentAcpClient, roomSessionId: 
  * id); omit it only for a single-agent child — a multi-agent child must name
  * its leg.
  */
-export async function getRoomModel(sessions: Pick<SessionsAPI, 'getSession'> & Partial<Pick<SessionsAPI, 'getRoomSessionDetail'>>, roomSessionId: string, agentId?: string): Promise<string | null> {
-  const { participants } = await (sessions.getRoomSessionDetail
-    ? sessions.getRoomSessionDetail(roomSessionId) : sessions.getSession(roomSessionId));
+export async function getRoomModel(sessions: Pick<SessionsAPI, 'getRoomSessionDetail'>, roomSessionId: string, agentId?: string): Promise<string | null> {
+  const { participants } = await sessions.getRoomSessionDetail(roomSessionId);
   const legs = participants.filter(participant => participant.kind === 'agent');
   if (agentId !== undefined) {
     const leg = legs.find(participant => participant.participantId === agentId);

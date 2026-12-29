@@ -1,8 +1,9 @@
 import { once } from 'node:events';
-import { afterEach, expect, it, vi } from 'vitest';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { expect, it, vi } from 'vitest';
+import { WebSocketServer } from 'ws';
 import { HTTPClient } from '../src/http.js';
 import { SessionsAPI } from '../src/sessions.js';
+import { fixture, result, servers } from './room-peer.js';
 import f from '../../rs-sdk/tests/fixtures/session-operations.json';
 import access from '../../rs-sdk/tests/fixtures/room-access.json';
 import context from '../../rs-sdk/tests/fixtures/session-context.json';
@@ -19,55 +20,21 @@ const parent = { ...limits, id: roomId, title: null, purpose: '', style: '', rul
   created_at: '2026-01-01T00:00:00Z' };
 const message = { session_id: sessionId, message_id: messageId, body: 'hello', seq: 7, fanout: {},
   sender_kind: 'user', sender_id: owner.id, sender_name: owner.name, epoch_id: 'epoch', created_at: parent.created_at };
-const servers: WebSocketServer[] = [];
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  for (const server of servers.splice(0)) {
-    server.clients.forEach(client => client.terminate());
-    server.close();
+it('refuses Room reads and writes without credentials before touching HTTP', async () => {
+  const request = vi.fn().mockRejectedValue(new Error('unexpected HTTP'));
+  const api = new SessionsAPI({ get: request, post: request, patch: request, delete: request });
+  for (const run of [() => api.listRooms(), () => api.createRoom(), () => api.getRoomMessages(sessionId),
+    () => api.deleteSession(sessionId, true), () => api.updateSessionBudgets(sessionId, limits, true)]) {
+    await expect(run()).rejects.toThrow(/authenticated/);
   }
+  expect(request).not.toHaveBeenCalled();
 });
-
-type Frame = { type: string; requestId: string; op: string; body?: Record<string, unknown> };
-function result({ requestId, op }: Frame, data: unknown, status = 200) {
-  return JSON.stringify({ type: 'roomResult', requestId, op, status, data });
-}
-
-async function fixture(respond: (ws: WebSocket, frame: Frame) => void, version: unknown = 1, observe = false) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  servers.push(server);
-  await once(server, 'listening');
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Missing fixture address');
-  const fetch = vi.fn().mockRejectedValue(new Error('unexpected HTTP'));
-  vi.stubGlobal('fetch', fetch);
-  const http = new HTTPClient('http://127.0.0.1/agents', 'fixture');
-  const api = new SessionsAPI(http, `ws://127.0.0.1:${address.port}/ws`);
-  const frames: Frame[] = [];
-  const connections = vi.fn();
-  server.on('connection', (ws, req) => {
-    connections();
-    const url = new URL(req.url ?? '', 'http://localhost');
-    expect(url.pathname).toBe('/ws');
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      token: 'fixture', mode: 'observe', ...(!observe && { roomCommands: '1' }),
-    });
-    ws.send(JSON.stringify({ type: 'ready', ...(!observe && { roomCommands: version }) }));
-    ws.on('message', raw => {
-      const frame = JSON.parse(String(raw));
-      frames.push(frame);
-      respond(ws, frame);
-    });
-  });
-  return { api, fetch, frames, connections };
-}
 
 it('uses authenticated commands for every Room operation, preserving exact scopes and receipts', async () => {
   let reply: { data: unknown; status: number };
   const { api, fetch, frames, connections } = await fixture((ws, frame) => {
     ws.send(result(frame, reply.data, reply.status));
-  });
+  }, 1, false, true);
   async function check(op: string, fields: object, data: unknown, run: () => Promise<unknown>, status = 200) {
     reply = { data, status };
     await run();
