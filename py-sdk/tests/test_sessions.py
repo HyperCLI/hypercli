@@ -46,8 +46,8 @@ def test_session_goal_read_pause_and_clear(monkeypatch):
 def test_shared_session_context_dtos(monkeypatch):
     api = HyperCLI(api_key="test").deployments
     sid = CONTEXT["sessionId"]
-    monkeypatch.setattr(api, "_get", MagicMock(side_effect=[
-        CONTEXT["roomPrompt"], CONTEXT["persona"]]))
+    monkeypatch.setattr(api, "_get", MagicMock(return_value=CONTEXT["persona"]))
+    monkeypatch.setattr(api._room_commands, "call", MagicMock(return_value=CONTEXT["roomPrompt"]))
     assert api.get_room_prompt(sid) == CONTEXT["roomPrompt"]["prompt"]
     persona = api.get_session_persona(sid)
     assert (persona.persona_id, persona.source, persona.soul) == ("reviewer", "persona", CONTEXT["persona"]["soul"])
@@ -94,7 +94,7 @@ def test_authenticated_session_context(monkeypatch):
     persona = {"agent_id": agent, "user": {"id": "owner", "profile": " user "}, "soul": "", "persona": None}
     # The malformed-resolution case: a present soul that is neither a string
     # nor null (null itself is the valid never-authored resolution now).
-    replies = [{"prompt": ""}, {"prompt": text}, persona, {"prompt": None}, dict(persona, soul=4)]
+    replies = [persona, dict(persona, soul=4)]
     paths = []
 
     def send(self, request, **kwargs):
@@ -107,6 +107,8 @@ def test_authenticated_session_context(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", send)
     base = "https://example.test/agents"
     api = HyperCLI(api_key="session-token", agents_api_base_url=base).deployments
+    prompt = MagicMock(side_effect=[{"prompt": ""}, {"prompt": text}, {"prompt": None}])
+    monkeypatch.setattr(api._room_commands, "call", prompt)
     with pytest.raises(ValueError):
         api.get_room_prompt("..")
     assert not paths
@@ -120,8 +122,9 @@ def test_authenticated_session_context(monkeypatch):
     with pytest.raises(APIError) as error:
         api.get_session_persona(sid)
     assert error.value.status_code == 403
-    assert paths == [f"{base}/sessions/{sid}/{path}" for path in
-                     ["room/prompt", "room/prompt", "persona", "room/prompt", "persona", "persona"]]
+    assert paths == [f"{base}/sessions/{sid}/persona"] * 3
+    assert prompt.call_count == 3
+    prompt.assert_called_with("getRoomPrompt", sessionId=sid)
 
 
 @pytest.mark.asyncio

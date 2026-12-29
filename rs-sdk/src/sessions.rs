@@ -100,15 +100,25 @@ impl SessionSetupContext {
     pub(crate) async fn get(
         &self,
         session_id: &str,
+        room: bool,
     ) -> Result<SessionSetupResponse, HyperCliError> {
-        let url = self.sessions_url(session_id, &["setup"])?;
-        let response: SessionSetupResponse = SessionsClient::read(
-            self.http
-                .get(url)
-                .bearer_auth(self.key.expose_secret())
-                .query(&[("agent_id", &self.agent_id)]),
-        )
-        .await?;
+        let response: SessionSetupResponse = if room {
+            self.commands
+                .call(
+                    "getRoomSetup",
+                    serde_json::json!({"sessionId":session_id,"query":{"agent_id":self.agent_id}}),
+                )
+                .await?
+        } else {
+            let url = self.sessions_url(session_id, &["setup"])?;
+            SessionsClient::read(
+                self.http
+                    .get(url)
+                    .bearer_auth(self.key.expose_secret())
+                    .query(&[("agent_id", &self.agent_id)]),
+            )
+            .await?
+        };
         if response.session_id != session_id || response.agent_id != self.agent_id {
             return Err(HyperCliError::InvalidResponse(
                 "session setup identity mismatch".into(),
@@ -537,7 +547,17 @@ impl SessionsClient<'_> {
         agent_id: &str,
     ) -> Result<SessionSetupResponse, HyperCliError> {
         SessionSetupContext::new(self.client, agent_id)
-            .get(session_id)
+            .get(session_id, false)
+            .await
+    }
+
+    pub async fn get_room_setup(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+    ) -> Result<SessionSetupResponse, HyperCliError> {
+        SessionSetupContext::new(self.client, agent_id)
+            .get(session_id, true)
             .await
     }
 
@@ -611,9 +631,11 @@ impl SessionsClient<'_> {
         goal: Option<&SessionObjective>,
         active: bool,
     ) -> Result<SessionGoal, HyperCliError> {
-        Self::read(self.request(Method::PUT, &[id, "goal"])?.json(
-            &serde_json::json!({"goal": goal, "goal_active": active}),
-        )).await
+        Self::read(
+            self.request(Method::PUT, &[id, "goal"])?
+                .json(&serde_json::json!({"goal": goal, "goal_active": active})),
+        )
+        .await
     }
 
     /// Apply a control only if the observed objective and active flag are unchanged.
@@ -711,7 +733,11 @@ impl SessionsClient<'_> {
     /// Current parent Markdown for this child session, including explicit empty text.
     pub async fn get_room_prompt(&self, session_id: &str) -> Result<String, HyperCliError> {
         let id = Self::context_session_id(session_id)?;
-        let data: Value = Self::read(self.request(Method::GET, &[&id, "room", "prompt"])?).await?;
+        let data: Value = self
+            .client
+            .rooms()
+            .command("getRoomPrompt", serde_json::json!({"sessionId":id}))
+            .await?;
         data.get("prompt")
             .and_then(Value::as_str)
             .filter(|text| !text.contains('\0'))

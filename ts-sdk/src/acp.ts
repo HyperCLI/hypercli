@@ -153,7 +153,7 @@ export interface CodingAgentAcpConnectOptions {
   /** Optional product setup lookup; standalone ACP never assumes a platform API.
    * Recovery supplies the session's original cwd only: the MCP list is hydrated
    * host-side from pod env, so a default resume sends `[]`. */
-  resolveSessionSetup?: (sessionId: string) => Promise<{ cwd: string; mcpServers: acp.McpServer[] } | null>;
+  resolveSessionSetup?: (sessionId: string, room?: boolean) => Promise<{ cwd: string; mcpServers: acp.McpServer[] } | null>;
   signal?: AbortSignal;
   token?: string;
   cwd?: string;
@@ -458,14 +458,14 @@ export class CodingAgentAcpClient {
     } while (cursor);
     throw new CodingAgentAcpUnavailableError('session/list', 'original session cwd is unavailable');
   }
-  async resumeSession(sessionId: string, options: { cwd?: string; mcpServers?: acp.McpServer[] } = {}): Promise<acp.ResumeSessionResponse> {
+  async resumeSession(sessionId: string, options: { cwd?: string; mcpServers?: acp.McpServer[]; room?: boolean } = {}): Promise<acp.ResumeSessionResponse> {
     const previous = this.sessions.get(sessionId);
     const supplied = options.mcpServers ?? previous?.mcpServers ?? this.options.mcpServers;
     // Platform recovery resolves the original cwd only. Its MCP list is never
     // resent: the host rehydrates the session set from pod launch env, so a
     // default resume sends [] and explicit caller lists stay verbatim.
     const recovered = options.cwd === undefined && supplied === undefined
-      ? await this.options.resolveSessionSetup?.(sessionId) : null;
+      ? await this.options.resolveSessionSetup?.(sessionId, options.room) : null;
     const mcpServers = structuredClone(supplied ?? []);
     const cwd = await this.observe('cwd', () => options.cwd !== undefined ? Promise.resolve(options.cwd)
       : recovered ? Promise.resolve(recovered.cwd) : this.originalSessionCwd(sessionId));

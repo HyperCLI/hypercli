@@ -162,6 +162,11 @@ def rest(monkeypatch, *, room_agents, setup="keep", detail=None):
         setup = {"cwd": "/work", "mcpServers": []}
 
     def command(self, op, **fields):
+        if op == "getRoomSetup":
+            agent_id = fields["query"]["agent_id"]
+            assert fields == {"sessionId": CHILD, "query": {"agent_id": agent_id}}
+            requests.append((op, agent_id))
+            return {"session_id": CHILD, "agent_id": agent_id, "setup": setup}
         assert fields == {"sessionId": CHILD}
         requests.append((op, CHILD))
         return {"getRoomSession": room_view_row(room_agents), "getSession": detail}[op]
@@ -170,10 +175,6 @@ def rest(monkeypatch, *, room_agents, setup="keep", detail=None):
 
     def send(self, request, **kwargs):
         requests.append(request)
-        if request.method == "GET" and request.url.path == f"/agents/sessions/{CHILD}/setup":
-            agent_id = dict(request.url.params)["agent_id"]
-            return httpx.Response(200, json={"session_id": CHILD, "agent_id": agent_id,
-                                            "setup": setup}, request=request)
         return httpx.Response(404, json={"detail": f"unrouted {request.method} {request.url.path}"},
                              request=request)
 
@@ -207,7 +208,7 @@ async def test_resume_room_session_composes_room_read_lane_and_retained_setup(mo
     # The composition reads the room view to resolve the bound leg, then the
     # retained setup to resume with the stored cwd.
     assert ("getRoomSession", CHILD) in routes(requests)
-    assert ("GET", f"/agents/sessions/{CHILD}/setup") in routes(requests)
+    assert ("getRoomSetup", AGENT_A) in routes(requests)
     entry = next(option for option in result["configOptions"] if option.get("category") == "model")
     assert entry["id"] == "model" and entry["currentValue"] == "old-model"
     assert not any(frame["method"] in ROOM_REFUSED_METHODS for frame in frames)
@@ -240,9 +241,7 @@ async def test_a_multi_agent_child_names_its_leg(monkeypatch):
         assert peer.paths == [], "a refused resolution must not dial the lane"
         await api.resume_room_session(CHILD, agent_id=AGENT_B)
     assert f"agent_id={AGENT_B}" in peer.paths[0]
-    setup_reads = [request for request in requests
-                   if isinstance(request, httpx.Request) and request.url.path == f"/agents/sessions/{CHILD}/setup"]
-    assert dict(setup_reads[-1].url.params)["agent_id"] == AGENT_B
+    assert ("getRoomSetup", AGENT_B) in routes(requests)
     assert [frame["method"] for frame in sent(peer)] == ["initialize", "session/resume"]
 
 

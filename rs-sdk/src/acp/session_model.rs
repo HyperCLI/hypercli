@@ -188,11 +188,13 @@ impl HyperCliClient {
         let row = self.sessions().get_session(&session).await?;
         let (binding, _) =
             Binding::resolve(&row, &session, agent.as_deref()).ok_or(SessionModelError::Binding)?;
-        let setup = self
-            .sessions()
-            .get_setup(&session, &binding.agent)
-            .await?
-            .setup;
+        let sessions = self.sessions();
+        let setup = if binding.room {
+            sessions.get_room_setup(&session, &binding.agent).await?
+        } else {
+            sessions.get_setup(&session, &binding.agent).await?
+        }
+        .setup;
         let acp = self.connect_deployment_acp(&binding.agent).await?;
         acp.initialize().await?;
         let (cwd, servers) = match setup {

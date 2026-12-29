@@ -983,7 +983,9 @@ impl AcpClient {
         mcp_servers: Option<&[Value]>,
     ) -> Result<Value, AcpError> {
         self.require_connection()?;
-        let servers = self.session_mcp_servers(session_id, mcp_servers).await?;
+        let servers = self
+            .session_mcp_servers(session_id, mcp_servers, false)
+            .await?;
         let params = json!({"sessionId":session_id, "cwd":cwd, "mcpServers":servers});
         let started = self.session_config_options.lock().unwrap().revision;
         let response = self.request("session/resume", params).await?;
@@ -1016,6 +1018,7 @@ impl AcpClient {
         &self,
         session_id: &str,
         explicit: Option<&[Value]>,
+        room: bool,
     ) -> Result<Vec<Value>, AcpError> {
         if let Some(servers) = explicit {
             return Ok(servers.to_vec());
@@ -1025,7 +1028,7 @@ impl AcpClient {
             return Ok(servers);
         }
         if let Some(context) = &self.setup_context {
-            if let Some(setup) = context.get(session_id).await?.setup {
+            if let Some(setup) = context.get(session_id, room).await?.setup {
                 return Ok(setup.mcp_servers);
             }
         }
@@ -1180,7 +1183,12 @@ impl AcpClient {
     /// platform session detail — the persisted REST record that
     /// [`Self::get_room_model`] reads.
     pub async fn resume_room_session(&self, room_session_id: &str) -> Result<Value, AcpError> {
-        self.resume_session_stored(room_session_id).await
+        let cwd = self.session_cwd(room_session_id).await?;
+        let servers = self
+            .session_mcp_servers(room_session_id, None, true)
+            .await?;
+        self.resume_session_with_mcp_servers(&cwd, room_session_id, Some(&servers))
+            .await
     }
 
     /// Set one room child session's model through the pinned v1
@@ -4329,20 +4337,16 @@ mod tests {
     fn get_room_model_reads_the_platform_record_across_connections() {
         let detail_old = room_platform_detail("old-model");
         let detail_new = room_platform_detail("new-model");
-        let mut http = mockito::Server::new();
-        let setup = http
-            .mock("GET", "/agents/sessions/room-child/setup")
-            .match_query(mockito::Matcher::UrlEncoded(
-                "agent_id".into(),
-                "agent-1".into(),
-            ))
+        let http = mockito::Server::new();
+        let peer = crate::room_peer::Server::new("test-key");
+        let setup = peer
+            .mock(json!({"op":"getRoomSetup","sessionId":"room-child","query":{"agent_id":"agent-1"}}))
             .with_status(200)
             .with_body(
                 r#"{"session_id":"room-child","agent_id":"agent-1","setup":{"cwd":"/room/work","mcpServers":[]}}"#,
             )
             .expect(2)
             .create();
-        let peer = crate::room_peer::Server::new("test-key");
         let request = json!({"op":"getSession","sessionId":"room-child"});
         let detail = peer.mock(request.clone()).with_body(detail_old).create();
         let mut platform = HyperCliClient::with_http_builders(

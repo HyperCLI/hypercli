@@ -41,11 +41,13 @@ fn session_goal_control_uses_product_rest() {
     let mut server = mockito::Server::new();
     let state = json!({"sessionId":"s","goal":"check","goalActive":true,
         "private":false,"stale":false,"canEdit":true});
-    let get = server.mock("GET", "/agents/sessions/s/goal")
+    let get = server
+        .mock("GET", "/agents/sessions/s/goal")
         .match_header("authorization", "Bearer test-key")
         .with_body(state.to_string())
         .create();
-    let put = server.mock("PUT", "/agents/sessions/s/goal")
+    let put = server
+        .mock("PUT", "/agents/sessions/s/goal")
         .match_body(Matcher::Json(json!({"goal":"check","goal_active":true})))
         .with_body(state.to_string())
         .create();
@@ -63,7 +65,10 @@ fn session_goal_control_uses_product_rest() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let api = client.sessions();
         let objective = SessionObjective::Plain("check".into());
-        let saved = api.set_session_goal("s", Some(&objective), true).await.unwrap();
+        let saved = api
+            .set_session_goal("s", Some(&objective), true)
+            .await
+            .unwrap();
         assert!(saved.goal_active && saved.goal == Some(objective));
         assert!(saved == api.get_session_goal("s").await.unwrap());
         let paused = api
@@ -95,9 +100,14 @@ fn shared_session_context_dtos() {
             .create()
     };
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let request = get("room/prompt", &data["roomPrompt"], 200);
+        let peer = room_peer::Server::new("test-key");
+        let room_api = client_at(&peer.url());
+        let request = peer
+            .mock(json!({"op":"getRoomPrompt","sessionId":sid}))
+            .with_body(data["roomPrompt"].to_string())
+            .create();
         assert_eq!(
-            sessions.get_room_prompt(sid).await.unwrap(),
+            room_api.sessions().get_room_prompt(sid).await.unwrap(),
             data["roomPrompt"]["prompt"]
         );
         request.assert();
@@ -106,8 +116,6 @@ fn shared_session_context_dtos() {
         assert_eq!(persona.persona_id.as_deref(), Some("reviewer"));
         assert_eq!(persona.soul.as_deref(), data["persona"]["soul"].as_str());
         request.assert();
-        let peer = room_peer::Server::new("test-key");
-        let room_api = client_at(&peer.url());
         let sessions = room_api.sessions();
         let roster = |data: &serde_json::Value, status| {
             peer.mock(json!({"op":"getRoomParticipants","sessionId":sid}))
@@ -168,9 +176,13 @@ fn session_context_is_authenticated_and_exact() {
         assert_eq!(sessions.parse_session_reference(&reference).unwrap(), (other.to_owned(), sid.to_owned()));
         assert!(sessions.parse_session_reference(&reference.replace("/agents/", "/another/")).is_err());
         assert!(sessions.get_room_prompt("..").await.is_err());
+        let peer = room_peer::Server::new("test-key");
+        let room_api = client_at(&peer.url());
+        let prompt = |text: serde_json::Value| peer.mock(json!({"op":"getRoomPrompt","sessionId":sid}))
+            .with_body(json!({"prompt": text}).to_string()).create();
         for text in ["", "  調査\r\n  "] {
-            let request = get("room/prompt", json!({"prompt": text}), 200);
-            assert_eq!(sessions.get_room_prompt(sid).await.unwrap(), text);
+            let request = prompt(json!(text));
+            assert_eq!(room_api.sessions().get_room_prompt(sid).await.unwrap(), text);
             request.assert();
         }
         let persona = json!({"agent_id": other, "user": {"id":"owner","profile":" user "}, "soul":"", "persona":null});
@@ -180,8 +192,8 @@ fn session_context_is_authenticated_and_exact() {
         assert_eq!(resolution.user, " user ");
         assert_eq!(resolution.soul.as_deref(), Some(""));
         request.assert();
-        let request = get("room/prompt", json!({"prompt": null}), 200);
-        assert!(sessions.get_room_prompt(sid).await.is_err());
+        let request = prompt(json!(null));
+        assert!(room_api.sessions().get_room_prompt(sid).await.is_err());
         request.assert();
         let request = get("persona", json!({}), 200);
         assert!(sessions.get_session_persona(sid).await.is_err());

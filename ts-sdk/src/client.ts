@@ -192,6 +192,7 @@ export class HyperCLI {
       resolvedAgentsApiBase,
       resolvedAgentsWsUrl,
       options.timeout,
+      this.sessions,
     );
     this.personas = new PersonasAPI(this._agentsHttp);
     this.skills = new SkillCatalog(this._agentsHttp);

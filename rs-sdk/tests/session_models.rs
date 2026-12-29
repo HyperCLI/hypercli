@@ -79,18 +79,44 @@ async fn notice(ws: &mut Socket, id: &str, options: Value) {
 }
 
 async fn open(listener: &TcpListener, room: bool, setup: Value) -> Socket {
-    open_for(listener, room, setup, A).await
+    open_for(listener, room, setup, A, &mut None).await
 }
 
 #[expect(clippy::result_large_err, reason = "tungstenite handshake callback")]
-async fn open_for(listener: &TcpListener, room: bool, setup: Value, agent: &str) -> Socket {
+async fn open_for(
+    listener: &TcpListener,
+    room: bool,
+    setup: Value,
+    agent: &str,
+    commands: &mut Option<Socket>,
+) -> Socket {
     get(listener, "", detail(room, "old")).await;
-    get(
-        listener,
-        &format!("/setup?agent_id={agent}"),
-        json!({"session_id":S,"agent_id":agent,"setup":setup}),
-    )
-    .await;
+    let data = json!({"session_id":S,"agent_id":agent,"setup":setup});
+    if room {
+        if commands.is_none() {
+            let mut socket = accept_hdr_async(
+                listener.accept().await.unwrap().0,
+                |req: &Request, response| {
+                    assert_eq!(req.uri().to_string(), "/ws?mode=observe&roomCommands=1");
+                    assert_eq!(req.headers()["authorization"], "Bearer fixture");
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            send(&mut socket, json!({"type":"ready","roomCommands":1})).await;
+            *commands = Some(socket);
+        }
+        let socket = commands.as_mut().unwrap();
+        let frame: Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(frame["op"], "getRoomSetup");
+        assert_eq!(frame["sessionId"], S);
+        assert_eq!(frame["query"], json!({"agent_id":agent}));
+        send(socket, json!({"type":"roomResult","requestId":frame["requestId"],"op":"getRoomSetup","status":200,"data":data})).await;
+    } else {
+        get(listener, &format!("/setup?agent_id={agent}"), data).await;
+    }
     let mut ws = accept_hdr_async(
         listener.accept().await.unwrap().0,
         |req: &Request, response| {
@@ -439,13 +465,15 @@ fn overlapping_selections_cannot_share_confirmation() {
 #[test]
 fn room_selection_is_per_agent_until_verification_and_released_on_cancel() {
     run(|api, listener| async move {
-        let attach = |agent: &'static str| async {
+        let mut commands = None;
+        let mut attach = async |agent: &'static str| {
             let server = async {
                 let mut ws = open_for(
                     &listener,
                     true,
                     json!({"cwd":"/original","mcpServers":[]}),
                     agent,
+                    &mut commands,
                 )
                 .await;
                 let resume = request(&mut ws, "session/resume").await;

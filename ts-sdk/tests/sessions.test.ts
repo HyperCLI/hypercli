@@ -15,9 +15,10 @@ import { talkReceiptFromMessage } from '../src/sessions.js';
 
 describe('authenticated session context', () => {
   it('decodes shared parent and selected persona DTOs', async () => {
-    const get = vi.fn().mockResolvedValueOnce(context.roomPrompt).mockResolvedValueOnce(context.persona);
+    const get = vi.fn().mockResolvedValueOnce(context.persona);
     const client = new SessionsAPI({ get });
-    expect(await client.getRoomPrompt(context.sessionId)).toBe(context.roomPrompt.prompt);
+    const rooms = await roomPeer(() => context.roomPrompt);
+    expect(await rooms.getRoomPrompt(context.sessionId)).toBe(context.roomPrompt.prompt);
     expect(await client.getSessionPersona(context.sessionId)).toMatchObject({
       personaId: 'reviewer', source: 'persona', soul: context.persona.soul, user: context.persona.user.profile,
     });
@@ -73,18 +74,24 @@ describe('authenticated session context', () => {
 
   it('uses the exact session and preserves empty and raw Markdown', async () => {
     const text = '  調査\r\n  ';
-    const replies = [{ prompt: '' }, { prompt: text }, persona];
+    const replies = [persona];
+    const command = vi.fn().mockResolvedValueOnce({ prompt: '' }).mockResolvedValueOnce({ prompt: text })
+      .mockResolvedValueOnce({ session_id: id, agent_id: agent, setup: null });
+    const rooms = await roomPeer(command);
     const fetch = vi.fn(async () => new Response(JSON.stringify(replies.shift())));
     vi.stubGlobal('fetch', fetch);
-    expect(await api.getRoomPrompt(id)).toBe('');
-    expect(await api.getRoomPrompt(id)).toBe(text);
+    expect(await rooms.getRoomPrompt(id)).toBe('');
+    expect(await rooms.getRoomPrompt(id)).toBe(text);
+    expect((await rooms.getSetup(id, agent, true)).setup).toBeNull();
+    expect(command.mock.calls).toEqual([
+      ['getRoomPrompt', { sessionId: id }], ['getRoomPrompt', { sessionId: id }],
+      ['getRoomSetup', { sessionId: id, query: { agent_id: agent } }],
+    ]);
     expect(await api.getSessionPersona(id)).toMatchObject({ agentId: agent, user: ' user ', soul: '', source: 'canonical' });
-    expect(fetch).toHaveBeenCalledTimes(3);
-    ['room/prompt', 'room/prompt', 'persona'].forEach((path, i) => {
-      expect(fetch).toHaveBeenNthCalledWith(i + 1, `${base}/sessions/${id}/${path}`, expect.objectContaining({
-        method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
-      }));
-    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(`${base}/sessions/${id}/persona`, expect.objectContaining({
+      method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
+    }));
   });
 
   it('refuses malformed or denied context without fallback', async () => {
@@ -94,12 +101,14 @@ describe('authenticated session context', () => {
     expect(get).not.toHaveBeenCalled();
     // The malformed-resolution case: a present soul that is neither a string
     // nor null (null itself is the valid never-authored resolution now).
-    get.mockResolvedValueOnce({ prompt: null }).mockResolvedValueOnce({ ...persona, soul: 4 });
-    await expect(client.getRoomPrompt(id)).rejects.toThrow();
+    get.mockResolvedValueOnce({ ...persona, soul: 4 });
+    const rooms = await roomPeer(vi.fn().mockResolvedValueOnce({ prompt: null }));
+    await expect(rooms.getRoomPrompt(id)).rejects.toThrow(TypeError);
+    await expect(rooms.getSetup(id, agent, true)).rejects.toMatchObject({ statusCode: 403 });
     await expect(client.getSessionPersona(id)).rejects.toThrow();
     get.mockRejectedValueOnce(new APIError(403, 'denied'));
     await expect(client.getSessionPersona(id)).rejects.toMatchObject({ statusCode: 403 });
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(get).toHaveBeenCalledTimes(2);
   });
 });
 

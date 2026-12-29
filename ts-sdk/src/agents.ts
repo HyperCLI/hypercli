@@ -3141,7 +3141,7 @@ export class Agent {
         // from pod launch env. Explicit caller lists pass through verbatim;
         // recovery below resolves the original cwd only.
         resolveSessionSetup: options.resolveSessionSetup ?? (transport === 'proxy'
-          ? async sessionId => (await deployments.sessionSetup(sessionId, this.id)).setup
+          ? async (sessionId, room) => (await deployments.sessionSetup(sessionId, this.id, room)).setup
           : undefined),
         resolveDefaultCwd: options.resolveDefaultCwd ?? (async () => (await deployments.runtimePaths(this.id, { signal: options.signal })).cwd),
       },
@@ -3792,6 +3792,7 @@ export class Deployments {
   private readonly apiKey: string;
   private readonly apiBase: string;
   private readonly agentsWsUrl: string;
+  private readonly sessionReads: SessionsAPI;
   private readonly agentHttp: Pick<HTTPClient, 'get' | 'getStream' | 'post' | 'postRaw' | 'put' | 'patch' | 'delete'>;
 
   constructor(
@@ -3800,12 +3801,14 @@ export class Deployments {
     agentApiBase?: string,
     agentsWsUrl?: string,
     requestTimeout?: number,
+    sessions?: SessionsAPI,
   ) {
     this.apiKey = agentApiKey || (http as any).apiKey;
     this.apiBase = resolveAgentsApiBase(agentApiBase || getAgentsApiBaseUrl(), true);
     this.agentsWsUrl = agentsWsUrl || defaultAgentsWsUrl(this.apiBase);
     const agentTimeout = requestTimeout ?? (http instanceof HTTPClient ? (http as any).timeout : undefined);
     this.agentHttp = http instanceof HTTPClient ? new HTTPClient(this.apiBase, this.apiKey, agentTimeout) : http;
+    this.sessionReads = sessions ?? new SessionsAPI(this.agentHttp, this.agentsWsUrl);
   }
 
   get agentApiKey(): string {
@@ -3817,8 +3820,8 @@ export class Deployments {
   }
 
   /** Stored setup scoped to the authenticated platform session and agent leg. */
-  sessionSetup(sessionId: string, agentId: string) {
-    return new SessionsAPI(this.agentHttp).getSetup(sessionId, agentId);
+  sessionSetup(sessionId: string, agentId: string, room = false) {
+    return this.sessionReads.getSetup(sessionId, agentId, room);
   }
 
   /** Authoritative runtime-host launch directory, resolved by the platform. */

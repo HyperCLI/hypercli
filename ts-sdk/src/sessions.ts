@@ -1559,8 +1559,10 @@ export class SessionsAPI {
   }
 
   /** Unknown setup is null; lookup failures and malformed replies remain errors. */
-  async getSetup(sessionId: string, agentId: string): Promise<AcpSessionSetup> {
-    const payload = await this.http.get<AcpSessionSetup>(
+  async getSetup(sessionId: string, agentId: string, room = false): Promise<AcpSessionSetup> {
+    const payload = room ? await this.commands.call<AcpSessionSetup>('getRoomSetup', {
+      sessionId, query: { agent_id: agentId },
+    }) : await this.http.get<AcpSessionSetup>(
       `/sessions/${encodeURIComponent(sessionId)}/setup`, { agent_id: agentId },
     );
     if (!payload || payload.session_id !== sessionId || payload.agent_id !== agentId ||
@@ -1665,7 +1667,7 @@ export class SessionsAPI {
 
   /** Current parent Markdown for this child session, including explicit empty text. */
   async getRoomPrompt(sessionId: string): Promise<string> {
-    const data = await this.http.get<{ prompt: unknown }>(`/sessions/${contextSessionId(sessionId)}/room/prompt`);
+    const data = await this.commands.call<{ prompt: unknown }>('getRoomPrompt', { sessionId: contextSessionId(sessionId) });
     checkRoomText(data?.prompt, 'prompt');
     return data.prompt;
   }

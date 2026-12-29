@@ -24,11 +24,11 @@ import type { AcpSessionNativeConfig, SessionsAPI } from './sessions.js';
  * Wraps the pooled client's `resumeSession` for the room context: the response
  * carries the native `configOptions`, and the client's
  * `sessionConfigOptions(roomSessionId)` serves the hydrated catalog to a later
- * `setRoomModel`. No options are composed here; the client resolves the
+ * `setRoomModel`. The Room flag selects product setup recovery. The client resolves the
  * original cwd through its existing connect/setup wiring.
  */
 export async function resumeRoomSession(client: CodingAgentAcpClient, roomSessionId: string): Promise<acp.ResumeSessionResponse> {
-  return client.resumeSession(roomSessionId);
+  return client.resumeSession(roomSessionId, { room: true });
 }
 
 /**

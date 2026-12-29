@@ -4664,9 +4664,11 @@ class Deployments:
         options.setdefault("resolve_session_setup", session_setup)
         return await ACPClient.connect(urlunsplit(parts._replace(query=urlencode(query))), **options)
 
-    def get_session_setup(self, session_id: str, *, agent_id: str) -> SessionSetup:
+    def get_session_setup(self, session_id: str, *, agent_id: str, room: bool = False) -> SessionSetup:
         """Read retained setup for the exact session/agent pair; null means unknown."""
-        result = SessionSetup.from_dict(self._get(
+        result = SessionSetup.from_dict(self._room_commands.call(
+            "getRoomSetup", sessionId=session_id, query={"agent_id": agent_id},
+        ) if room else self._get(
             f"/sessions/{quote(session_id, safe='')}/setup", params={"agent_id": agent_id},
         ))
         if result.session_id != session_id or result.agent_id != agent_id:
@@ -4675,7 +4677,7 @@ class Deployments:
 
     def get_room_prompt(self, session_id: str) -> str:
         """Current parent Markdown for the exact child session, including empty text."""
-        data = self._get(f"/sessions/{_context_session_id(session_id)}/room/prompt")
+        data = self._room_commands.call("getRoomPrompt", sessionId=_context_session_id(session_id))
         return _room_text(data.get("prompt") if isinstance(data, dict) else None, "prompt")
 
     def get_room_participants(self, session_id: str) -> RoomParticipants:
@@ -5069,6 +5071,12 @@ class Deployments:
             raise ValueError(f"Room session {room_session_id!r} has no bound agent legs")
         raise ValueError(f"Room session {room_session_id!r} has {len(legs)} agent legs; pass agent_id to pick one")
 
+    async def _room_acp(self, leg: str):
+        async def resolve(session_id):
+            return (await asyncio.to_thread(self.get_session_setup, session_id, agent_id=leg, room=True)).setup
+
+        return await self.acp_connect(leg, resolve_session_setup=resolve)
+
     async def resume_room_session(self, room_session_id: str, *, agent_id: str | None = None) -> dict:
         """Resume a room child's session to hydrate its live config catalog.
 
@@ -5082,7 +5090,7 @@ class Deployments:
         ``session/cancel``.
         """
         leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
-        async with await self.acp_connect(leg) as client:
+        async with await self._room_acp(leg) as client:
             return await client.resume_session(room_session_id)
 
     async def set_room_model(self, room_session_id: str, model_id: str,
@@ -5099,7 +5107,7 @@ class Deployments:
         """
         leg = await asyncio.to_thread(self._resolve_room_child_agent, room_session_id, agent_id)
         from .acp import ACPUnavailableError
-        async with await self.acp_connect(leg) as client:
+        async with await self._room_acp(leg) as client:
             await client.resume_session(room_session_id)
             option = next((entry for entry in client.session_config_options(room_session_id)
                            if isinstance(entry, dict) and entry.get("category") == "model"), None)

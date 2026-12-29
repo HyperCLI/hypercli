@@ -9,6 +9,7 @@ type RoomOperation =
   | 'cancelRoomInvitation' | 'resendRoomInvitation' | 'issueRoomMember' | 'revokeRoomMember'
   | 'getRoomSession' | 'getSession' | 'renameSession' | 'deleteSession'
   | 'getSessionBudgets' | 'updateSessionBudgets' | 'getRoomParticipants'
+  | 'getRoomPrompt' | 'getRoomSetup'
   | 'listRoomSessionParticipants' | 'addRoomParticipant' | 'addRoomAgent'
   | 'listSessionGrants' | 'getMessages' | 'getRoomEvents' | 'createRoomMessage'
   | 'getSessionGoal' | 'setSessionGoal' | 'setRoomPermission' | 'issueSessionMember'

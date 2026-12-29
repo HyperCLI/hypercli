@@ -41,7 +41,8 @@ async function binding(sessions: Sessions, { sessionId, agentId, internalSession
       (internalSessionId !== undefined && leg.internalSessionId !== internalSessionId)) {
     throw new Error('Expected one matching bound agent on this session');
   }
-  return { sessionId, agentId: leg.participantId, internalSessionId: leg.internalSessionId };
+  return { sessionId, agentId: leg.participantId, internalSessionId: leg.internalSessionId,
+    room: Object.hasOwn(detail.meta ?? {}, 'room') };
 }
 
 function modelOption(catalog: readonly SessionConfigOption[]) {
@@ -88,12 +89,12 @@ export async function discoverSessionModel(client: CodingAgentAcpClient, session
   }
   return exclusive(client, sessionId, async () => {
     checkConnection();
-    const leg = await binding(sessions, target);
+    const { room, ...leg } = await binding(sessions, target);
     checkConnection();
     if (client.managedAgentId !== leg.agentId) throw new Error('Expected a managed connection to the selected agent');
     const caps = connection?.agentCapabilities?.sessionCapabilities;
     if (!caps?.resume) throw new Error('Session resume unavailable');
-    const { setup } = await sessions.getSetup(sessionId, leg.agentId);
+    const { setup } = await sessions.getSetup(sessionId, leg.agentId, room);
     checkConnection();
     if (!setup && !caps.list) throw new Error('Original session cwd unavailable');
     const cwd = setup ? setup.cwd : await client.catalogSessionCwd(sessionId);
