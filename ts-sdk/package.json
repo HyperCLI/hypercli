@@ -1,6 +1,6 @@
 {
   "name": "@hypercli.com/sdk",
-  "version": "0.20.2",
+  "version": "0.20.3",
   "description": "TypeScript SDK for HyperCLI API",
   "type": "module",
   "main": "./dist/index.js",
