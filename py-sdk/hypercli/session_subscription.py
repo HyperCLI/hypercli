@@ -407,7 +407,7 @@ class RoomSync:
         self.compactions.clear()
         self.unresolved.clear()
         self.pending_turns.clear()
-        self.overflow = False
+        self.link_overflow = self.turn_overflow = False
         self.complete = False
         await callback(self.handler, None)
 

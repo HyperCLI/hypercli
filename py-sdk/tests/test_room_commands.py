@@ -529,6 +529,20 @@ async def test_incomplete_burst_coalesces_behind_one_read(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_revoke_clears_both_recovery_overflows_before_callback():
+    from hypercli.session_subscription import RoomSync
+
+    sync = RoomSync(None, None, None, None)
+    sync.link_overflow = sync.turn_overflow = True
+
+    async def cleared(handler, value):
+        assert value is None
+        assert not sync.link_overflow and not sync.turn_overflow
+
+    await sync.revoke(cleared)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("foreign", [False, True])
 async def test_revoke_during_read_prevents_late_snapshot(monkeypatch, foreign):
     import threading
