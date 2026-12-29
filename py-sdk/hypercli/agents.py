@@ -21,6 +21,7 @@ import shlex
 import socket
 import time
 from typing import (
+    List,
     Awaitable,
     Callable,
     Literal,
@@ -1836,6 +1837,29 @@ class RoomCatalogChangedEvent:
 
 
 @dataclass(frozen=True)
+class RoomMessageCommittedEvent:
+    room_id: str
+    session_id: str
+    message_id: str
+    seq: int
+    type: Literal["roomMessageCommitted"] = "roomMessageCommitted"
+
+    @property
+    def agent_id(self) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class RoomTitleChangedEvent:
+    room_id: str
+    type: Literal["roomTitleChanged"] = "roomTitleChanged"
+
+    @property
+    def agent_id(self) -> None:
+        return None
+
+
+@dataclass(frozen=True)
 class RoomSnapshot:
     """Ordered durable rows for one child. Treat the contained DTOs as read-only."""
 
@@ -2360,7 +2384,7 @@ class Agent:
         return await self._require_deployments().shell_connect(self.id, shell=shell)
 
 
-def _deployment_event_frame(frame: Any):
+def _deployment_event_frame(frame: Any, *, room_changes: bool = False):
     """Match, validate and project one deployment event-stream frame.
 
     Follows the product event wire: ``deployment.transition``/``import_status``
@@ -2398,6 +2422,19 @@ def _deployment_event_frame(frame: Any):
         return RoomAccessChangedEvent() if len(frame) == 1 else None
     if frame_type == "roomCatalogChanged":
         return RoomCatalogChangedEvent() if len(frame) == 1 else None
+    if room_changes and frame_type in ("roomTitleChanged", "roomMessageCommitted"):
+        try:
+            rid = _context_session_id(frame.get("room_id"))
+            if frame_type == "roomTitleChanged":
+                return RoomTitleChangedEvent(rid) if len(frame) == 2 else None
+            sid = _context_session_id(frame.get("session_id"))
+        except ValueError:
+            return None
+        mid, seq = frame.get("message_id"), frame.get("seq")
+        if (len(frame) == 5 and isinstance(mid, str) and mid.strip() and len(mid) <= 256
+                and type(seq) is int and seq > 0):
+            return RoomMessageCommittedEvent(rid, sid, mid, seq)
+        return None
     if frame_type == "roomSessionTitleChanged":
         room_id, session_id = frame.get("room_id"), frame.get("session_id")
         if (len(frame) != 3 or not isinstance(room_id, str) or not room_id
@@ -3641,14 +3678,17 @@ class Deployments:
     async def subscribe(
         self,
         handler: Callable[[DeploymentEvent | RoomCreatedEvent | RoomInvitationsChangedEvent | RoomAccessChangedEvent
-                           | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation], Any],
+                           | RoomCatalogChangedEvent | RoomSessionTitleChangedEvent | RoomMessageCommittedEvent
+                           | RoomTitleChangedEvent | RunnerPresenceEvent | SessionReactionOperation], Any],
         *,
+        room_changes: bool = False,
         stop_event: asyncio.Event | None = None,
         on_ready: Callable[[], Any] | None = None,
     ) -> None:
         """Subscribe to deployment transitions and product updates until cancelled."""
         import websockets
 
+        seen: dict[RoomMessageCommittedEvent, None] = {}
         retry_delay = 0.25
         while stop_event is None or not stop_event.is_set():
             try:
@@ -3664,13 +3704,16 @@ class Deployments:
                 parsed = urlsplit(ws_url)
                 if parsed.scheme not in {"ws", "wss"} or not parsed.hostname or parsed.query or parsed.fragment:
                     raise RuntimeError("Deployment event token response is incomplete")
-                query = urlencode({"token": token})
+                query = urlencode({"token": token, **({"roomChanges": 1} if room_changes else {})})
                 authed_ws_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
                 async with websockets.connect(
                     authed_ws_url, ping_interval=20, ping_timeout=20
                 ) as websocket:
                     ready = json.loads(await asyncio.wait_for(websocket.recv(), timeout=10))
-                    if ready != {"type": "ready"}:
+                    if room_changes and (ready != {"type": "ready", "roomChanges": 1}
+                                         or type(ready["roomChanges"]) is not int):
+                        raise DeploymentEventStreamError("Server did not negotiate roomChanges:1")
+                    if not room_changes and ready != {"type": "ready"}:
                         raise RuntimeError("Deployment event socket did not send ready")
                     if on_ready is not None:
                         result = on_ready()
@@ -3691,7 +3734,13 @@ class Deployments:
                             # stream. Malformed KNOWN reaction frames stay
                             # fatal in the dispatch below.
                             continue
-                        event = _deployment_event_frame(frame)
+                        event = _deployment_event_frame(frame, room_changes=room_changes)
+                        if isinstance(event, RoomMessageCommittedEvent):
+                            if event in seen:
+                                continue
+                            if len(seen) == 256:
+                                del seen[next(iter(seen))]
+                            seen[event] = None
                         if event is None:
                             # An unknown product frame is ignored, never teardown.
                             continue
@@ -4635,7 +4684,7 @@ class Deployments:
         self, session_id: str, handler: Callable[[RoomSnapshot | None], Any], *,
         refresh_event: asyncio.Event | None = None, stop_event: asyncio.Event | None = None,
         on_ready: Callable[[], Any] | None = None,
-        on_room_activity: Callable[[list[dict[str, str]]], Any] | None = None,
+        on_room_activity: Callable[[List[dict[str, str]]], Any] | None = None,
         on_goal: Callable[[SessionGoal], Any] | None = None,
         on_room_recent_activity: Callable[[dict[str, Any] | None], Any] | None = None,
         on_room_permission: Callable[[dict[str, Any] | None, Callable[[str | None], Awaitable[None]] | None], Any] | None = None,
@@ -5328,7 +5377,7 @@ class Deployments:
         return self._room_events(data)
 
     @staticmethod
-    def _room_events(data) -> list[RoomEvent]:
+    def _room_events(data) -> List[RoomEvent]:
         events = TypeAdapter(list[RoomEvent]).validate_python(data, strict=True)
         if any(event["seq"] < 1 or not event["created_at"].strip() for event in events):
             raise ValueError("Invalid room event")

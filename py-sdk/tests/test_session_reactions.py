@@ -387,6 +387,51 @@ async def run_event_stream(frames, *, expect_error=None, error_match=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("version", [None, True, 1.0, 1], ids=["missing", "bool", "float", "integer"])
+async def test_account_room_changes(monkeypatch, version):
+    import json
+    from uuid import uuid4
+    from websockets.asyncio.server import serve
+    from hypercli import HyperCLI, RoomMessageCommittedEvent, RoomTitleChangedEvent
+    from hypercli.agents import DeploymentEventStreamError
+
+    rid, sid = str(uuid4()), str(uuid4())
+    paths, events, ready = [], [], []
+    stop = asyncio.Event()
+
+    async def peer(ws):
+        paths.append(ws.request.path)
+        await ws.send(json.dumps({"type": "ready", **({"roomChanges": version} if version is not None else {})}))
+        if type(version) is int:
+            notice = dict(type="roomMessageCommitted", room_id=rid, session_id=sid, message_id="opaque", seq=9)
+            title = dict(type="roomTitleChanged", room_id=rid)
+            for frame in (dict(notice, seq=True), dict(notice, body="excluded"), dict(title, title="excluded"),
+                          dict(notice, session_id="bad"), notice, notice, title):
+                await ws.send(json.dumps(frame))
+        await ws.wait_closed()
+
+    def receive(event):
+        events.append(event)
+        if isinstance(event, RoomTitleChangedEvent):
+            stop.set()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        api = HyperCLI(api_key="unit").deployments
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws/deployments"
+        monkeypatch.setattr(api, "_post", lambda path: {"token": "ticket", "ws_url": url})
+        run = api.subscribe(receive, room_changes=True, on_ready=lambda: ready.append(True), stop_event=stop)
+        if type(version) is int:
+            await asyncio.wait_for(run, 3)
+            assert ready == [True]
+            assert events == [RoomMessageCommittedEvent(rid, sid, "opaque", 9), RoomTitleChangedEvent(rid)]
+        else:
+            with pytest.raises(DeploymentEventStreamError, match="roomChanges"):
+                await asyncio.wait_for(run, 3)
+            assert not ready and not events
+        assert paths == ["/ws/deployments?token=ticket&roomChanges=1"]
+
+
+@pytest.mark.asyncio
 async def test_subscribe_delivers_product_frames_and_ignores_unknowns():
     transition = {"type": "deployment.transition", "agent_id": "agent-1", "state": "RUNNING"}
     presence = {"type": "runner.presence", "runner_id": "runner-1", "presence": "connected",
