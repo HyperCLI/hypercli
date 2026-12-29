@@ -44,7 +44,7 @@ async function roomLane(options: {
   let catalog = CATALOG;
   server.on('connection', socket => {
     sockets.push(socket);
-    socket.on('message', bytes => {
+    socket.on('message', async bytes => {
       const frame: Frame = JSON.parse(bytes.toString());
       frames.push(frame);
       // A notification has no reply frame — the room guard's cancel refusal
@@ -55,7 +55,7 @@ async function roomLane(options: {
       if (frame.method === 'initialize') {
         return reply({ result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, list: {} } } } });
       }
-      const result = options.reply?.(frame, (configOptions, sessionId = ROOM_SESSION) =>
+      const result = await options.reply?.(frame, (configOptions, sessionId = ROOM_SESSION) =>
         socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
           sessionId, update: { sessionUpdate: 'config_option_update', configOptions },
         } })));
@@ -308,6 +308,50 @@ it('accepts a confirming notification over a stale response and rejects overlapp
   await expect(selector.set('next')).rejects.toThrow(/progress/);
   expect((await pending).currentValue).toBe('next');
   await expect(selector.set('first')).rejects.toThrow();
+  expect(lane.calls('session/set_config_option')).toHaveLength(1);
+});
+
+it.each([
+  { setter: CATALOG, resume: SWITCHED, update: undefined, accepts: false },
+  { setter: SWITCHED, resume: CATALOG, update: undefined, accepts: true },
+  { setter: CATALOG, resume: CATALOG, update: SWITCHED, accepts: true },
+  { setter: SWITCHED, resume: SWITCHED, update: [], accepts: false },
+])('attributes confirmation during the final binding read (case %#)', async ({ setter, resume, update, accepts }) => {
+  let release!: () => void;
+  let started!: () => void;
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  let wrote = false;
+  const lane = await roomLane({ reply: (frame, notify) => {
+    if (frame.method === 'session/resume' && !release) {
+      return new Promise(resolve => {
+        release = () => {
+          notify(setter === CATALOG ? SWITCHED : CATALOG, 'sibling');
+          if (update) notify(update);
+          resolve({ configOptions: resume });
+        };
+        started();
+      });
+    }
+    if (frame.method === 'session/set_config_option') {
+      wrote = true;
+      return { configOptions: setter };
+    }
+  } });
+  const { sessions } = platform();
+  const ordinary = lane.client.resumeSession(ROOM_SESSION, { cwd: '/original', mcpServers: [] });
+  await pending;
+  const selector = await discoverSessionModel(lane.client, sessions, target);
+  const getSession = sessions.getSession.bind(sessions);
+  vi.spyOn(sessions, 'getSession').mockImplementation(async id => {
+    if (wrote) {
+      release();
+      await ordinary;
+    }
+    return getSession(id);
+  });
+  const result = selector.set('next');
+  if (accepts) expect((await result).currentValue).toBe('next');
+  else await expect(result).rejects.toThrow(/confirm/i);
   expect(lane.calls('session/set_config_option')).toHaveLength(1);
 });
 

@@ -121,13 +121,29 @@ export async function discoverSessionModel(client: CodingAgentAcpClient, session
           assertChoice(value);
           await binding(sessions, pinned);
           assertChoice(value);
-          if (value !== currentValue) {
-            await client.setConfigOption(sessionId, id, value);
-            checkConnection();
-            await binding(sessions, pinned);
-            checkConnection();
+          let catalog: readonly SessionConfigOption[];
+          if (value === currentValue) {
+            catalog = client.sessionConfigOptions(sessionId);
+          } else {
+            // An unrelated resume can replace the shared catalog during the
+            // binding read. Only same-session updates supersede this reply.
+            let updated: SessionConfigOption[] | undefined;
+            const unsubscribe = client.addUpdateListener(notification => {
+              if (notification.sessionId === sessionId && notification.update.sessionUpdate === 'config_option_update') {
+                updated = notification.update.configOptions;
+              }
+            });
+            try {
+              const reply = await client.setConfigOption(sessionId, id, value);
+              checkConnection();
+              await binding(sessions, pinned);
+              checkConnection();
+              catalog = updated ?? reply.configOptions;
+            } finally {
+              unsubscribe();
+            }
           }
-          const confirmed = modelOption(client.sessionConfigOptions(sessionId));
+          const confirmed = modelOption(catalog);
           if (confirmed?.id !== id || confirmed.currentValue !== value) {
             throw new Error('The agent did not confirm the selected model');
           }
