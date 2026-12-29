@@ -261,11 +261,14 @@ fn session_meta_update_omission_and_read_contract() {
 #[test]
 fn setup_reads_exact_agent_and_session_and_defaults_only_omitted_servers() {
     let mut server = mockito::Server::new();
-    let setup = server.mock("GET", "/agents/sessions/s%2Fid/setup")
+    let setup = server
+        .mock("GET", "/agents/sessions/s%2Fid/setup")
         .match_query(Matcher::UrlEncoded("agent_id".into(), "a".into()))
         .match_header("authorization", "Bearer test-key")
         .match_header("x-caller-transport", "injected")
-        .with_body(json!({"session_id":"s/id", "agent_id":"a", "setup":{"cwd":"/original"}}).to_string())
+        .with_body(
+            json!({"session_id":"s/id", "agent_id":"a", "setup":{"cwd":"/original"}}).to_string(),
+        )
         .create();
     let client = client(&server);
     let result = tokio::runtime::Runtime::new()
