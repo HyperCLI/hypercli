@@ -1,7 +1,7 @@
 /**
  * `hyper rooms` — explicit multiparty agent rooms (docs/MULTIPARTY.md).
  *
- * A thin product surface over the Backend room REST API: create/read/update
+ * A thin product surface over the SDK Room WebSocket commands: create/read/update
  * the room brief and policy knobs, and post authenticated owner messages.
  * The backend owns identity, admission, turn/token accounting and fanout;
  * this command does none of it client-side.

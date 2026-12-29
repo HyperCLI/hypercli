@@ -475,6 +475,17 @@ it.each([
   expect(getMessages.mock.calls.every(call => call[0] === sessionId && call[1].cursor === 'older-page' && call[1].limit === 25)).toBe(true);
 });
 
+it('routes explicit Room history through the Room detail and page methods', async () => {
+  const sessions = {
+    getRoomSessionDetail: vi.fn().mockResolvedValue({ id: sessionId, participants: [] }),
+    getRoomMessages: vi.fn().mockResolvedValue({ items: [], hasMore: false }),
+  };
+  const { ctx } = makeCtx({ sessions } as unknown as HyperCLI, 'json');
+  await agents.run(ctx, ['messages', sessionId, '--room', '--cursor', 'older', '--limit', '7']);
+  expect(sessions.getRoomSessionDetail).toHaveBeenCalledExactlyOnceWith(sessionId);
+  expect(sessions.getRoomMessages).toHaveBeenCalledExactlyOnceWith(sessionId, { cursor: 'older', limit: 7 });
+});
+
 it.each(['initial', 'reconnect'])('keeps following after %s private history refusal', async phase => {
   const row = { ...reactionFixture.row, sessionId, messageId: 'message-1' };
   const valid = { items: [row] };

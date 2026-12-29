@@ -3,6 +3,8 @@ import { once } from 'node:events';
 import { WebSocketServer } from 'ws';
 import { HTTPClient, SessionsAPI, type HyperCLI, type RoomMessage, type RoomParent } from '@hypercli.com/sdk';
 import * as rooms from '../src/commands/rooms.js';
+import * as agents from '../src/commands/agents.js';
+import reactionFixture from '../../ts-sdk/tests/fixtures/session-reactions.json';
 import { UsageError } from '../src/core/errors.js';
 import { createOutput } from '../src/core/output.js';
 import type { CommandContext } from '../src/core/types.js';
@@ -90,11 +92,6 @@ it('sets only the requested conversation goal without sending a Room message', a
   expect(JSON.parse(stdout)).toEqual({ session_id: SESSION_ID, goal: 'run tests', status: 'active' });
 });
 
-function membershipContext(post: ReturnType<typeof vi.fn>, format: 'table' | 'json' = 'json'): CommandContext {
-  const sessions = new SessionsAPI({ get: vi.fn(), post });
-  return { client: async () => ({ sessions }) as HyperCLI, format, output: createOutput(format) };
-}
-
 describe('hyper rooms', () => {
   describe('grant and child commands through the public SDK', () => {
     let server: WebSocketServer;
@@ -112,9 +109,22 @@ describe('hyper rooms', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Missing fixture address');
       const frames: Record<string, unknown>[] = [];
+      const deliveries: object[] = [];
       server.on('connection', (ws, req) => {
         const url = new URL(req.url!, 'http://localhost');
         expect(url.pathname).toBe('/ws');
+        if (!url.searchParams.has('roomCommands')) {
+          expect(Object.fromEntries(url.searchParams)).toEqual({ token: 'caller-key', mode: 'observe' });
+          ws.send(JSON.stringify({ type: 'ready' }));
+          ws.once('message', raw => {
+            const frame = JSON.parse(String(raw));
+            const { requestId, sessionId } = frame;
+            expect(frame).toEqual({ type: 'sessionSubscribe', requestId: expect.any(String),
+              sessionId: SESSION_ID, roomSync: 1, roomChanges: 1 });
+            for (const payload of deliveries) ws.send(JSON.stringify({ sessionId, requestId, ...payload }));
+          });
+          return;
+        }
         expect(Object.fromEntries(url.searchParams)).toEqual({ token: 'caller-key', mode: 'observe', roomCommands: '1' });
         ws.send(JSON.stringify({ type: 'ready', roomCommands: 1 }));
         ws.on('message', raw => {
@@ -128,8 +138,58 @@ describe('hyper rooms', () => {
       });
       const sessions = new SessionsAPI(new HTTPClient('http://127.0.0.1/agents', 'caller-key'), `ws://127.0.0.1:${address.port}/ws`);
       const ctx = { client: async () => ({ sessions }) as HyperCLI, format: 'json', output: createOutput('json') } satisfies CommandContext;
-      return { ctx, frames };
+      return { ctx, frames, deliveries };
     }
+
+    it('follows the exact Room child with bounded snapshots and no healthy history rereads', async () => {
+      const row = { ...reactionFixture.row, session_id: SESSION_ID };
+      const { ctx, frames, deliveries } = await peer({ id: SESSION_ID, participants: [] }, { items: [row], has_more: false });
+      const reaction = { type: 'roomReaction', seq: 1, messageId: row.message_id, meta: reactionFixture.event.meta };
+      deliveries.push(
+        { type: 'sessionSubscribed', roomSync: 1, roomChanges: 1 },
+        { type: 'roomSessionChanged', streamSeq: 1, change: 'title' },
+        { ...reaction, streamSeq: 2, seq: 9 },
+        { ...reaction, streamSeq: 3 },
+        { type: 'sessionMessage', streamSeq: 4, previousMessageSeq: 1, message: { ...row, seq: 7, message_id: 'next' } },
+        { type: 'roomSyncGap', reason: 'revoked' },
+      );
+      await expect(agents.run(ctx, ['messages', '--room', SESSION_ID, '--limit', '1', '--follow'])).rejects.toThrow('revoked');
+      expect(frames).toMatchObject([{ op: 'getSession', sessionId: SESSION_ID },
+        { op: 'getMessages', sessionId: SESSION_ID, query: { limit: 1 } }]);
+      const snapshots = stdout.trim().split('\n').map(line => JSON.parse(line));
+      expect(snapshots).toMatchObject([
+        { items: [{ seq: 1, meta: { reactions: {} } }] },
+        { type: 'roomReaction', items: [{ seq: 1, meta: { reactions: { 'unicode:👍': { count: 2 } } } }] },
+        { items: [{ seq: 7, messageId: 'next' }] },
+      ]);
+      expect(stdout).not.toContain('private-native-receipt');
+    });
+
+    it('refreshes the bounded Room page once for an uncovered predecessor', async () => {
+      const row = { ...reactionFixture.row, session_id: SESSION_ID };
+      const message = { ...row, seq: 10, message_id: 'next' };
+      const { ctx, frames, deliveries } = await peer({ id: SESSION_ID, participants: [] },
+        { items: [row], has_more: false }, { items: [message], has_more: true, next_cursor: 'older' });
+      deliveries.push(
+        { type: 'sessionSubscribed', roomSync: 1, roomChanges: 1 },
+        { type: 'sessionMessage', streamSeq: 1, previousMessageSeq: 8, message },
+        { type: 'roomSyncGap', reason: 'revoked' },
+      );
+      await expect(agents.run(ctx, ['messages', '--room', SESSION_ID, '--limit', '1', '--follow'])).rejects.toThrow('revoked');
+      const read = { op: 'getMessages', sessionId: SESSION_ID, query: { limit: 1 } };
+      expect(frames).toMatchObject([{ op: 'getSession', sessionId: SESSION_ID }, read, read]);
+      expect(stdout.trim().split('\n').map(line => JSON.parse(line))).toMatchObject([
+        { items: [{ seq: 1 }] }, { items: [{ seq: 10 }], nextCursor: 'older' },
+      ]);
+    });
+
+    it('rejects a partial Room ACK before reading any history', async () => {
+      const { ctx, frames, deliveries } = await peer({ id: SESSION_ID, participants: [] });
+      deliveries.push({ type: 'sessionSubscribed', roomSync: 1 });
+      await expect(agents.run(ctx, ['messages', SESSION_ID, '--room', '--follow'])).rejects.toThrow('roomChanges');
+      expect(frames).toMatchObject([{ op: 'getSession', sessionId: SESSION_ID }]);
+      expect(stdout).toBe('');
+    });
 
     it.each(['admin', 'member'])('sets the exact %s role and returns no receipt on denial', async role => {
       const body = { subject_type: 'user', subject_id: OWNER_ID, member_grant_id: PARENT_MEMBER_PERIOD, role };
@@ -187,6 +247,103 @@ describe('hyper rooms', () => {
       await expect(rooms.run(ctx, args)).rejects.toMatchObject({ statusCode: 403 });
       expect(frames).toHaveLength(2);
       expect(stdout).toBe('');
+    });
+
+    const member = { room_id: PARENT_ID, invitation_id: CHILD_GRANT_PERIOD, session_ids: [], status: 'pending',
+      created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-08T00:00:00Z', email_sent: false };
+    const child = {
+      ...parent, kind: 'room', id: SESSION_ID, session_id: SESSION_ID, room_id: PARENT_ID,
+      configured_token_limit: null, configured_agent_turn_limit: null,
+      agents: [], users: [{ user_id: OWNER_ID, name: 'Private', role: 'owner' }], setup_revision: 1,
+    };
+
+    it('invites without granting and preserves a false mail result without exposing extra fields', async () => {
+      const { ctx, frames } = await peer({ ...member, email: 'private@example.org' });
+      await rooms.run(ctx, ['invite', PARENT_ID, ' person@example.org ', '--json']);
+      expect(frames).toMatchObject([{ op: 'inviteRoomMember', roomId: PARENT_ID, body: { email: 'person@example.org', session_ids: [] } }]);
+      expect(JSON.parse(stdout)).toEqual(member);
+    });
+
+    it('invites by account with explicit child selection', async () => {
+      const session_ids = [SESSION_ID, AGENT_B];
+      const { ctx, frames } = await peer({ ...member, session_ids });
+      await rooms.run(ctx, ['invite', PARENT_ID, '--user-id', OWNER_ID, '--session', SESSION_ID, '--session', AGENT_B]);
+      expect(frames).toMatchObject([{ op: 'inviteRoomMember', roomId: PARENT_ID, body: { user_id: OWNER_ID, session_ids } }]);
+    });
+
+    it.each([
+      [['invitations'], { op: 'listMyRoomInvitations' }],
+      [['invitations', PARENT_ID], { op: 'listRoomInvitations', roomId: PARENT_ID }],
+      [['invitation', CHILD_GRANT_PERIOD], { op: 'getRoomInvitation', invitationId: CHILD_GRANT_PERIOD }],
+    ] as const)('reviews without writing: %j', async (args, expected) => {
+      const { ctx, frames } = await peer(args[0] === 'invitations' ? { invitations: [member] } : member);
+      await rooms.run(ctx, [...args]);
+      expect(frames).toMatchObject([expected]);
+    });
+
+    it.each(['accept', 'decline'])('sends %s with the active credential and prints the receipt', async action => {
+      const receipt = action === 'accept'
+        ? { ...member, status: 'accepted', member_grant_id: CHILD_GRANT_PERIOD, session_grants: [] }
+        : { ...member, status: 'declined' };
+      const { ctx, frames } = await peer(receipt);
+      await rooms.run(ctx, [`${action}-invite`, CHILD_GRANT_PERIOD, '--json']);
+      expect(frames).toMatchObject([{ op: `${action}RoomInvitation`, invitationId: CHILD_GRANT_PERIOD }]);
+      expect(JSON.parse(stdout)).toEqual(receipt);
+    });
+
+    it('prints an accepted decision in table mode without inventing success', async () => {
+      const { ctx } = await peer({ ...member, status: 'pending' });
+      await expect(rooms.run({ ...ctx, format: 'table', output: createOutput('table') }, ['accept-invite', CHILD_GRANT_PERIOD]))
+        .rejects.toThrow('Invalid room invitation receipt');
+      expect(stdout).toBe('');
+    });
+
+    it.each(['resend', 'cancel'])('requires an explicit %s action', async action => {
+      const { ctx, frames } = await peer({ ...member, status: action === 'cancel' ? 'cancelled' : 'pending' });
+      await rooms.run(ctx, [`${action}-invite`, PARENT_ID, CHILD_GRANT_PERIOD]);
+      expect(frames).toMatchObject([{ op: `${action}RoomInvitation`, roomId: PARENT_ID, invitationId: CHILD_GRANT_PERIOD }]);
+    });
+
+    it('reports mail acceptance without claiming delivery', async () => {
+      const { ctx } = await peer({ ...member, email_sent: true });
+      await rooms.run({ ...ctx, format: 'table', output: createOutput('table') }, ['invite', PARENT_ID, 'person@example.org']);
+      expect(stdout).toMatch(/email_sent\s+true/);
+      expect(stdout).not.toMatch(/deliver|person@example/i);
+    });
+
+    it('includes conflict status but no guidance in participant receipts', async () => {
+      const { ctx } = await peer({ ...child, prompt: 'private raw', prompt_conflict: true });
+      await rooms.run(ctx, ['participant', SESSION_ID, 'a@example.com']);
+      expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID, prompt_conflict: true });
+    });
+
+    it('prints only the limited child summary for an unjoined admin', async () => {
+      const summary = { id: SESSION_ID, room_id: PARENT_ID, title: 'Triage', has_access: false };
+      const { ctx } = await peer(summary);
+      await rooms.run(ctx, ['participant', SESSION_ID, 'a@example.com']);
+      expect(JSON.parse(stdout)).toStrictEqual(summary);
+    });
+
+    it.each([true, false])('grants only the child and omits the roster (pinned=%s)', async (pinned) => {
+      const { ctx, frames } = await peer(child);
+      const flags = pinned ? ['--member-grant-id', PARENT_MEMBER_PERIOD] : [];
+      await rooms.run(ctx, ['participant', SESSION_ID, 'person@example.org', ...flags, '--json']);
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({ op: 'addRoomParticipant', sessionId: SESSION_ID });
+      expect(frames[0].body).toEqual({
+        email: 'person@example.org', ...(pinned ? { member_grant_id: PARENT_MEMBER_PERIOD } : {}),
+      });
+      expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID });
+    });
+
+    it.each([
+      ['invite', PARENT_ID, { ...member, status: 'enrolled' }],
+      ['participant', SESSION_ID, { ...child, session_id: AGENT_A, id: AGENT_A }],
+    ] as const)('prints no success on an invalid %s receipt', async (command, id, response) => {
+      const { ctx, frames } = await peer(response);
+      await expect(rooms.run(ctx, [command, id, 'person@example.org'])).rejects.toThrow('receipt');
+      expect(stdout).toBe('');
+      expect(frames).toHaveLength(1);
     });
   });
 
@@ -246,107 +403,6 @@ describe('hyper rooms', () => {
     expect(stdout).toContain(`hyper rooms ${command === '--help' ? 'create' : command}`);
     expect(stdout).toContain('multiparty');
     expect(client).not.toHaveBeenCalled();
-  });
-
-  const member = { room_id: PARENT_ID, invitation_id: CHILD_GRANT_PERIOD, session_ids: [], status: 'pending',
-    created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-08T00:00:00Z', email_sent: false };
-  const child = {
-    ...parent, kind: 'room', id: SESSION_ID, session_id: SESSION_ID, room_id: PARENT_ID,
-    configured_token_limit: null, configured_agent_turn_limit: null,
-    agents: [], users: [{ user_id: OWNER_ID, name: 'Private', role: 'owner' }], setup_revision: 1,
-  };
-
-  it('invites without granting and preserves a false mail result without exposing extra fields', async () => {
-    const post = vi.fn().mockResolvedValue({ ...member, email: 'private@example.org' });
-    await rooms.run(membershipContext(post), ['invite', PARENT_ID, ' person@example.org ', '--json']);
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${PARENT_ID}/invitations`, { email: 'person@example.org', session_ids: [] },
-      { retries: 1, redirect: 'error' });
-    expect(JSON.parse(stdout)).toEqual(member);
-  });
-
-  it('invites by account with explicit child selection', async () => {
-    const session_ids = [SESSION_ID, AGENT_B];
-    const post = vi.fn().mockResolvedValue({ ...member, session_ids });
-    await rooms.run(membershipContext(post), ['invite', PARENT_ID, '--user-id', OWNER_ID, '--session', SESSION_ID, '--session', AGENT_B]);
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/rooms/${PARENT_ID}/invitations`, { user_id: OWNER_ID, session_ids },
-      { retries: 1, redirect: 'error' });
-  });
-
-  it.each([
-    [['invitations'], '/room-invitations'],
-    [['invitations', PARENT_ID], `/rooms/${PARENT_ID}/invitations`],
-    [['invitation', CHILD_GRANT_PERIOD], `/room-invitations/${CHILD_GRANT_PERIOD}`],
-  ] as const)('reviews without writing: %j', async (args, path) => {
-    const get = vi.fn().mockResolvedValue(args[0] === 'invitations' ? { invitations: [member] } : member);
-    const sessions = new SessionsAPI({ get });
-    await rooms.run({ ...membershipContext(vi.fn()), client: async () => ({ sessions }) as HyperCLI }, [...args]);
-    expect(get).toHaveBeenCalledExactlyOnceWith(path);
-  });
-
-  it.each(['accept', 'decline'])('sends %s with the active credential and prints the receipt', async action => {
-    const receipt = action === 'accept'
-      ? { ...member, status: 'accepted', member_grant_id: CHILD_GRANT_PERIOD, session_grants: [] }
-      : { ...member, status: 'declined' };
-    const post = vi.fn().mockResolvedValue(receipt);
-    await rooms.run(membershipContext(post), [`${action}-invite`, CHILD_GRANT_PERIOD, '--json']);
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/room-invitations/${CHILD_GRANT_PERIOD}/${action}`,
-      undefined, { retries: 1, redirect: 'error' });
-    expect(JSON.parse(stdout)).toEqual(receipt);
-  });
-
-  it('prints an accepted decision in table mode without inventing success', async () => {
-    const post = vi.fn().mockResolvedValue({ ...member, status: 'pending' });
-    await expect(rooms.run(membershipContext(post, 'table'), ['accept-invite', CHILD_GRANT_PERIOD]))
-      .rejects.toThrow('Invalid room invitation receipt');
-    expect(stdout).toBe('');
-  });
-
-  it.each(['resend', 'cancel'])('requires an explicit %s action', async action => {
-    const post = vi.fn().mockResolvedValue({ ...member, status: action === 'cancel' ? 'cancelled' : 'pending' });
-    await rooms.run(membershipContext(post), [`${action}-invite`, PARENT_ID, CHILD_GRANT_PERIOD]);
-    expect(post).toHaveBeenCalledExactlyOnceWith(
-      `/rooms/${PARENT_ID}/invitations/${CHILD_GRANT_PERIOD}/${action}`,
-      undefined, { retries: 1, redirect: 'error' });
-  });
-
-  it('reports mail acceptance without claiming delivery', async () => {
-    const post = vi.fn().mockResolvedValue({ ...member, email_sent: true });
-    await rooms.run(membershipContext(post, 'table'), ['invite', PARENT_ID, 'person@example.org']);
-    expect(stdout).toMatch(/email_sent\s+true/);
-    expect(stdout).not.toMatch(/deliver|person@example/i);
-  });
-
-  it('includes conflict status but no guidance in participant receipts', async () => {
-    const post = vi.fn().mockResolvedValue({ ...child, prompt: 'private raw', prompt_conflict: true });
-    await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'a@example.com']);
-    expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID, prompt_conflict: true });
-  });
-
-  it('prints only the limited child summary for an unjoined admin', async () => {
-    const summary = { id: SESSION_ID, room_id: PARENT_ID, title: 'Triage', has_access: false };
-    const post = vi.fn().mockResolvedValue(summary);
-    await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'a@example.com']);
-    expect(JSON.parse(stdout)).toStrictEqual(summary);
-  });
-
-  it.each([true, false])('grants only the child and omits the roster (pinned=%s)', async (pinned) => {
-    const post = vi.fn().mockResolvedValue(child);
-    const flags = pinned ? ['--member-grant-id', PARENT_MEMBER_PERIOD] : [];
-    await rooms.run(membershipContext(post), ['participant', SESSION_ID, 'person@example.org', ...flags, '--json']);
-    expect(post).toHaveBeenCalledExactlyOnceWith(`/sessions/${SESSION_ID}/room/participants`, {
-      email: 'person@example.org', ...(pinned ? { member_grant_id: PARENT_MEMBER_PERIOD } : {}),
-    }, { retries: 1, redirect: 'error' });
-    expect(JSON.parse(stdout)).toEqual({ room_id: PARENT_ID, session_id: SESSION_ID });
-  });
-
-  it.each([
-    ['invite', PARENT_ID, { ...member, status: 'enrolled' }],
-    ['participant', SESSION_ID, { ...child, session_id: AGENT_A, id: AGENT_A }],
-  ] as const)('prints no success on an invalid %s receipt', async (command, id, response) => {
-    const post = vi.fn().mockResolvedValue(response);
-    await expect(rooms.run(membershipContext(post), [command, id, 'person@example.org'])).rejects.toThrow('receipt');
-    expect(stdout).toBe('');
-    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it.each([

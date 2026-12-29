@@ -78,7 +78,7 @@ export const usage = [
   'hyper agents reset runtime <id> [--force] [--yes] [--dry-run]  (--force also clears env and secrets. Atlas always rotates its key.)',
   'hyper agents set session-import <id> <all|none|hypercli> [--dry-run]',
   'hyper agents chat <id> <prompt...> [-s|--session NAME] [--first-message TEXT] [--cwd PATH] [--mcp-servers FILE|-] [--permissions auto|none] [--timeout S] [--stream] [--dry-run]',
-  'hyper agents messages [--id SESSION_ID | <session-id>] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; follow emits current snapshots)',
+  'hyper agents messages [--id SESSION_ID | <session-id>] [--room] [--cursor CURSOR] [--limit N] [--follow] [--json] (defaults to HYPER_SESSION_ID; alias: --session-id; use --room for a Room child; follow emits current snapshots)',
   'hyper agents stop <id> [--yes] [--dry-run]',
   'hyper agents delete <id> [--yes] [--dry-run]',
   'hyper agents exec <id> [--dry-run] [--timeout SEC] [--] CMD [ARGS...]',
@@ -2496,6 +2496,7 @@ function sessionReactionDisplay(key: string): string {
 
 async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number | void> {
   const parsed = parseCommandArgs(args, { ...sessionIdOptions,
+    room: { type: 'boolean' },
     cursor: { type: 'string' }, limit: { type: 'string' }, follow: { type: 'boolean', short: 'f' } });
   if (parsed.help) return printHelp();
   if (parsed.positionals.length > 1) throw new UsageError('Expected at most one session ID');
@@ -2503,7 +2504,9 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   const limit = Number(str(parsed, 'limit') ?? 20);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new UsageError('--limit must be an integer from 1 through 200');
   const client = await ctx.client();
-  const state = await client.sessions.getSession(sessionId);
+  const room = parsed.values.room === true;
+  const cursor = str(parsed, 'cursor');
+  const state = room ? await client.sessions.getRoomSessionDetail(sessionId) : await client.sessions.getSession(sessionId);
   if (state.id !== undefined && state.id !== sessionId) throw new CliError('Session identity mismatch');
   const agents = new Set(state.participants.filter(p => p.kind === 'agent').map(p => p.participantId));
   let previousSnapshot: string | undefined;
@@ -2526,12 +2529,17 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
       ...(opened ? [row.privateContent?.signature ?? '', row.privateContent ? JSON.stringify(row.privateContent.content) : ''] : []),
     ]) });
   };
+  let generation = 0;
   const read = async () => {
-    const raw = await client.sessions.getMessages(sessionId, { cursor: str(parsed, 'cursor'), limit });
+    const current = ++generation;
+    const raw = room ? await client.sessions.getRoomMessages(sessionId, { cursor, limit })
+      : await client.sessions.getMessages(sessionId, { cursor, limit });
+    if (current !== generation) return;
     let fresh: private_.HistoryPage;
     try {
       fresh = await readHistoryPage(client.keychain, sessionId, state.private, raw);
     } catch (error) {
+      if (current !== generation) return;
       if (!parsed.values.follow || !(error instanceof CliError)) throw error;
       // Reactions must not redisplay an earlier page after access was refused.
       page = undefined;
@@ -2539,6 +2547,7 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
       printError('Cannot read private session history');
       return;
     }
+    if (current !== generation) return;
     const items = fresh.items.map(row => {
       const prior = page?.items.find(prior => prior.sessionId === row.sessionId && prior.seq === row.seq && prior.messageId === row.messageId);
       const meta = newerSessionMessageMeta(prior?.meta, row.meta);
@@ -2552,7 +2561,59 @@ async function cmdMessages(ctx: CommandContext, args: string[]): Promise<number 
   const onSigint = () => controller.abort();
   process.once('SIGINT', onSigint);
   try {
-    await client.deployments.subscribe(async event => {
+    if (room) {
+      let recovery: Promise<void> | undefined;
+      const recover = () => {
+        if (recovery) return recovery;
+        const pending = read().catch(() => {
+          if (recovery !== pending) return;
+          page = undefined;
+          previousSnapshot = undefined;
+          printError('Room history incomplete; refresh failed');
+        }).finally(() => {
+          if (recovery === pending) recovery = undefined;
+        });
+        recovery = pending;
+        return pending;
+      };
+      await client.sessions.subscribe(sessionId, async ({ message, previousMessageSeq }) => {
+        await recovery;
+        // An explicit older page remains anchored to its server cursor.
+        if (cursor || controller.signal.aborted) return;
+        if (!page) return recover();
+        const last = page.items.at(-1);
+        if (last && message.seq <= last.seq) return;
+        if (previousMessageSeq !== (last?.seq ?? null)) return recover();
+        const live = await readHistoryPage(client.keychain, sessionId, state.private, {
+          items: [message], hasMore: false, nextCursor: null, importOutcome: null,
+        });
+        if (controller.signal.aborted) return;
+        const items = [...page.items, ...live.items];
+        // A server cursor cannot paginate from a locally shifted boundary.
+        page = { ...page, items: items.slice(-limit), headSeq: null,
+          ...(items.length > limit && { hasMore: true, nextCursor: null }) };
+        render();
+      }, {
+        signal: controller.signal, onReady: read,
+        onRoomSync(status) {
+          if (status === 'incomplete') void recover();
+          if (status === 'disconnected' || status === 'revoked') {
+            generation++;
+            recovery = undefined;
+          }
+          if (status === 'revoked') {
+            page = undefined;
+            previousSnapshot = undefined;
+            throw new CliError('Room access revoked');
+          }
+        },
+        onRoomReaction(event) {
+          if (!page) return;
+          const items = applySessionReactionOperation(page.items, event);
+          if (items !== page.items) { page = { ...page, items }; render(event.type); }
+        },
+      });
+    } else await client.deployments.subscribe(async event => {
       if ((event.type === 'roomReaction' || ((event.type === 'addReaction' || event.type === 'removeReaction') && agents.has(event.agent_id))) && event.session_id === sessionId) {
         if (page) {
           const items = applySessionReactionOperation(page.items, event);
