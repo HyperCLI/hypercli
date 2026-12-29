@@ -529,7 +529,8 @@ async def test_incomplete_burst_coalesces_behind_one_read(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_revoke_during_read_prevents_late_snapshot(monkeypatch):
+@pytest.mark.parametrize("foreign", [False, True])
+async def test_revoke_during_read_prevents_late_snapshot(monkeypatch, foreign):
     import threading
     started, release = threading.Event(), threading.Event()
     snapshots = []
@@ -542,16 +543,121 @@ async def test_revoke_during_read_prevents_late_snapshot(monkeypatch):
 
     async def script(send):
         assert await asyncio.to_thread(started.wait, 3)
+        if foreign:
+            await send("sessionSubscriptionError", requestId="retired", message="old")
+            await send("sessionSubscriptionError", sessionId=F["room"], message="other")
         await send("roomSyncGap", reason="revoked")
 
     async with serve(room_peer(script), "127.0.0.1", 0) as server:
         api = client(server).deployments
         monkeypatch.setattr(api._room_commands, "call", command)
         try:
-            await asyncio.wait_for(api.subscribe_room_session(F["session"], snapshots.append), 4)
+            await asyncio.wait_for(api.subscribe_room_session(F["session"], snapshots.append,
+                                                             on_ready=lambda: snapshots.append("ready")), 2)
         finally:
             release.set()
     assert snapshots == [None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked", ["getMessages", "getRoomEvents", "getSession"])
+@pytest.mark.parametrize("speech", [False, True])
+async def test_interrupted_recovery_preserves_missing_links(monkeypatch, blocked, speech):
+    import threading
+    sid = F["session"]
+    started, release = threading.Event(), threading.Event()
+    snapshots, recent, registrations = [], [], []
+    initial, projected, resumed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    def command(op, **fields):
+        if op == blocked and projected.is_set() and not started.is_set():
+            started.set()
+            assert release.wait(5)
+        if op == "getSession":
+            return detail_row()
+        if op == "getMessages":
+            return SMALL_HISTORY(sid)
+        assert op == "getRoomEvents"
+        return [ADMITTED, COMPLETED] if speech and len(registrations) == 2 else []
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if len(registrations) == 2:
+            resumed.set()
+        elif snapshot.change == "title":
+            projected.set()
+        else:
+            initial.set()
+
+    async def script(send):
+        registrations.append(send)
+        if len(registrations) == 1:
+            await asyncio.wait_for(initial.wait(), 2)
+            await send("roomSessionChanged", streamSeq=1, change="title")
+            await asyncio.wait_for(projected.wait(), 2)
+            if speech:
+                await send("roomRecentActivity", streamSeq=2, event=dict(TURN, messageSeq=7),
+                           events=[ADMITTED, COMPLETED])
+            else:
+                await send("sessionMessage", streamSeq=2, previousMessageSeq=6, message=agent_speech(sid))
+            assert await asyncio.to_thread(started.wait, 2)
+            await next(iter(server.connections)).close()
+            release.set()
+        else:
+            await asyncio.wait_for(resumed.wait(), 2)
+            await send("roomSyncGap", reason="revoked")
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        try:
+            await asyncio.wait_for(api.subscribe_room_session(sid, changed, on_room_recent_activity=recent.append), 6)
+        finally:
+            release.set()
+    assert len(registrations) == 2 and len(snapshots) == 4 and snapshots[-1] is None
+    assert [m.seq for m in snapshots[-2].messages] == ([1, 4] if speech else [1, 4, 7])
+    assert snapshots[-2].incomplete and not snapshots[-2].events
+    assert recent == [None, None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["silence", "wrong_role", "recovered"])
+async def test_turn_recovery_never_confirms_contradictory_speech(monkeypatch, case):
+    sid = F["session"]
+    row = agent_speech(sid)
+    if case == "wrong_role":
+        row["role"] = "user"
+    snapshots, recent, calls = [], [], []
+    done = asyncio.Event()
+
+    def command(op, **fields):
+        calls.append(op)
+        if op == "getMessages":
+            return dict(items=[row] if case == "silence" or len(calls) > 2 else [], has_more=False)
+        return [ADMITTED, COMPLETED] if len(calls) > 2 else []
+
+    def changed(snapshot):
+        snapshots.append(snapshot)
+        if len(snapshots) == 2:
+            done.set()
+
+    async def script(send):
+        await send("roomRecentActivity", streamSeq=1, event=dict(TURN, messageSeq=None if case == "silence" else 7),
+                   events=[ADMITTED, COMPLETED])
+        await asyncio.wait_for(done.wait(), 3)
+        await send("roomSyncGap", reason="revoked")
+
+    async with serve(room_peer(script), "127.0.0.1", 0) as server:
+        api = client(server).deployments
+        monkeypatch.setattr(api._room_commands, "call", command)
+        await asyncio.wait_for(api.subscribe_room_session(sid, changed, on_room_recent_activity=recent.append), 4)
+    assert snapshots[0].events == () and snapshots[-1] is None
+    if case == "recovered":
+        assert not snapshots[1].incomplete and snapshots[1].events == (ADMITTED, COMPLETED)
+        assert recent == [dict(TURN, messageSeq=7), None]
+    else:
+        assert recent == [None] and snapshots[1].incomplete and snapshots[1].events == ()
+    assert calls == ["getMessages", "getRoomEvents"] * 2
 
 
 @pytest.mark.asyncio
@@ -715,6 +821,8 @@ async def test_turn_evidence_binds_one_attempt_epoch_and_bounded_speech(monkeypa
     sid = F["session"]
     calls, snapshots, recent, synced = [], [], [], asyncio.Event()
     speech = agent_speech(sid)
+    if link is None:
+        speech["acp"]["attemptId"] = "unrelated"
 
     def command(op, **fields):
         assert fields["sessionId"] == sid

@@ -116,6 +116,8 @@ class RoomSync:
         self.detail = self.participants = self.room = None
         self.ordinal = 0
         self.unresolved = {}
+        self.pending_turns = {}
+        self.link_overflow = self.turn_overflow = False
         self.compactions = {}
         # False until a reconciliation has reached the start of history.
         self.complete = False
@@ -152,6 +154,8 @@ class RoomSync:
                         # that happened after the in-flight snapshot was taken.
                         self.follow_up = raw
                         continue
+                elif isinstance(frame, dict) and frame.get("type") == "sessionSubscriptionError":
+                    continue
                 self.pending = raw
                 break
             await read
@@ -217,10 +221,7 @@ class RoomSync:
         self.checkpoint = checkpoint
         self.messages, self.complete = rows, complete
         self.events.update((row["seq"], row) for row in events)
-        missing = (links | self.unresolved.keys()).difference(rows)
-        if len(missing) > 100:
-            self.complete = False
-        self.unresolved = dict.fromkeys(sorted(missing)[-100:])
+        self.unresolved = dict.fromkeys(self.unresolved.keys() - rows.keys())
 
     async def projections(self, change, recover):
         detail, participants, room = self.detail, self.participants, self.room
@@ -269,9 +270,24 @@ class RoomSync:
                 or not _instant(rows[0]["created_at"]) <= _instant(rows[1]["created_at"]) == _instant(event["createdAt"])
                 or (link is not None and not rows[0]["seq"] < link < rows[1]["seq"])):
             raise ValueError("Invalid Room turn evidence")
-        if link in self.messages and not _speech_matches(self.messages[link], rows[0]):
-            raise ValueError("Invalid linked Room speech")
         return rows, link
+
+    def verified(self, rows, link):
+        if link is not None:
+            return link in self.messages and _speech_matches(self.messages[link], rows[0])
+        return not any((row.acp or {}).get("attemptId") == rows[0]["attempt_id"]
+                       for row in self.messages.values())
+
+    def resolve_turns(self):
+        # History and evidence are separate reads. Neither a completion row
+        # nor mere presence of its linked sequence proves the speech.
+        for seq, (rows, link) in list(self.pending_turns.items()):
+            if self.verified(rows, link):
+                self.events.update((row["seq"], row) for row in rows)
+                del self.pending_turns[seq]
+            else:
+                for row in rows:
+                    self.events.pop(row["seq"], None)
 
     async def apply(self, frame, callback, recent, on_recent):
         from .agents import RoomSnapshot
@@ -325,7 +341,13 @@ class RoomSync:
                         event = frame["event"]
                         if isinstance(event, dict) and event.get("kind") == "turn":
                             turn = self.turn(event, frame["events"])
-                            _, link = turn
+                            rows, link = turn
+                            if not self.verified(rows, link) and event["seq"] not in self.pending_turns:
+                                if len(self.pending_turns) >= 100:
+                                    self.turn_overflow = True
+                                else:
+                                    self.pending_turns[event["seq"]] = turn
+                                recover = link not in self.unresolved or recover
                             if link is not None and link not in self.messages and link not in self.unresolved:
                                 recover = True
                                 links.add(link)
@@ -348,12 +370,19 @@ class RoomSync:
                 except (KeyError, TypeError, ValueError, AttributeError):
                     recover = True
         if recover or change is not None:
+            # A disconnect can cancel even the first projection. Retain the
+            # obligations alongside the live message across registrations.
+            self.unresolved.update(dict.fromkeys(links))
+            if len(self.unresolved) > 100:
+                self.link_overflow = True
+                self.unresolved = dict.fromkeys(sorted(self.unresolved)[-100:])
             await self.read_changes(change, recover, links)
             if self.on_goal is not None and (recover or change == "access"):
                 await callback(self.on_goal, self.goal)
+        self.resolve_turns()
         if turn is not None:
             rows, link = turn
-            if link is None or (link in self.messages and _speech_matches(self.messages[link], rows[0])):
+            if self.verified(rows, link):
                 self.events.update((row["seq"], row) for row in rows)
             else:
                 activity = None
@@ -363,8 +392,12 @@ class RoomSync:
             return
         await callback(self.handler, deepcopy(RoomSnapshot(
             self.sid, tuple(self.messages[k] for k in sorted(self.messages)),
-            tuple(self.events[k] for k in sorted(self.events)), self.detail, self.participants,
-            incomplete=not self.complete or bool(self.unresolved), room=self.room, change=change)))
+            tuple(self.events[k] for k in sorted(self.events) if not self.turn_overflow or
+                  self.events[k]["type"] not in ("room_turn_admitted", "room_turn_completed")),
+            self.detail, self.participants,
+            incomplete=(self.link_overflow or self.turn_overflow or not self.complete
+                        or bool(self.unresolved or self.pending_turns)),
+            room=self.room, change=change)))
 
     async def revoke(self, callback):
         self.messages.clear()
@@ -373,6 +406,8 @@ class RoomSync:
         self.goal = self.checkpoint = None
         self.compactions.clear()
         self.unresolved.clear()
+        self.pending_turns.clear()
+        self.overflow = False
         self.complete = False
         await callback(self.handler, None)
 
