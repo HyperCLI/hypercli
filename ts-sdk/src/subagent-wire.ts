@@ -14,6 +14,8 @@ export class SubagentError extends Error {
 
 export type SubagentRun = {
   runId: string;
+  order?: number;
+  assignment?: { parentSessionId: string; description?: string };
   revision: number;
   state: 'running' | 'requires_action' | 'idle' | 'unknown';
   stopReason?: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled' | 'error' | null;
@@ -39,6 +41,12 @@ export type SubagentUpdate =
 
 export interface SubagentRow {
   seq: number;
+  /** Stable logical slot, independent of revision delivery sequence. */
+  order?: number;
+  phase?: 'progress' | 'final';
+  action?: { kind: 'command' | 'file' | 'tool'; summary: string };
+  result?: string;
+  exitCode?: number;
   runId: string;
   itemId: string;
   revision: number;
@@ -113,21 +121,43 @@ function update(v: unknown) {
   }
 }
 
-function row(v: unknown): v is SubagentRow {
-  if (!object(v) || !only(v, 'seq', 'runId', 'itemId', 'revision', 'acp') ||
+const summary = (s: unknown, limit = 1024) => string(s) && !!s.trim() && new TextEncoder().encode(s).length <= limit;
+
+function evidence(v: Dict, u: Dict) {
+  if (!number(v.order)) return false;
+  if ('phase' in v && (u.sessionUpdate !== 'agent_message_chunk' || !oneOf(v.phase, 'progress', 'final'))) return false;
+  if (!('action' in v || 'result' in v || 'exitCode' in v)) return true;
+  if (u.sessionUpdate !== 'tool_call' || !string(u.title)) return false;
+  const action = v.action;
+  if ('action' in v && (!object(action) || !only(action, 'kind', 'summary') ||
+      !oneOf(action.kind, 'command', 'file', 'tool') || !summary(action.summary))) return false;
+  if (!('exitCode' in v || 'result' in v)) return true;
+  if (!oneOf(u.status, 'completed', 'failed') && !(absent(u.status) && u.title.endsWith(' · interrupted'))) return false;
+  return (!('result' in v) || summary(v.result, 4096)) &&
+    (!('exitCode' in v) || (typeof v.exitCode === 'number' && Number.isInteger(v.exitCode) &&
+      v.exitCode >= -2147483648 && v.exitCode <= 2147483647 && ['Command', 'Read file'].includes(u.title.split(' · ')[0])));
+}
+
+function row(v: unknown, history: boolean): v is SubagentRow {
+  if (!object(v) || !only(v, 'seq', 'runId', 'itemId', 'revision', 'acp',
+      ...(history ? ['order', 'phase', 'action', 'result', 'exitCode'] : [])) ||
       !number(v.seq) || !id(v.runId) || !id(v.itemId) || !number(v.revision)) return false;
   const acp = v.acp;
   return object(acp) && only(acp, 'type', 'params') && acp.type === 'session/update' &&
     object(acp.params) && only(acp.params, 'sessionId', 'update') && id(acp.params.sessionId) &&
-    update(acp.params.update);
+    update(acp.params.update) && (!history || (object(acp.params.update) && evidence(v, acp.params.update)));
 }
 
 // The subagent contract additionally requires upper-case T/Z and years 0001–9999.
 const timestamp = (v: unknown) => absent(v) || (string(v) && !v.startsWith('0000') &&
   v[10] === 'T' && !v.endsWith('z') && validActivityTimestamp(v));
 const details = ['activity', 'resultPreview', 'model', 'effort'];
-function run(v: unknown, extra: string[] = []) {
-  return object(v) && only(v, 'runId', 'revision', 'state', 'stopReason', 'startedAt', 'endedAt', ...details, ...extra) &&
+function run(v: unknown, history: boolean, extra: string[] = []) {
+  return object(v) && only(v, 'runId', 'revision', 'state', 'stopReason', 'startedAt', 'endedAt', ...details, ...extra,
+    ...(history ? ['order', 'assignment'] : [])) &&
+    (!history || (number(v.order) && (!('assignment' in v) || (object(v.assignment) &&
+      only(v.assignment, 'parentSessionId', 'description') && id(v.assignment.parentSessionId) &&
+      (!('description' in v.assignment) || summary(v.assignment.description)))))) &&
     timestamp(v.startedAt) && timestamp(v.endedAt) &&
     id(v.runId) && number(v.revision) && oneOf(v.state, 'running', 'requires_action', 'idle', 'unknown') &&
     (absent(v.stopReason) || oneOf(v.stopReason, 'end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'error')) &&
@@ -150,14 +180,14 @@ function roster(v: Dict) {
 }
 
 const page = ['type', 'requestId', 'nextCursor', 'hasMore'];
-function valid(v: unknown): v is Frame {
+function valid(v: unknown, history: boolean): v is Frame {
   if (!object(v)) return false;
   if (v.type === 'subagentEvent') {
     const keys = ['type', 'subscriptionId', 'previousPosition', 'position'];
     return id(v.subscriptionId) && id(v.previousPosition) && id(v.position) &&
       ((only(v, ...keys, 'roster', 'coverage', 'arrivalChildId') && roster(v)) ||
-       (only(v, ...keys, 'item') && row(v.item)) ||
-       (only(v, ...keys, 'currentRunId', 'status') && id(v.currentRunId) && run(v.status)));
+       (only(v, ...keys, 'item') && row(v.item, history)) ||
+       (only(v, ...keys, 'currentRunId', 'status') && id(v.currentRunId) && run(v.status, history)));
   }
   if (v.type === 'subagentError') {
     return oneOf(v.code, 'invalid_request', 'denied', 'not_found', 'unsupported', 'unavailable', 'resync_required', 'revoked') &&
@@ -173,8 +203,8 @@ function valid(v: unknown): v is Frame {
   }
   if (typeof v.hasMore !== 'boolean' || (v.hasMore ? !id(v.nextCursor) : !absent(v.nextCursor))) return false;
   if (v.type === 'subagentReadResult') {
-    return run(v, [...page, 'childId', 'asOf', 'previousRuns']) && id(v.childId) && id(v.asOf) &&
-      Array.isArray(v.previousRuns) && v.previousRuns.every(item => run(item));
+    return run(v, history, [...page, 'childId', 'asOf', 'previousRuns']) && id(v.childId) && id(v.asOf) &&
+      Array.isArray(v.previousRuns) && v.previousRuns.every(item => run(item, history));
   }
   if (!Array.isArray(v.items)) return false;
   if (v.type === 'subagentListResult') {
@@ -188,11 +218,11 @@ function valid(v: unknown): v is Frame {
       (absent(child.parentChildId) || id(child.parentChildId)));
   }
   return v.type === 'subagentTailResult' && only(v, ...page, 'items', 'asOf', 'coverage') && id(v.asOf) &&
-    oneOf(v.coverage, 'complete', 'partial', 'unavailable') && v.items.every(row) &&
+    oneOf(v.coverage, 'complete', 'partial', 'unavailable') && v.items.every(item => row(item, history)) &&
     v.items.every((item, index, items) => index === 0 || items[index - 1].seq > item.seq);
 }
 
-export function subagentFrame(value: unknown): Frame {
-  if (!valid(value)) throw new SubagentError('invalid_request');
+export function subagentFrame(value: unknown, history = false): Frame {
+  if (!valid(value, history)) throw new SubagentError('invalid_request');
   return value;
 }

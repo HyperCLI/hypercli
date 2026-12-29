@@ -11,6 +11,9 @@ from hypercli.subagents import decode_frame
 DATA = json.loads(
     (Path(__file__).parents[2] / "rs-sdk/tests/fixtures/subagent-observation.json").read_text()
 )
+HISTORY = json.loads(
+    (Path(__file__).parents[2] / "rs-sdk/tests/fixtures/subagent-history.json").read_text()
+)
 
 
 def test_shared_product_frames():
@@ -48,7 +51,7 @@ async def open_reader(server):
 
 
 async def ready(ws):
-    assert ws.request.path == "/ws?mode=observe&subagentStream=1"
+    assert ws.request.path == "/ws?mode=observe&subagentStream=1&subagentHistory=1"
     assert ws.request.headers["Authorization"] == "Bearer signed.in.human"
     await ws.send(json.dumps(DATA["ready"]))
 
@@ -91,6 +94,128 @@ async def test_agent_argument_is_rejected_before_dial(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_negotiated_history():
+    async def peer(ws):
+        assert ws.request.path.endswith("&subagentHistory=1")
+        await ws.send(json.dumps(HISTORY["ready"]))
+        for key in ("read", "subscribe", "tail", "prior", "older"):
+            req = json.loads(await ws.recv())
+            frame = DATA["responses"][2] if key == "subscribe" else HISTORY[key]
+            assert req.get("cursor") == {"prior": "runs", "older": "items"}.get(key)
+            await ws.send(json.dumps({**frame, "requestId": req["requestId"]}))
+            if key == "subscribe":
+                for event in HISTORY["events"]:
+                    await ws.send(json.dumps(event))
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        assert observer.history
+        view = SubagentTranscript(await observer.read("c7"))
+        await observer.subscribe("c7", transcript=view)
+        view.merge_tail(await observer.tail("c7"))
+        assert [row.item_id for row in view.snapshot().items] == ["a", "b", "z"]
+        view.merge_read(await observer.read("c7", cursor="runs"))
+        view.merge_tail(await observer.tail("c7", cursor="items"))
+        state = view.snapshot()
+        assert state.position == "k6" and state.current_run_id == "r2"
+        assert state.runs["r1"].stop_reason == "error"
+        assert state.runs["r2"].assignment.parent_session_id == "dm1"
+        progress, command, file, final = state.items
+        assert progress.phase == "progress" and final.phase == "final"
+        assert command.exit_code == 0 and command.result == "Checks passed"
+        assert file.action.kind == "file"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ack", HISTORY["badAcks"])
+async def test_history_ack_must_be_exact(ack):
+    async def peer(ws):
+        await ws.send(json.dumps({**DATA["ready"], "subagentHistory": ack}))
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server:
+        with pytest.raises(SubagentError, match="unsupported"):
+            async with await open_reader(server):
+                pytest.fail("accepted invalid history acknowledgement")
+
+
+@pytest.mark.asyncio
+async def test_unacknowledged_history_never_exposes_extended_fields():
+    async def peer(ws):
+        await ready(ws)
+        req = json.loads(await ws.recv())
+        await ws.send(json.dumps({**HISTORY["read"], "requestId": req["requestId"]}))
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        assert not observer.history
+        with pytest.raises(SubagentError, match="invalid_request"):
+            await observer.read("c7")
+
+
+def test_sparse_completion_preserves_action_and_rejects_terminal_regression():
+    view = SubagentTranscript(decode_frame(HISTORY["read"], history=True))
+    for key in ("tail", "older"):
+        view.merge_tail(decode_frame(HISTORY[key], history=True))
+    event = HISTORY["events"][0]
+    item = event["item"].copy()
+    del item["action"]
+    view.apply(decode_frame({**event, "item": item}, history=True))
+    completed = view.snapshot().items[1]
+    assert completed.action.kind == "command" and completed.exit_code == 0
+    running = {**HISTORY["older"]["items"][0], "seq": 14, "revision": 6}
+    with pytest.raises(SubagentError, match="resync_required"):
+        view.apply(decode_frame({
+            **event, "previousPosition": "k4", "position": "k5", "item": running,
+        }, history=True))
+
+
+def test_closed_history_fields():
+    for frame in [HISTORY[k] for k in ("read", "prior", "tail", "older")] + HISTORY["events"]:
+        with pytest.raises(SubagentError):
+            decode_frame(frame)
+        decode_frame(frame, history=True)
+    command = HISTORY["events"][0]["item"]
+    for fields in HISTORY["invalidCommandFields"]:
+        with pytest.raises(SubagentError):
+            decode_frame({**HISTORY["tail"], "items": [{**command, **fields}]}, history=True)
+    for frame in [
+        DATA["responses"][1],
+        {**HISTORY["read"], "assignment": {"parentSessionId": "dm1", "extra": 1}},
+        {**HISTORY["tail"], "items": [{**HISTORY["older"]["items"][0], "result": "Too early"}]},
+    ]:
+        with pytest.raises(SubagentError):
+            decode_frame(frame, history=True)
+
+
+@pytest.mark.parametrize("mismatch", ["cut", "coverage", "slot", "revision", "current", "run"])
+def test_history_conflicts_invalidate_transcript(mismatch):
+    view = SubagentTranscript(decode_frame(HISTORY["read"], history=True))
+    view.merge_tail(decode_frame(HISTORY["tail"], history=True))
+    event = decode_frame(HISTORY["events"][0], history=True)
+    with pytest.raises(SubagentError, match="resync_required"):
+        if mismatch == "run":
+            view.merge_read(decode_frame({**HISTORY["prior"], "order": 20}, history=True))
+        elif mismatch == "slot":
+            view.apply(event.model_copy(update={"item": event.item.model_copy(update={"order": 12})}))
+        else:
+            view.apply(event)
+            if mismatch == "current":
+                view.apply(decode_frame({**HISTORY["events"][1], "currentRunId": "r1"}, history=True))
+            else:
+                page = {**HISTORY["older"]}
+                if mismatch == "revision":
+                    page["items"] = [{**page["items"][0], "order": 9}]
+                elif mismatch == "coverage":
+                    page["coverage"] = "partial"
+                else:
+                    page["asOf"] = "other"
+                view.merge_tail(decode_frame(page, history=True))
+    with pytest.raises(SubagentError, match="resync_required"):
+        view.snapshot()
+
+
+@pytest.mark.asyncio
 async def test_isolated_observer_and_replay():
     async def peer(ws):
         await ready(ws)
@@ -126,7 +251,7 @@ async def test_isolated_observer_and_replay():
 )
 async def test_observer_uses_session_credential_or_explicit_override(configured, override):
     async def peer(ws):
-        assert ws.request.path == "/ws?mode=observe&subagentStream=1"
+        assert ws.request.path == "/ws?mode=observe&subagentStream=1&subagentHistory=1"
         assert ws.request.headers["Authorization"] == f"Bearer {override or configured}"
         await ws.send(json.dumps(DATA["ready"]))
         await reply(ws, 0)
@@ -166,7 +291,7 @@ async def test_custom_viewer_url_removes_stale_selectors_and_keeps_dm_in_command
         async with await api.deployments.open_subagent_observer("dm1") as observer:
             assert (await observer.list()).items
     assert upgrades == [
-        ("/prefix/ws?route=a&route=b&flag=&mode=observe&subagentStream=1", "Bearer product")
+        ("/prefix/ws?route=a&route=b&flag=&mode=observe&subagentStream=1&subagentHistory=1", "Bearer product")
     ]
 
 

@@ -43,6 +43,9 @@ function fold(base: SubagentRow | undefined, row: SubagentRow): SubagentUpdate {
 export class SubagentTranscript {
   readonly childId: string;
   private readonly readPosition: string;
+  private readonly history: boolean;
+  private readonly runSlots = new Map<number, string>();
+  private readonly itemSlots = new Map<number, string>();
   private applied: string;
   private currentRunId: string;
   private tailPosition?: string;
@@ -55,6 +58,7 @@ export class SubagentTranscript {
   private newest = -1;
 
   constructor(read: SubagentReadResult) {
+    this.history = read.order !== undefined;
     this.childId = read.childId;
     this.applied = this.readPosition = read.asOf;
     this.currentRunId = read.runId;
@@ -75,16 +79,29 @@ export class SubagentTranscript {
       this.invalidate(error);
       throw error;
     }
-    for (const run of [current, ...previousRuns]) this.recordRun(run);
+    try {
+      for (const run of [current, ...previousRuns]) this.recordRun(run);
+    } catch (error) {
+      this.invalidate(new SubagentError('resync_required'));
+      throw error;
+    }
   }
 
   private recordRun(run: SubagentRun) {
     const prior = this.runs.get(run.runId);
-    if (!prior || prior.revision < run.revision) this.runs.set(run.runId, { ...run });
+    if (this.history !== (run.order !== undefined)) resync();
+    if (run.order !== undefined) {
+      const owner = this.runSlots.get(run.order);
+      if ((owner && owner !== run.runId) || (prior && (prior.order !== run.order ||
+          (prior.revision === run.revision && !same(prior, run))))) resync();
+      this.runSlots.set(run.order, run.runId);
+    }
+    if (!prior || prior.revision < run.revision) this.runs.set(run.runId, structuredClone(run));
   }
 
   private record(row: SubagentRow) {
     if (row.acp.params.sessionId !== this.childId) resync();
+    if (this.history !== (row.order !== undefined)) resync();
     const existing = this.rows.get(row.seq);
     if (existing && !same(existing, row)) resync();
     if (!existing) this.rows.set(row.seq, row);
@@ -94,15 +111,29 @@ export class SubagentTranscript {
   private append(row: SubagentRow) {
     const key = JSON.stringify([row.runId, row.itemId]);
     const base = this.items.get(key);
+    if (row.order !== undefined) {
+      const owner = this.itemSlots.get(row.order);
+      if ((owner && owner !== key) || (base && base.order !== row.order)) resync();
+      this.itemSlots.set(row.order, key);
+    }
     const update = fold(base, row);
-    this.items.set(key, { ...row, acp: { type: 'session/update', params: { sessionId: this.childId, update } } });
+    if (base && this.history) {
+      for (const field of ['phase', 'action', 'result', 'exitCode'] as const) {
+        if (base[field] !== undefined && row[field] !== undefined && !same(base[field], row[field])) resync();
+      }
+      if ((base.result !== undefined || base.exitCode !== undefined) &&
+          (update.sessionUpdate !== 'tool_call' || !(update.status === 'completed' || update.status === 'failed' ||
+            (!update.status && update.title.endsWith(' · interrupted'))))) resync();
+    }
+    this.items.set(key, { ...base, ...row, acp: { type: 'session/update', params: { sessionId: this.childId, update } } });
     this.newest = row.seq;
   }
 
   mergeTail(page: SubagentTailResult) {
     if (this.error) throw this.error;
     try {
-      if (this.tailPosition && this.tailPosition !== page.asOf) resync();
+      if ((this.tailPosition && this.tailPosition !== page.asOf) || (this.history &&
+          (page.asOf !== this.readPosition || (this.coverage && this.coverage !== page.coverage)))) resync();
       this.tailPosition = page.asOf;
       this.coverage = page.coverage;
       for (const row of structuredClone(page.items)) this.record(row);
@@ -119,20 +150,34 @@ export class SubagentTranscript {
 
   /** Called by the observer in receive order. Tail's watermark is never a live cursor. */
   apply(event: SubagentEvent) {
+    try {
+      this.accept(event);
+    } catch (error) {
+      if (!this.error) this.invalidate(new SubagentError('resync_required'));
+      throw error;
+    }
+  }
+
+  private accept(event: SubagentEvent) {
     const previous = this.buffered.at(-1)?.position ?? this.position;
     if (event.position === previous) return;
     if (event.previousPosition !== previous) resync();
     if (!this.tailPosition) {
       if (this.buffered.length >= 1024) resync();
-      this.buffered.push(event);
+      this.buffered.push(structuredClone(event));
       return;
     }
     if ('status' in event) {
+      if (this.history && event.currentRunId !== this.currentRunId &&
+          (event.status.runId !== event.currentRunId || event.status.order! <= this.runs.get(this.currentRunId)!.order!)) resync();
       this.recordRun(event.status);
       this.currentRunId = event.currentRunId;
-    } else if (this.record(event.item)) {
-      if (event.item.seq <= this.newest) resync();
-      this.append(event.item);
+    } else {
+      const item = structuredClone(event.item);
+      if (this.record(item)) {
+        if (item.seq <= this.newest) resync();
+        this.append(item);
+      }
     }
     this.applied = event.position;
   }
@@ -143,12 +188,19 @@ export class SubagentTranscript {
     this.items.clear();
     this.rows.clear();
     this.runs.clear();
+    this.runSlots.clear();
+    this.itemSlots.clear();
   }
 
   snapshot() {
+    const runs = [...this.runs.values()], items = [...this.items.values()];
+    if (this.history) {
+      runs.sort((a, b) => a.order! - b.order!);
+      items.sort((a, b) => a.order! - b.order!);
+    }
     return structuredClone({
       childId: this.childId, position: this.position, coverage: this.coverage, currentRunId: this.currentRunId,
-      runs: [...this.runs.values()], items: [...this.items.values()],
+      runs, items,
     });
   }
 }

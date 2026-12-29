@@ -6,6 +6,7 @@ import { connectSubagentObserver } from '../src/subagents.js';
 import { subagentFrame } from '../src/subagent-wire.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/subagent-observation.json', import.meta.url), 'utf8'));
+const history = JSON.parse(readFileSync(new URL('../../rs-sdk/tests/fixtures/subagent-history.json', import.meta.url), 'utf8'));
 const { requests, responses, events, errors, unsafeUpdates, invalid, updates } = fixture;
 const http = { base: 'https://control.example/prefix/agents', credential: 'fixture', get: vi.fn() };
 const sessions = new SessionsAPI(http);
@@ -47,6 +48,95 @@ afterEach(() => {
   sockets.length = 0;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('negotiates history, pins the first Tail and merges independent older pages', async () => {
+  handshake = history.ready;
+  const observer = await sessions.openSubagentObserver('dm1', proof);
+  const wire = sockets[1];
+  expect(observer.history).toBe(true);
+  expect(new URL(wire.url).searchParams.getAll('subagentHistory')).toEqual(['1']);
+  const read = observer.read('c7');
+  wire.reply(history.read);
+  const view = new SubagentTranscript(await read);
+  const watch = observer.subscribe('c7', { transcript: view, onEvent: vi.fn(), onError: vi.fn() });
+  wire.reply(responses[2]);
+  await watch;
+  for (const event of history.events) wire.receive(event);
+  const tail = observer.tail('c7');
+  wire.reply(history.tail);
+  view.mergeTail(await tail);
+  expect(view.snapshot().items.map(i => i.itemId)).toEqual(['a', 'b', 'z']);
+  const runs = observer.read('c7', { cursor: 'runs' });
+  wire.reply(history.prior);
+  view.mergeRead(await runs);
+  const items = observer.tail('c7', { cursor: 'items' });
+  wire.reply(history.older);
+  view.mergeTail(await items);
+  expect(view.snapshot()).toMatchObject({ currentRunId: 'r2', position: 'k6',
+    runs: [{ runId: 'r1', stopReason: 'error' }, { runId: 'r2', assignment: history.read.assignment }],
+    items: [{ phase: 'progress' }, { order: 11, exitCode: 0, result: 'Checks passed' },
+      { action: { kind: 'file' } }, { phase: 'final' }] });
+  observer.close();
+});
+
+it('rejects expanded records on an unacknowledged socket', async () => {
+  expect(reader.history).toBe(false);
+  const read = reader.read('c7');
+  socket.reply(history.read);
+  await expect(read).rejects.toThrow('invalid_request');
+});
+
+it('retains a classified action across a sparse completion and rejects terminal regression', () => {
+  const view = new SubagentTranscript(history.read);
+  view.mergeTail(history.tail);
+  view.mergeTail(history.older);
+  const event = structuredClone(history.events[0]);
+  delete event.item.action;
+  view.apply(event);
+  expect(view.snapshot().items[1]).toMatchObject({ action: { kind: 'command' }, exitCode: 0 });
+  expect(() => view.apply({ ...event, previousPosition: 'k4', position: 'k5',
+    item: { ...history.older.items[0], seq: 14, revision: 6 } })).toThrow('resync_required');
+});
+
+it.each(history.badAcks)('rejects a malformed history acknowledgement %j', async subagentHistory => {
+  handshake = { ...fixture.ready, subagentHistory };
+  await expect(sessions.openSubagentObserver('dm2')).rejects.toThrow('unsupported');
+  expect(sockets[1].sent).toEqual([]);
+});
+
+it('gates all expanded shapes and validates typed outcomes', () => {
+  for (const frame of [history.read, history.prior, history.tail, history.older, ...history.events]) {
+    expect(() => subagentFrame(frame)).toThrow('invalid_request');
+    expect(subagentFrame(frame, true)).toEqual(frame);
+  }
+  const command = history.events[0].item;
+  for (const fields of history.invalidCommandFields) {
+    expect(() => subagentFrame({ ...history.tail, items: [{ ...command, ...fields }] }, true)).toThrow('invalid_request');
+  }
+  const running = history.older.items[0];
+  for (const frame of [responses[1], { ...history.read, assignment: { parentSessionId: 'dm1', extra: 1 } },
+    { ...history.tail, items: [{ ...running, result: 'Too early' }] },
+    { ...history.events[2], item: { ...history.events[2].item, action: command.action } }]) {
+    expect(() => subagentFrame(frame, true)).toThrow('invalid_request');
+  }
+});
+
+it('invalidates conflicting ordered cuts and prevents a late run from rewinding current', () => {
+  for (const mismatch of ['cut', 'coverage', 'slot', 'revision', 'current', 'run']) {
+    const view = new SubagentTranscript(history.read);
+    view.mergeTail(history.tail);
+    expect(() => {
+      if (mismatch === 'cut') return view.mergeTail({ ...history.older, asOf: 'other' });
+      if (mismatch === 'coverage') return view.mergeTail({ ...history.older, coverage: 'partial' });
+      if (mismatch === 'run') return view.mergeRead({ ...history.prior, order: 20 });
+      if (mismatch === 'slot') return view.apply({ ...history.events[0], item: { ...history.events[0].item, order: 12 } });
+      view.apply(history.events[0]);
+      if (mismatch === 'current') return view.apply({ ...history.events[1], currentRunId: 'r1' });
+      view.mergeTail({ ...history.older, items: [{ ...history.older.items[0], order: 9 }] });
+    }).toThrow('resync_required');
+    expect(() => view.snapshot()).toThrow('resync_required');
+  }
 });
 
 it('rejects an agent argument before opening a socket', async () => {
@@ -100,7 +190,7 @@ it('keeps the selected DM in commands and removes stale selectors from a custom 
   await list;
   observer.close();
   expect(wire.sent).toEqual([{ ...requests[0], requestId: expect.any(String) }]);
-  expect(wire.url).toBe('wss://control.example/prefix/ws?route=a&route=b&flag=&mode=observe&token=signed.in.human&subagentStream=1');
+  expect(wire.url).toBe('wss://control.example/prefix/ws?route=a&route=b&flag=&mode=observe&token=signed.in.human&subagentStream=1&subagentHistory=1');
 });
 
 it('rejects empty or malformed credentials without substituting another credential', async () => {
@@ -228,7 +318,7 @@ it('rejects an out-of-scope Tail and refuses to mix historical snapshots', async
 });
 
 it('preserves k4 status while merging k5 Tail, live and older pages', async () => {
-  expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=signed.in.human&subagentStream=1');
+  expect(socket.url).toBe('wss://control.example/prefix/ws?mode=observe&token=signed.in.human&subagentStream=1&subagentHistory=1');
   expect(socket.sent).toEqual([]);
   const list = reader.list();
   const read = reader.read('c7');

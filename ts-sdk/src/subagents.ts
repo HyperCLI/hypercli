@@ -28,6 +28,8 @@ export interface SubagentRosterOptions {
  * with a fresh Read or a matching retained transcript, never a blind retry.
  */
 export interface SubagentObserver {
+  /** True only when this connection acknowledged ordered history. */
+  readonly history: boolean;
   /** Clear copied previews even after collapse or timeout. An absent child means the entire observer. */
   onAccessLost?: (childId?: string) => void;
   list(options?: SubagentPageOptions): Promise<SubagentListResult>;
@@ -75,6 +77,7 @@ export async function connectSubagentObserver(
     url.searchParams.delete(key);
   }
   url.searchParams.set('subagentStream', '1');
+  url.searchParams.set('subagentHistory', '1');
   let socket: WebSocket;
   try { socket = new Socket(url.toString()); } catch { throw unavailable(); }
   const pending = new Map<string, Pending>();
@@ -223,6 +226,7 @@ export async function connectSubagentObserver(
 
   return new Promise((resolve, reject) => {
     let ready = false;
+    let history = false;
     const deadline = setTimeout(() => finish(unavailable()), timeout);
     const close = () => finish(unavailable());
     function finish(error: SubagentError) {
@@ -235,6 +239,7 @@ export async function connectSubagentObserver(
       if (socket.readyState < 2) socket.close();
     }
     observer = {
+      get history() { return history; },
       async list(options) {
         return request({ type: 'subagentList', sessionId, ...page(options) }, reply => {
           if (reply.type !== 'subagentListResult') throw invalid();
@@ -302,6 +307,8 @@ export async function connectSubagentObserver(
       if (!ready) {
         if (raw?.type !== 'ready') return finish(invalid());
         if (raw.subagentStream !== 1) return finish(new SubagentError('unsupported'));
+        if ('subagentHistory' in raw && raw.subagentHistory !== 1) return finish(new SubagentError('unsupported'));
+        history = raw.subagentHistory === 1;
         ready = true;
         clearTimeout(deadline);
         resolve(observer);
@@ -311,7 +318,7 @@ export async function connectSubagentObserver(
       const requested = scopes.get(raw?.requestId);
       scopes.delete(raw?.requestId);
       let frame: Frame;
-      try { frame = subagentFrame(raw); } catch {
+      try { frame = subagentFrame(raw, history); } catch {
         if (waiter) return waiter.fail(invalid());
         // A malformed change on a known watch breaks only its continuity.
         // Never infer identity from the invalid status or payload.

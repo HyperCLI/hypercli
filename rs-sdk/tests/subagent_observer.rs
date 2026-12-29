@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use hypercli_sdk::{subagents::*, ClientConfig, HyperCliClient, SubagentTranscript};
+use hypercli_sdk::{subagents::*, ClientConfig, HyperCliClient, SubagentTail, SubagentTranscript};
 use secrecy::SecretString;
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
@@ -17,20 +17,31 @@ fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/subagent-observation.json")).unwrap()
 }
 
+fn history_fixture() -> Value {
+    serde_json::from_str(include_str!("fixtures/subagent-history.json")).unwrap()
+}
+
 async fn peer(listener: TcpListener) -> WebSocketStream<TcpStream> {
     authenticated_peer(listener, "signed.in.human").await
 }
 
 async fn authenticated_peer(listener: TcpListener, token: &str) -> WebSocketStream<TcpStream> {
+    handshake(listener, token, fixture()["ready"].clone()).await
+}
+
+async fn handshake(listener: TcpListener, token: &str, ready: Value) -> WebSocketStream<TcpStream> {
     let (stream, _) = listener.accept().await.unwrap();
     let mut socket = accept_hdr_async(stream, |req: &Handshake, resp: Response| {
-        assert_eq!(req.uri().to_string(), "/ws?mode=observe&subagentStream=1");
+        assert_eq!(
+            req.uri().to_string(),
+            "/ws?mode=observe&subagentStream=1&subagentHistory=1"
+        );
         assert_eq!(req.headers()["authorization"], format!("Bearer {token}"));
         Ok(resp)
     })
     .await
     .unwrap();
-    send(&mut socket, fixture()["ready"].clone()).await;
+    send(&mut socket, ready).await;
     socket
 }
 
@@ -75,6 +86,252 @@ fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
     })
     .unwrap();
     rt.block_on(test(&api, listener));
+}
+
+#[test]
+fn negotiated_history() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let history = history_fixture();
+            let mut socket = handshake(listener, "product-key", history["ready"].clone()).await;
+            for (key, index) in [
+                ("read", 1),
+                ("subscribe", 2),
+                ("tail", 3),
+                ("prior", 1),
+                ("older", 4),
+            ] {
+                let mut expected = fixture()["requests"][index].clone();
+                if key == "prior" {
+                    expected["cursor"] = json!("runs");
+                }
+                if key == "older" {
+                    expected["cursor"] = json!("items");
+                }
+                let mut frame = if key == "subscribe" {
+                    fixture()["responses"][2].clone()
+                } else {
+                    history[key].clone()
+                };
+                frame["requestId"] = expect_request(&mut socket, expected).await;
+                send(&mut socket, frame).await;
+                if key == "subscribe" {
+                    for event in history["events"].as_array().unwrap() {
+                        send(&mut socket, event.clone()).await;
+                    }
+                }
+            }
+            let _ = socket.next().await;
+        });
+        let reader = api.sessions().session_subagents("dm1").await.unwrap();
+        assert!(reader.history());
+        let read = reader.read("c7", None, None).await.unwrap();
+        let runs = read.next_cursor.clone();
+        let view = SubagentTranscript::new(read);
+        let _watch = reader
+            .subscribe("c7", None, Some(view.clone()))
+            .await
+            .unwrap();
+        let page = reader.tail("c7", None, None, Some(20)).await.unwrap();
+        let items = page.next_cursor.clone();
+        view.merge_tail(page).unwrap();
+        assert_eq!(view.snapshot().unwrap().items[0].item_id, "a");
+        view.merge_read(reader.read("c7", runs, None).await.unwrap())
+            .unwrap();
+        view.merge_tail(reader.tail("c7", None, items, None).await.unwrap())
+            .unwrap();
+        let state = view.snapshot().unwrap();
+        assert_eq!(state.current_run_id, "r2");
+        assert_eq!(state.position.0, "k6");
+        assert_eq!(state.runs["r1"].stop_reason, Some(StopReason::Error));
+        assert_eq!(state.ordered_runs()[0].run_id, "r1");
+        assert_eq!(
+            state.runs["r2"]
+                .assignment
+                .as_ref()
+                .unwrap()
+                .parent_session_id,
+            "dm1"
+        );
+        let rows = serde_json::to_value(state.items).unwrap();
+        assert_eq!(rows[0]["phase"], "progress");
+        assert_eq!(rows[1]["exitCode"], 0);
+        assert_eq!(rows[1]["result"], "Checks passed");
+        assert_eq!(rows[2]["action"]["kind"], "file");
+        assert_eq!(rows[3]["phase"], "final");
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn malformed_history_ack_is_not_a_legacy_peer() {
+    for ack in history_fixture()["badAcks"].as_array().unwrap() {
+        let ready = json!({"type":"ready", "subagentStream":1, "subagentHistory":ack});
+        with_client(async move |api, listener| {
+            let task = tokio::spawn(async move {
+                let mut socket = handshake(listener, "product-key", ready).await;
+                assert!(!matches!(socket.next().await, Some(Ok(Message::Text(_)))));
+            });
+            assert!(matches!(
+                api.sessions().session_subagents("dm1").await,
+                Err(ErrorCode::Unsupported)
+            ));
+            task.await.unwrap();
+        });
+    }
+}
+
+#[test]
+fn history_requires_ack_and_closed_fields() {
+    for negotiated in [false, true] {
+        with_client(async move |api, listener| {
+            let history = history_fixture();
+            let mut frames = vec![];
+            if negotiated {
+                frames.push(fixture()["responses"][1].clone());
+                let mut assignment = history["read"].clone();
+                assignment["assignment"]["extra"] = json!(1);
+                frames.push(assignment);
+                let mut early = history["older"].clone();
+                early["items"][0]["result"] = json!("Too early");
+                frames.push(early);
+                for patch in history["invalidCommandFields"].as_array().unwrap() {
+                    let mut row = history["events"][0]["item"].clone();
+                    row.as_object_mut()
+                        .unwrap()
+                        .extend(patch.as_object().unwrap().clone());
+                    let mut page = history["tail"].clone();
+                    page["items"] = json!([row]);
+                    frames.push(page);
+                }
+            } else {
+                frames.push(history["read"].clone());
+                frames.push(history["tail"].clone());
+            }
+            let replies = frames.clone();
+            let task = tokio::spawn(async move {
+                let ready = if negotiated {
+                    history["ready"].clone()
+                } else {
+                    fixture()["ready"].clone()
+                };
+                let mut socket = handshake(listener, "product-key", ready).await;
+                for mut frame in replies {
+                    let index = if frame["type"] == "subagentReadResult" {
+                        1
+                    } else {
+                        3
+                    };
+                    frame["requestId"] = request(&mut socket, index).await;
+                    send(&mut socket, frame).await;
+                }
+                let _ = socket.next().await;
+            });
+            let reader = api.sessions().session_subagents("dm1").await.unwrap();
+            assert_eq!(reader.history(), negotiated);
+            for frame in frames {
+                let err = if frame["type"] == "subagentReadResult" {
+                    reader.read("c7", None, None).await.unwrap_err()
+                } else {
+                    reader.tail("c7", None, None, Some(20)).await.unwrap_err()
+                };
+                assert_eq!(err, ErrorCode::InvalidRequest);
+            }
+            reader.close().await;
+            task.await.unwrap();
+        });
+    }
+}
+
+#[test]
+fn history_conflicts_invalidate_transcript() {
+    let tail = |value: Value| {
+        let Frame::SubagentTailResult {
+            as_of,
+            items,
+            coverage,
+            next_cursor,
+            has_more,
+            ..
+        } = serde_json::from_value(value).unwrap()
+        else {
+            panic!("expected Tail")
+        };
+        SubagentTail {
+            as_of,
+            items,
+            coverage,
+            next_cursor,
+            has_more,
+        }
+    };
+    for mismatch in [
+        "cut",
+        "coverage",
+        "slot",
+        "revision",
+        "current",
+        "run",
+        "regression",
+    ] {
+        let mut history = history_fixture();
+        let Frame::SubagentReadResult(read) =
+            serde_json::from_value(history["read"].clone()).unwrap()
+        else {
+            panic!("expected Read")
+        };
+        let view = SubagentTranscript::new(read.clone());
+        view.merge_tail(tail(history["tail"].clone())).unwrap();
+        let event = |v: Value| {
+            let Frame::SubagentEvent(e) = serde_json::from_value(v).unwrap() else {
+                panic!("expected event")
+            };
+            e
+        };
+        let failure = match mismatch {
+            "regression" => {
+                view.merge_tail(tail(history["older"].clone())).unwrap();
+                let mut next = history["events"][0].clone();
+                next["item"].as_object_mut().unwrap().remove("action");
+                view.apply(event(next.clone())).unwrap();
+                let completed = &view.snapshot().unwrap().items[1];
+                assert!(completed.action.is_some());
+                assert_eq!(completed.exit_code, Some(0));
+                next["item"] = history["older"]["items"][0].clone();
+                next["item"]["seq"] = json!(14);
+                next["item"]["revision"] = json!(6);
+                next["previousPosition"] = json!("k4");
+                next["position"] = json!("k5");
+                view.apply(event(next))
+            }
+            "run" => {
+                let mut altered = read;
+                altered.current.order = Some(20);
+                view.merge_read(altered)
+            }
+            "slot" => {
+                history["events"][0]["item"]["order"] = json!(12);
+                view.apply(event(history["events"][0].clone()))
+            }
+            "current" => {
+                view.apply(event(history["events"][0].clone())).unwrap();
+                history["events"][1]["currentRunId"] = json!("r1");
+                view.apply(event(history["events"][1].clone()))
+            }
+            _ => {
+                view.apply(event(history["events"][0].clone())).unwrap();
+                match mismatch {
+                    "revision" => history["older"]["items"][0]["order"] = json!(9),
+                    "coverage" => history["older"]["coverage"] = json!("partial"),
+                    _ => history["older"]["asOf"] = json!("other"),
+                }
+                view.merge_tail(tail(history["older"].clone()))
+            }
+        };
+        assert_eq!(failure, Err(ErrorCode::ResyncRequired));
+        assert!(matches!(view.snapshot(), Err(ErrorCode::ResyncRequired)));
+    }
 }
 
 #[test]

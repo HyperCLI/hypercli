@@ -130,14 +130,14 @@ class SubagentObserver:
         # Only the product command selects the DM on this shared endpoint.
         reserved = {
             "agent_id", "agentId", "session_id", "sessionId", "backend_session_id",
-            "backendSessionId", "side", "token", "mode", "subagentStream",
+            "backendSessionId", "side", "token", "mode", "subagentStream", "subagentHistory",
         }
         query = [
             (key, value)
             for key, value in parse_qsl(parts.query, keep_blank_values=True)
             if key not in reserved
         ]
-        query.extend([("mode", "observe"), ("subagentStream", "1")])
+        query.extend([("mode", "observe"), ("subagentStream", "1"), ("subagentHistory", "1")])
         url = urlunsplit(parts._replace(query=urlencode(query)))
         ws = None
         try:
@@ -149,7 +149,10 @@ class SubagentObserver:
             version = ready.get("subagentStream")
             if type(version) is not int or version != 1:
                 raise SubagentError("unsupported")
-            return cls(ws, session_id)
+            history = ready.get("subagentHistory")
+            if "subagentHistory" in ready and (type(history) is not int or history != 1):
+                raise SubagentError("unsupported")
+            return cls(ws, session_id, history=history == 1)
         except (SubagentError, asyncio.CancelledError):
             if ws is not None:
                 await ws.close()
@@ -159,7 +162,8 @@ class SubagentObserver:
                 await ws.close()
             raise SubagentError(_transport_error(exc)) from None
 
-    def __init__(self, ws, session_id):
+    def __init__(self, ws, session_id, *, history=False):
+        self._history = history
         self._parents: dict[str, str | None] | None = None
         self._ws = ws
         self._session_id = session_id
@@ -171,6 +175,10 @@ class SubagentObserver:
         self._sequence = 0
         self._closed: ErrorCode | None = None
         self._reader = asyncio.create_task(self._receive())
+
+    @property
+    def history(self) -> bool:
+        return self._history
 
     async def __aenter__(self):
         return self
@@ -336,7 +344,7 @@ class SubagentObserver:
                 _check(isinstance(raw, dict))
                 rid = raw.get("requestId")
                 try:
-                    frame = decode_frame(raw)
+                    frame = decode_frame(raw, history=self._history)
                     await self._dispatch(frame)
                 except SubagentError as exc:
                     # A malformed change on one known watch breaks only its

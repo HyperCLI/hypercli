@@ -1,0 +1,26 @@
+{
+  "ready": {"type":"ready","subagentStream":1,"subagentHistory":1},
+  "badAcks": [null, true, "1", 0, 2],
+  "invalidCommandFields": [
+    {"order":null}, {"order":-1}, {"order":9007199254740992},
+    {"phase":"final"}, {"phase":"other"}, {"exitCode":true}, {"exitCode":2147483648},
+    {"action":{"kind":"unknown","summary":"Unknown"}},
+    {"action":{"kind":"command","summary":"Check","extra":"unknown"}},
+    {"action":{"kind":"command","summary":""}}, {"result":null}, {"result":{"text":"unknown"}},
+    {"unknown":"field"}
+  ],
+  "read": {"type":"subagentReadResult","requestId":"r","childId":"c7","asOf":"k3","runId":"r2","order":12,"revision":1,"state":"running","assignment":{"parentSessionId":"dm1","description":"Check formatting"},"previousRuns":[],"hasMore":true,"nextCursor":"runs"},
+  "prior": {"type":"subagentReadResult","requestId":"p","childId":"c7","asOf":"k3","runId":"r2","order":12,"revision":1,"state":"running","assignment":{"parentSessionId":"dm1","description":"Check formatting"},"previousRuns":[{"runId":"r1","order":11,"revision":1,"state":"running"}],"hasMore":false},
+  "tail": {"type":"subagentTailResult","requestId":"t","asOf":"k3","coverage":"complete","hasMore":true,"nextCursor":"items","items":[
+    {"seq":12,"order":12,"revision":1,"runId":"r2","itemId":"b","action":{"kind":"file","summary":"Edited document"},"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call","toolCallId":"b","title":"Edit file","status":"completed"}}}}
+  ]},
+  "older": {"type":"subagentTailResult","requestId":"o","asOf":"k3","coverage":"complete","hasMore":false,"items":[
+    {"seq":11,"order":11,"revision":1,"runId":"r2","itemId":"a","action":{"kind":"command","summary":"Check formatting"},"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"Command","status":"in_progress"}}}},
+    {"seq":10,"order":10,"revision":1,"runId":"r2","itemId":"m","phase":"progress","acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"Checking"}}}}}
+  ]},
+  "events": [
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k3","position":"k4","item":{"seq":13,"order":11,"revision":5,"runId":"r2","itemId":"a","action":{"kind":"command","summary":"Check formatting"},"result":"Checks passed","exitCode":0,"acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"Command","status":"completed"}}}}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k4","position":"k5","currentRunId":"r2","status":{"runId":"r1","order":11,"revision":6,"state":"idle","stopReason":"error"}},
+    {"type":"subagentEvent","subscriptionId":"watch","previousPosition":"k5","position":"k6","item":{"seq":14,"order":14,"revision":7,"runId":"r2","itemId":"z","phase":"final","acp":{"type":"session/update","params":{"sessionId":"c7","update":{"sessionUpdate":"agent_message_chunk","messageId":"z","content":{"type":"text","text":"Formatting passed"}}}}}}
+  ]
+}

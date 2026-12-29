@@ -178,9 +178,55 @@ fn page_result(cursor: &Option<Cursor>, more: bool) -> Result<()> {
 
 const MAX_SAFE: u64 = (1 << 53) - 1;
 
+// Check field presence before serde turns explicit nulls into absent options.
+fn history_shape(frame: &Value, history: bool) -> bool {
+    let record = |v: &Value| {
+        v.get("order").is_some() == history
+            && [
+                "order",
+                "assignment",
+                "action",
+                "result",
+                "phase",
+                "exitCode",
+            ]
+            .iter()
+            .all(|key| v.get(key).is_none_or(|value| history && !value.is_null()))
+            && !v
+                .get("assignment")
+                .and_then(|a| a.get("description"))
+                .is_some_and(Value::is_null)
+    };
+    match frame["type"].as_str() {
+        Some("subagentReadResult") => {
+            record(frame)
+                && frame["previousRuns"]
+                    .as_array()
+                    .is_some_and(|runs| runs.iter().all(record))
+        }
+        Some("subagentTailResult") => frame["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(record)),
+        Some("subagentEvent") => ["status", "item"]
+            .iter()
+            .all(|key| frame.get(key).is_none_or(record)),
+        _ => true,
+    }
+}
+
+fn summary(value: &str, limit: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= limit
+}
+
 fn validate_run(run: &Run) -> Result<()> {
-    if run.revision > MAX_SAFE {
+    if run.revision > MAX_SAFE || run.order.is_some_and(|n| n > MAX_SAFE) {
         return Err(Invalid);
+    }
+    if let Some(task) = &run.assignment {
+        id(&task.parent_session_id)?;
+        if task.description.as_ref().is_some_and(|s| !summary(s, 1024)) {
+            return Err(Invalid);
+        }
     }
     for stamp in [&run.started_at, &run.ended_at].into_iter().flatten() {
         let time = chrono::DateTime::parse_from_rfc3339(stamp).map_err(|_| Invalid)?;
@@ -201,8 +247,30 @@ fn validate_row(row: &Row, child: &str, run: Option<&str>) -> Result<()> {
     if params.session_id != child || run.is_some_and(|run| run != row.run_id) {
         return Err(Resync);
     }
-    if row.seq > MAX_SAFE || row.revision > MAX_SAFE {
+    if row.seq > MAX_SAFE || row.revision > MAX_SAFE || row.order.is_some_and(|n| n > MAX_SAFE) {
         return Err(Invalid);
+    }
+    if row.phase.is_some() && !matches!(params.update, Update::AgentMessageChunk { .. }) {
+        return Err(Invalid);
+    }
+    let outcome = row.result.is_some() || row.exit_code.is_some();
+    if row.action.is_some() || outcome {
+        let Update::ToolCall { title, status, .. } = &params.update else {
+            return Err(Invalid);
+        };
+        let terminal = matches!(status, Some(ToolStatus::Completed | ToolStatus::Failed))
+            || (status.is_none() && title.ends_with(" · interrupted"));
+        if (outcome && !terminal)
+            || row
+                .action
+                .as_ref()
+                .is_some_and(|a| !summary(&a.summary, 1024))
+            || row.result.as_ref().is_some_and(|s| !summary(s, 4096))
+            || (row.exit_code.is_some()
+                && !matches!(title.split(" · ").next(), Some("Command" | "Read file")))
+        {
+            return Err(Invalid);
+        }
     }
     id(&row.run_id)?;
     id(&row.item_id)?;
@@ -227,7 +295,7 @@ fn validate_row(row: &Row, child: &str, run: Option<&str>) -> Result<()> {
 
 enum Reply {
     List(SubagentList),
-    Read(ReadResult),
+    Read(Box<ReadResult>),
     Tail(SubagentTail),
     Watch(SubagentWatch),
     Released,
@@ -260,11 +328,16 @@ impl Pending {
 /// when switching accounts. Subscribe and Roster register watches.
 pub struct SubagentObserver {
     session_id: String,
+    history: bool,
     commands: mpsc::Sender<Pending>,
     closed: tokio::task::JoinHandle<()>,
 }
 
 impl SubagentObserver {
+    pub fn history(&self) -> bool {
+        self.history
+    }
+
     pub(crate) async fn connect(
         base: &str,
         session: &str,
@@ -279,7 +352,7 @@ impl SubagentObserver {
         if !url.path().ends_with("/ws") || !url.username().is_empty() || url.password().is_some() {
             return Err(Invalid);
         }
-        url.set_query(Some("mode=observe&subagentStream=1"));
+        url.set_query(Some("mode=observe&subagentStream=1&subagentHistory=1"));
         let mut req = url.as_str().into_client_request().map_err(|_| Invalid)?;
         let mut bearer =
             tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&format!("Bearer {token}"))
@@ -302,9 +375,17 @@ impl SubagentObserver {
         if ready["subagentStream"] != 1 {
             return Err(ErrorCode::Unsupported);
         }
+        let history = match ready.get("subagentHistory") {
+            None => false,
+            Some(value) if value.as_u64() == Some(1) => true,
+            _ => return Err(ErrorCode::Unsupported),
+        };
         let (commands, receiver) = mpsc::channel(MAX_PENDING);
         let closed = tokio::spawn(async move {
-            let mut state = State::default();
+            let mut state = State {
+                history,
+                ..State::default()
+            };
             let code = state
                 .drive(&mut socket, receiver)
                 .await
@@ -314,6 +395,7 @@ impl SubagentObserver {
             let _ = timeout(TIMEOUT, socket.close(None)).await;
         });
         Ok(Self {
+            history,
             session_id: session.into(),
             commands,
             closed,
@@ -380,7 +462,7 @@ impl SubagentObserver {
             )
             .await?
         {
-            Reply::Read(result) => Ok(result),
+            Reply::Read(result) => Ok(*result),
             _ => Err(Invalid),
         }
     }
@@ -513,6 +595,7 @@ async fn send(socket: &mut Socket, request: &Request) -> Result<()> {
 
 #[derive(Default)]
 struct State {
+    history: bool,
     sequence: u64,
     pending: HashMap<String, Pending>,
     // Keep only authorization scope until the peer replies, even if a caller
@@ -673,7 +756,11 @@ impl State {
         } else {
             None
         };
-        let frame = serde_json::from_value::<Frame>(raw);
+        let frame = if history_shape(&raw, self.history) {
+            serde_json::from_value::<Frame>(raw).map_err(|_| Invalid)
+        } else {
+            Err(Invalid)
+        };
         if let Some(id) = rid {
             if let (
                 Some(scope),
@@ -715,9 +802,7 @@ impl State {
             let result = if null_list_field {
                 Err(Invalid)
             } else {
-                frame
-                    .map_err(|_| Invalid)
-                    .and_then(|frame| self.reply(&pending, frame))
+                frame.and_then(|frame| self.reply(&pending, frame))
             };
             match result {
                 Ok(reply) => {
@@ -743,7 +828,7 @@ impl State {
             self.retire(&sid, Resync).ok_or(Invalid)?;
             return Ok(Some(sid));
         }
-        let (sid, change) = match frame.map_err(|_| Invalid)? {
+        let (sid, change) = match frame? {
             Frame::SubagentEvent(event) => (event.subscription_id.clone(), Ok(event)),
             Frame::SubagentError(ObservationError::Subscription {
                 subscription_id,
@@ -831,7 +916,7 @@ impl State {
                 for run in &read.previous_runs {
                     validate_run(run)?;
                 }
-                Ok(Reply::Read(read))
+                Ok(Reply::Read(Box::new(read)))
             }
             (
                 Request::SubagentTail {

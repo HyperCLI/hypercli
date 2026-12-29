@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -50,8 +51,47 @@ class Child(_Record):
     name: str | None = None
 
 
+def _summary(text: str, limit: int = 1024):
+    if not text.strip() or len(text.encode()) > limit:
+        raise ValueError
+    return text
+
+
+class Assignment(_Record):
+    parent_session_id: Id
+    description: str | None = None
+
+    @field_validator("description")
+    @classmethod
+    def _description(cls, value):
+        if value is None:
+            raise ValueError
+        return _summary(value)
+
+
+class Action(_Record):
+    kind: Literal["command", "file", "tool"]
+    summary: str
+
+    @field_validator("summary")
+    @classmethod
+    def _summary_text(cls, value):
+        return _summary(value)
+
+
+def _history(record, info: ValidationInfo, fields: set[str]):
+    present = record.model_fields_set & fields
+    if info.context is True:
+        if record.order is None or any(getattr(record, name) is None for name in present):
+            raise ValueError
+    elif present:
+        raise ValueError
+
+
 class Run(_Record):
     run_id: Id
+    order: Number | None = None
+    assignment: Assignment | None = None
     revision: Number
     state: Literal["running", "requires_action", "idle", "unknown"]
     stop_reason: (
@@ -64,6 +104,11 @@ class Run(_Record):
     result_preview: str | None = None
     model: str | None = None
     effort: str | None = None
+
+    @model_validator(mode="after")
+    def _ordered(self, info: ValidationInfo):
+        _history(self, info, {"order", "assignment"})
+        return self
 
     @field_validator("started_at", "ended_at", mode="before")
     @classmethod
@@ -150,10 +195,35 @@ class Display(_Record):
 
 class Row(_Record):
     seq: Number
+    order: Number | None = None
+    phase: Literal["progress", "final"] | None = None
+    action: Action | None = None
+    result: str | None = None
+    exit_code: int | None = Field(default=None, ge=-(2**31), lt=2**31)
     run_id: Id
     item_id: Id
     revision: Number
     acp: Display
+
+    @model_validator(mode="after")
+    def _evidence(self, info: ValidationInfo):
+        _history(self, info, {"order", "phase", "action", "result", "exit_code"})
+        update = self.acp.params.update
+        if self.phase and not isinstance(update, AgentChunk):
+            raise ValueError
+        outcome = self.exit_code is not None or self.result is not None
+        if self.action or outcome:
+            if not isinstance(update, Tool):
+                raise ValueError
+            if outcome and update.status not in ("completed", "failed") and not (
+                update.status is None and update.title.endswith(" · interrupted")
+            ):
+                raise ValueError
+            if self.exit_code is not None and update.title.split(" · ")[0] not in ("Command", "Read file"):
+                raise ValueError
+        if self.result is not None:
+            _summary(self.result, 4096)
+        return self
 
 
 class _Page(_Record):
@@ -289,8 +359,8 @@ Frame = (
 _frames = TypeAdapter(Frame)
 
 
-def decode_frame(data: object) -> Frame:
+def decode_frame(data: object, *, history: bool = False) -> Frame:
     try:
-        return _frames.validate_python(data)
+        return _frames.validate_python(data, context=history)
     except ValidationError:
         raise SubagentError("invalid_request") from None

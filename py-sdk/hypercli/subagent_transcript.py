@@ -88,6 +88,9 @@ class SubagentTranscript:
         self.child_id = read.child_id
         self._position = self._read = read.as_of
         self._current = read.run_id
+        self._history = read.order is not None
+        self._run_slots: dict[int, str] = {}
+        self._item_slots: dict[int, tuple[str, str]] = {}
         self._tail: str | None = None
         self._coverage: Coverage | None = None
         self._runs: dict[str, Run] = {}
@@ -104,14 +107,19 @@ class SubagentTranscript:
         return self._position
 
     def snapshot(self) -> TranscriptSnapshot:
+        runs = self._runs
+        items = list(self._items.values())
+        if self._history:
+            runs = dict(sorted(runs.items(), key=lambda pair: pair[1].order))
+            items.sort(key=lambda row: row.order)
         return deepcopy(
             TranscriptSnapshot(
                 self.child_id,
                 self.position,
                 self._current,
                 self._coverage,
-                self._runs,
-                list(self._items.values()),
+                runs,
+                items,
             )
         )
 
@@ -121,9 +129,15 @@ class SubagentTranscript:
         self._rows.clear()
         self._items.clear()
         self._buffer.clear()
+        self._run_slots.clear()
+        self._item_slots.clear()
 
     def _record_run(self, run: Run):
         old = self._runs.get(run.run_id)
+        _require(self._history == (run.order is not None))
+        if run.order is not None:
+            _require(self._run_slots.setdefault(run.order, run.run_id) == run.run_id)
+            _require(not old or (old.order == run.order and (old.revision != run.revision or old == run)))
         if old is None or old.revision < run.revision:
             self._runs[run.run_id] = run
 
@@ -133,12 +147,17 @@ class SubagentTranscript:
         if page.child_id != self.child_id or page.as_of != self._read:
             self.invalidate("resync_required")
             raise SubagentError("resync_required")
-        self._record_run(Run.model_construct(**{k: getattr(page, k) for k in Run.model_fields}))
-        for run in page.previous_runs:
-            self._record_run(run)
+        try:
+            self._record_run(Run.model_construct(**{k: getattr(page, k) for k in Run.model_fields}))
+            for run in page.previous_runs:
+                self._record_run(run)
+        except SubagentError:
+            self.invalidate("resync_required")
+            raise
 
     def _record(self, row: Row) -> bool:
         _require(row.acp.params.session_id == self.child_id)
+        _require(self._history == (row.order is not None))
         prior = self._rows.get(row.seq)
         if prior:
             _require(row == prior)
@@ -148,7 +167,26 @@ class SubagentTranscript:
 
     def _append(self, row: Row):
         key = (row.run_id, row.item_id)
-        self._items[key] = _fold(self._items.get(key), row)
+        if row.order is not None:
+            _require(self._item_slots.setdefault(row.order, key) == key)
+            _require(key not in self._items or self._items[key].order == row.order)
+        base = self._items.get(key)
+        folded = _fold(base, row)
+        if base and self._history:
+            retained = {}
+            for name in ("action", "result", "exit_code", "phase"):
+                old = getattr(base, name)
+                if old is not None:
+                    _require(getattr(row, name) in (None, old))
+                    retained[name] = old
+            if base.result is not None or base.exit_code is not None:
+                tool = folded.acp.params.update
+                _require(isinstance(tool, Tool) and (
+                    tool.status in ("completed", "failed")
+                    or (tool.status is None and tool.title.endswith(" · interrupted"))
+                ))
+            folded = folded.model_copy(update=retained)
+        self._items[key] = folded
         self._newest = row.seq
 
     def merge_tail(self, page: TailResult):
@@ -156,6 +194,8 @@ class SubagentTranscript:
             raise SubagentError(self._error)
         try:
             _require(self._tail is None or page.as_of == self._tail)
+            if self._history:
+                _require(page.as_of == self._read and self._coverage in (None, page.coverage))
             self._tail, self._coverage = page.as_of, page.coverage
             for item in page.items:
                 self._record(item.model_copy(deep=True))
@@ -185,6 +225,9 @@ class SubagentTranscript:
                     _require(event.item.seq > self._newest)
                     self._append(event.item)
             else:
+                if self._history and event.current_run_id != self._current:
+                    _require(event.status.run_id == event.current_run_id and event.status.order is not None
+                             and event.status.order > self._runs[self._current].order)
                 self._record_run(event.status)
                 self._current = event.current_run_id
             self._position = event.position

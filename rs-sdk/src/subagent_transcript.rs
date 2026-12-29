@@ -15,7 +15,19 @@ pub struct SubagentSnapshot {
     pub items: Vec<Row>,
 }
 
+impl SubagentSnapshot {
+    /// Oldest first when ordered history was negotiated.
+    pub fn ordered_runs(&self) -> Vec<&Run> {
+        let mut runs: Vec<_> = self.runs.values().collect();
+        runs.sort_by_key(|run| run.order);
+        runs
+    }
+}
+
 struct Transcript {
+    history: bool,
+    run_slots: HashMap<u64, String>,
+    item_slots: HashMap<u64, (String, String)>,
     snapshot: SubagentSnapshot,
     read_at: Position,
     tail_at: Option<Position>,
@@ -50,6 +62,9 @@ impl SubagentTranscript {
 
     pub fn new(read: ReadResult) -> Self {
         let mut state = Transcript {
+            history: read.current.order.is_some(),
+            run_slots: HashMap::new(),
+            item_slots: HashMap::new(),
             snapshot: SubagentSnapshot {
                 child_id: read.child_id.clone(),
                 current_run_id: read.current.run_id.clone(),
@@ -65,7 +80,9 @@ impl SubagentTranscript {
             buffer: vec![],
             error: None,
         };
-        state.add_runs(read);
+        if state.add_runs(read).is_err() {
+            state.invalidate(Resync);
+        }
         Self(Arc::new(Mutex::new(state)))
     }
 
@@ -85,7 +102,13 @@ impl SubagentTranscript {
     }
 
     pub fn snapshot(&self) -> Result<SubagentSnapshot, ErrorCode> {
-        self.access(|s| Ok(s.snapshot.clone()))
+        self.access(|s| {
+            let mut snapshot = s.snapshot.clone();
+            if s.history {
+                snapshot.items.sort_by_key(|row| row.order);
+            }
+            Ok(snapshot)
+        })
     }
 
     pub(crate) fn position_for(&self, child: &str) -> Result<Position, ErrorCode> {
@@ -103,15 +126,21 @@ impl SubagentTranscript {
             if page.as_of != s.read_at || page.child_id != s.snapshot.child_id {
                 return Err(Resync);
             }
-            s.add_runs(page);
-            Ok(())
+            s.add_runs(page)
         })
     }
 
     /// Pass the newest unfiltered page first, then its pinned older pages.
     pub fn merge_tail(&self, page: SubagentTail) -> Result<(), ErrorCode> {
         self.access(|s| {
-            if s.tail_at.as_ref().is_some_and(|p| *p != page.as_of) {
+            if s.tail_at.as_ref().is_some_and(|p| *p != page.as_of)
+                || (s.history
+                    && (page.as_of != s.read_at
+                        || s.snapshot
+                            .coverage
+                            .as_ref()
+                            .is_some_and(|c| *c != page.coverage)))
+            {
                 return Err(Resync);
             }
             s.tail_at = Some(page.as_of);
@@ -146,19 +175,38 @@ impl Transcript {
     fn invalidate(&mut self, error: ErrorCode) {
         self.error = Some(error);
         self.rows.clear();
+        self.run_slots.clear();
+        self.item_slots.clear();
         self.indices.clear();
         self.buffer.clear();
         self.snapshot.runs.clear();
         self.snapshot.items.clear();
     }
 
-    fn add_runs(&mut self, read: ReadResult) {
+    fn add_runs(&mut self, read: ReadResult) -> Result<(), ErrorCode> {
         for run in std::iter::once(read.current).chain(read.previous_runs) {
-            self.run(run);
+            self.run(run)?;
         }
+        Ok(())
     }
 
-    fn run(&mut self, run: Run) {
+    fn run(&mut self, run: Run) -> Result<(), ErrorCode> {
+        if self.history != run.order.is_some() {
+            return Err(Resync);
+        }
+        if let Some(slot) = run.order {
+            if self
+                .run_slots
+                .entry(slot)
+                .or_insert_with(|| run.run_id.clone())
+                != &run.run_id
+                || self.snapshot.runs.get(&run.run_id).is_some_and(|old| {
+                    old.order != run.order || (old.revision == run.revision && old != &run)
+                })
+            {
+                return Err(Resync);
+            }
+        }
         if self
             .snapshot
             .runs
@@ -167,12 +215,22 @@ impl Transcript {
         {
             self.snapshot.runs.insert(run.run_id.clone(), run);
         }
+        Ok(())
     }
 
     fn record(&mut self, row: Row) -> Result<bool, ErrorCode> {
         let Display::SessionUpdate { params } = &row.acp;
-        if params.session_id != self.snapshot.child_id {
+        if params.session_id != self.snapshot.child_id || self.history != row.order.is_some() {
             return Err(Resync);
+        }
+        if let Some(slot) = row.order {
+            let owner = self
+                .item_slots
+                .entry(slot)
+                .or_insert_with(|| (row.run_id.clone(), row.item_id.clone()));
+            if owner.0 != row.run_id || owner.1 != row.item_id {
+                return Err(Resync);
+            }
         }
         if let Some(old) = self.rows.get(&row.seq) {
             return if *old == row { Ok(false) } else { Err(Resync) };
@@ -206,7 +264,14 @@ impl Transcript {
                 current_run_id,
                 status,
             } => {
-                self.run(status);
+                if self.history
+                    && self.snapshot.current_run_id != current_run_id
+                    && (status.run_id != current_run_id
+                        || status.order <= self.snapshot.runs[&self.snapshot.current_run_id].order)
+                {
+                    return Err(Resync);
+                }
+                self.run(status)?;
                 self.snapshot.current_run_id = current_run_id;
             }
             Change::Item { item } => {
@@ -225,6 +290,16 @@ impl Transcript {
         self.snapshot.position = event.position;
         Ok(())
     }
+}
+
+fn retain<T: Eq>(base: &mut Option<T>, next: Option<T>) -> Result<(), ErrorCode> {
+    if let Some(value) = next {
+        if base.as_ref().is_some_and(|old| *old != value) {
+            return Err(Resync);
+        }
+        *base = Some(value);
+    }
+    Ok(())
 }
 
 fn fold(
@@ -246,6 +321,9 @@ fn fold(
         return Ok(());
     };
     let base = &mut items[index];
+    if base.order != row.order {
+        return Err(Resync);
+    }
     let contiguous = base.revision.checked_add(1) == Some(row.revision);
     let Display::SessionUpdate { params: prior } = &mut base.acp;
     match (&mut prior.update, &params.update) {
@@ -310,5 +388,23 @@ fn fold(
     }
     base.revision = row.revision;
     base.seq = row.seq;
+    if base.result.is_some() || base.exit_code.is_some() {
+        match &prior.update {
+            Update::ToolCall {
+                status: Some(ToolStatus::Completed | ToolStatus::Failed),
+                ..
+            } => {}
+            Update::ToolCall {
+                status: None,
+                title,
+                ..
+            } if title.ends_with(" · interrupted") => {}
+            _ => return Err(Resync),
+        }
+    }
+    retain(&mut base.action, row.action)?;
+    retain(&mut base.result, row.result)?;
+    retain(&mut base.exit_code, row.exit_code)?;
+    retain(&mut base.phase, row.phase)?;
     Ok(())
 }
