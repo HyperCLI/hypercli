@@ -10,7 +10,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
-import { CodingAgentAcpClient, CodingAgentAcpRequestError, CodingAgentAcpUnavailableError } from '../src/acp.js';
+import { CodingAgentAcpClient, type CodingAgentAcpConnectOptions, CodingAgentAcpRequestError, CodingAgentAcpUnavailableError } from '../src/acp.js';
 import { SessionsAPI, type AcpSessionNativeConfig } from '../src/sessions.js';
 import { getRoomModel, resumeRoomSession, setRoomModel } from '../src/room-config.js';
 import { discoverSessionModel, setSessionModel } from '../src/index.js';
@@ -34,6 +34,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 async function roomLane(options: {
   agent?: string;
   direct?: boolean;
+  setupOptions?: Pick<CodingAgentAcpConnectOptions, 'mcpServers' | 'resolveSessionSetup'>;
   reply?: (frame: Frame, notify: (options: unknown[], sessionId?: string) => void) => unknown;
 } = {}) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -78,6 +79,7 @@ async function roomLane(options: {
   const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}${path}?agent_id=${options.agent ?? AGENT_A}`;
   const client = await CodingAgentAcpClient.connect({ url, token: 'room-key' }, {
     transport: options.direct ? 'direct' : 'proxy', cwd: '/wrong-default',
+    ...options.setupOptions,
   });
   cleanup.push(() => client.close());
   return { client, frames, sockets, calls: (method: string) => frames.filter(f => f.method === method) };
@@ -339,4 +341,31 @@ it('rejects an empty superseding notification even if the resume reply has choic
   const lane = await roomLane({ reply: (_frame, notify) => { notify([]); } });
   await expect(setSessionModel(lane.client, platform().sessions, target, 'next')).rejects.toThrow(/model/i);
   expect(lane.calls('session/set_config_option')).toHaveLength(0);
+});
+
+const connectionServers = [{ name: 'connection', command: '/connection', args: [], env: [] }];
+const sessionServers = [{ name: 'session', command: '/session', args: ['--local'], env: [] }];
+it.each([
+  { source: 'connection', defaults: connectionServers, previous: undefined, room: true },
+  { source: 'session override', defaults: connectionServers, previous: sessionServers, room: false },
+  { source: 'explicit clear', defaults: connectionServers, previous: [], room: true },
+  { source: 'host defaults', defaults: undefined, previous: undefined, room: false },
+])('preserves $source MCP servers through model discovery and the next resume', async ({ defaults, previous, room }) => {
+  const resolveSessionSetup = vi.fn(async () => null);
+  const lane = await roomLane({ setupOptions: { mcpServers: defaults, resolveSessionSetup } });
+  const { sessions, get } = platform(room);
+  if (previous !== undefined) {
+    await lane.client.resumeSession(ROOM_SESSION, { cwd: '/previous', mcpServers: previous });
+  }
+  if (room) await discoverSessionModel(lane.client, sessions, target);
+  else await setSessionModel(lane.client, sessions, target, 'next');
+  await lane.client.resumeSession(ROOM_SESSION);
+
+  const expected = { sessionId: ROOM_SESSION, cwd: '/original', mcpServers: previous ?? defaults ?? [] };
+  expect(lane.calls('session/resume').slice(-2).map(f => f.params)).toEqual([expected, expected]);
+  expect(get.mock.calls.filter(([path]) => path.endsWith('/setup'))).toEqual([
+    [`/sessions/${ROOM_SESSION}/setup`, { agent_id: AGENT_A }],
+  ]);
+  expect(resolveSessionSetup).not.toHaveBeenCalled();
+  expect(lane.sockets).toHaveLength(1);
 });

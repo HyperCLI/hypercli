@@ -96,7 +96,7 @@ export async function discoverSessionModel(client: CodingAgentAcpClient, session
     if (!cwd?.trim()) throw new Error('Original session cwd unavailable');
 
     // Use the client's notification-aware catalog, never the bare RPC reply.
-    await client.resumeSession(sessionId, { cwd, mcpServers: [] });
+    await client.resumeSession(sessionId, { cwd });
     checkConnection();
     const pinned = { ...leg, signal };
     await binding(sessions, pinned);

@@ -464,7 +464,8 @@ export class CodingAgentAcpClient {
     // Platform recovery resolves the original cwd only. Its MCP list is never
     // resent: the host rehydrates the session set from pod launch env, so a
     // default resume sends [] and explicit caller lists stay verbatim.
-    const recovered = supplied === undefined ? await this.options.resolveSessionSetup?.(sessionId) : null;
+    const recovered = options.cwd === undefined && supplied === undefined
+      ? await this.options.resolveSessionSetup?.(sessionId) : null;
     const mcpServers = structuredClone(supplied ?? []);
     const cwd = await this.observe('cwd', () => options.cwd !== undefined ? Promise.resolve(options.cwd)
       : recovered ? Promise.resolve(recovered.cwd) : this.originalSessionCwd(sessionId));
