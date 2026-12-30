@@ -28,6 +28,8 @@ fn algorithm<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Clone, Deserialize)]
 pub struct Device {
+    #[serde(default)]
+    pub(crate) created_at: Option<String>,
     #[serde(deserialize_with = "canonical_uuid")]
     pub generation_uid: Uuid,
     #[serde(deserialize_with = "canonical_uuid")]
@@ -142,6 +144,54 @@ pub struct Audit {
 }
 
 impl Audit {
+    /// Registration alone suffices only for the unique first client. Later
+    /// clients must link back to it through signed, consumed pairing records.
+    pub(super) fn room_device(&self, kid: &str) -> Result<&Device> {
+        let holder = self.active(kid)?;
+        if holder.kind != "cli" || !holder.client() {
+            return Err(Error::RefusedKeySet);
+        }
+        let stamp = |value: Option<&str>| {
+            chrono::DateTime::parse_from_rfc3339(value.ok_or(Error::RefusedKeySet)?)
+                .map_err(|_| Error::RefusedKeySet)
+        };
+        let mut clients = self
+            .key_sets
+            .iter()
+            .filter(|r| r.kind != "agent" && r.generation_uid == holder.generation_uid)
+            .map(|r| Ok((stamp(r.created_at.as_deref())?, r)))
+            .collect::<Result<Vec<_>>>()?;
+        clients.sort_by_key(|(time, _)| *time);
+        let root = clients.first().ok_or(Error::RefusedKeySet)?;
+        if clients.get(1).is_some_and(|r| r.0 == root.0) {
+            return Err(Error::RefusedKeySet);
+        }
+        let mut current = holder;
+        for _ in 0..clients.len() {
+            if current.key_set_id == root.1.key_set_id {
+                return Ok(holder);
+            }
+            let mut matching = self.pairing_admissions.iter().filter(|edge| {
+                !edge.consumed_at.is_null() && edge.applicant_sig_kid == current.public.sig_kid
+            });
+            let edge = matching.next().ok_or(Error::RefusedKeySet)?;
+            let issuer = self.unique(&edge.admitter_sig_kid)?;
+            let at = stamp(edge.consumed_at.as_str())?;
+            if matching.next().is_some()
+                || !issuer.client()
+                || issuer.generation_uid != holder.generation_uid
+                || stamp(issuer.created_at.as_deref())? > at
+                || stamp(current.created_at.as_deref())? < at
+                || (!issuer.live() && stamp(issuer.revoked_at.as_str())? <= at)
+            {
+                return Err(Error::RefusedKeySet);
+            }
+            edge.verify(&issuer.public, &current.public)?;
+            current = issuer;
+        }
+        Err(Error::RefusedKeySet)
+    }
+
     /// Only `Ok(None)` permits initial registration on deliberate first use.
     /// A fresh private session may already have stamped generation one.
     /// Missing custody on an established account must never mint a replacement.

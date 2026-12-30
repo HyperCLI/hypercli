@@ -58,6 +58,11 @@ Check which `hyper` you are running before minting keys.
 
 ## Private Room setup
 
+The first CLI registered as the account's initial keychain holder can
+create Rooms directly. Subsequent CLIs must pair; direct registration alone
+is insufficient. `room-agents` is account-level public-key review using
+the key registry. It gives no Room access and sends no Room device proof.
+
 Select 1–16 individually hosted private agents on your account. Repeat
 `--agent-recipient` for each approved key. Each agent receives access to the
 shared session and its own internal session. By default only the creating CLI

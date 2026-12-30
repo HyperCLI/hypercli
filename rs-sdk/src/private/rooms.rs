@@ -45,14 +45,7 @@ fn invalid() -> Error {
 impl<'a> PrivateRooms<'a> {
     pub fn new(holder: &'a KeySetPrivate, audit: &'a Audit, saved: &'a PinnedView) -> Result<Self> {
         audit.resolve(holder, saved, None, None)?;
-        let device = audit.active(&holder.public().sig_kid)?;
-        if device.kind != "cli"
-            || device.p0
-            || device.agent_id.is_some()
-            || !device.runner_id.is_null()
-        {
-            return Err(Error::RefusedKeySet);
-        }
+        audit.room_device(&holder.public().sig_kid)?;
         Ok(Self {
             holder,
             audit,
@@ -180,12 +173,8 @@ impl<'a> PrivateRooms<'a> {
                 .iter()
                 .find(|r| r.key_set_id == *id)
                 .ok_or(Error::RefusedKeySet)?;
-            if row.kind != "cli"
-                || row.p0
-                || row.agent_id.is_some()
-                || !row.runner_id.is_null()
-                || !pins.accepts(&row.public.sig_kid)
-            {
+            self.audit.room_device(&row.public.sig_kid)?;
+            if !pins.accepts(&row.public.sig_kid) {
                 return Err(Error::RefusedKeySet);
             }
             targets.push(row.public.clone());
