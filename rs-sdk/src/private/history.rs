@@ -7,7 +7,7 @@ use super::{
     EpochKey, Error, IdentityHalf, LegRecord, Result, LEG_META_KEY,
 };
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The only plaintext private updates are mode, configuration and bare activity.
 /// Check the exact shape before parsing the timestamp. Native metadata is content.
@@ -45,6 +45,34 @@ fn invalid() -> Error {
     Error::Invalid("Private message could not be authenticated".into())
 }
 
+fn row_epoch(row: &crate::SessionMessage, id: uuid::Uuid, current: u32) -> Result<u32> {
+    let epoch = match row.acp["_meta"].get(LEG_META_KEY) {
+        None => current,
+        Some(leg) => serde_json::from_value::<LegRecord>(leg.clone())?.epoch,
+    };
+    if row.session_id != id.to_string() || epoch == 0 || epoch > current {
+        return Err(invalid());
+    }
+    Ok(epoch)
+}
+
+/// Determine which prior bags a single retained page needs. This is only
+/// lookup planning; `open_epochs` authenticates the records before display.
+pub fn prior_epochs(
+    page: &crate::SessionMessagePage,
+    id: uuid::Uuid,
+    current: u32,
+) -> Result<BTreeSet<u32>> {
+    let mut epochs = BTreeSet::new();
+    for row in &page.page.items {
+        let epoch = row_epoch(row, id, current)?;
+        if epoch != current {
+            epochs.insert(epoch);
+        }
+    }
+    Ok(epochs)
+}
+
 /// Open a complete page with independently authenticated per-epoch readers.
 /// Sequence numbers and publication identities remain session-wide.
 pub fn open_epochs(
@@ -57,18 +85,12 @@ pub fn open_epochs(
     let mut pubs = HashSet::new();
     let mut result = BTreeMap::new();
     for row in &page.page.items {
-        if row.session_id != id.to_string() || !seen.insert(row.seq) {
+        if !seen.insert(row.seq) {
             return Err(invalid());
         }
-        let epoch = match row.acp["_meta"].get(LEG_META_KEY) {
-            None => current,
-            Some(leg) => serde_json::from_value::<LegRecord>(leg.clone())?.epoch,
-        };
+        let epoch = row_epoch(row, id, current)?;
         let reader=readers.get_mut(&epoch).ok_or_else(||Error::Invalid(format!("Missing authenticated history key for epoch {epoch}; supply the corresponding prior keybag")))?;
-        if reader.context.session_uuid != *id.as_bytes()
-            || epoch > current
-            || reader.context.epoch != epoch
-        {
+        if reader.context.session_uuid != *id.as_bytes() || reader.context.epoch != epoch {
             return Err(invalid());
         }
         if row.acp["type"] == "attachment"

@@ -43,9 +43,10 @@ its text chunks, even when other messages interleave. `--interactive` asks
 for a terminal decision on each permission request. The default declines.
 
 Use `session admission SESSION_ID` to inspect pending private recipients.
-For older private history in `read` or `around`, repeat `--epoch-bag FILE` with previously retained
-signed keybags. Reads require current admission and a verified key for each
-epoch. The Backend serves only the current bag.
+`read` and `around` automatically fetch prior keybags needed for each page.
+The device must have current access and a verified stanza for each requested
+epoch. A missing key fails the page. To use retained signed bags for specific
+epochs, repeat `--epoch-bag FILE`. Reading history never grants access.
 
 Agent-scoped list pages include `references` in item order. Pass an exact quoted
 `hyper:` reference to `get` or `messages` on the same gateway. Use `--cursor`

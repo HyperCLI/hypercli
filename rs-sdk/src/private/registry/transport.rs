@@ -305,6 +305,20 @@ impl Registry {
         )
     }
 
+    /// Fetch only an earlier published bag. The caller must still unlock
+    /// its own signed stanza against the live registry and local pins.
+    pub fn prior_keybag(&self, id: Uuid, epoch: u32, current: u32) -> Result<Keybag> {
+        if epoch == 0 || epoch >= current {
+            return Err(invalid());
+        }
+        let body = self.send(Method::GET, &format!("/sessions/{id}/keybag/{epoch}"), None)?;
+        let bag = Keybag::parse(id, &body)?;
+        if bag.epoch() != epoch || bag.public_key().is_none() {
+            return Err(invalid());
+        }
+        Ok(bag)
+    }
+
     /// Confirm publication against a fresh read, including the previous
     /// stanzas on additive grants.
     pub fn publish(&self, write: &PreparedWrite) -> Result<Keybag> {

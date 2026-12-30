@@ -181,6 +181,9 @@ fn session_grants_and_history_use_independent_authorization() {
     let page:hypercli_sdk::SessionMessagePage=serde_json::from_value(json!({"items":[
         {"seq":2,"role":"user","session_id":id,"acp":second},{"seq":1,"role":"user","session_id":id,"acp":frame}
     ],"has_more":false})).unwrap();
+    assert_eq!(history::prior_epochs(&page, id, 2).unwrap(), [1].into());
+    assert!(history::prior_epochs(&page, id, 1).is_err());
+    assert!(history::prior_epochs(&page, uuid::Uuid::nil(), 2).is_err());
     let mut current =
         std::collections::BTreeMap::from([(2, history::Reader::new(&next, &after, &audit))]);
     assert!(history::open_epochs(&page, id, 2, &mut current).is_err());
