@@ -173,6 +173,7 @@ impl Keybag {
             Change::Rotate => {
                 self.unlock(holder, saved, audit)?;
                 context.epoch = context.epoch.checked_add(1).ok_or_else(invalid)?;
+                bag::check_epoch(context.epoch)?;
                 EpochKey::mint()?
             }
         };

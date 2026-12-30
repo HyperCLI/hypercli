@@ -107,7 +107,7 @@ fn legacy_position(dir: &Path, uuid: [u8; 16]) -> Result<Option<Position>> {
 }
 
 fn next(dir: &Path, path: &Path, lock: &File, uuid: [u8; 16], epoch: u32) -> Result<u64> {
-    if epoch == 0 {
+    if crate::private::bag::check_epoch(epoch).is_err() {
         return Err(invalid());
     }
     let state = custody::read_if_present(path)?;
@@ -131,7 +131,9 @@ fn next(dir: &Path, path: &Path, lock: &File, uuid: [u8; 16], epoch: u32) -> Res
     }
     let mut floor = 0;
     for position in [stored, legacy_position(dir, uuid)?].into_iter().flatten() {
-        if position.epoch == 0 || position.next_idx > RECORD_BUDGET {
+        if crate::private::bag::check_epoch(position.epoch).is_err()
+            || position.next_idx > RECORD_BUDGET
+        {
             return Err(invalid());
         }
         if position.epoch > epoch {

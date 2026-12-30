@@ -102,7 +102,8 @@ impl ChildHistory {
         holder: &KeySetPrivate,
         current: u32,
     ) -> Result<PendingChildren<'_>> {
-        if current == 0 || current < self.epoch {
+        crate::private::bag::check_epoch(current)?;
+        if current < self.epoch {
             return Err(Error::Fenced);
         }
         let path = format!("/sessions/{}/private-children/read", self.session);

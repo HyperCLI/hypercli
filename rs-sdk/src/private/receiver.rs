@@ -80,7 +80,7 @@ impl ReceiverState {
         // The cross-epoch fence: an old-epoch record above that epoch's
         // own high-water, arriving after the epoch moved, is fenced —
         // surfaced as blocked, never silently accepted.
-        if leg.epoch == 0 || leg.epoch != self.current_epoch {
+        if crate::private::bag::check_epoch(leg.epoch).is_err() || leg.epoch != self.current_epoch {
             return Err(Error::Fenced);
         }
         let gap = high.is_some_and(|idx| leg.idx > idx + 1);

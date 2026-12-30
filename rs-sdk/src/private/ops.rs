@@ -57,6 +57,7 @@ fn seal(
     identity: IdentityHalf,
     plaintext: &[u8],
 ) -> Result<SealedPrompt> {
+    crate::private::bag::check_epoch(session.epoch)?;
     let signature = match signer {
         Some(signing) => RecordSignature::Signed(signing),
         None => RecordSignature::Unsigned,
@@ -89,6 +90,7 @@ fn open(
     ciphertext: &[u8],
     signer_pk: Option<&[u8; 32]>,
 ) -> Result<record::OpenedRecord> {
+    crate::private::bag::check_epoch(session.epoch)?;
     let codec = record::codec_for(leg.v)?;
     let inputs = AadInputs {
         session_uuid: session.session_uuid,

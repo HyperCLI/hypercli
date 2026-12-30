@@ -63,6 +63,7 @@ pub fn prior_epochs(
     id: uuid::Uuid,
     current: u32,
 ) -> Result<BTreeSet<u32>> {
+    crate::private::bag::check_epoch(current)?;
     let mut epochs = BTreeSet::new();
     for row in &page.page.items {
         let epoch = row_epoch(row, id, current)?;
@@ -81,6 +82,7 @@ pub fn open_epochs(
     current: u32,
     readers: &mut BTreeMap<u32, Reader<'_>>,
 ) -> Result<BTreeMap<u64, Value>> {
+    crate::private::bag::check_epoch(current)?;
     let mut seen = HashSet::new();
     let mut pubs = HashSet::new();
     let mut result = BTreeMap::new();

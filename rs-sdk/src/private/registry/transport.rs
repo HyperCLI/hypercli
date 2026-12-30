@@ -313,6 +313,7 @@ impl Registry {
     /// Fetch only an earlier published bag. The caller must still unlock
     /// its own signed stanza against the live registry and local pins.
     pub fn prior_keybag(&self, id: Uuid, epoch: u32, current: u32) -> Result<Keybag> {
+        crate::private::bag::check_epoch(current)?;
         if epoch == 0 || epoch >= current {
             return Err(invalid());
         }

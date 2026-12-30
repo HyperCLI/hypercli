@@ -33,11 +33,18 @@ pub struct Stanza {
     pub sig: String,
 }
 
-/// The served epoch must fit a nonzero u32. Callers own the diagnostic.
+pub(crate) fn check_epoch(epoch: u32) -> Result<()> {
+    if !(1..=i32::MAX as u32).contains(&epoch) {
+        return Err(Error::Invalid("Invalid private session epoch".into()));
+    }
+    Ok(())
+}
+
+/// The wire u32 must fit a positive signed database integer.
 pub fn served_epoch(bag: &Value) -> Option<u32> {
     u32::try_from(bag.get("epoch")?.as_u64()?)
         .ok()
-        .filter(|&epoch| epoch != 0)
+        .filter(|&epoch| check_epoch(epoch).is_ok())
 }
 
 /// Decode in wire order, leaving each row's error for the caller to handle.
@@ -122,6 +129,7 @@ pub fn wrap_session_key(
     now_seconds: u64,
     ikm_e: Option<[u8; 32]>,
 ) -> Result<Stanza> {
+    check_epoch(epoch)?;
     let recipient_kid_bytes = b64::decode(&recipient_public.wrap_kid)?;
     let wrap_pk = keys::wrap_key_bytes(&b64::decode(&recipient_public.wrap_pk)?)?;
     let pk_r = XPublicKey::from(wrap_pk);
@@ -155,6 +163,7 @@ pub fn verify_stanza(
     session_uuid: &[u8; 16],
     epoch: u32,
 ) -> Result<()> {
+    check_epoch(epoch)?;
     let parsed = stanza.parse_strict()?;
     let bytes = stanza_bytes(&parsed.recipient_kid, &stanza.kem, &parsed.enc, &parsed.ct)?;
     sign::verify_stanza_signature(
@@ -176,6 +185,7 @@ pub fn unwrap_session_key(
     session_uuid: &[u8; 16],
     epoch: u32,
 ) -> Result<crate::private::record::SessionSk> {
+    check_epoch(epoch)?;
     if stanza.kem != KEM_X25519 {
         return Err(Error::UnsupportedVersion(0));
     }
@@ -249,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn served_epoch_requires_a_nonzero_u32() {
+    fn served_epoch_requires_a_positive_i32() {
         use serde_json::json;
         assert_eq!(served_epoch(&json!({})), None);
         for epoch in [
@@ -258,11 +268,12 @@ mod tests {
             json!(-1),
             json!(0),
             json!(1.5),
+            json!(2147483648u64),
             json!(4294967296u64),
         ] {
             assert_eq!(served_epoch(&json!({"epoch": epoch})), None);
         }
-        for epoch in [1, u32::MAX] {
+        for epoch in [1, 2147483647u32] {
             assert_eq!(served_epoch(&json!({"epoch": epoch})), Some(epoch));
         }
     }

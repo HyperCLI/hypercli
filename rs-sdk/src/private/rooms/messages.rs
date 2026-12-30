@@ -41,6 +41,7 @@ impl PrivateRooms<'_> {
                 "Expected nonempty Room text up to 64 KiB".into(),
             ));
         }
+        crate::private::bag::check_epoch(epoch)?;
         let key = self.fetch(rooms, room, session, epoch).await?;
         let slot = sender::reserve(
             directory,
@@ -92,6 +93,7 @@ impl PrivateRooms<'_> {
         current: u32,
         after: u64,
     ) -> Result<Vec<Value>> {
+        crate::private::bag::check_epoch(current)?;
         let mut keys = HashMap::from([(current, self.fetch(rooms, room, session, current).await?)]);
         let mut cursor = after;
         let mut result = Vec::new();
