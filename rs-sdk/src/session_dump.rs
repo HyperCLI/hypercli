@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
-use tokio_tungstenite::tungstenite::{protocol::WebSocketConfig, Message};
+use tokio_tungstenite::tungstenite::{http::HeaderValue, protocol::WebSocketConfig, Message};
 
 const MAX_EVENTS: usize = 512;
 const MAX_MESSAGE: usize = 128 * 1024;
@@ -20,6 +20,32 @@ const KINDS: [&str; 6] = [
     "tool_call_update",
     "agent_thought_chunk",
     "other",
+];
+
+const ROOM_PHASES: &[&str] = &[
+    "room_opening_default",
+    "room_opening_custom",
+    "room_opening_unarmed",
+    "room_opening_handoff",
+    "room_opening_end_turn",
+    "room_opening_refusal",
+    "room_opening_cancelled",
+    "room_opening_max_tokens",
+    "room_opening_max_turn_requests",
+    "room_opening_rpc_error",
+    "room_opening_malformed",
+    "room_opening_unavailable",
+    "room_revalidated",
+    "room_revalidation_failed",
+    "room_prompt_handoff",
+    "room_prompt_end_turn",
+    "room_prompt_refusal",
+    "room_prompt_cancelled",
+    "room_prompt_max_tokens",
+    "room_prompt_max_turn_requests",
+    "room_prompt_rpc_error",
+    "room_prompt_malformed",
+    "room_prompt_unavailable",
 ];
 
 #[derive(Deserialize)]
@@ -45,7 +71,7 @@ fn invalid() -> HyperCliError {
     HyperCliError::InvalidResponse("Invalid session diagnostic response".into())
 }
 
-fn report(text: &str, elapsed: Duration) -> Result<Value, HyperCliError> {
+fn report(text: &str, elapsed: Duration, room: bool) -> Result<Value, HyperCliError> {
     if !text.trim_start().starts_with('{') {
         return Err(invalid());
     }
@@ -77,6 +103,12 @@ fn report(text: &str, elapsed: Duration) -> Result<Value, HyperCliError> {
         last = event.elapsed_ms;
         let kind = KINDS
             .into_iter()
+            .chain(
+                ROOM_PHASES
+                    .iter()
+                    .copied()
+                    .filter(|_| room && event.bytes == 0),
+            )
             .find(|&k| k == event.kind)
             .ok_or_else(invalid)?;
         *counts.entry(kind).or_insert(0usize) += 1;
@@ -134,8 +166,14 @@ impl HyperCliClient {
             .append_pair("agent_id", agent)
             .append_pair("session_dump", session)
             .append_pair("dump_mode", mode);
-        let request =
+        let mut request =
             observer_request(&url, self.api_key.expose_secret()).map_err(|_| invalid())?;
+        if mode == "room" {
+            request.headers_mut().insert(
+                "x-hypercli-session-dump-room-phases",
+                HeaderValue::from_static("1"),
+            );
+        }
         let config = WebSocketConfig::default()
             .max_frame_size(Some(MAX_MESSAGE))
             .max_message_size(Some(MAX_MESSAGE));
@@ -148,7 +186,7 @@ impl HyperCliClient {
                         HyperCliError::Transport("Session diagnostic connection failed".into())
                     })?;
             match socket.next().await {
-                Some(Ok(Message::Text(text))) => report(&text, start.elapsed()),
+                Some(Ok(Message::Text(text))) => report(&text, start.elapsed(), mode == "room"),
                 _ => Err(invalid()),
             }
         })
@@ -162,6 +200,20 @@ mod tests {
     use super::*;
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+    #[test]
+    fn room_only_accepts_fixed_zero_byte_phases() {
+        for kind in ROOM_PHASES {
+            let mut wire = reply(json!([{"kind":kind,"bytes":0,"elapsed_ms":1}]));
+            let read = |v: &Value| report(&v.to_string(), Duration::ZERO, true);
+            assert_eq!(read(&wire).unwrap()["events"][0]["event"], *kind);
+            assert!(report(&wire.to_string(), Duration::ZERO, false).is_err());
+            wire["events"][0]["bytes"] = json!(1);
+            assert!(read(&wire).is_err());
+        }
+        let wire = reply(json!([{"kind":"room_prompt_secret","bytes":0,"elapsed_ms":1}]));
+        assert!(report(&wire.to_string(), Duration::ZERO, true).is_err());
+    }
 
     const SESSION: &str = "11111111-1234-4321-8181-111111111111";
     const AGENT: &str = "22222222-1234-4321-8181-222222222222";
@@ -177,7 +229,7 @@ mod tests {
             .collect();
         let mut wire = reply(json!(events));
         wire["truncated"] = json!(true);
-        let result = report(&wire.to_string(), Duration::from_millis(3)).unwrap();
+        let result = report(&wire.to_string(), Duration::from_millis(3), false).unwrap();
         assert_eq!(
             result["events"][5],
             json!({"event":"other","bytes":5,"elapsed_ms":10})
@@ -191,7 +243,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(events.last().unwrap().clone());
-        assert!(report(&wire.to_string(), Duration::ZERO).is_err());
+        assert!(report(&wire.to_string(), Duration::ZERO, false).is_err());
     }
 
     #[test]
@@ -199,7 +251,7 @@ mod tests {
         for status in ["observed", "unavailable"] {
             let mut wire = reply(json!([]));
             wire["status"] = json!(status);
-            let result = report(&wire.to_string(), Duration::ZERO).unwrap();
+            let result = report(&wire.to_string(), Duration::ZERO, false).unwrap();
             assert_eq!(result["status"], status);
             assert_eq!(result["evidence"], "no_evidence");
             assert_eq!(result["complete"], false);
@@ -238,7 +290,7 @@ mod tests {
             bad.push(reply(json!([item])));
         }
         for wire in bad {
-            let err = report(&wire.to_string(), Duration::ZERO).unwrap_err();
+            let err = report(&wire.to_string(), Duration::ZERO, false).unwrap_err();
             assert!(!err.to_string().contains("secret"));
         }
     }
@@ -274,6 +326,12 @@ mod tests {
                         stream,
                         |req: &Request, res: Response| {
                             assert_eq!(req.headers()["authorization"], "Bearer secret");
+                            assert_eq!(
+                                req.headers()
+                                    .get("x-hypercli-session-dump-room-phases")
+                                    .map(|v| v.to_str().unwrap()),
+                                (mode == "room").then_some("1")
+                            );
                             assert_eq!(
                                 req.uri().to_string(),
                                 format!(
