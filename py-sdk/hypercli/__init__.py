@@ -259,7 +259,7 @@ from .session_opening import (
     session_opening_meta,
     session_opening_of,
 )
-__version__ = "0.20.3"
+__version__ = "0.21.0"
 __all__ = [
     "SubagentError", "SubagentObserver", "SubagentTranscript", "SubagentWatch",
     "ArtifactInteraction", "ArtifactOption", "ArtifactReceipt", "ArtifactResolutionRequest",
