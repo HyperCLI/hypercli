@@ -15,12 +15,21 @@ use uuid::Uuid;
 mod messages;
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unavailable {
+    RotationRequired,
+    KeybagUnavailable,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoomSession {
     pub room: Uuid,
     pub session: Uuid,
     pub agent: Option<Uuid>,
     pub epoch: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<Unavailable>,
 }
 
 pub struct PrivateRooms<'a> {
@@ -230,6 +239,7 @@ impl<'a> PrivateRooms<'a> {
                 session,
                 agent,
                 epoch,
+                unavailable: None,
             });
         }
         Ok(sessions)
