@@ -163,7 +163,10 @@ impl Audit {
     ) -> Result<PinnedView> {
         let mut pins = saved.clone();
         let issuer = self.unique(kid)?;
-        if issuer.generation_uid != self.generation()?.uid || issuer.kind != "cli" {
+        if issuer.generation_uid != self.generation()?.uid
+            || issuer.agent_id.is_some()
+            || !issuer.runner_id.is_null()
+        {
             return Err(Error::RefusedKeySet);
         }
         if !issuer.live() && !saved.accepts(kid) {

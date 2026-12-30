@@ -86,6 +86,11 @@ agents for the shared session and only the named agent for its internal
 session. This CLI retains access. Explicitly repeat `--recipient` for
 each additional paired CLI that should receive the new epoch. If a
 rotation is interrupted, check `room-list` before trying again.
+If the last addressed CLI was revoked, use `room-rotate --required` with
+the Room and session IDs, current epoch, explicit recipients and `--yes`.
+The Backend checks account keychain authority and the revocation fence.
+This creates a fresh key without opening the previous epoch. It grants
+neither historical access nor CLI admission.
 `--text` can appear in local process listings and shell history. A stored
 receipt confirms publication only. Check the signed history for the
 agent's reply.

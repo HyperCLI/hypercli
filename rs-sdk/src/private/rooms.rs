@@ -43,6 +43,81 @@ fn invalid() -> Error {
 }
 
 impl<'a> PrivateRooms<'a> {
+    /// Account-authorized recovery has no predecessor read and grants no
+    /// general Room handle. Backend checks the signer and required fence.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn recover(
+        holder: &'a KeySetPrivate,
+        audit: &'a Audit,
+        saved: &'a PinnedView,
+        rooms: &RoomsClient<'_>,
+        room: Uuid,
+        session: Uuid,
+        epoch: u32,
+        agents: &[(Uuid, &str)],
+        devices: &[Uuid],
+    ) -> Result<Value> {
+        let public = holder.public();
+        if audit.active(&public.sig_kid)?.public != public || !(1..=16).contains(&agents.len()) {
+            return Err(Error::RefusedKeySet);
+        }
+        let client = Self {
+            holder,
+            audit,
+            saved,
+        };
+        let mut recipients = vec![public.clone()];
+        for id in devices {
+            let row = audit
+                .key_sets
+                .iter()
+                .find(|r| r.key_set_id == *id)
+                .ok_or(Error::RefusedKeySet)?;
+            audit.room_device(&row.public.sig_kid)?;
+            if !saved.accepts(&row.public.sig_kid)
+                && !audit.pairing_admissions.iter().any(|edge| {
+                    !edge.consumed_at.is_null() && edge.verify(&public, &row.public).is_ok()
+                })
+            {
+                return Err(Error::UnrecognizedWrap);
+            }
+            recipients.push(row.public.clone());
+        }
+        for (agent, kid) in agents {
+            recipients.push(audit.agent_recipient(*agent, kid)?.public.clone());
+        }
+        let write = PreparedWrite::room_successor(session, epoch, holder, &recipients)?;
+        let result = client
+            .call(
+                rooms,
+                "recoverPrivateRoomSession",
+                json!({
+                    "room":room,"session":session,"epoch":epoch,"bag":write.body()
+                }),
+            )
+            .await?;
+        confirm(&write, &result["receipt"])?;
+        let bag = Keybag::parse(session, &result["bag"])?;
+        let [own] = bag.stanzas() else {
+            return Err(invalid());
+        };
+        if bag.epoch() != write.epoch()
+            || own.wrapped_by != public.sig_kid
+            || own.recipient_kid != public.wrap_kid
+            || result["bag"]["enc_pk"] != result["receipt"]["enc_pk"]
+        {
+            return Err(invalid());
+        }
+        let (signer, _) = audit.signer(&public.sig_kid)?;
+        super::bag::verify_stanza(own, &signer, session.as_bytes(), bag.epoch())?;
+        let sk = super::bag::unwrap_session_key(own, holder, session.as_bytes(), bag.epoch())?;
+        super::ops::confirm_epoch_key(
+            &sk,
+            &super::bag::served_epoch_pk(&result["bag"]).ok_or_else(invalid)?,
+        )?;
+        Ok(json!({"room":room,"session":session,"epoch":bag.epoch(),"verified":true}))
+    }
+
     pub fn new(holder: &'a KeySetPrivate, audit: &'a Audit, saved: &'a PinnedView) -> Result<Self> {
         audit.resolve(holder, saved, None, None)?;
         audit.room_device(&holder.public().sig_kid)?;

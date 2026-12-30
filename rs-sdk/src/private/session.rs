@@ -204,6 +204,45 @@ pub struct PreparedWrite {
 }
 
 impl PreparedWrite {
+    /// Mint a fresh successor without opening, admitting to, or reusing its
+    /// retired predecessor. Only the required Room operation can submit it.
+    pub(super) fn room_successor(
+        id: Uuid,
+        current: u32,
+        holder: &KeySetPrivate,
+        recipients: &[KeySetPublic],
+    ) -> Result<Self> {
+        bag::check_epoch(current)?;
+        let epoch = current.checked_add(1).ok_or_else(invalid)?;
+        bag::check_epoch(epoch)?;
+        let mut kids = HashSet::new();
+        if !recipients.contains(&holder.public())
+            || !recipients.iter().all(|r| kids.insert(&r.wrap_kid))
+        {
+            return Err(invalid());
+        }
+        let context = SessionContext {
+            session_uuid: *id.as_bytes(),
+            wire_session_id: id.to_string(),
+            epoch,
+        };
+        let key = EpochKey::mint()?;
+        let written = ops::wrap_session_key_for_view(
+            holder,
+            &context,
+            key.sk().ok_or_else(invalid)?,
+            recipients,
+            0,
+        )?;
+        Ok(Self {
+            id,
+            epoch,
+            pk: key.pk(),
+            written,
+            previous: None,
+        })
+    }
+
     pub fn session_id(&self) -> Uuid {
         self.id
     }
