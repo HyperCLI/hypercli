@@ -60,6 +60,7 @@ mod runners;
 mod runtime_auth;
 /// Download, verify, and atomically replace a standalone release binary.
 pub mod self_update;
+mod session_dump;
 mod session_files;
 mod session_observer;
 mod session_operations;
