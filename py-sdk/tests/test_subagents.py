@@ -118,6 +118,41 @@ async def test_subscribe_transcript_independent_viewers_and_live_handoff(coverag
 
 
 @pytest.mark.asyncio
+async def test_transcript_folds_each_history_row_once(monkeypatch):
+    history = HISTORY["tail"]["items"] + HISTORY["older"]["items"]
+    # Split the command's baseline and live completion across page boundaries.
+    folds = []
+    append = SubagentTranscript._append
+
+    def count_fold(view, row):
+        folds.append(row.seq)
+        append(view, row)
+
+    monkeypatch.setattr(SubagentTranscript, "_append", count_fold)
+
+    async def peer(ws):
+        await ws.send(json.dumps(HISTORY["ready"]))
+        await detail_reply(ws, HISTORY["prior"])
+        await reply(ws, 2)
+        for i, row in enumerate(history):
+            more = i + 1 < len(history)
+            await detail_reply(ws, {
+                **HISTORY["tail"], "items": [row], "hasMore": more,
+                "nextCursor": str(i + 1) if more else None,
+            }, **({"cursor": str(i)} if i else {}))
+            if i == 0:
+                await ws.send(json.dumps(HISTORY["events"][0]))
+        await reply(ws, 5)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        view, watch = await observer.subscribe_transcript("c7")
+        assert view.snapshot().items[1].exit_code == 0
+        await observer.unsubscribe(watch.subscription_id)
+        assert folds == [10, 11, 12, 13]
+
+
+@pytest.mark.asyncio
 async def test_transcript_requires_history_without_fallback():
     async def peer(ws):
         await ready(ws)
@@ -192,7 +227,9 @@ async def test_transcript_duplicate_refusal_and_live_revocation():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["ack", "cut", "runs", "items", "gap", "denied", "revoked"])
+@pytest.mark.parametrize(
+    "failure", ["ack", "cut", "coverage", "slot", "runs", "items", "gap", "denied", "revoked"]
+)
 async def test_transcript_failure_preserves_sibling(failure):
     async def peer(ws):
         await ws.send(json.dumps(HISTORY["ready"]))
@@ -217,6 +254,14 @@ async def test_transcript_failure_preserves_sibling(failure):
                 await detail_reply(ws, HISTORY["read"], cursor="runs")
             elif failure == "cut":
                 await detail_reply(ws, {**HISTORY["older"], "asOf": "other"}, cursor="items")
+            elif failure in ("coverage", "slot"):
+                # Reject an invalid intermediate page before requesting its continuation.
+                page = {**HISTORY["tail"], "nextCursor": "unreachable"}
+                if failure == "coverage":
+                    page["coverage"] = "partial"
+                else:
+                    page["items"] = [{**HISTORY["older"]["items"][0], "order": 12}]
+                await detail_reply(ws, page, cursor="items")
             else:
                 req = json.loads(await ws.recv())
                 assert req["cursor"] == "items"

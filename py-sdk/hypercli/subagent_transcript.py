@@ -162,13 +162,15 @@ class SubagentTranscript:
         if prior:
             _require(row == prior)
             return False
+        if row.order is not None:
+            key = (row.run_id, row.item_id)
+            _require(self._item_slots.setdefault(row.order, key) == key)
         self._rows[row.seq] = row
         return True
 
     def _append(self, row: Row):
         key = (row.run_id, row.item_id)
         if row.order is not None:
-            _require(self._item_slots.setdefault(row.order, key) == key)
             _require(key not in self._items or self._items[key].order == row.order)
         base = self._items.get(key)
         folded = _fold(base, row)
@@ -190,15 +192,27 @@ class SubagentTranscript:
         self._newest = row.seq
 
     def merge_tail(self, page: TailResult):
+        self._merge_tail(page, defer=False)
+
+    def _bootstrap_tail(self, page: TailResult):
+        self._merge_tail(page, defer=page.has_more)
+
+    def _merge_tail(self, page: TailResult, *, defer: bool):
         if self._error:
             raise SubagentError(self._error)
         try:
             _require(self._tail is None or page.as_of == self._tail)
             if self._history:
                 _require(page.as_of == self._read and self._coverage in (None, page.coverage))
-            self._tail, self._coverage = page.as_of, page.coverage
+            self._coverage = page.coverage
             for item in page.items:
                 self._record(item.model_copy(deep=True))
+            # During ordered bootstrap every page is checked against Read.
+            # Leave _tail unset so live changes stay buffered until the one
+            # chronological fold, including revisions of still-unseen items.
+            if defer:
+                return
+            self._tail = page.as_of
             self._items.clear()
             self._newest = -1
             for seq in sorted(self._rows):

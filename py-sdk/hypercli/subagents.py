@@ -355,9 +355,9 @@ class SubagentObserver:
             # continuation stays pinned to that cut, even across empty pages.
             tail = await self._request("subagentTail", view, childId=child_id)
             watch._check_active()
-            view.merge_tail(tail)
+            view._bootstrap_tail(tail)
             for kind, merge, cursor in (
-                ("subagentTail", view.merge_tail, tail.next_cursor),
+                ("subagentTail", view._bootstrap_tail, tail.next_cursor),
                 ("subagentRead", view.merge_read, read.next_cursor),
             ):
                 seen = set()
