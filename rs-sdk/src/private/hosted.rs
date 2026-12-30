@@ -81,7 +81,7 @@ enum Pin {
 }
 
 fn read_pin(path: &Path) -> Result<Option<Pin>> {
-    custody::read_if_present(path)?
+    custody::read_bounded_if_present(path, LIMIT)?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(Error::from))
         .transpose()
 }
@@ -267,6 +267,20 @@ pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bounded_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pins/pin.json");
+        let public = keys::generate_key_set().unwrap().public();
+        let mut bytes = serde_json::to_vec(&public).unwrap();
+        bytes.resize(LIMIT, b' ');
+        custody::write_secret_bytes(&path, &bytes).unwrap();
+        assert!(matches!(read_pin(&path), Ok(Some(Pin::Confirmed(_)))));
+        bytes.resize(LIMIT * 4, b' ');
+        custody::write_secret_bytes(&path, &bytes).unwrap();
+        assert!(matches!(read_pin(&path), Err(Error::Custody(_))));
+    }
 
     fn audit(account: Uuid, rows: serde_json::Value) -> Audit {
         serde_json::from_value(json!({"account":account, "key_sets":rows,

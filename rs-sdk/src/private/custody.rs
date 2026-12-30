@@ -197,18 +197,37 @@ fn optional<T>(result: io::Result<T>) -> Result<Option<T>> {
 }
 
 pub(crate) fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
+    read_bounded_if_present(path, usize::MAX)
+}
+
+pub(crate) fn read_bounded_if_present(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
     let (parent, name) = parts(path)?;
     let Some(dir) = optional(Directory::open(parent, false))? else {
         return Ok(None);
     };
-    let Some(mut file) = optional(dir.open_file(name))? else {
+    let Some(file) = optional(dir.open_file(name))? else {
         return Ok(None);
     };
     dir.validate(&file)?;
+    read_limited(file, limit).map(Some)
+}
+
+fn read_limited(file: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
+    file.take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|_| Error::Custody("read".into()))?;
-    Ok(Some(bytes))
+    if bytes.len() > limit {
+        return Err(Error::Custody("file exceeds size limit".into()));
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn oversized_read_stops_after_one_extra_byte() {
+    let mut input = io::Cursor::new([0u8; 8192]);
+    assert!(read_limited(&mut input, 2048).is_err());
+    assert_eq!(input.position(), 2049);
 }
 
 /// Keep the lock inode stable across atomic replacements of sender state.
