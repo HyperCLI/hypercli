@@ -116,7 +116,11 @@ impl<'a> PrivateRooms<'a> {
                     .await?,
             )?;
             let next: Option<Uuid> = serde_json::from_value(page.cursor)?;
-            if next.is_some() && next <= cursor || page.items.len() > 16 {
+            if page.items.len() > 16
+                || next.is_some_and(|id| {
+                    page.items.len() != 16 || page.items.last().map(|r| r.session) != Some(id)
+                })
+            {
                 return Err(invalid());
             }
             for item in page.items {
