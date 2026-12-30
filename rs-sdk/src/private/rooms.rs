@@ -99,7 +99,12 @@ impl<'a> PrivateRooms<'a> {
         if epoch == 0 || bag.epoch() != epoch || bag.stanzas().len() != 1 {
             return Err(invalid());
         }
-        bag.unlock(self.holder, self.saved, self.audit)
+        let pins = self.audit.room_wrap_pins(
+            &self.holder.public(),
+            self.saved,
+            &bag.stanzas()[0].wrapped_by,
+        )?;
+        bag.unlock(self.holder, &pins, self.audit)
     }
 
     /// Metadata only. A shared entry never implies access to another session.
@@ -263,9 +268,14 @@ impl<'a> PrivateRooms<'a> {
         if bag.epoch() != epoch || bag.stanzas().len() != 1 {
             return Err(invalid());
         }
+        let pins = self.audit.room_wrap_pins(
+            &self.holder.public(),
+            self.saved,
+            &bag.stanzas()[0].wrapped_by,
+        )?;
         let write = bag.prepare_with_agents(
             self.holder,
-            self.saved,
+            &pins,
             self.audit,
             Change::Rotate,
             &targets,

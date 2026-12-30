@@ -148,6 +148,42 @@ impl Audit {
     /// clients must link back to it through signed, consumed pairing records.
     pub(super) fn room_device(&self, kid: &str) -> Result<&Device> {
         let holder = self.active(kid)?;
+        self.verify_room_chain(holder)?;
+        Ok(holder)
+    }
+
+    /// Retired issuers may authenticate a previously addressed wrap. Only
+    /// the local holder's own signed approval can restore an outgoing pin.
+    /// Do not persist this observation or use it for new recipient selection.
+    pub(super) fn room_wrap_pins(
+        &self,
+        local: &KeySetPublic,
+        saved: &PinnedView,
+        kid: &str,
+    ) -> Result<PinnedView> {
+        let mut pins = saved.clone();
+        let issuer = self.unique(kid)?;
+        if issuer.generation_uid != self.generation()?.uid || issuer.kind != "cli" {
+            return Err(Error::RefusedKeySet);
+        }
+        if !issuer.live() && !saved.accepts(kid) {
+            self.verify_room_chain(issuer)?;
+            let edge = self
+                .pairing_admissions
+                .iter()
+                .find(|edge| {
+                    !edge.consumed_at.is_null()
+                        && edge.applicant_sig_kid == kid
+                        && edge.admitter_sig_kid == local.sig_kid
+                })
+                .ok_or(Error::UnrecognizedWrap)?;
+            edge.verify(local, &issuer.public)?;
+            pins.add_member(kid.to_owned());
+        }
+        Ok(pins)
+    }
+
+    fn verify_room_chain(&self, holder: &Device) -> Result<()> {
         if holder.kind != "cli" || !holder.client() {
             return Err(Error::RefusedKeySet);
         }
@@ -169,7 +205,7 @@ impl Audit {
         let mut current = holder;
         for _ in 0..clients.len() {
             if current.key_set_id == root.1.key_set_id {
-                return Ok(holder);
+                return Ok(());
             }
             let mut matching = self.pairing_admissions.iter().filter(|edge| {
                 !edge.consumed_at.is_null() && edge.applicant_sig_kid == current.public.sig_kid
