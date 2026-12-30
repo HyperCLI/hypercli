@@ -148,10 +148,15 @@ impl PrivateRooms<'_> {
                 if let std::collections::hash_map::Entry::Vacant(slot) = keys.entry(epoch) {
                     slot.insert(self.fetch(rooms, room, session, epoch).await?);
                 }
-                let (pk, status) = self.audit.signer(&leg.sender)?;
+                let agent = item
+                    .get("agent")
+                    .map(|a| a.as_str().ok_or_else(invalid))
+                    .transpose()?;
+                let (pk, status) = self.audit.history_signer(&leg.sender, agent)?;
                 let uid = self.audit.generation()?.uid;
                 if !self.audit.key_sets.iter().any(|key| {
-                    key.kind == "cli"
+                    key.kind == if agent.is_some() { "agent" } else { "cli" }
+                        && key.agent_id.as_deref() == agent
                         && !key.p0
                         && key.runner_id.is_null()
                         && key.generation_uid == uid
@@ -160,7 +165,12 @@ impl PrivateRooms<'_> {
                     return Err(Error::RefusedKeySet);
                 }
                 let ciphertext = b64::decode(item["ciphertext"].as_str().ok_or_else(invalid)?)?;
-                let bytes = ops::decrypt_user_turn(
+                let open = if agent.is_some() {
+                    ops::decrypt_item_final
+                } else {
+                    ops::decrypt_user_turn
+                };
+                let bytes = open(
                     &keys[&epoch],
                     &context(session, epoch),
                     &leg,
@@ -168,7 +178,7 @@ impl PrivateRooms<'_> {
                     &ciphertext,
                     &pk,
                 )?;
-                let post: Post = serde_json::from_slice(&bytes)?;
+                let post: Post = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
                 if post.room != room
                     || item["message"] != post.message.to_string()
                     || !seen.insert(post.message)
@@ -178,7 +188,7 @@ impl PrivateRooms<'_> {
                     return Err(invalid());
                 }
                 result.push(json!({"seq":seq,"epoch":epoch,"message":post.message,
-                    "signature":status,"sender":leg.sender,"text":post.text}));
+                    "signature":status,"sender":leg.sender,"agent":agent,"text":post.text}));
             }
             if !more {
                 return Ok(result);
