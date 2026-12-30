@@ -61,7 +61,7 @@ fn decode(bytes: &[u8], agent: Uuid) -> Result<KeySetPrivate> {
 /// Read only this runtime's scoped identity using native custody checks.
 /// Absence is distinct from an invalid or inaccessible file.
 pub fn load(home: &Path, agent: Uuid) -> Result<Option<KeySetPrivate>> {
-    custody::read_if_present(&home.join(KEY_PATH))?
+    custody::read_bounded_if_present(&home.join(KEY_PATH), LIMIT)?
         .map(|bytes| decode(&bytes, agent))
         .transpose()
 }
@@ -267,6 +267,20 @@ pub fn prepare(client: &HyperCliClient, dir: &Path, row: &Deployment) -> Result<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bounded_volume_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(KEY_PATH);
+        let agent = Uuid::new_v4();
+        let mut bytes = mint(agent).unwrap();
+        bytes.resize(LIMIT, b' ');
+        custody::write_secret_bytes(&path, &bytes).unwrap();
+        assert!(matches!(load(home.path(), agent), Ok(Some(_))));
+        bytes.resize(LIMIT * 4, b' ');
+        custody::write_secret_bytes(&path, &bytes).unwrap();
+        assert!(matches!(load(home.path(), agent), Err(Error::Custody(_))));
+    }
 
     #[test]
     fn bounded_pin() {
