@@ -26,7 +26,7 @@ private-sessions = [
 ]
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 rand_core = { version = "0.6", features = ["getrandom"], optional = true }
 hmac = { version = "0.12", optional = true }
 hkdf = { version = "0.12", optional = true }
