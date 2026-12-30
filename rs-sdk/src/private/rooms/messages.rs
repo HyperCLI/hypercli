@@ -14,7 +14,12 @@ use uuid::Uuid;
 struct Post {
     room: Uuid,
     message: Uuid,
+    #[serde(default)]
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<Value>,
 }
 
 fn context(session: Uuid, epoch: u32) -> ops::SessionContext {
@@ -26,6 +31,64 @@ fn context(session: Uuid, epoch: u32) -> ops::SessionContext {
 }
 
 impl PrivateRooms<'_> {
+    /// Fetch only the internal session's roster or a single selected child.
+    pub async fn children(
+        &self,
+        rooms: &RoomsClient<'_>,
+        room: Uuid,
+        session: Uuid,
+        current: u32,
+        agent: Uuid,
+        child: Option<Uuid>,
+    ) -> Result<Value> {
+        use std::collections::BTreeMap;
+        let mut view = crate::private::children::ChildHistory::new(session, agent, child)?;
+        let key = self.fetch(rooms, room, session, current).await?;
+        let mut keys = BTreeMap::from([(current, (key, context(session, current)))]);
+        let mut before = None;
+        let mut bytes = 0usize;
+        let mut pages = Vec::new();
+        loop {
+            let page = self.call(rooms, "readPrivateRoomChildren",
+                json!({"room":room,"session":session,"epoch":current,"agent":agent,"child":child,"before":before})).await?;
+            let items = page["items"].as_array().ok_or_else(invalid)?;
+            bytes += serde_json::to_vec(&page)?.len();
+            if items.len() > 4 || pages.len() >= 16384 || bytes > 64 * 1024 * 1024 {
+                return Err(invalid());
+            }
+            let next = if page["next_before"].is_null() {
+                None
+            } else {
+                let cursor = page["next_before"].as_u64().ok_or_else(invalid)?;
+                if items.len() != 4
+                    || items[3]["seq"] != cursor
+                    || cursor == 0
+                    || before.is_some_and(|n| n <= cursor)
+                {
+                    return Err(invalid());
+                }
+                Some(cursor)
+            };
+            pages.push(page);
+            if next.is_none() {
+                break;
+            }
+            before = next;
+        }
+        let mut pages = pages.into_iter();
+        let pending = view.traverse(current, |_, _| pages.next().ok_or_else(invalid))?;
+        for epoch in pending.prior_epochs() {
+            keys.insert(
+                epoch,
+                (
+                    self.fetch(rooms, room, session, epoch).await?,
+                    context(session, epoch),
+                ),
+            );
+        }
+        pending.open(&keys, self.audit)
+    }
+
     /// Return a storage receipt only. This never indicates a native turn completed.
     pub async fn post(
         &self,
@@ -54,6 +117,8 @@ impl PrivateRooms<'_> {
             room,
             message,
             text: text.into(),
+            role: None,
+            update: None,
         })?;
         let sealed = ops::encrypt_user_turn(
             &key,
@@ -101,6 +166,7 @@ impl PrivateRooms<'_> {
         let mut nonces = HashSet::new();
         let mut positions = HashMap::new();
         let mut last_epoch = 0;
+        let mut bytes = 0usize;
         loop {
             let page = self
                 .call(
@@ -113,6 +179,12 @@ impl PrivateRooms<'_> {
                 .await?;
             let items = page["items"].as_array().ok_or_else(invalid)?;
             let more = page["more"].as_bool().ok_or_else(invalid)?;
+            bytes += serde_json::to_vec(&page)?.len();
+            if bytes > 64 * 1024 * 1024 || result.len() + items.len() > 65536 {
+                return Err(Error::Invalid(
+                    "Private Room history exceeds the bounded read window".into(),
+                ));
+            }
             if page["session"] != session.to_string()
                 || items.len() > 8
                 || (more && items.len() != 8)
@@ -179,16 +251,39 @@ impl PrivateRooms<'_> {
                     &pk,
                 )?;
                 let post: Post = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-                if post.room != room
+                let valid = match post.role.as_deref() {
+                    Some("update") => {
+                        agent.is_some()
+                            && post.text.is_empty()
+                            && post
+                                .update
+                                .as_ref()
+                                .is_some_and(|u| u["sessionUpdate"].is_string())
+                    }
+                    Some("trigger" | "reply") | None => {
+                        (post.role.is_none() || agent.is_some())
+                            && post.update.is_none()
+                            && !post.text.trim().is_empty()
+                            && post.text.len() <= 65536
+                    }
+                    _ => false,
+                };
+                if !valid
+                    || post.room != room
                     || item["message"] != post.message.to_string()
                     || !seen.insert(post.message)
-                    || post.text.trim().is_empty()
-                    || post.text.len() > 64 * 1024
                 {
                     return Err(invalid());
                 }
-                result.push(json!({"seq":seq,"epoch":epoch,"message":post.message,
-                    "signature":status,"sender":leg.sender,"agent":agent,"text":post.text}));
+                let mut record = json!({"seq":seq,"epoch":epoch,"message":post.message,
+                    "signature":status,"sender":leg.sender,"agent":agent,"text":post.text});
+                if let Some(role) = post.role {
+                    record["role"] = role.into();
+                }
+                if let Some(update) = post.update {
+                    record["update"] = update;
+                }
+                result.push(record);
             }
             if !more {
                 return Ok(result);

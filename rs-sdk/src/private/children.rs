@@ -102,11 +102,25 @@ impl ChildHistory {
         holder: &KeySetPrivate,
         current: u32,
     ) -> Result<PendingChildren<'_>> {
+        let path = format!("/sessions/{}/private-children/read", self.session);
+        self.traverse(current, |view, before| {
+            api.send(
+                Method::POST,
+                &path,
+                Some(view.request(holder, current, before)),
+            )
+        })
+    }
+
+    pub(super) fn traverse(
+        &mut self,
+        current: u32,
+        mut page_for: impl FnMut(&Self, Option<u64>) -> Result<Value>,
+    ) -> Result<PendingChildren<'_>> {
         crate::private::bag::check_epoch(current)?;
         if current < self.epoch {
             return Err(Error::Fenced);
         }
-        let path = format!("/sessions/{}/private-children/read", self.session);
         let mut rows = Vec::new();
         let mut fingerprints = BTreeMap::new();
         let mut before = None;
@@ -116,11 +130,7 @@ impl ChildHistory {
         let mut nonces = HashSet::new();
         let mut bytes = 0usize;
         loop {
-            let page = api.send(
-                Method::POST,
-                &path,
-                Some(self.request(holder, current, before)),
-            )?;
+            let page = page_for(self, before)?;
             let items = page["items"].as_array().ok_or_else(invalid)?;
             if !exact(&page, &["items", "next_before"])
                 || items.len() > LIMIT

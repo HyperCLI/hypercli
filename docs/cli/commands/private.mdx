@@ -49,7 +49,8 @@ Check which `hyper` you are running before minting keys.
 | `room-fetch --room UUID --session UUID --epoch N` | Fetch and verify this CLI's wrap in memory. |
 | `room-rotate --room UUID --session UUID --epoch N --agent-recipient AGENT_UUID:WRAP_KID ... [--recipient CLI_KEY_SET_UUID] --yes` | Rotate one session from its current epoch N. Use `--dry-run` to review recipients. |
 | `room-post --room UUID --session UUID --epoch N --text TEXT` | Store an encrypted shared message. |
-| `room-history --room UUID --session UUID --epoch N [--after SEQ]` | Fetch and verify shared posts locally. |
+| `room-history --room UUID --session UUID --epoch N [--after SEQ]` | Verify shared posts or the signed transcript of an agent's internal session locally. |
+| `room-children --room UUID --session UUID --epoch N --agent UUID [--child UUID]` | Use the internal session to verify its delegated roster or one child's retained history. Missing historical access is reported separately. |
 | `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
 | `admit --session UUID --key-set KEY_SET_UUID [--key-file FILE] --yes` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
@@ -71,14 +72,21 @@ receives all sessions. **Each additional `--recipient` grants a paired CLI
 access to every session, including all agent histories.** If the connection
 breaks during creation, check `room-list` before creating another Room.
 Use the shared session and current epoch from `room-list` for posts and history.
+To inspect an agent's work, use its internal session ID and current epoch
+with `room-history`. The signed records distinguish the trigger, native
+updates and reply. Run `room-children` with the same session and agent IDs,
+then repeat with `--child` and the selected `childId`. The CLI opens earlier
+epochs only where the device already has a wrap. Child snapshots provide
+partial coverage; a missing snapshot does not prove that no child ran.
+
 After revocation, rotate each session marked `rotation_required`. Approve all
 agents for the shared session and only the named agent for its internal
 session. This CLI retains access. Explicitly repeat `--recipient` for
 each additional paired CLI that should receive the new epoch. If a
 rotation is interrupted, check `room-list` before trying again.
 `--text` can appear in local process listings and shell history. A stored
-receipt confirms publication only. Native agent turns and child history
-are unavailable for private Rooms.
+receipt confirms publication only. Check the signed history for the
+agent's reply.
 
 ## Register the first CLI
 
