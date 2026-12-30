@@ -62,6 +62,240 @@ async def reply(ws, i):
     await ws.send(json.dumps({**DATA["responses"][i], "requestId": frame["requestId"]}))
 
 
+async def detail_reply(ws, frame, **fields):
+    request = json.loads(await ws.recv())
+    kind = "subagentTail" if frame["type"] == "subagentTailResult" else "subagentRead"
+    assert request == {
+        "type": kind, "sessionId": "dm1", "childId": "c7", "requestId": request["requestId"],
+        **fields,
+    }
+    await ws.send(json.dumps({**frame, "requestId": request["requestId"]}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("coverage", ["complete", "partial"])
+async def test_subscribe_transcript_independent_viewers_and_live_handoff(coverage):
+    resume = asyncio.Event()
+
+    async def peer(ws):
+        await ws.send(json.dumps(HISTORY["ready"]))
+        await detail_reply(ws, HISTORY["read"])
+        await reply(ws, 2)
+        await ws.send(json.dumps(HISTORY["events"][0]))
+        await detail_reply(ws, {**HISTORY["tail"], "coverage": coverage})
+        await detail_reply(ws, {
+            **HISTORY["tail"], "items": [], "coverage": coverage, "nextCursor": "shared",
+        }, cursor="items")
+        await ws.send(json.dumps(HISTORY["events"][1]))
+        await detail_reply(ws, {**HISTORY["older"], "coverage": coverage}, cursor="shared")
+        await detail_reply(ws, {**HISTORY["read"], "nextCursor": "shared"}, cursor="runs")
+        await detail_reply(ws, HISTORY["prior"], cursor="shared")
+        await resume.wait()
+        await ws.send(json.dumps(HISTORY["events"][2]))
+        await reply(ws, 5)
+        await ws.wait_closed()
+
+    async with (
+        serve(peer, "127.0.0.1", 0) as server,
+        await open_reader(server) as a,
+        await open_reader(server) as b,
+    ):
+        viewers = await asyncio.gather(a.subscribe_transcript("c7"), b.subscribe_transcript("c7"))
+        assert viewers[0][0] is not viewers[1][0]
+        for view, watch in viewers:
+            snapshot = view.snapshot()
+            assert snapshot.coverage == coverage
+            assert snapshot.position == watch.position == "k5"
+            assert list(snapshot.runs) == ["r1", "r2"]
+            assert snapshot.runs["r1"].stop_reason == "error"
+            assert [row.item_id for row in snapshot.items] == ["m", "a", "b"]
+            assert snapshot.items[1].exit_code == 0
+        resume.set()
+        for observer, (view, watch) in zip((a, b), viewers):
+            assert (await asyncio.wait_for(watch.next_event(), 2)).position == "k6"
+            assert view.snapshot().items[-1].phase == "final"
+            await observer.unsubscribe(watch.subscription_id)
+
+
+@pytest.mark.asyncio
+async def test_transcript_requires_history_without_fallback():
+    async def peer(ws):
+        await ready(ws)
+        await reply(ws, 2)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        with pytest.raises(SubagentError, match="unsupported"):
+            await observer.subscribe_transcript("c7")
+        assert (await observer.subscribe("c7", after="k3")).position == "k3"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["read", "subscribe"])
+async def test_transcript_refusal_never_falls_back(stage):
+    async def peer(ws):
+        await ws.send(json.dumps(HISTORY["ready"]))
+        if stage == "subscribe":
+            await detail_reply(ws, HISTORY["read"])
+        req = json.loads(await ws.recv())
+        assert req["childId"] == "c7" and req["sessionId"] == "dm1"
+        assert req["type"] == "subagent" + stage.title()
+        await ws.send(json.dumps({
+            "type": "subagentError", "requestId": req["requestId"], "code": code,
+        }))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    code = "denied" if stage == "read" else "unsupported"
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        with pytest.raises(SubagentError, match="invalid_request"):
+            await observer.subscribe_transcript("")
+        with pytest.raises(SubagentError, match=code):
+            await observer.subscribe_transcript("c7")
+        assert (await observer.list()).items
+
+
+@pytest.mark.asyncio
+async def test_transcript_duplicate_refusal_and_live_revocation():
+    async def peer(ws):
+        await ws.send(json.dumps(HISTORY["ready"]))
+        await detail_reply(ws, HISTORY["prior"])
+        await reply(ws, 2)
+        await detail_reply(ws, HISTORY["older"])
+        await detail_reply(ws, HISTORY["prior"])
+        duplicate = json.loads(await ws.recv())
+        assert duplicate["type"] == "subagentSubscribe"
+        await ws.send(json.dumps({
+            "type": "subagentError", "requestId": duplicate["requestId"], "code": "unavailable",
+        }))
+        await ws.send(json.dumps(HISTORY["events"][0]))
+        await ws.send(json.dumps(HISTORY["events"][1]))
+        await reply(ws, 0)
+        await ws.send(json.dumps({
+            "type": "subagentError", "subscriptionId": "watch", "code": "revoked",
+        }))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        view, watch = await observer.subscribe_transcript("c7")
+        with pytest.raises(SubagentError, match="unavailable"):
+            await observer.subscribe_transcript("c7")
+        assert (await asyncio.wait_for(watch.next_event(), 2)).position == "k4"
+        assert view.snapshot().items[-1].exit_code == 0
+        await observer.list()
+        await observer.list()
+        with pytest.raises(SubagentError, match="revoked"):
+            view.snapshot()
+        with pytest.raises(SubagentError, match="revoked"):
+            await watch.next_event()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["ack", "cut", "runs", "items", "gap", "denied", "revoked"])
+async def test_transcript_failure_preserves_sibling(failure):
+    async def peer(ws):
+        await ws.send(json.dumps(HISTORY["ready"]))
+        sibling = json.loads(await ws.recv())
+        assert sibling["childId"] == "c8"
+        await ws.send(json.dumps({
+            **DATA["responses"][2], "subscriptionId": "other", "requestId": sibling["requestId"],
+        }))
+        await detail_reply(ws, HISTORY["read"])
+        if failure == "ack":
+            req = json.loads(await ws.recv())
+            await ws.send(json.dumps({
+                **DATA["responses"][2], "requestId": req["requestId"], "position": "wrong",
+            }))
+        else:
+            await reply(ws, 2)
+            await detail_reply(ws, HISTORY["tail"])
+            if failure == "items":
+                await detail_reply(ws, HISTORY["tail"], cursor="items")
+            elif failure == "runs":
+                await detail_reply(ws, HISTORY["older"], cursor="items")
+                await detail_reply(ws, HISTORY["read"], cursor="runs")
+            elif failure == "cut":
+                await detail_reply(ws, {**HISTORY["older"], "asOf": "other"}, cursor="items")
+            else:
+                req = json.loads(await ws.recv())
+                assert req["cursor"] == "items"
+                if failure == "gap":
+                    await ws.send(json.dumps(HISTORY["events"][1]))
+                elif failure == "denied":
+                    await ws.send(json.dumps({
+                        "type": "subagentError", "requestId": req["requestId"], "code": "denied",
+                    }))
+                else:
+                    await ws.send(json.dumps({
+                        "type": "subagentError", "subscriptionId": "watch", "code": "revoked",
+                    }))
+                if failure != "gap":
+                    await ws.send(json.dumps({**HISTORY["older"], "requestId": req["requestId"]}))
+        if failure not in ("denied", "revoked"):
+            await reply(ws, 5)
+        await ws.send(json.dumps({
+            **HISTORY["events"][1], "subscriptionId": "other", "previousPosition": "k3",
+        }))
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        sibling = await observer.subscribe("c8")
+        code = failure if failure in ("denied", "revoked") else "resync_required"
+        with pytest.raises(SubagentError, match=code):
+            await asyncio.wait_for(observer.subscribe_transcript("c7"), 2)
+        assert (await asyncio.wait_for(sibling.next_event(), 2)).position == "k5"
+        assert (await observer.list()).items
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before_ack", "at_ack", "paging"])
+async def test_cancel_transcript_releases_exact_watch(when, monkeypatch):
+    cancel = asyncio.Event()
+    proceed = asyncio.Event()
+    released = asyncio.Event()
+
+    async def peer(ws):
+        await ws.send(json.dumps(HISTORY["ready"]))
+        await detail_reply(ws, HISTORY["read"])
+        req = json.loads(await ws.recv())
+        assert req["type"] == "subagentSubscribe" and req["after"] == "k3"
+        if when == "before_ack":
+            cancel.set()
+            await proceed.wait()
+        await ws.send(json.dumps({**DATA["responses"][2], "requestId": req["requestId"]}))
+        if when == "paging":
+            await detail_reply(ws, HISTORY["tail"])
+            req = json.loads(await ws.recv())
+            assert req["cursor"] == "items"
+            cancel.set()
+        await reply(ws, 5)
+        released.set()
+        await reply(ws, 0)
+        await ws.wait_closed()
+
+    async with serve(peer, "127.0.0.1", 0) as server, await open_reader(server) as observer:
+        dispatch = observer._dispatch
+
+        async def cancel_after_ack(frame):
+            await dispatch(frame)
+            if frame.type == "subagentSubscribed":
+                task.cancel()
+
+        if when == "at_ack":
+            monkeypatch.setattr(observer, "_dispatch", cancel_after_ack)
+        task = asyncio.create_task(observer.subscribe_transcript("c7"))
+        if when != "at_ack":
+            await asyncio.wait_for(cancel.wait(), 2)
+            task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        proceed.set()
+        await asyncio.wait_for(released.wait(), 2)
+        assert (await observer.list()).items
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("handshake", DATA["unsupportedReady"])
 async def test_observer_requires_current_stream_before_sending_commands(handshake):

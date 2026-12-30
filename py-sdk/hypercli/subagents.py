@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from weakref import WeakKeyDictionary
@@ -28,6 +29,10 @@ from .subagent_wire import (
     WatchError,
     decode_frame,
 )
+
+# Each of the initial and up to 1024 earlier history windows can carry
+# 1600 records, delivered in pages of 20. Read and Tail have separate budgets.
+_MAX_DETAIL_CURSORS = (1 + 1024) * (1600 // 20) - 1
 
 
 def _identifier(value):
@@ -66,21 +71,27 @@ class SubagentWatch:
         )
         self._error: ErrorCode | None = None
 
-    async def next_event(self) -> Event | RosterEvent:
-        """Receive a validated change. On withdrawal even queued changes are inaccessible."""
+    def _check_active(self):
         if self._error:
             raise SubagentError(self._error)
+
+    async def next_event(self) -> Event | RosterEvent:
+        """Receive a validated change. On withdrawal even queued changes are inaccessible."""
+        self._check_active()
         event = await self._events.get()
         if event is None or self._error:
             raise SubagentError(self._error or "unavailable")
         return event
 
+    def _clear_events(self):
+        while not self._events.empty():
+            self._events.get_nowait()
+
     def _end(self, code: ErrorCode):
         self._error = code
         if self._transcript and code in ("denied", "revoked", "resync_required"):
             self._transcript.invalidate(code)
-        while not self._events.empty():
-            self._events.get_nowait()
+        self._clear_events()
         self._events.put_nowait(None)
 
     def _deliver(self, event: Event | RosterEvent):
@@ -201,6 +212,14 @@ class SubagentObserver:
         self._retired.add(sid)
         if watch:
             watch._end(code)
+            # A gap can arrive without a reply to the outstanding history
+            # page. Fail only the page owned by this exact bootstrap.
+            if watch._transcript is not None:
+                for rid, pending in list(self._pending.items()):
+                    if pending.transcript is watch._transcript and pending.command["type"] in (
+                        "subagentRead", "subagentTail"
+                    ):
+                        self._fail(rid, code)
 
     def _fail(self, rid, code):
         pending = self._pending.pop(rid)
@@ -314,6 +333,56 @@ class SubagentObserver:
             _check(transcript.child_id == child_id and after in (None, transcript.position))
             after = transcript.position
         return await self._request("subagentSubscribe", transcript, childId=child_id, after=after)
+
+    async def subscribe_transcript(
+        self, child_id: str
+    ) -> tuple[SubagentTranscript, SubagentWatch]:
+        """Return one selected child's live transcript and its change watch.
+
+        Requires ordered history. All available pages have been merged on return;
+        check view.snapshot().coverage for incomplete provider evidence. The view
+        applies changes automatically. watch.next_event() reports only subsequent
+        changes. Release with await observer.unsubscribe(watch.subscription_id).
+        """
+        if not self.history:
+            raise SubagentError("unsupported")
+        read = await self.read(child_id)
+        view = SubagentTranscript(read)
+        try:
+            watch = await self.subscribe(child_id, transcript=view)
+            watch._check_active()
+            # Subscribe at Read.asOf before the first unfiltered Tail. Each
+            # continuation stays pinned to that cut, even across empty pages.
+            tail = await self._request("subagentTail", view, childId=child_id)
+            watch._check_active()
+            view.merge_tail(tail)
+            for kind, merge, cursor in (
+                ("subagentTail", view.merge_tail, tail.next_cursor),
+                ("subagentRead", view.merge_read, read.next_cursor),
+            ):
+                seen = set()
+                while cursor is not None:
+                    if cursor in seen or len(seen) >= _MAX_DETAIL_CURSORS:
+                        raise SubagentError("resync_required")
+                    seen.add(cursor)
+                    page = await self._request(kind, view, childId=child_id, cursor=cursor)
+                    watch._check_active()
+                    merge(page)
+                    cursor = page.next_cursor
+            # No await between discarding notifications already folded into
+            # the hydrated view and handing the live stream to the caller.
+            watch._clear_events()
+            return view, watch
+        except BaseException:
+            # Dispatch can install the ACK just before cancellation interrupts
+            # subscribe(). Match the private view, never another caller's child.
+            # ACKs arriving after cancellation are released by _dispatch.
+            for sid, active in list(self._watches.items()):
+                if active._transcript is view:
+                    with suppress(WebSocketException, OSError, asyncio.TimeoutError):
+                        await self._release(sid)
+                    break
+            raise
 
     async def unsubscribe(self, subscription_id: str) -> None:
         _check(_identifier(subscription_id) and subscription_id in self._watches)
