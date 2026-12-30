@@ -35,6 +35,7 @@ struct Transcript {
     indices: HashMap<(String, String), usize>,
     buffer: Vec<Event>,
     error: Option<ErrorCode>,
+    abandoned: bool,
 }
 
 /// Clones share withdrawal and applied position. Obtain a fresh Read after resync.
@@ -79,6 +80,7 @@ impl SubagentTranscript {
             indices: HashMap::new(),
             buffer: vec![],
             error: None,
+            abandoned: false,
         };
         if state.add_runs(read).is_err() {
             state.invalidate(Resync);
@@ -132,6 +134,10 @@ impl SubagentTranscript {
 
     /// Pass the newest unfiltered page first, then its pinned older pages.
     pub fn merge_tail(&self, page: SubagentTail) -> Result<(), ErrorCode> {
+        self.add_tail(page, false)
+    }
+
+    pub(crate) fn add_tail(&self, page: SubagentTail, bootstrap: bool) -> Result<(), ErrorCode> {
         self.access(|s| {
             if s.tail_at.as_ref().is_some_and(|p| *p != page.as_of)
                 || (s.history
@@ -143,11 +149,16 @@ impl SubagentTranscript {
             {
                 return Err(Resync);
             }
-            s.tail_at = Some(page.as_of);
             s.snapshot.coverage = Some(page.coverage);
             for row in page.items {
                 s.record(row)?;
             }
+            // A patch may precede its base in descending page order. Keep
+            // buffering live changes until the entire pinned cut is present.
+            if bootstrap && page.has_more {
+                return Ok(());
+            }
+            s.tail_at = Some(page.as_of);
             s.indices.clear();
             s.snapshot.items.clear();
             for row in s.rows.values() {
@@ -162,6 +173,16 @@ impl SubagentTranscript {
 
     pub fn apply(&self, event: Event) -> Result<(), ErrorCode> {
         self.access(|s| s.apply(event))
+    }
+
+    pub(crate) fn abandon(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            state.abandoned = true;
+        }
+    }
+
+    pub(crate) fn abandoned(&self) -> bool {
+        self.0.lock().is_ok_and(|state| state.abandoned)
     }
 
     pub(crate) fn invalidate(&self, error: ErrorCode) {

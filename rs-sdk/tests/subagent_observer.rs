@@ -89,6 +89,149 @@ fn with_client(test: impl AsyncFnOnce(&HyperCliClient, TcpListener)) {
 }
 
 #[test]
+fn selected_history_handoff() {
+    with_client(async |api, listener| {
+        let task = tokio::spawn(async move {
+            let mut h = history_fixture();
+            h["events"][0]["item"]["seq"] = json!(14);
+            h["events"][2]["item"]["seq"] = json!(15);
+            let mut socket = handshake(listener, "product-key", h["ready"].clone()).await;
+            let mut read = h["read"].clone();
+            read["requestId"] = request(&mut socket, 1).await;
+            send(&mut socket, read).await;
+            reply(&mut socket, 2).await;
+            for (key, cursor) in [
+                ("tail", None),
+                ("empty", Some("items")),
+                ("older", Some("more")),
+                ("prior", Some("runs")),
+            ] {
+                let mut expected = fixture()["requests"][1].clone();
+                if key != "prior" {
+                    expected["type"] = json!("subagentTail");
+                }
+                if let Some(cursor) = cursor {
+                    expected["cursor"] = json!(cursor);
+                }
+                let mut frame = if key == "empty" {
+                    for event in &h["events"].as_array().unwrap()[..2] {
+                        send(&mut socket, event.clone()).await;
+                    }
+                    json!({"type":"subagentTailResult","asOf":"k3","coverage":"complete","hasMore":true,"nextCursor":"more","items":[]})
+                } else if key == "tail" {
+                    let mut page = h["tail"].clone();
+                    page["items"].as_array_mut().unwrap().insert(0, json!({
+                        "seq":13,"order":11,"revision":2,"runId":"r2","itemId":"a",
+                        "acp":{"type":"session/update","params":{"sessionId":"c7","update":{
+                            "sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"
+                        }}}
+                    }));
+                    page
+                } else {
+                    h[key].clone()
+                };
+                frame["requestId"] = expect_request(&mut socket, expected).await;
+                send(&mut socket, frame).await;
+            }
+            reply(&mut socket, 0).await;
+            send(&mut socket, h["events"][2].clone()).await;
+            reply(&mut socket, 5).await;
+        });
+        let reader = api.sessions().session_subagents("dm1").await.unwrap();
+        let (view, mut watch) = reader.subscribe_transcript("c7").await.unwrap();
+        let state = view.snapshot().unwrap();
+        assert_eq!(state.position.0, "k5");
+        assert_eq!(state.ordered_runs()[0].stop_reason, Some(StopReason::Error));
+        assert_eq!(state.items[1].exit_code, Some(0));
+        reader.list(None, None).await.unwrap();
+        assert_eq!(watch.next_event().await.unwrap().position.0, "k6");
+        reader.unsubscribe(&watch.subscription_id).await.unwrap();
+        reader.close().await;
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn selected_history_cancellation_and_page_failures_release_only_own_watch() {
+    for mode in ["cancel", "cycle", "gap", "denied", "gap_then_denied"] {
+        with_client(async |api, listener| {
+            let (reached, cancel) = tokio::sync::oneshot::channel();
+            let (released, done) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(async move {
+                let h = history_fixture();
+                let mut ws = handshake(listener, "product-key", h["ready"].clone()).await;
+                let rid = expect_request(
+                    &mut ws,
+                    json!({"type":"subagentSubscribe","sessionId":"dm1","childId":"c8"}),
+                )
+                .await;
+                send(&mut ws, json!({"type":"subagentSubscribed","requestId":rid,"subscriptionId":"sibling","position":"p"})).await;
+                let mut read = h["read"].clone();
+                read["requestId"] = request(&mut ws, 1).await;
+                send(&mut ws, read).await;
+                reply(&mut ws, 2).await;
+                let mut tail = h["tail"].clone();
+                let mut expected = json!({"type":"subagentTail","sessionId":"dm1","childId":"c7"});
+                tail["requestId"] = expect_request(&mut ws, expected.clone()).await;
+                if mode == "cancel" {
+                    reached.send(()).unwrap();
+                } else if mode.ends_with("denied") {
+                    if mode == "gap_then_denied" {
+                        send(&mut ws, json!({"type":"subagentError","subscriptionId":"watch","code":"resync_required"})).await;
+                    }
+                    send(&mut ws, json!({"type":"subagentError","requestId":tail["requestId"],"code":"denied"})).await;
+                } else {
+                    if mode == "gap" {
+                        tail["asOf"] = json!("wrong");
+                    }
+                    send(&mut ws, tail.clone()).await;
+                    if mode == "cycle" {
+                        expected["cursor"] = json!("items");
+                        tail["requestId"] = expect_request(&mut ws, expected).await;
+                        send(&mut ws, tail).await;
+                    }
+                }
+                if !mode.ends_with("denied") {
+                    reply(&mut ws, 5).await;
+                }
+                released.send(()).unwrap();
+                let rid = expect_request(
+                    &mut ws,
+                    json!({"type":"subagentUnsubscribe","subscriptionId":"sibling"}),
+                )
+                .await;
+                send(&mut ws, json!({"type":"subagentUnsubscribed","requestId":rid,"subscriptionId":"sibling"})).await;
+            });
+            let reader = api.sessions().session_subagents("dm1").await.unwrap();
+            let sibling = reader.subscribe("c8", None, None).await.unwrap();
+            if mode == "cancel" {
+                tokio::select! {
+                    result = cancel => result.unwrap(),
+                    _ = reader.subscribe_transcript("c7") => panic!("returned before Tail"),
+                }
+            } else {
+                let code = reader.subscribe_transcript("c7").await.err().unwrap();
+                assert_eq!(
+                    code,
+                    if mode.ends_with("denied") {
+                        ErrorCode::Denied
+                    } else {
+                        ErrorCode::ResyncRequired
+                    }
+                );
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(3), done)
+                .await
+                .unwrap()
+                .unwrap();
+            reader.unsubscribe(&sibling.subscription_id).await.unwrap();
+            reader.close().await;
+            task.await.unwrap();
+        });
+    }
+}
+
+#[test]
 fn negotiated_history() {
     with_client(async |api, listener| {
         let task = tokio::spawn(async move {

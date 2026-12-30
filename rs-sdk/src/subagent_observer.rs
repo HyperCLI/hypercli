@@ -10,7 +10,7 @@ use std::{
 };
 use tokio::{
     net::TcpStream,
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, Notify},
     time::{timeout, Instant},
 };
 use tokio_tungstenite::{
@@ -53,12 +53,17 @@ pub struct SubagentWatch {
 }
 
 impl SubagentWatch {
+    fn check(&self) -> Result<()> {
+        match self.error.lock().map_err(|_| Unavailable)?.clone() {
+            Some(code) => Err(code),
+            None => Ok(()),
+        }
+    }
+
     /// Revocation and unsubscribe fence events already in the local queue.
     pub async fn next_event(&mut self) -> Result<Event> {
         let event = self.events.recv().await;
-        if let Some(error) = &*self.error.lock().map_err(|_| Unavailable)? {
-            return Err(error.clone());
-        }
+        self.check()?;
         event.ok_or(Unavailable)
     }
 }
@@ -137,6 +142,8 @@ impl Watch {
                 validate_run(status)?;
             }
         }
+        // Serialize apply + enqueue with the transcript handoff.
+        let _guard = self.error.lock().map_err(|_| Unavailable)?;
         if let Some(view) = &self.transcript {
             view.apply(event.clone())?;
         }
@@ -331,9 +338,32 @@ pub struct SubagentObserver {
     history: bool,
     commands: mpsc::Sender<Pending>,
     closed: tokio::task::JoinHandle<()>,
+    abandoned: Arc<Notify>,
+}
+
+// Cancellation can land after dispatch installs a watch but before the
+// caller receives its ID. Only this particular private view may be retired.
+struct Bootstrap<'a> {
+    view: Option<&'a SubagentTranscript>,
+    wake: &'a Notify,
+}
+
+impl Drop for Bootstrap<'_> {
+    fn drop(&mut self) {
+        if let Some(view) = self.view {
+            view.abandon();
+            self.wake.notify_one();
+        }
+    }
 }
 
 impl SubagentObserver {
+    /// True once the transport stopped accepting requests. A product
+    /// `unavailable` reply alone is not a reason to reconnect.
+    pub fn is_disconnected(&self) -> bool {
+        self.commands.is_closed()
+    }
+
     pub fn history(&self) -> bool {
         self.history
     }
@@ -381,13 +411,15 @@ impl SubagentObserver {
             _ => return Err(ErrorCode::Unsupported),
         };
         let (commands, receiver) = mpsc::channel(MAX_PENDING);
+        let abandoned = Arc::new(Notify::new());
+        let wake = abandoned.clone();
         let closed = tokio::spawn(async move {
             let mut state = State {
                 history,
                 ..State::default()
             };
             let code = state
-                .drive(&mut socket, receiver)
+                .drive(&mut socket, receiver, wake)
                 .await
                 .err()
                 .unwrap_or(Unavailable);
@@ -399,6 +431,7 @@ impl SubagentObserver {
             session_id: session.into(),
             commands,
             closed,
+            abandoned,
         })
     }
 
@@ -508,6 +541,86 @@ impl SubagentObserver {
             Reply::Watch(result) => Ok(result),
             _ => Err(Invalid),
         }
+    }
+
+    /// Hydrate one selected child and return its live, automatically updated
+    /// transcript. Check snapshot coverage. Release the watch with unsubscribe.
+    pub async fn subscribe_transcript(
+        &self,
+        child: &str,
+    ) -> Result<(SubagentTranscript, SubagentWatch)> {
+        if !self.history {
+            return Err(ErrorCode::Unsupported);
+        }
+        let read = self.read(child, None, None).await?;
+        let runs = read.next_cursor.clone();
+        let view = SubagentTranscript::new(read);
+        let mut guard = Bootstrap {
+            view: Some(&view),
+            wake: &self.abandoned,
+        };
+        let mut watch = self.subscribe(child, None, Some(view.clone())).await?;
+        let result = self.hydrate(child, &view, &mut watch, runs).await;
+        if let Err(code) = result {
+            // A watch gap may race a denial on the outstanding page.
+            // Authorization loss must win over any recoverable watch error.
+            if matches!(code, Denied | ErrorCode::Revoked) {
+                return Err(code);
+            }
+            watch.check()?;
+            if let Err(cause @ (Denied | ErrorCode::Revoked)) =
+                self.unsubscribe(&watch.subscription_id).await
+            {
+                return Err(cause);
+            }
+            return Err(code);
+        }
+        guard.view = None;
+        drop(guard);
+        Ok((view, watch))
+    }
+
+    async fn hydrate(
+        &self,
+        child: &str,
+        view: &SubagentTranscript,
+        watch: &mut SubagentWatch,
+        runs: Option<Cursor>,
+    ) -> Result<()> {
+        // Same ceiling as the Python reader: initial cut + 1024 older
+        // windows, each up to 1600 rows at the default page size of 20.
+        const MAX_CURSORS: usize = 1025 * (1600 / 20) - 1;
+        let mut seen = HashSet::new();
+        let mut cursor = None;
+        loop {
+            watch.check()?;
+            let page = self.tail(child, None, cursor, None).await?;
+            watch.check()?;
+            cursor = page.next_cursor.clone();
+            view.add_tail(page, true)?;
+            let Some(next) = &cursor else { break };
+            if seen.len() >= MAX_CURSORS || !seen.insert(next.0.clone()) {
+                return Err(Resync);
+            }
+        }
+        seen.clear();
+        cursor = runs;
+        while let Some(next) = cursor {
+            if seen.len() >= MAX_CURSORS || !seen.insert(next.0.clone()) {
+                return Err(Resync);
+            }
+            watch.check()?;
+            let page = self.read(child, Some(next), None).await?;
+            watch.check()?;
+            cursor = page.next_cursor.clone();
+            view.merge_read(page)?;
+        }
+        let error = watch.error.lock().map_err(|_| Unavailable)?;
+        if let Some(code) = &*error {
+            return Err(code.clone());
+        }
+        while watch.events.try_recv().is_ok() {}
+        Ok(())
     }
 
     pub async fn subscribe(
@@ -719,10 +832,21 @@ impl State {
         &mut self,
         socket: &mut Socket,
         mut commands: mpsc::Receiver<Pending>,
+        abandoned: Arc<Notify>,
     ) -> Result<()> {
         loop {
             let deadline = self.pending.values().map(|p| p.deadline).min();
             tokio::select! {
+                _ = abandoned.notified() => {
+                    while let Some(sid) = self.watches.iter().find_map(|(id, w)| {
+                        w.transcript.as_ref().is_some_and(SubagentTranscript::abandoned).then(|| id.clone())
+                    }) {
+                        self.retire(&sid, Resync);
+                        send(socket, &Request::SubagentUnsubscribe {
+                            request_id: self.next_id(), subscription_id: sid,
+                        }).await?;
+                    }
+                }
                 command = commands.recv() => {
                     let Some(pending) = command else { return Ok(()); };
                     self.start(socket, pending).await?;

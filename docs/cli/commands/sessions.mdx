@@ -63,6 +63,28 @@ native text has an ID, `final_message` contains that `message_id` and all of
 its text chunks, even when other messages interleave. `--interactive` asks
 for a terminal decision on each permission request. The default declines.
 
+## Inspect a public DM subagent
+
+```bash
+hyper sessions subagents SESSION_ID
+hyper sessions subagent SESSION_ID CHILD_ID
+hyper sessions subagent SESSION_ID CHILD_ID -f --json
+```
+
+Use the public child UUID from the listing. Listing reads all pages without
+watching children. Reading subscribes only to the selected child while it
+retrieves ordered history across runs. A one-shot read releases that watch.
+`--follow` (`-f`) continues with live changes. With `--json`, each line is a
+replacement snapshot, so replace the previous view instead of appending rows.
+A gap or reconnect starts a fresh authorized read of the same child.
+
+Check `coverage`: partial or unavailable history can omit work. A listing
+with unspecified coverage makes no completeness claim. These commands require
+owner access to an ordinary unencrypted DM. Private sessions and Rooms are
+unsupported. Loss of access ends observation.
+
+## Private sessions
+
 Use `session admission SESSION_ID` to inspect pending private recipients.
 `read` and `around` automatically fetch prior keybags needed for each page.
 The device must have current access and a verified stanza for each requested

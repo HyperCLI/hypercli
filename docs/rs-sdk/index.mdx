@@ -28,6 +28,23 @@ This uses the checked-out source, not a claim that its development version is
 already published to crates.io. Generated API documentation is available at
 `target/doc/hypercli_sdk/index.html` after the documentation build.
 
+## Observe one public DM subagent
+
+Open `client.sessions().session_subagents(session_id).await` using the
+session reader's credentials. `observer.list(cursor, None).await` pages
+through public child IDs without starting watches. Keep cursors on that
+connection. For one selected child, use
+`observer.subscribe_transcript(child_id).await` to obtain `(view, watch)`.
+This requires negotiated ordered history. The SDK merges earlier runs, item
+pages and live changes received during hydration. Check `view.snapshot()`
+for coverage, `ordered_runs()` and oldest-first items. `watch.next_event().await`
+signals changes already applied to the view.
+
+Release the exact watch with `observer.unsubscribe(&watch.subscription_id).await`.
+After a gap, discard the view and obtain a fresh baseline. After transport loss,
+open another authenticated observer and repeat the read. Never carry a position
+or cursor onto another connection. Stop on denial or revocation.
+
 ## Encrypted sessions
 
 The default Rust client is keyless. To use
