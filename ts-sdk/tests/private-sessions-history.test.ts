@@ -174,3 +174,14 @@ it.each(['unknown', 'substitution', 'revoked holder', 'wrong wrap kid', 'invalid
     expect(() => p.openHistoryPage(page, context)).toThrow(/private|keybag|session|stanza|signer/i);
     expect(page.items[0]).not.toHaveProperty('privateContent');
   });
+
+it('bounds the current bag epoch to a positive signed database integer', () => {
+  const { context } = fixture();
+  const open = (epoch: number) => {
+    context.bag.epoch = epoch;
+    context.bag.stanzas = [p.wrapSessionKey(holder, owner.sig_kid, owner, sessionUuid, epoch, key.sk, 1)];
+    p.openCurrentEpochKey(context);
+  };
+  expect(() => open(2147483647)).not.toThrow();
+  expect(() => open(2147483648)).toThrow('keybag unavailable');
+});

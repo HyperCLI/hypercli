@@ -78,7 +78,7 @@ export function openCurrentEpochKey({ sessionId, bag, holder, pins, roster }: Hi
   }
   const uuid = hexToBytes(sessionId.replaceAll('-', ''));
   if (bag.sessionId !== sessionId || bag.enc_v !== 2 || !Number.isInteger(bag.epoch) ||
-      bag.epoch < 1 || bag.epoch > 0xffffffff || bag.state !== undefined || !bag.enc_pk) {
+      bag.epoch < 1 || bag.epoch > 0x7fffffff || bag.state !== undefined || !bag.enc_pk) {
     throw new Error('Current private session keybag unavailable');
   }
   const local = keySetPublic(holder);

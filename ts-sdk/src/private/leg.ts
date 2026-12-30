@@ -55,8 +55,14 @@ function textBytes(value: string): Uint8Array {
   return new TextEncoder().encode(value);
 }
 
+function textLength(bytes: Uint8Array): Uint8Array {
+  if (bytes.length > 0xffff) throw new RangeError("Record identity field too long");
+  return u16be(bytes.length);
+}
+
 function u8(value: number): Uint8Array {
-  return new Uint8Array([value & 0xff]);
+  if (value > 0xff) throw new RangeError("Record field exceeds one byte");
+  return new Uint8Array([value]);
 }
 
 /** The v2 record AAD — the exact pinned layout (byte-identical with the
@@ -77,7 +83,7 @@ export function recordAadV2(input: {
   parts.push(be32(input.leg.v));
   parts.push(input.sessionUuid);
   const wire = textBytes(input.wireSessionId);
-  parts.push(u16be(wire.length));
+  parts.push(textLength(wire));
   parts.push(wire);
   parts.push(be32(input.leg.epoch));
   parts.push(u8(input.senderKidBytes.length));
@@ -100,7 +106,7 @@ export function recordAadV2(input: {
   flagged.sort((a, b) => a[1] - b[1]);
   for (const [value] of flagged) {
     const bytes = textBytes(value);
-    parts.push(u16be(bytes.length));
+    parts.push(textLength(bytes));
     parts.push(bytes);
   }
   let total = 0;

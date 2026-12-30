@@ -520,3 +520,22 @@ describe("the decoder registry", () => {
     }, b64decode(sealed.ciphertext))).toThrow();
   });
 });
+
+it('refuses empty base64url', () => {
+  expect(() => b64decode('')).toThrow();
+});
+
+it('checks AAD length prefixes in bytes', () => {
+  const build = (sender: number, wire: number, identity: IdentityHalf) => recordAadV2({
+    sessionUuid: SESSION_UUID, wireSessionId: 'w'.repeat(wire), identity,
+    leg: FIXTURE.records.delta.sealed.leg, recordClass: RecordClass.AgentUpdate,
+    senderKidBytes: new Uint8Array(sender), nonce: new Uint8Array(24),
+  });
+  expect(() => build(255, 65535, { kind: 'k'.repeat(255), messageId: 'm'.repeat(65535) })).not.toThrow();
+  expect(() => build(256, 1, {})).toThrow();
+  expect(() => build(1, 65536, {})).toThrow();
+  expect(() => build(1, 1, { kind: 'é'.repeat(128) })).toThrow();
+  for (const field of ['messageId', 'toolCallId', 'compactionId', 'agentId']) {
+    expect(() => build(1, 1, { [field]: 'm'.repeat(65536) })).toThrow();
+  }
+});

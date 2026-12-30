@@ -36,7 +36,7 @@ export class EncodingError extends Error {
 /** Decode canonical base64url; padding/standard alphabet/non-canonical trailing bits rejected. */
 export function b64decode(text: string): Uint8Array {
   const bytes = new TextEncoder().encode(text);
-  if (bytes.length % 4 === 1) throw new EncodingError();
+  if (!bytes.length || bytes.length % 4 === 1) throw new EncodingError();
   const groups = Math.ceil(bytes.length / 4);
   const out = new Uint8Array(Math.floor((bytes.length * 3) / 4));
   let cursor = 0;
