@@ -539,3 +539,22 @@ it('checks AAD length prefixes in bytes', () => {
     expect(() => build(1, 1, { [field]: 'm'.repeat(65536) })).toThrow();
   }
 });
+
+it('only the surviving device can open a signed turn after rotation', () => {
+  const survivor = generateKeySet();
+  const revoked = generateKeySet();
+  const sender = keySetPublic(survivor);
+  const prior = mintEpochKey();
+  const current = mintEpochKey();
+  const stanza = wrapSessionKey(survivor, sender.sig_kid, sender, SESSION_UUID, 2, current.sk, 1);
+  expect(() => unwrapSessionKey(stanza, revoked, SESSION_UUID, 2)).toThrow();
+  const recovered = epochKeyFromSk(unwrapSessionKey(stanza, survivor, SESSION_UUID, 2));
+  const context = { sessionUuid: SESSION_UUID, wireSessionId: WIRE, recordClass: RecordClass.UserTurn, identity: {} };
+  const codec = getCodec(2);
+  const sealed = codec.seal(current, { ...context, epoch: 2, idx: 1, senderKid: sender.sig_kid,
+    signature: { kind: 'signed', sigSk: survivor.sig_sk } }, new TextEncoder().encode('after rotation'));
+  const open = (key: typeof current) => codec.open(key, { ...context, leg: sealed.leg },
+    b64decode(sealed.ciphertext), b64decode(sender.sig_pk));
+  expect(open(recovered).signed).toBe(true);
+  expect(() => open(prior)).toThrow();
+});
