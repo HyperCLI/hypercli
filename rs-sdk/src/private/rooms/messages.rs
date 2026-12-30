@@ -260,7 +260,7 @@ impl PrivateRooms<'_> {
                                 .as_ref()
                                 .is_some_and(|u| u["sessionUpdate"].is_string())
                     }
-                    Some("trigger" | "reply") | None => {
+                    Some("trigger" | "reply" | "report") | None => {
                         (post.role.is_none() || agent.is_some())
                             && post.update.is_none()
                             && !post.text.trim().is_empty()

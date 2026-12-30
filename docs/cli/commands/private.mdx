@@ -74,7 +74,9 @@ breaks during creation, check `room-list` before creating another Room.
 Use the shared session and current epoch from `room-list` for posts and history.
 To inspect an agent's work, use its internal session ID and current epoch
 with `room-history`. The signed records distinguish the trigger, native
-updates and reply. Run `room-children` with the same session and agent IDs,
+updates, reply and any subsequent parent report. A report comes from a
+separate native execution after the child returns. Run `room-children`
+with the same session and agent IDs,
 then repeat with `--child` and the selected `childId`. The CLI opens earlier
 epochs only where the device already has a wrap. Child snapshots provide
 partial coverage; a missing snapshot does not prove that no child ran.
