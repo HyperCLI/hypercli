@@ -399,7 +399,7 @@ export class KeychainAPI {
     asserts data is Omit<KeychainKeybag, 'stanzas'> & { stanzas: unknown[] } {
     const row = asRecord(data);
     if (!sessionId || row.sessionId !== sessionId || row.enc_v !== 2 ||
-        typeof row.epoch !== 'number' || !Number.isInteger(row.epoch) || row.epoch < 1 || row.epoch > 0xffffffff ||
+        typeof row.epoch !== 'number' || !Number.isInteger(row.epoch) || row.epoch < 1 || row.epoch > 0x7fffffff ||
         !Array.isArray(row.stanzas)) {
       throw new Error('Invalid session, epoch, version or stanzas in the current keybag.');
     }

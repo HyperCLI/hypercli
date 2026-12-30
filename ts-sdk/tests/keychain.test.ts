@@ -839,3 +839,11 @@ describe('the registration proof of possession', () => {
     expect(verifyStrict(b64decode(publicHalf.sig_pk), b64decode(admissionSig), message)).toBe(true);
   });
 });
+
+it('bounds served keybag epochs to a positive signed database integer', () => {
+  const validate = (epoch: number) => KeychainAPI.validateKeybagEnvelope('sid', {
+    sessionId: 'sid', epoch, enc_v: 2, state: 'key_missing', stanzas: [],
+  });
+  expect(() => validate(2147483647)).not.toThrow();
+  expect(() => validate(2147483648)).toThrow(/epoch/);
+});
