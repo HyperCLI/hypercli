@@ -360,7 +360,7 @@ class SubagentObserver:
                 ("subagentTail", view._bootstrap_tail, tail.next_cursor),
                 ("subagentRead", view.merge_read, read.next_cursor),
             ):
-                seen = set()
+                seen: set[str] = set()
                 while cursor is not None:
                     if cursor in seen or len(seen) >= _MAX_DETAIL_CURSORS:
                         raise SubagentError("resync_required")
