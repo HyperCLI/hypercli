@@ -22,7 +22,7 @@ struct Post {
     update: Option<Value>,
 }
 
-fn context(session: Uuid, epoch: u32) -> ops::SessionContext {
+pub(super) fn context(session: Uuid, epoch: u32) -> ops::SessionContext {
     ops::SessionContext {
         session_uuid: *session.as_bytes(),
         wire_session_id: session.to_string(),
@@ -41,8 +41,23 @@ impl PrivateRooms<'_> {
         agent: Uuid,
         child: Option<Uuid>,
     ) -> Result<Value> {
-        use std::collections::BTreeMap;
         let mut view = crate::private::children::ChildHistory::new(session, agent, child)?;
+        self.child_refresh(rooms, room, session, current, agent, child, &mut view)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn child_refresh(
+        &self,
+        rooms: &RoomsClient<'_>,
+        room: Uuid,
+        session: Uuid,
+        current: u32,
+        agent: Uuid,
+        child: Option<Uuid>,
+        view: &mut crate::private::children::ChildHistory,
+    ) -> Result<Value> {
+        use std::collections::BTreeMap;
         let key = self.fetch(rooms, room, session, current).await?;
         let mut keys = BTreeMap::from([(current, (key, context(session, current)))]);
         let mut before = None;
@@ -158,6 +173,20 @@ impl PrivateRooms<'_> {
         current: u32,
         after: u64,
     ) -> Result<Vec<Value>> {
+        self.read_posts(rooms, room, session, current, after, &mut Vec::new())
+            .await
+    }
+
+    pub(super) async fn read_posts(
+        &self,
+        rooms: &RoomsClient<'_>,
+        room: Uuid,
+        session: Uuid,
+        current: u32,
+        after: u64,
+        fingerprints: &mut Vec<(u64, u32, [u8; 32])>,
+    ) -> Result<Vec<Value>> {
+        use sha2::{Digest, Sha256};
         crate::private::bag::check_epoch(current)?;
         let mut keys = HashMap::from([(current, self.fetch(rooms, room, session, current).await?)]);
         let mut cursor = after;
@@ -202,6 +231,7 @@ impl PrivateRooms<'_> {
                 }
                 cursor = seq;
                 last_epoch = epoch;
+                fingerprints.push((seq, epoch, Sha256::digest(serde_json::to_vec(item)?).into()));
                 if epoch < current && *item == json!({"seq":seq,"epoch":epoch,"unavailable":true}) {
                     result.push(item.clone());
                     continue;

@@ -32,7 +32,7 @@ pub struct FailedVerification {
 }
 
 /// Per-key state.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 struct SenderState {
     high_water: Option<u64>,
     nonces: std::collections::HashSet<[u8; 24]>,
@@ -40,7 +40,7 @@ struct SenderState {
 }
 
 /// The receiver state for one session.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct ReceiverState {
     senders: HashMap<(u32, String), SenderState>,
     /// The session's current epoch (moves only on an explicit re-key).

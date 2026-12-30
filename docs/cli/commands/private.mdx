@@ -49,8 +49,8 @@ Check which `hyper` you are running before minting keys.
 | `room-fetch --room UUID --session UUID --epoch N` | Fetch and verify this CLI's wrap in memory. |
 | `room-rotate --room UUID --session UUID --epoch N --agent-recipient AGENT_UUID:WRAP_KID ... [--recipient CLI_KEY_SET_UUID] --yes` | Rotate one session from its current epoch N. Use `--dry-run` to review recipients. |
 | `room-post --room UUID --session UUID --epoch N --text TEXT` | Store an encrypted shared message. |
-| `room-history --room UUID --session UUID --epoch N [--after SEQ]` | Verify shared posts or the signed transcript of an agent's internal session locally. |
-| `room-children --room UUID --session UUID --epoch N --agent UUID [--child UUID]` | Use the internal session to verify its delegated roster or one child's retained history. Missing historical access is reported separately. |
+| `room-history --room UUID --session UUID --epoch N [--after SEQ] [--follow]` | Verify shared posts or the signed transcript of an agent's internal session locally. |
+| `room-children --room UUID --session UUID --epoch N --agent UUID [--child UUID] [--follow]` | Use the internal session to verify its delegated roster or one child's retained history. Missing historical access is reported separately. |
 | `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
 | `admit --session UUID --key-set KEY_SET_UUID [--key-file FILE] --yes` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
@@ -80,6 +80,14 @@ with the same session and agent IDs,
 then repeat with `--child` and the selected `childId`. The CLI opens earlier
 epochs only where the device already has a wrap. Child snapshots provide
 partial coverage; a missing snapshot does not prove that no child ran.
+
+Use `--follow --json` for one event per line. Start with the current epoch.
+Each `history` or `children` event replaces the previous snapshot only
+after local verification. Internal `room-history` also shows transient
+`delta` events. These are encrypted and **unsigned**; rely on signed
+history for attribution and completion. The CLI polls the private socket
+and rechecks access on each refresh. If the socket disconnects or the
+live queue overflows, reopen signed history. Live updates cannot be replayed.
 
 After revocation, rotate each session marked `rotation_required`. Approve all
 agents for the shared session and only the named agent for its internal

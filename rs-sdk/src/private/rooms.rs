@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+mod follow;
 mod messages;
+pub use follow::RoomFollow;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -153,7 +155,7 @@ impl<'a> PrivateRooms<'a> {
                         Some("private_room_rotation_required") => {
                             "rotation required; rotate this session"
                         }
-                        Some("private_room_stale_epoch") => "stale epoch; refresh room-list",
+                        Some("private_room_stale_epoch") => return Error::StaleRoomEpoch,
                         Some("private_room_history_unavailable") => {
                             "history unavailable for this epoch"
                         }

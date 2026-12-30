@@ -7,6 +7,9 @@
 /// Every failure the core surfaces.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The authorized current epoch changed during a Room operation.
+    #[error("Private Room request refused: stale epoch; refresh room-list")]
+    StaleRoomEpoch,
     /// Strict canonical base64url decode failed. Deliberately
     /// undifferentiated: callers learn nothing about which byte failed.
     #[error("malformed encoding")]
