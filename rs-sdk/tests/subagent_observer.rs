@@ -151,6 +151,39 @@ fn selected_history_handoff() {
     });
 }
 
+async fn selected_tail(ws: &mut WebSocketStream<TcpStream>, h: &Value) -> Value {
+    let rid = expect_request(
+        ws,
+        json!({"type":"subagentSubscribe","sessionId":"dm1","childId":"c8"}),
+    )
+    .await;
+    send(ws, json!({"type":"subagentSubscribed","requestId":rid,"subscriptionId":"sibling","position":"p"})).await;
+    let mut read = h["read"].clone();
+    read["requestId"] = request(ws, 1).await;
+    send(ws, read).await;
+    reply(ws, 2).await;
+    let mut tail = h["tail"].clone();
+    tail["requestId"] = expect_request(
+        ws,
+        json!({"type":"subagentTail","sessionId":"dm1","childId":"c7"}),
+    )
+    .await;
+    tail
+}
+
+async fn release_sibling(ws: &mut WebSocketStream<TcpStream>) {
+    let rid = expect_request(
+        ws,
+        json!({"type":"subagentUnsubscribe","subscriptionId":"sibling"}),
+    )
+    .await;
+    send(
+        ws,
+        json!({"type":"subagentUnsubscribed","requestId":rid,"subscriptionId":"sibling"}),
+    )
+    .await;
+}
+
 #[test]
 fn selected_history_cancellation_and_page_failures_release_only_own_watch() {
     for mode in ["cancel", "cycle", "gap", "denied", "gap_then_denied"] {
@@ -160,19 +193,7 @@ fn selected_history_cancellation_and_page_failures_release_only_own_watch() {
             let task = tokio::spawn(async move {
                 let h = history_fixture();
                 let mut ws = handshake(listener, "product-key", h["ready"].clone()).await;
-                let rid = expect_request(
-                    &mut ws,
-                    json!({"type":"subagentSubscribe","sessionId":"dm1","childId":"c8"}),
-                )
-                .await;
-                send(&mut ws, json!({"type":"subagentSubscribed","requestId":rid,"subscriptionId":"sibling","position":"p"})).await;
-                let mut read = h["read"].clone();
-                read["requestId"] = request(&mut ws, 1).await;
-                send(&mut ws, read).await;
-                reply(&mut ws, 2).await;
-                let mut tail = h["tail"].clone();
-                let mut expected = json!({"type":"subagentTail","sessionId":"dm1","childId":"c7"});
-                tail["requestId"] = expect_request(&mut ws, expected.clone()).await;
+                let mut tail = selected_tail(&mut ws, &h).await;
                 if mode == "cancel" {
                     reached.send(()).unwrap();
                 } else if mode.ends_with("denied") {
@@ -186,7 +207,7 @@ fn selected_history_cancellation_and_page_failures_release_only_own_watch() {
                     }
                     send(&mut ws, tail.clone()).await;
                     if mode == "cycle" {
-                        expected["cursor"] = json!("items");
+                        let expected = json!({"type":"subagentTail","sessionId":"dm1","childId":"c7","cursor":"items"});
                         tail["requestId"] = expect_request(&mut ws, expected).await;
                         send(&mut ws, tail).await;
                     }
@@ -195,12 +216,7 @@ fn selected_history_cancellation_and_page_failures_release_only_own_watch() {
                     reply(&mut ws, 5).await;
                 }
                 released.send(()).unwrap();
-                let rid = expect_request(
-                    &mut ws,
-                    json!({"type":"subagentUnsubscribe","subscriptionId":"sibling"}),
-                )
-                .await;
-                send(&mut ws, json!({"type":"subagentUnsubscribed","requestId":rid,"subscriptionId":"sibling"})).await;
+                release_sibling(&mut ws).await;
             });
             let reader = api.sessions().session_subagents("dm1").await.unwrap();
             let sibling = reader.subscribe("c8", None, None).await.unwrap();
@@ -225,6 +241,59 @@ fn selected_history_cancellation_and_page_failures_release_only_own_watch() {
                 .unwrap()
                 .unwrap();
             reader.unsubscribe(&sibling.subscription_id).await.unwrap();
+            reader.close().await;
+            task.await.unwrap();
+        });
+    }
+}
+
+#[test]
+fn failed_hydration_requires_confirmed_cleanup_before_resync() {
+    for (withdrawal, response, expected) in [
+        (Some("revoked"), "not_found", ErrorCode::Revoked),
+        (Some("denied"), "not_found", ErrorCode::Denied),
+        (None, "not_found", ErrorCode::NotFound),
+        (None, "invalid_request", ErrorCode::InvalidRequest),
+        (None, "resync_required", ErrorCode::InvalidRequest),
+        (None, "unavailable", ErrorCode::InvalidRequest),
+        (None, "disconnect", ErrorCode::InvalidRequest),
+        (None, "denied", ErrorCode::Denied),
+        (None, "ok", ErrorCode::ResyncRequired),
+    ] {
+        with_client(async |api, listener| {
+            let task = tokio::spawn(async move {
+                let h = history_fixture();
+                let mut ws = handshake(listener, "product-key", h["ready"].clone()).await;
+                let mut tail = selected_tail(&mut ws, &h).await;
+                tail["asOf"] = json!("wrong");
+                send(&mut ws, tail).await;
+                let rid = request(&mut ws, 5).await;
+                if response == "disconnect" {
+                    ws.close(None).await.unwrap();
+                    return;
+                }
+                if let Some(code) = withdrawal {
+                    send(
+                        &mut ws,
+                        json!({"type":"subagentError","subscriptionId":"watch","code":code}),
+                    )
+                    .await;
+                }
+                let result = if response == "ok" {
+                    json!({"type":"subagentUnsubscribed","requestId":rid,"subscriptionId":"watch"})
+                } else {
+                    json!({"type":"subagentError","requestId":rid,"code":response})
+                };
+                send(&mut ws, result).await;
+                release_sibling(&mut ws).await;
+            });
+            let reader = api.sessions().session_subagents("dm1").await.unwrap();
+            let sibling = reader.subscribe("c8", None, None).await.unwrap();
+            let code = reader.subscribe_transcript("c7").await.err().unwrap();
+            assert_eq!(code, expected, "{withdrawal:?} / {response}");
+            if response != "disconnect" {
+                reader.unsubscribe(&sibling.subscription_id).await.unwrap();
+            }
             reader.close().await;
             task.await.unwrap();
         });

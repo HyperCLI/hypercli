@@ -568,10 +568,18 @@ impl SubagentObserver {
                 return Err(code);
             }
             watch.check()?;
-            if let Err(cause @ (Denied | ErrorCode::Revoked)) =
-                self.unsubscribe(&watch.subscription_id).await
-            {
-                return Err(cause);
+            if let Err(cleanup) = self.unsubscribe(&watch.subscription_id).await {
+                // Withdrawal can retire the watch between check and dispatch,
+                // leaving the queued unsubscribe with an invalid local ID.
+                if let Err(cause @ (Denied | ErrorCode::Revoked)) = watch.check() {
+                    return Err(cause);
+                }
+                // Only an acknowledged release permits retrying this failed
+                // baseline. Neither a gap nor transport loss confirms release.
+                return Err(match cleanup {
+                    Resync | Unavailable => Invalid,
+                    other => other,
+                });
             }
             return Err(code);
         }
@@ -961,6 +969,16 @@ impl State {
             _ => return Err(Invalid),
         };
         if self.retired.contains(&sid) {
+            // Local retirement fences queued events before Unsubscribe is
+            // sent. A concurrent withdrawal still owns its pending result,
+            // even if the request itself subsequently gets not_found.
+            if let Err(code @ (Denied | ErrorCode::Revoked)) = change {
+                for (_, pending) in self.pending.extract_if(|_, p| {
+                    matches!(&p.request, Request::SubagentUnsubscribe { subscription_id, .. } if subscription_id == &sid)
+                }) {
+                    pending.fail(code.clone());
+                }
+            }
             return Ok(None);
         }
         let watch = self.watches.get_mut(&sid).ok_or(Resync)?;
