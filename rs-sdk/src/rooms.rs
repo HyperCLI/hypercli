@@ -192,11 +192,38 @@ pub struct GrantPeriod {
     pub removed_with_member_grant_id: Option<String>,
 }
 
+/// Current caller-visible agent slots for one projected Room child.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeRoomSession {
+    pub room_id: uuid::Uuid,
+    pub session_id: uuid::Uuid,
+    pub agents: Vec<NativeRoomAgent>,
+}
+
+/// A runtime session ID is opaque and scoped to this agent.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeRoomAgent {
+    pub agent_id: uuid::Uuid,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub native_session_id: Option<String>,
+    pub state: NativeBindingState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeBindingState {
+    Bound,
+    Unbound,
+}
+
 /// One page of a cursor-paginated room catalog.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RoomPage<T> {
     pub items: Vec<T>,
     /// Opaque server cursor for the next page; None when exhausted.
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub next_cursor: Option<String>,
 }
 
@@ -944,6 +971,63 @@ impl RoomsClient<'_> {
         cursor: Option<&str>,
     ) -> Result<RoomPage<RoomChild>, HyperCliError> {
         let (_, page) = self.room_session_page(room_id, cursor, None).await?;
+        Ok(page)
+    }
+
+    /// Fetch current native bindings, paged by projected child. No runtime attachment.
+    pub async fn list_native_room_sessions(
+        &self,
+        room_id: &str,
+        agent_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<RoomPage<NativeRoomSession>, HyperCliError> {
+        let invalid = || HyperCliError::InvalidResponse("Invalid native Room session page".into());
+        let mut query = json!({"native":true});
+        if let Some(agent) = agent_id {
+            query["agent_id"] = json!(agent);
+        }
+        if let Some(cursor) = cursor {
+            query["cursor"] = json!(cursor);
+        }
+        if let Some(limit) = limit {
+            query["limit"] = json!(limit);
+        }
+        let page: RoomPage<NativeRoomSession> = self
+            .command("listRoomSessions", json!({"roomId":room_id,"query":query}))
+            .await?;
+        let parse = |id: &str| uuid::Uuid::parse_str(id).map_err(|_| invalid());
+        let room = parse(room_id)?;
+        let agent = agent_id.map(parse).transpose()?;
+        let mut previous = cursor.map(parse).transpose()?;
+        for child in &page.items {
+            if child.room_id != room
+                || previous.is_some_and(|last| last >= child.session_id)
+                || child.agents.is_empty()
+            {
+                return Err(invalid());
+            }
+            previous = Some(child.session_id);
+            let mut last_agent = None;
+            for leg in &child.agents {
+                if last_agent.is_some_and(|last| last >= leg.agent_id)
+                    || agent.is_some_and(|a| a != leg.agent_id)
+                    || (leg.state == NativeBindingState::Bound) != leg.native_session_id.is_some()
+                    || leg.native_session_id.as_deref() == Some("")
+                {
+                    return Err(invalid());
+                }
+                last_agent = Some(leg.agent_id);
+            }
+        }
+        if page.items.len() > limit.unwrap_or(50) as usize {
+            return Err(invalid());
+        }
+        if let Some(next) = &page.next_cursor {
+            if page.items.is_empty() || Some(parse(next)?) != previous {
+                return Err(invalid());
+            }
+        }
         Ok(page)
     }
 

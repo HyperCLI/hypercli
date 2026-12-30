@@ -137,6 +137,13 @@ documents for one-shot reads.
 `has_access == Some(false)` marks an unjoined child summary without budget or
 history access. Older servers omit both fields.
 
+`client.rooms().list_native_room_sessions(room_id, agent_id, cursor, limit)`
+returns a page of projected child sessions with the caller's authorized agent
+bindings. Pass `None` for all matching agents. Each agent slot is `bound` with
+an opaque runtime ID or `unbound` with no ID. Page by child with `next_cursor`.
+The CLI equivalent is `hyper sessions ls --room-id ROOM_ID --native` with
+optional `--agent-id AGENT_ID` and `--json`. Listing reads no native history.
+
 **Compatibility:** `add_participant` and `add_participant_by_email` now return
 `RoomParticipantReceipt`, as does `add_room_participant`. Match `Joined(room)`
 for a boxed `RoomRecord` or `Unjoined(summary)` for a limited child summary.

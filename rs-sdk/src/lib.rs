@@ -51,8 +51,8 @@ pub use rooms::invitations::{
     RoomInvitationStatus,
 };
 pub use rooms::{
-    RoomAccessRoster, RoomAgentReceipt, RoomMemberReceipt, RoomParticipantAccess,
-    RoomParticipantReceipt,
+    NativeBindingState, NativeRoomAgent, NativeRoomSession, RoomAccessRoster, RoomAgentReceipt,
+    RoomMemberReceipt, RoomParticipantAccess, RoomParticipantReceipt,
 };
 mod first_message;
 mod routines;

@@ -22,6 +22,49 @@ fn client(server: &room_peer::Server) -> HyperCliClient {
 }
 
 #[test]
+fn native_room_sessions_are_exact_and_never_return_foreign_bindings() {
+    let server = room_peer::Server::new("test-key");
+    let api = client(&server);
+    let rooms = api.rooms();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let parent = "11111111-2222-3333-4444-555555555555";
+    let agent = "22222222-2222-3333-4444-555555555555";
+    let child = "33333333-2222-3333-4444-555555555555";
+    let frame = json!({"op":"listRoomSessions","roomId":parent,
+        "query":{"native":true,"agent_id":agent,"cursor":parent,"limit":1}});
+    let page = json!({"items":[{"room_id":parent,"session_id":child,"agents":[
+        {"agent_id":agent,"native_session_id":"opaque:id","state":"bound"}]}],"next_cursor":child});
+    let read = |response: serde_json::Value| {
+        let request = server
+            .mock(frame.clone())
+            .with_status(200)
+            .with_body(response.to_string())
+            .create();
+        let result = rt.block_on(rooms.list_native_room_sessions(
+            parent,
+            Some(agent),
+            Some(parent),
+            Some(1),
+        ));
+        request.assert();
+        result
+    };
+    assert_eq!(json!(read(page.clone()).unwrap()), page);
+    for (path, replacement) in [
+        ("/items/0/room_id", json!(agent)),
+        ("/items/0/agents/0/agent_id", json!(child)),
+        ("/items/0/agents/0/state", json!("unbound")),
+        ("/items/0/agents/0/native_session_id", json!(null)),
+        ("/items/0/agents", json!([])),
+        ("/next_cursor", json!(parent)),
+    ] {
+        let mut bad = page.clone();
+        *bad.pointer_mut(path).unwrap() = replacement;
+        assert!(read(bad).is_err(), "{path}");
+    }
+}
+
+#[test]
 fn room_session_catalog_preserves_one_page_and_checks_parent() {
     let server = room_peer::Server::new("test-key");
     let api = client(&server);
