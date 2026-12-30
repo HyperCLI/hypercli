@@ -42,7 +42,7 @@ pub fn encode(bytes: &[u8]) -> String {
 /// never a distinct signal.
 pub fn decode(text: &str) -> Result<Vec<u8>, Error> {
     let bytes = text.as_bytes();
-    if bytes.len() % 4 == 1 {
+    if bytes.is_empty() || bytes.len() % 4 == 1 {
         return Err(Error::Encoding);
     }
     let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
@@ -93,8 +93,7 @@ mod tests {
     #[test]
     fn round_trips_canonical_values() {
         for case in [
-            &b""[..],
-            b"f",
+            &b"f"[..],
             b"fo",
             b"foo",
             b"foob",
@@ -111,6 +110,7 @@ mod tests {
 
     #[test]
     fn rejects_padding_and_standard_alphabet() {
+        assert!(decode("").is_err());
         assert!(decode("QQ==").is_err());
         assert!(decode("QQ=").is_err());
         assert!(decode("a+b/").is_err());
