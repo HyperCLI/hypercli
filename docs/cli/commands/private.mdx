@@ -47,6 +47,8 @@ Check which `hyper` you are running before minting keys.
 | `room-create --agent-recipient AGENT_UUID:WRAP_KID ... [--recipient CLI_KEY_SET_UUID] --yes` | Create the Room and verify the shared and per-agent keybags. Use `--dry-run` to preview. |
 | `room-list` | List private Room sessions addressed to this CLI. |
 | `room-fetch --room UUID --session UUID --epoch N` | Fetch and verify this CLI's wrap in memory. |
+| `room-post --room UUID --session UUID --epoch N --text TEXT` | Store an encrypted shared message. |
+| `room-history --room UUID --session UUID --epoch N [--after SEQ]` | Fetch and verify shared posts locally. |
 | `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
 | `admit --session UUID --key-set KEY_SET_UUID [--key-file FILE] --yes` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
@@ -62,8 +64,10 @@ shared session and its own internal session. By default only the creating CLI
 receives all sessions. **Each additional `--recipient` grants a paired CLI
 access to every session, including all agent histories.** If the connection
 breaks during creation, check `room-list` before creating another Room.
-This release supports key setup and verification only. Messaging and native
-child history are unavailable for private Rooms.
+Use the shared session and current epoch from `room-list` for posts and history.
+`--text` can appear in local process listings and shell history. A stored
+receipt confirms publication only. Native agent turns and child history
+are unavailable for private Rooms.
 
 ## Register the first CLI
 
