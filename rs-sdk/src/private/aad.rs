@@ -2,7 +2,7 @@
 // Adapted for the HyperCLI Rust SDK.
 //! Canonical authenticated data for records and session key wraps.
 
-use crate::private::leg::LegRecord;
+use crate::private::{leg::LegRecord, Error, Result};
 
 /// The v2 record-AAD layout byte. A new visible identity field is a new
 /// flag bit AND a layout-byte bump; the layout byte is a function of
@@ -136,32 +136,34 @@ pub struct AadInputs<'a> {
 /// Build the v2 record AAD exactly per the pinned layout (the same
 /// injective field order the v1 layout established, under the v2 layout
 /// byte and domain label; the codec version binds).
-pub fn record_aad_v2(inputs: &AadInputs<'_>, sender_kid_bytes: &[u8]) -> Vec<u8> {
-    let nonce = inputs.leg.nonce().expect("caller validated the nonce");
+pub fn record_aad_v2(inputs: &AadInputs<'_>, sender_kid_bytes: &[u8]) -> Result<Vec<u8>> {
+    crate::private::bag::check_epoch(inputs.leg.epoch)?;
+    let nonce = inputs.leg.nonce()?;
+    let oversized = |_| Error::Invalid("Record identity field too long".into());
     let mut out = Vec::with_capacity(96);
     out.push(V2_LAYOUT_BYTE);
     out.extend_from_slice(DOMAIN_LABEL);
     out.extend_from_slice(&inputs.leg.v.to_be_bytes());
     out.extend_from_slice(&inputs.session_uuid);
     let wire = inputs.wire_session_id.as_bytes();
-    out.extend_from_slice(&(wire.len() as u16).to_be_bytes());
+    out.extend_from_slice(&(u16::try_from(wire.len()).map_err(oversized)?).to_be_bytes());
     out.extend_from_slice(wire);
     out.extend_from_slice(&inputs.leg.epoch.to_be_bytes());
-    out.push(sender_kid_bytes.len() as u8);
+    out.push(u8::try_from(sender_kid_bytes.len()).map_err(oversized)?);
     out.extend_from_slice(sender_kid_bytes);
     out.extend_from_slice(&inputs.leg.idx.to_be_bytes());
     out.extend_from_slice(&nonce);
     out.push(inputs.class.as_byte());
     out.push(inputs.identity.flags());
     if let Some(kind) = &inputs.identity.kind {
-        out.push(kind.len() as u8);
+        out.push(u8::try_from(kind.len()).map_err(oversized)?);
         out.extend_from_slice(kind.as_bytes());
     }
     for id in inputs.identity.flagged_ids() {
-        out.extend_from_slice(&(id.len() as u16).to_be_bytes());
+        out.extend_from_slice(&(u16::try_from(id.len()).map_err(oversized)?).to_be_bytes());
         out.extend_from_slice(id.as_bytes());
     }
-    out
+    Ok(out)
 }
 
 /// The binary wrap AAD (the §2.3 rule 6 pin — never a bare string
@@ -218,6 +220,30 @@ mod tests {
     }
 
     #[test]
+    fn bounded_record_fields() {
+        let check = |sender: usize, wire: usize, kind: usize, id: usize| {
+            let identity = IdentityHalf {
+                kind: Some("é".repeat(kind)),
+                message_id: Some("x".repeat(id)),
+                ..Default::default()
+            };
+            let inputs = AadInputs {
+                session_uuid: [0; 16],
+                wire_session_id: &"x".repeat(wire),
+                leg: &leg(),
+                class: RecordClass::AgentUpdate,
+                identity: &identity,
+            };
+            record_aad_v2(&inputs, &vec![0; sender]).is_ok()
+        };
+        assert!(check(255, 65535, 127, 65535));
+        assert!(!check(256, 1, 1, 1));
+        assert!(!check(1, 65536, 1, 1));
+        assert!(!check(1, 1, 128, 1));
+        assert!(!check(1, 1, 1, 65536));
+    }
+
+    #[test]
     fn binds_every_flagged_field_in_order() {
         let full = IdentityHalf {
             kind: Some("agent_message_chunk".into()),
@@ -234,7 +260,7 @@ mod tests {
             class: RecordClass::AgentUpdate,
             identity: &full,
         };
-        let aad = record_aad_v2(&inputs, &sender);
+        let aad = record_aad_v2(&inputs, &sender).unwrap();
         // The head is fully deterministic: layout, label, v, uuid, wire id,
         // epoch, sender, idx, nonce, class, flags.
         let mut expected = vec![V2_LAYOUT_BYTE];

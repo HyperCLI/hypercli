@@ -101,7 +101,7 @@ impl RecordCodec for V2 {
             class: inputs.class,
             identity: inputs.identity,
         };
-        let aad = aad::record_aad_v2(&view, &sender_kid);
+        let aad = aad::record_aad_v2(&view, &sender_kid)?;
         let (enc, ct) = seal_record_aead(epoch_key, &aad, &nonce, plaintext, ikm_e)?;
         let mut body = Vec::with_capacity(32 + ct.len() + signer.map_or(0, |_| 64));
         body.extend_from_slice(&enc);
@@ -129,7 +129,7 @@ impl RecordCodec for V2 {
     ) -> Result<OpenedRecord> {
         let sender_kid = inputs.leg.sender_bytes()?;
         let nonce = inputs.leg.nonce()?;
-        let aad = aad::record_aad_v2(inputs, &sender_kid);
+        let aad = aad::record_aad_v2(inputs, &sender_kid)?;
         match signer_pk {
             // Expected SIGNED: the body carries enc ‖ ct ‖ sig(64) and the
             // signature must verify against the resolved key. A missing

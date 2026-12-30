@@ -113,7 +113,8 @@ fn build() -> serde_json::Value {
                 identity,
             },
             &hypercli_sdk::private::b64::decode(sender_kid).expect("canonical"),
-        );
+        )
+        .expect("valid record AAD");
         json!({
             "sealed": {
                 "ciphertext": hypercli_sdk::private::b64::encode(&sealed.ciphertext),
