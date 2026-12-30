@@ -1,14 +1,35 @@
 ---
-title: hyper session
+title: hyper sessions
 description: Read retained conversations, send turns, and manage individual sessions with the Rust CLI.
 ---
 
-`hyper sessions` is an alias. Use a public session UUID. Where `--id` is
+`hyper session` remains an alias. Use a public session UUID. Where `--id` is
 available, `HYPER_SESSION_ID` supplies the default. Delete always requires an
 explicit UUID. Never select a conversation by recency or by a native session ID.
 
 ```bash
-hyper session ls
+hyper sessions ls
+hyper sessions ls --agent-id AGENT_UUID
+hyper sessions ls --room-id ROOM_ID --limit 20
+hyper sessions ls --room-id ROOM_ID --native
+hyper sessions ls --room-id ROOM_ID --native --agent-id AGENT_UUID --json
+hyper sessions SESSION_ID
+hyper sessions SESSION_ID -f --json
+hyper sessions ROOM_ID --session-id SESSION_ID --follow
+```
+
+`--room-id` lists projected conversations. Add `--native` to see each
+authorized agent's binding, including unbound slots. Combine Room and agent
+filters only in this view. Pages count conversations and keep each one's
+bindings together. Pass the returned `next_cursor` to `--cursor` with the
+same filters. Private targets are excluded from native listings.
+
+Use the projected session ID to read a transcript in chronological order.
+`-f` and `--follow` continue with live updates. Add `--json` for scripts.
+With just a Room ID, the CLI opens the only readable conversation or asks
+you to select one with `--session-id` when several are available.
+
+```bash
 hyper sessions ls 'Exact agent name'
 hyper session list --agent AGENT_UUID --json
 hyper sessions read SESSION_ID --tail
