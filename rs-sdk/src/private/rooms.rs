@@ -120,7 +120,9 @@ impl<'a> PrivateRooms<'a> {
 
     pub fn new(holder: &'a KeySetPrivate, audit: &'a Audit, saved: &'a PinnedView) -> Result<Self> {
         audit.resolve(holder, saved, None, None)?;
-        audit.room_device(&holder.public().sig_kid)?;
+        audit.room_device(&holder.public().sig_kid).map_err(|_| {
+            Error::Invalid("Private Room admission required: use an admitted CLI".into())
+        })?;
         Ok(Self {
             holder,
             audit,
@@ -146,8 +148,18 @@ impl<'a> PrivateRooms<'a> {
             )
             .await
             .map_err(|e| match e {
-                crate::HyperCliError::RoomStatus { status, .. } if status.is_client_error() => {
-                    Error::Invalid(format!("Private Room request refused ({status})"))
+                crate::HyperCliError::RoomStatus { status, detail } if status.is_client_error() => {
+                    let reason = match detail.as_str() {
+                        Some("private_room_rotation_required") => {
+                            "rotation required; rotate this session"
+                        }
+                        Some("private_room_stale_epoch") => "stale epoch; refresh room-list",
+                        Some("private_room_history_unavailable") => {
+                            "history unavailable for this epoch"
+                        }
+                        _ => "check Room admission and session access",
+                    };
+                    Error::Invalid(format!("Private Room request refused ({status}): {reason}"))
                 }
                 _ => invalid(),
             })
