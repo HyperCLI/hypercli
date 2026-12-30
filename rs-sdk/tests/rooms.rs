@@ -21,6 +21,42 @@ fn client(server: &room_peer::Server) -> HyperCliClient {
     .unwrap()
 }
 
+#[test]
+fn room_session_catalog_preserves_one_page_and_checks_parent() {
+    let server = room_peer::Server::new("test-key");
+    let api = client(&server);
+    let frame = json!({"op":"listRoomSessions","roomId":"r","query":{"cursor":"a","limit":1}});
+    let page = json!({"items":[{"id":"b","room_id":"r","title":null,"has_access":true,
+        "updated_at":"2026-01-01T00:00:00Z","token_limit":null,"agent_turn_limit":0,"future":42}],"next_cursor":"b"});
+    let request = server
+        .mock(frame)
+        .with_status(200)
+        .with_body(page.to_string())
+        .create();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rooms = api.rooms();
+    assert_eq!(
+        rt.block_on(rooms.room_session_catalog("r", Some("a"), Some(1)))
+            .unwrap(),
+        page
+    );
+    request.assert();
+    for row in [
+        json!({"id":"b","room_id":"other","has_access":false,"title":null}),
+        json!({"id":"b","room_id":"r","has_access":false,"token_limit":1}),
+    ] {
+        let request = server
+            .mock(json!({"op":"listRoomSessions","roomId":"r","query":{"limit":5}}))
+            .with_status(200)
+            .with_body(json!({"items":[row],"next_cursor":null}).to_string())
+            .create();
+        assert!(rt
+            .block_on(rooms.room_session_catalog("r", None, Some(5)))
+            .is_err());
+        request.assert();
+    }
+}
+
 const PARENT: &str = r#"{
     "id": "11111111-2222-3333-4444-555555555555",
     "title": null, "purpose": "ops", "style": "casual",

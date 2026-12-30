@@ -943,9 +943,48 @@ impl RoomsClient<'_> {
         room_id: &str,
         cursor: Option<&str>,
     ) -> Result<RoomPage<RoomChild>, HyperCliError> {
+        let (_, page) = self.room_session_page(room_id, cursor, None).await?;
+        Ok(page)
+    }
+
+    /// Read one child catalog page, preserving wire fields such as `updated_at`.
+    pub async fn room_session_catalog(
+        &self,
+        room_id: &str,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<Value, HyperCliError> {
+        let (payload, page) = self.room_session_page(room_id, cursor, limit).await?;
+        // The typed projection discards budgets for unjoined children. A raw
+        // catalog must never expose fields outside their public summary either.
+        for (index, child) in page.items.iter().enumerate() {
+            if child.has_access == Some(false)
+                && payload["items"][index].as_object().is_some_and(|row| {
+                    row.keys().any(|key| {
+                        !matches!(key.as_str(), "id" | "room_id" | "title" | "has_access")
+                    })
+                })
+            {
+                return Err(HyperCliError::InvalidResponse(
+                    "Invalid unjoined child summary".into(),
+                ));
+            }
+        }
+        Ok(payload)
+    }
+
+    async fn room_session_page(
+        &self,
+        room_id: &str,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<(Value, RoomPage<RoomChild>), HyperCliError> {
         let mut args = json!({"roomId":room_id});
         if let Some(cursor) = cursor {
             args["query"] = json!({"cursor":cursor});
+        }
+        if let Some(limit) = limit {
+            args["query"]["limit"] = json!(limit);
         }
         let payload: Value = self.command("listRoomSessions", args).await?;
         let invalid = || HyperCliError::InvalidResponse("Invalid room session page".into());
@@ -962,7 +1001,7 @@ impl RoomsClient<'_> {
             .iter()
             .map(|record| Self::child(record.as_object().ok_or_else(invalid)?, room_id))
             .collect::<Result<_, _>>()?;
-        Ok(RoomPage { items, next_cursor })
+        Ok((payload, RoomPage { items, next_cursor }))
     }
 
     /// Create one more child session in an existing room.
