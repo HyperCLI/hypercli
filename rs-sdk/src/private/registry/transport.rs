@@ -66,7 +66,12 @@ impl Registry {
         }
     }
 
-    fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+    pub(in crate::private) fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value> {
         Self::decode(self.request(method, path, body)?)
     }
 

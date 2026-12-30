@@ -9,6 +9,7 @@ pub mod aad;
 pub mod attachment;
 pub mod b64;
 pub mod bag;
+pub mod children;
 pub mod custody;
 pub mod error;
 pub mod goal;
