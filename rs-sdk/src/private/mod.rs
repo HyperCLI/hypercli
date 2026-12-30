@@ -22,6 +22,7 @@ pub mod ops;
 pub mod receiver;
 pub mod record;
 pub mod registry;
+pub mod rooms;
 pub mod sas;
 pub mod sender;
 pub mod session;

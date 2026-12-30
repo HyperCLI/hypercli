@@ -131,7 +131,8 @@ impl RoomCommands {
                     });
                 }
                 let expected = match op {
-                    "createRoom" | "createRoomSession" | "createRoomMessage" => 201,
+                    "createRoom" | "createRoomSession" | "createRoomMessage"
+                    | "createPrivateRoom" => 201,
                     _ => 200,
                 };
                 if status.as_u16() != expected {

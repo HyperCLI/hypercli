@@ -43,12 +43,27 @@ Check which `hyper` you are running before minting keys.
 | `authorize --file SIGNED_PAIRING_JSON --yes` | Record a signed pairing for one registration. |
 | `register [--key-file FILE] [--label TEXT] [--pairing-id UUID]` | Register this device's public keys with proof of possession. |
 | `agent-recipients --session UUID` | Inspect live agent key sets for this session without granting access. |
+| `room-agents AGENT_UUID ...` | Review agent keys for a new private Room. |
+| `room-create --agent-recipient AGENT_UUID:WRAP_KID ... [--recipient CLI_KEY_SET_UUID] --yes` | Create the Room and verify the shared and per-agent keybags. Use `--dry-run` to preview. |
+| `room-list` | List private Room sessions addressed to this CLI. |
+| `room-fetch --room UUID --session UUID --epoch N` | Fetch and verify this CLI's wrap in memory. |
 | `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
 | `admit --session UUID --key-set KEY_SET_UUID [--key-file FILE] --yes` | Wrap the current session key for one registered device. |
 | `heal --session UUID [--key-file FILE]` | Ask a current holder to restore this device's access. |
 | `revoke --key-set UUID --yes` | Revoke a device across the account. |
 | `rotate --session UUID --recipient KEY_SET_UUID [--recipient KEY_SET_UUID ...] [--key-file FILE] --yes` | Create the next session key for the listed recipients. |
 | `open --bag JSON --session HEX [--key-file FILE]` | Open this device's copy of the key in a supplied bag. |
+
+## Private Room setup
+
+Select 1–16 individually hosted private agents on your account. Repeat
+`--agent-recipient` for each approved key. Each agent receives access to the
+shared session and its own internal session. By default only the creating CLI
+receives all sessions. **Each additional `--recipient` grants a paired CLI
+access to every session, including all agent histories.** If the connection
+breaks during creation, check `room-list` before creating another Room.
+This release supports key setup and verification only. Messaging and native
+child history are unavailable for private Rooms.
 
 ## Register the first CLI
 
