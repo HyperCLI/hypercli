@@ -109,6 +109,8 @@ impl ChildHistory {
         let mut rows = Vec::new();
         let mut fingerprints = BTreeMap::new();
         let mut before = None;
+        let mut upper_epoch = current;
+        let previous_max = self.previous.keys().next_back().copied().unwrap_or(0);
         let mut positions = HashSet::new();
         let mut nonces = HashSet::new();
         let mut bytes = 0usize;
@@ -134,10 +136,20 @@ impl ChildHistory {
                     .as_u64()
                     .filter(|e| *e > 0 && *e <= current as u64)
                     .ok_or_else(invalid)? as u32;
-                if before.is_some_and(|upper| seq >= upper) {
+                if before.is_some_and(|upper| seq >= upper) || epoch > upper_epoch {
+                    return Err(Error::Replay);
+                }
+                // Filtered sequences can be sparse, but a completed read fixes
+                // every position through its maximum, including absent rows.
+                if seq <= previous_max {
+                    if !self.previous.contains_key(&seq) {
+                        return Err(Error::Replay);
+                    }
+                } else if epoch < self.epoch {
                     return Err(Error::Replay);
                 }
                 before = Some(seq);
+                upper_epoch = epoch;
                 let encoded = serde_json::to_vec(item)?;
                 bytes += encoded.len();
                 if bytes > 64 * 1024 * 1024 || rows.len() >= 65536 {
@@ -273,8 +285,11 @@ impl PendingChildren<'_> {
             )?;
             let content = &opened["content"];
             validate(content, &frame)?;
-            // Verify every record, even those superseded in the roster.
-            if self.view.selected.is_none() && !roster.insert(child_id(&content["childId"])?) {
+            // A newer anonymous gap could supersede any older roster entry.
+            // Still verify all rows and retain selected history across gaps.
+            if self.view.selected.is_none()
+                && (!unavailable.is_empty() || !roster.insert(child_id(&content["childId"])?))
+            {
                 continue;
             }
             opened["seq"] = json!(row.seq);
