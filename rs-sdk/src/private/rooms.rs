@@ -164,21 +164,7 @@ impl<'a> PrivateRooms<'a> {
                 "Expected 1–16 distinct hosted agents".into(),
             ));
         }
-        let pins = self.audit.resolve(self.holder, self.saved, None, None)?;
-        let mut targets = vec![self.holder.public()];
-        for id in devices {
-            let row = self
-                .audit
-                .key_sets
-                .iter()
-                .find(|r| r.key_set_id == *id)
-                .ok_or(Error::RefusedKeySet)?;
-            self.audit.room_device(&row.public.sig_kid)?;
-            if !pins.accepts(&row.public.sig_kid) {
-                return Err(Error::RefusedKeySet);
-            }
-            targets.push(row.public.clone());
-        }
+        let targets = self.targets(devices)?;
         let prepare = |selected: &[(Uuid, &str)]| {
             let id = Uuid::new_v4();
             Keybag::parse(
@@ -232,6 +218,70 @@ impl<'a> PrivateRooms<'a> {
             });
         }
         Ok(sessions)
+    }
+
+    fn targets(&self, devices: &[Uuid]) -> Result<Vec<super::keys::KeySetPublic>> {
+        let pins = self.audit.resolve(self.holder, self.saved, None, None)?;
+        let mut targets = vec![self.holder.public()];
+        for id in devices {
+            let row = self
+                .audit
+                .key_sets
+                .iter()
+                .find(|r| r.key_set_id == *id)
+                .ok_or(Error::RefusedKeySet)?;
+            self.audit.room_device(&row.public.sig_kid)?;
+            if !pins.accepts(&row.public.sig_kid) {
+                return Err(Error::RefusedKeySet);
+            }
+            targets.push(row.public.clone());
+        }
+        Ok(targets)
+    }
+
+    /// Rotate exactly one session, retaining only explicitly selected recipients and this holder.
+    pub async fn rotate(
+        &self,
+        rooms: &RoomsClient<'_>,
+        room: Uuid,
+        session: Uuid,
+        epoch: u32,
+        agents: &[(Uuid, &str)],
+        devices: &[Uuid],
+    ) -> Result<Value> {
+        if epoch == 0 || epoch >= i32::MAX as u32 || !(1..=16).contains(&agents.len()) {
+            return Err(Error::Fenced);
+        }
+        let targets = self.targets(devices)?;
+        let mut payload = json!({"room":room,"session":session,"epoch":epoch});
+        let bag = Keybag::parse(
+            session,
+            &self
+                .call(rooms, "preparePrivateRoomRotation", payload.clone())
+                .await?,
+        )?;
+        if bag.epoch() != epoch || bag.stanzas().len() != 1 {
+            return Err(invalid());
+        }
+        let write = bag.prepare_with_agents(
+            self.holder,
+            self.saved,
+            self.audit,
+            Change::Rotate,
+            &targets,
+            agents,
+            0,
+        )?;
+        payload["bag"] = write.body();
+        let receipt = self
+            .call(rooms, "rotatePrivateRoomSession", payload)
+            .await?;
+        confirm(&write, &receipt)?;
+        let key = self.fetch(rooms, room, session, epoch + 1).await?;
+        if receipt["enc_pk"] != b64::encode(&key.pk()) {
+            return Err(invalid());
+        }
+        Ok(json!({"room":room,"session":session,"epoch":epoch+1,"verified":true}))
     }
 }
 

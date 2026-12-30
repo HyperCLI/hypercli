@@ -47,6 +47,7 @@ Check which `hyper` you are running before minting keys.
 | `room-create --agent-recipient AGENT_UUID:WRAP_KID ... [--recipient CLI_KEY_SET_UUID] --yes` | Create the Room and verify the shared and per-agent keybags. Use `--dry-run` to preview. |
 | `room-list` | List private Room sessions addressed to this CLI. |
 | `room-fetch --room UUID --session UUID --epoch N` | Fetch and verify this CLI's wrap in memory. |
+| `room-rotate --room UUID --session UUID --epoch N --agent-recipient AGENT_UUID:WRAP_KID ... [--recipient CLI_KEY_SET_UUID] --yes` | Rotate one session from its current epoch N. Use `--dry-run` to review recipients. |
 | `room-post --room UUID --session UUID --epoch N --text TEXT` | Store an encrypted shared message. |
 | `room-history --room UUID --session UUID --epoch N [--after SEQ]` | Fetch and verify shared posts locally. |
 | `wrap-first --session UUID [--key-file FILE] --yes` | Create the first key bag for this device and all live pinned members by default. See recipient options below. |
@@ -70,6 +71,11 @@ receives all sessions. **Each additional `--recipient` grants a paired CLI
 access to every session, including all agent histories.** If the connection
 breaks during creation, check `room-list` before creating another Room.
 Use the shared session and current epoch from `room-list` for posts and history.
+After revocation, rotate each session marked `rotation_required`. Approve all
+agents for the shared session and only the named agent for its internal
+session. This CLI retains access. Explicitly repeat `--recipient` for
+each additional paired CLI that should receive the new epoch. If a
+rotation is interrupted, check `room-list` before trying again.
 `--text` can appear in local process listings and shell history. A stored
 receipt confirms publication only. Native agent turns and child history
 are unavailable for private Rooms.
