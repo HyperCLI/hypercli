@@ -82,19 +82,6 @@
             "context": 1048576,
             "output": 65536
           }
-        },
-        "decision": {
-          "name": "decision",
-          "modelID": "hyper-acp/decision",
-          "capabilities": {
-            "tools": false,
-            "input": ["text"],
-            "output": ["text"]
-          },
-          "limit": {
-            "context": 131072,
-            "output": 8192
-          }
         }
       }
     }

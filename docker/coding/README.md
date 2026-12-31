@@ -171,10 +171,12 @@ The OpenCode image installs the pinned V2 `@opencode/cli` npm package. Its ACP
 initialize response advertises standard terminal authentication when the client
 supports it. Existing supported V1 configuration remains compatible.
 
-The image-owned native V2 OpenCode config seed exposes only `default` and
+The OpenCode V2 seed's `hypercli` provider exposes only `default` and
 `coding`. Their `modelID` values select the bare `default` and `coding`
 aliases through OpenAI Chat Completions — the container default wire — using
-the `@opencode/ai/providers/openai/chat` package (the chat-completions API); no Anthropic provider is seeded.
+the `@opencode/ai/providers/openai/chat` package. The separate `hyper-acp`
+loopback provider uses Anthropic Messages for `coding` and `default`.
+Structured evaluations use `/v1/systemone` directly and stay out of the chat picker.
 `default` targets GLM Flash with a 1,048,576-token context, while `coding`
 carries a 262,144-token context. This follows the gateway's
 `model_group_aliases` and serving `context_length`/`--max-model-len` in the

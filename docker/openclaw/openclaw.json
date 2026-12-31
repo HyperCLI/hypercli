@@ -48,15 +48,6 @@
             ],
             "contextWindow": 1048576,
             "maxTokens": 65536
-          },
-          {
-            "id": "decision",
-            "name": "decision",
-            "input": [
-              "text"
-            ],
-            "contextWindow": 131072,
-            "maxTokens": 8192
           }
         ]
       }

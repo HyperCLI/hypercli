@@ -36,13 +36,14 @@ hyper jobs create \
   --gpu l40s \
   --count 1 \
   --runtime 1800 \
-  --name d3-mini \
+  --name decision \
   --image vllm/vllm-openai:v0.34.0 \
   --port lb=8000 \
   --env "VLLM_API_KEY=${VLLM_API_KEY:?}" \
   --env "PYTORCH_ALLOC_CONF=expandable_segments:True" \
   -- vllm serve vllm-sr/d3-mini \
     --revision 566da0ea398e27184472add700499245ed09af35 \
+    --served-model-name decision \
     --enforce-eager --max-model-len 65536 --max-num-seqs 64 \
     --host 0.0.0.0 --port 8000
 ```
@@ -69,7 +70,7 @@ curl "https://${JOB_HOST}/v1/systemone" \
   -H "Authorization: Bearer ${VLLM_API_KEY}" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "vllm-sr/d3-mini",
+    "model": "decision",
     "state": "Two tests are still running.",
     "questions": {
       "release": {

@@ -39,10 +39,10 @@ Aliases such as `kimi-k3-anthropic`, `default`, and `coding-anthropic` still res
 A hosted ACP runtime (OpenCode, OpenClaw, Hermes) also runs a loopback
 inference listener shipped in the runtime image, serving the three hardcoded
 model names `hyper-acp/coding`, `hyper-acp/default`, and
-`hyper-acp/decision`. The seeded runtime configurations register them as a
-real provider at `http://127.0.0.1:18522` over the same routes as the
-platform gateway — `/v1/chat/completions`, `/v1/messages`, and
-`/v1/systemone` — and the listener retargets each name to the hosted
+`hyper-acp/decision`. OpenCode and OpenClaw seed only the first two as chat
+choices. For structured evaluations, send `hyper-acp/decision` to
+`http://127.0.0.1:18522/v1/systemone`. The listener also handles
+`/v1/chat/completions` and `/v1/messages`. It retargets each name to the hosted
 runtime's configured inference lane (`HYPER_INFERENCE_BASE`, which falls
 back to `HYPER_API_BASE`). Requests may take arbitrarily long: the
 listener applies no timeout of its own, streams responses through, and
@@ -55,8 +55,9 @@ inference-target API to list, set, and remove them while the agent is stopped.
 
 ## Decision model
 
-HyperCLI uses **`decision`** as the public model name for structured decisions.
-It routes to [d3-mini](https://huggingface.co/vllm-sr/d3-mini) and powers
+Use **`decision`** for structured evaluations and `models:decision` for a
+model-specific grant. The [d3-mini](https://huggingface.co/vllm-sr/d3-mini)
+checkpoint powers
 the hosted MCP tool [`decide`](/mcp-server/index#available-tools). Use it when
 you want a label and probabilities rather than a chat response. It can choose
 from text or image evidence; choosing an action does not execute it.

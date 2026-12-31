@@ -215,22 +215,22 @@ surface — served by the hosted `-anthropic` rows — and are the required wire
 for Messages-only clients; no chat-wire client references an `-anthropic`
 name.
 
-OpenCode boots with `hypercli/default`. Its native V2 seed exposes only
+OpenCode boots with `hypercli/default`. Its seeded `hypercli` provider exposes only
 `default` and `coding`; their `modelID` values select the bare `default` and
-`coding` aliases, so both use OpenAI Chat Completions. The gateway retains its
-explicit protocol and compatibility aliases for other clients, but OpenCode
-does not seed an Anthropic provider or duplicate those rows in its selector.
+`coding` aliases, so both use OpenAI Chat Completions. The separate
+`hyper-acp` provider uses Anthropic Messages in OpenCode.
 
 The OpenCode, OpenClaw, and Hermes seeds additionally register the loopback
 `hyper-acp` provider surface: real provider entries pointing explicitly at
 the in-pod hyper-acp loopback inference listener (`http://127.0.0.1:18522`,
-`HYPER_ACP_INFERENCE_PORT` default) with the three hardcoded model names
-`hyper-acp/coding`, `hyper-acp/default`, and `hyper-acp/decision`. The
+`HYPER_ACP_INFERENCE_PORT` default). OpenCode and OpenClaw seed only
+`hyper-acp/coding` and `hyper-acp/default` as loopback chat choices.
+The listener also serves `hyper-acp/decision` for structured evaluations. The
 listener proxies `/v1/chat/completions`, `/v1/messages`, and `/v1/systemone`
 to `HYPER_INFERENCE_BASE` (defaulting to `HYPER_API_BASE`), rewriting each
 slot to its platform alias for that wire (`coding-anthropic` /
 `default-anthropic` on `/v1/messages`, the bare name on
-`/v1/chat/completions`; `decision`, or `d3-mini` on the dev gateways), and
+`/v1/chat/completions`; `decision` on `/v1/systemone` in dev and production), and
 streams responses through without any proxy-side timeout. The listener asks
 for no inbound credential — it is reachable only inside the pod — and puts
 the lane's configured key, else the runtime key, on the upstream request.
