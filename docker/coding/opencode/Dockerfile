@@ -23,6 +23,7 @@ LABEL org.opencontainers.image.title="HyperCLI OpenCode Agent" \
 
 ENV HYPER_ACP_AGENT_COMMAND=/opt/hypercli/bin/opencode \
     HYPER_ACP_AGENT_ARGS=acp \
+    OPENCODE_DISABLE_FREE_MODELS=1 \
     BUZZ_MODEL_PREFIX=hypercli/
 
 USER node

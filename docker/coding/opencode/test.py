@@ -56,7 +56,8 @@ native_choices = [
     for choice in entry.get("options", [entry])
     if choice["value"].startswith("hypercli/")
 ]
-assert set(native_choices) == {"hypercli/default", "hypercli/coding"}
+assert {"hypercli/default", "hypercli/coding"} <= set(native_choices)
+assert "hypercli/decision" not in native_choices
 # The additive hyper-acp loopback provider: only the two chat models
 # ride the in-pod listener (default port 18522), never the product gateway
 # directly, and the boot default stays on the hypercli contract.
@@ -84,14 +85,24 @@ baked = json.loads(Path('/opt/hypercli/share/runtime/opencode.json').read_text()
 seeded = json.loads((Path(os.environ['OPENCODE_CONFIG_DIR']) / 'opencode.json').read_text())
 assert seeded == baked
 assert seeded['model'] == 'hypercli/default'
+assert seeded['permissions'] == []
+assert os.environ['OPENCODE_DISABLE_FREE_MODELS'] == '1'
+assert seeded['providers']['user'] == {
+    'name': 'User',
+    'package': '@opencode/ai/providers/openai-compatible',
+    'settings': {'baseURL': 'http://127.0.0.1:18522/v1'},
+    'discovery': {'format': 'openai'},
+}
 provider = seeded['providers']['hypercli']
+assert provider['discovery'] == {'format': 'openai'}
 assert provider['package'] == '@opencode/ai/providers/openai/chat'
 models = provider['models']
 expected = {
     'default': (1048576, 'default'),
     'coding': (262144, 'coding'),
 }
-assert set(models) == set(expected)
+assert {k for k, v in models.items() if v.get('disabled') is not True} == set(expected)
+assert models['decision']['disabled'] is True
 for alias, (context, upstream) in expected.items():
     assert models[alias]['modelID'] == upstream, alias
     assert models[alias]['limit'] == {'context': context, 'output': 65536}, alias

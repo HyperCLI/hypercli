@@ -171,9 +171,11 @@ The OpenCode image installs the pinned V2 `@opencode/cli` npm package. Its ACP
 initialize response advertises standard terminal authentication when the client
 supports it. Existing supported V1 configuration remains compatible.
 
-The OpenCode V2 seed's `hypercli` provider exposes only `default` and
-`coding`. Their `modelID` values select the bare `default` and `coding`
-aliases through OpenAI Chat Completions — the container default wire — using
+The OpenCode V2 seed enables OpenAI discovery on `hypercli`, with explicit
+`default` and `coding` entries and selected non-chat models disabled. The
+boot model is `hypercli/default`. The image disables free models and the seed
+has an empty `permissions` array. The two explicit chat entries select the
+bare `default` and `coding` aliases through OpenAI Chat Completions using
 the `@opencode/ai/providers/openai/chat` package. The separate `hyper-acp`
 loopback provider uses Anthropic Messages for `coding` and `default`.
 Structured evaluations use `/v1/systemone` directly and stay out of the chat picker.
@@ -184,6 +186,11 @@ private mono's `pulumi/pulumi-agents-k8s/gpus.yaml`. The seed retains a
 65,536-token output budget. Update the seed and image contract test together
 when routing limits change. These defaults apply to newly seeded configuration;
 persisted user-managed configuration is not migrated.
+
+The `user` provider discovers aliases at `http://127.0.0.1:18522/v1/models`
+and sends the bare alias to Chat Completions. Hyper-ACP reads the optional
+`HYPER_INFERENCE_TARGETS` launch secret, a JSON object mapping each alias
+to `base_url`, `model` and `api_key`. No target credentials enter the seed.
 
 Buzz provider launches use:
 

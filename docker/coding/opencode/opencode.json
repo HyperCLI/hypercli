@@ -4,6 +4,7 @@
     "hypercli": {
       "package": "@opencode/ai/providers/openai/chat",
       "name": "HyperCLI",
+      "discovery": { "format": "openai" },
       "settings": {
         "baseURL": "{env:HYPER_INFERENCE_BASE}/v1",
         "apiKey": "{env:HYPER_RUNTIME_API_KEY}"
@@ -46,8 +47,24 @@
             "context": 262144,
             "output": 65536
           }
-        }
+        },
+        "decision": { "disabled": true },
+        "d3": { "disabled": true },
+        "d3-mini": { "disabled": true },
+        "vela3": { "disabled": true },
+        "vela3-mini": { "disabled": true },
+        "vllm-sr/d3-mini": { "disabled": true },
+        "qwen3-embedding-4b": { "disabled": true },
+        "coding-anthropic": { "disabled": true },
+        "default-anthropic": { "disabled": true },
+        "glm53-flash-anthropic": { "disabled": true }
       }
+    },
+    "user": {
+      "name": "User",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:18522/v1" },
+      "discovery": { "format": "openai" }
     },
     "hyper-acp": {
       "package": "@opencode/ai/providers/anthropic",
@@ -87,8 +104,5 @@
     }
   },
   "model": "hypercli/default",
-  "permissions": [
-    { "action": "skill", "resource": "*", "effect": "allow" },
-    { "action": "webfetch", "resource": "*", "effect": "allow" }
-  ]
+  "permissions": []
 }
