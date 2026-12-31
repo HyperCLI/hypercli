@@ -44,7 +44,9 @@ native = assert_models(
     image,
     agent_command="/opt/hypercli/bin/opencode",
     agent_args="acp",
+    env={"TEST_OPENCODE_DISCOVERY": "1"},
 )
+assert native["selectedModel"] == "user/my-coding"
 model_control = next(
     option for option in native["session"]["configOptions"]
     if option.get("category") == "model"
