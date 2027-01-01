@@ -1375,21 +1375,37 @@ describe('Agents SDK', () => {
     expect(deleteRequest).toHaveBeenCalledWith('/deployments/agent-123/secrets/KEY');
   });
 
-  it('changes one exact inference alias without tracing, replay or launch mutations', async () => {
-    const get = vi.fn().mockResolvedValue({ version: 'v', models: [] });
-    const patch = vi.fn().mockResolvedValue({ delivery: 'unconfirmed' });
-    const deployments = new Deployments(
-      { get, patch } as unknown as HTTPClient, 'fixture', 'https://api.test.hypercli.com/agents',
-    );
-    const path = '/deployments/agent-123/inference-models';
-    const { version } = await deployments.inferenceModels('agent-123');
-    expect(get).toHaveBeenCalledWith(path);
-    for (const target of [{ provider_id: 'p', model: 'coding', base_url: 'https://example.test', api_key: 'fixture' }, null]) {
-      await expect(deployments.updateInferenceModel('agent-123', version, 'Case/Chat', target))
-        .resolves.toEqual({ delivery: 'unconfirmed' });
-      expect(patch).toHaveBeenLastCalledWith(path, { version, alias: 'Case/Chat', target },
-        { singleTransmission: true, trace: false });
+  it('sends inference snapshots once on the owner socket and rejects lost receipts', async () => {
+    const sent: any[] = [];
+    class Socket {
+      onopen!: () => void;
+      onmessage!: (event: {data: string}) => void;
+      onclose!: () => void;
+      constructor(url: string) {
+        expect(new URL(url).pathname).toBe('/ws');
+        expect(new URL(url).searchParams.get('inference')).toBe('1');
+        queueMicrotask(() => this.onopen());
+      }
+      close() {}
+      send(data: string) {
+        const frame = JSON.parse(data);
+        sent.push(frame);
+        if (sent.length === 3) return this.onclose();
+        const result = frame.type === 'inferenceTargetsList' ? { models: [] } : { applied: true };
+        this.onmessage({ data: JSON.stringify({ type: frame.type + 'Result', requestId: frame.requestId,
+          version: 'v', ...result }) });
+      }
     }
+    vi.stubGlobal('WebSocket', Socket);
+    try {
+      const deployments = new Deployments({} as HTTPClient, 'fixture', 'https://api.test.hypercli.com/agents');
+      const { version } = await deployments.inferenceModels('agent-123');
+      const targets = { a: { keep: true as const }, b: { model: 'm', base_url: 'https://example.test', api_key: 'fixture' } };
+      await deployments.updateInferenceModels('agent-123', version, targets);
+      expect(sent[1]).toEqual({ type: 'inferenceTargets', version, targets, requestId: expect.any(String) });
+      await expect(deployments.updateInferenceModels('agent-123', version, {})).rejects.toThrow(/unknown/i);
+      expect(sent).toHaveLength(3);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('keeps create, start, stop, archive, and restore as distinct lifecycle commands', async () => {

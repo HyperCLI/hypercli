@@ -200,7 +200,11 @@ pub(crate) fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
     read_bounded_if_present(path, usize::MAX)
 }
 
-pub(crate) fn read_bounded_if_present(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
+/// Read a private file through its validated handle, or return `None` if absent.
+///
+/// # Errors
+/// Refuses unsafe paths, unreadable files and contents larger than `limit`.
+pub fn read_bounded_if_present(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
     let (parent, name) = parts(path)?;
     let Some(dir) = optional(Directory::open(parent, false))? else {
         return Ok(None);
@@ -253,8 +257,12 @@ pub(crate) fn sender_lock(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// Flush a private directory after atomic publication.
+///
+/// # Errors
+/// Refuses an unsafe directory or a failed sync.
 #[cfg(unix)]
-pub(crate) fn sync_directory(path: &Path) -> Result<()> {
+pub fn sync_directory(path: &Path) -> Result<()> {
     Directory::open(path, false)
         .and_then(|dir| dir.sync())
         .map_err(|_| Error::Custody("sender directory sync failed".into()))

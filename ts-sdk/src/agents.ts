@@ -5240,24 +5240,74 @@ export class Deployments {
     );
   }
 
-  /** Owner-visible assignment metadata; provider keys never round-trip. */
-  async inferenceModels(agentIdOrName: string) {
-    const agentId = await this.resolveAgentId(agentIdOrName);
-    return this.agentHttp.get<{
-      version: string;
-      models: { alias: string; model: string; base_url: string; provider_id?: string | null }[];
-    }>(`${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-models`);
+  /** One authenticated product command. Never attach an ACP client or replay a write. */
+  private inferenceCommand<T>(agentId: string, command: {type: string; version?: string; targets?: object},
+    decode: (frame: Record<string, unknown>) => T): Promise<T> {
+    const url = new URL(defaultHyperAcpWsUrl(this.apiBase));
+    if (url.protocol !== 'wss:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      return Promise.reject(new Error('Inference requires secure transport'));
+    }
+    url.searchParams.set('agent_id', agentId);
+    url.searchParams.set('inference', '1');
+    url.searchParams.set('token', this.apiKey);
+    const requestId = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      let ws: WebSocket;
+      try { ws = new (preferredWebSocket())(url.toString()); }
+      catch { reject(new Error('Inference unavailable')); return; }
+      let sent = false;
+      let done = false;
+      const finish = (result?: T, reason?: string) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (result !== undefined) resolve(result);
+        else reject(new Error(reason ?? (sent && command.targets ? 'Inference outcome unknown' : 'Inference unavailable')));
+        ws.close();
+      };
+      const timer = setTimeout(() => finish(), 12000);
+      ws.onerror = ws.onclose = () => finish();
+      ws.onopen = () => {
+        if (done || sent) return;
+        sent = true;
+        try { ws.send(JSON.stringify({ ...command, requestId })); } catch { finish(); }
+      };
+      ws.onmessage = event => {
+        try {
+          const frame = JSON.parse(event.data);
+          if (!sent || frame.requestId !== requestId || frame.type !== command.type + 'Result') return finish();
+          if (frame.error === 'conflict') return finish(undefined, 'Inference version conflict');
+          if (frame.error === 'unavailable' || frame.error === 'invalid' || frame.error === 'storage') {
+            return finish(undefined, 'Inference unavailable');
+          }
+          if (!ownKeysEqual(frame, ['type', 'requestId', 'version', command.targets ? 'applied' : 'models'])
+            || typeof frame.version !== 'string' || !frame.version) return finish();
+          finish(decode(frame));
+        } catch { finish(); }
+      };
+    });
   }
 
-  async updateInferenceModel(
-    agentIdOrName: string, version: string, alias: string,
-    target: { provider_id: string; base_url: string; model: string; api_key: string } | null,
-  ) {
-    const agentId = await this.resolveAgentId(agentIdOrName);
-    return this.agentHttp.patch<{ delivery: 'stored' | 'applied' | 'unconfirmed' }>(
-      `${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-models`,
-      { version, alias, target }, { singleTransmission: true, trace: false },
-    );
+  inferenceModels(agentId: string) {
+    return this.inferenceCommand(agentId, { type: 'inferenceTargetsList' }, frame => {
+      if (!Array.isArray(frame.models)) throw new Error();
+      const models = frame.models.map(({ alias, model, base_url, provider_id }) => {
+        if (![alias, model, base_url].every(v => typeof v === 'string' && v)
+          || (provider_id !== undefined && typeof provider_id !== 'string')) throw new Error();
+        return { alias, model, base_url, provider_id } as {
+          alias: string; model: string; base_url: string; provider_id?: string;
+        };
+      });
+      return { version: frame.version as string, models };
+    });
+  }
+
+  updateInferenceModels(agentId: string, version: string, targets: Record<string,
+    { keep: true } | { provider_id?: string; base_url: string; model: string; api_key: string }>) {
+    return this.inferenceCommand(agentId, { type: 'inferenceTargets', version, targets }, frame => {
+      if (frame.applied !== true) throw new Error();
+      return { applied: true as const, version: frame.version as string };
+    });
   }
 
   async secretNames(

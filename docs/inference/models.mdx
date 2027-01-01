@@ -39,8 +39,9 @@ Aliases such as `kimi-k3-anthropic`, `default`, and `coding-anthropic` still res
 Save a provider in **Settings → Inference**, then enable, refresh or disable
 individual aliases in the agent’s **Models** settings. Refresh copies the
 latest saved credential. Deleting a provider leaves existing assignments
-in place; disable those on each agent. An unconfirmed update may leave
-previous routes active until the runtime receives the saved assignments.
+in place; disable those on each agent or clear all assignments. The agent
+must be running and connected. Hyper-ACP saves the assignments in its private
+per-agent file. If confirmation is lost, reload the list before editing again.
 
 OpenCode discovers the assigned aliases through `http://127.0.0.1:18522/v1/models`.
 Choose `user/Case/Chat` in the current chat after native discovery refreshes

@@ -187,10 +187,10 @@ when routing limits change. These defaults apply to newly seeded configuration;
 persisted user-managed configuration is not migrated.
 
 The `user` provider discovers aliases at `http://127.0.0.1:18522/v1/models`
-and sends the bare alias to Chat Completions. Hyper-ACP reads the optional
-`HYPER_INFERENCE_TARGETS` launch secret, a JSON object mapping each alias
-to `base_url`, `model`, `api_key` and optional `provider_id`. Live assignments
-replace this map without restarting the agent. No target credentials enter the seed.
+and sends the bare alias to Chat Completions. Hyper-ACP restores its private
+per-agent file and accepts owner assignments over the authenticated product
+socket. Changes apply without restarting the agent. No target credentials
+enter the seed or launch environment.
 
 Buzz provider launches use:
 
