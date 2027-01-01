@@ -19,6 +19,8 @@ from testlib import (  # noqa: E402
 
 
 image = require_image_argument()
+run(image, ["python3", "/tmp/conversation-check/check_conversation.py"],
+    mounts=[(Path(__file__).resolve().parent, "/tmp/conversation-check")])
 assert_common_contract(
     image,
     runtime="opencode",

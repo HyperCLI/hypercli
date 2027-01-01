@@ -8,6 +8,7 @@ ARG HYPER_RUNTIME_HOME=/home/node/.config/opencode
 ENV HYPER_RUNTIME_HOME=${HYPER_RUNTIME_HOME}
 
 USER root
+COPY opencode/conversation.mjs /opt/hypercli/share/runtime/conversation/index.js
 COPY --chown=node:node opencode/opencode.json /opt/hypercli/share/runtime/opencode.json
 COPY --chmod=0755 opencode/entrypoint.sh /opt/hypercli/bin/opencode-entrypoint
 RUN export HOME=/root && \

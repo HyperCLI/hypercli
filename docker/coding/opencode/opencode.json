@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/opt/hypercli/share/runtime/conversation"],
   "providers": {
     "hypercli": {
       "package": "@opencode/ai/providers/openai/chat",
