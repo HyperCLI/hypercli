@@ -295,6 +295,28 @@ export interface HyperAgentAgentUsage {
  * each section degrades to null on failure so a key missing a scope family
  * never blanks the whole panel.
  */
+export interface ConversationMetrics {
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  settled_usd: string;
+  posted_units: number;
+  included?: number;
+  pending?: number;
+  unknown_cost?: number;
+  unknown_tokens?: number;
+  unsuccessful?: number;
+}
+
+export interface ConversationUsage {
+  account: ConversationMetrics;
+  total: ConversationMetrics;
+  sessions: Record<string, ConversationMetrics>;
+  coverage: string;
+  as_of: string;
+}
+
 export interface HyperAgentUsageReport {
   days: number;
   history: HyperAgentUsageHistoryEntry[] | null;
@@ -1376,6 +1398,10 @@ export class HyperAgent {
 
   async agentUsage(days: number = 1): Promise<HyperAgentAgentUsage> {
     return hyperAgentAgentUsageFromDict(await this.controlGet('/usage/agents', { days }));
+  }
+
+  async sessionUsage(start: string, end: string): Promise<ConversationUsage> {
+    return this.controlGet('/usage/sessions', { start, end });
   }
 
   async usageReport(days: number = 7): Promise<HyperAgentUsageReport> {
