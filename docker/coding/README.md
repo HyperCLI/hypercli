@@ -569,11 +569,11 @@ additions to hosted OpenCode sessions; OpenClaw's bridge refuses session
 MCP, and the Buzz and chat legs run MCP-less. For a hosted OpenCode
 session the composed list carries the local
 `hypercli-agents` entry, the product `hypercli` entry (canonical product base plus
-`/mcp`, nonblank launch `HYPER_API_KEY` or runtime fallback) and `hypercli-docs` (static), plus the user's saved
-servers from the `HYPER_ADDITIONAL_MCP_SERVERS` launch env. Clients send
+`/mcp`, nonblank launch `HYPER_API_KEY` or runtime fallback) and `hypercli-docs` (static).
+External tools are assigned on the running host through the owner WebSocket
+and advertised by `hypercli-agents`. Clients send
 `mcpServers: []`; a caller-supplied entry with the same name shadows the host
-entry. Images do not seed product/docs MCP defaults; there is no private MCP
-registry. SDKs retain successful setup for resume; a fresh client re-sends no
+entry. Images do not seed product/docs MCP defaults. SDKs retain successful setup for resume; a fresh client re-sends no
 list and hyper-acp re-hydrates from the same launch env. The hosted
 Buzz connector submits an empty MCP server list and publishes completed
 assistant text locally.

@@ -42,20 +42,6 @@ from hypercli.agents import (
     is_agent_transitional_state,
 )
 from hypercli.http import APIError, HTTPClient
-from hypercli.mcp import build_additional_mcp_env
-
-
-def test_mcp_launch_selections_use_existing_create_environment():
-    stdio = {"name": "stdio", "command": "/bin/tool", "args": ["a:b"], "env": []}
-    remote = {"name": "http", "type": "http", "url": "https://example.test/mcp", "headers": [{"name": "Authorization", "value": "Bearer explicit"}]}
-    env = build_additional_mcp_env([stdio], [remote])
-    deployments = Deployments(MagicMock())
-    with patch.object(deployments, "_post", return_value={"id": "agent", "state": "CREATING"}) as post:
-        deployments.create(env=env)
-    body = post.call_args.kwargs["json"]
-    assert json.loads(body["env"]["HYPER_ADDITIONAL_MCP_SERVERS"]) == [stdio, remote]
-    assert build_additional_mcp_env([]) == {"HYPER_ADDITIONAL_MCP_SERVERS": "[]"}
-
 
 @pytest.mark.parametrize("observation", [{}, {"hyper_acp_version": None}, {"hyper_acp_version": 0}, {"hyper_acp_version": 1}])
 def test_agent_hydrates_runtime_version_observation(observation):

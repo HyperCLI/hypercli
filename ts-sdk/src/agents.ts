@@ -3081,8 +3081,8 @@ export class Agent {
    * advertisement, never from the pod sync root or the caller's machine.
     *
     * Session MCP setup is not composed here: unspecified lists are sent as
-    * `[]` and the Hyper-ACP host hydrates the session's MCP set from pod
-    * launch env. Explicit `mcpServers` pass through verbatim, and resume
+    * `[]` and the Hyper-ACP host supplies the built-in entries.
+    * Explicit `mcpServers` pass through verbatim, and resume
     * recovery (proxy transport) resolves only the original `cwd`.
     *
     * Auth: the dial carries the client API key on the `token` query param;
@@ -3107,8 +3107,7 @@ export class Agent {
     const client = await CodingAgentAcpClient.connect(
       { url: url.toString(), token: '' },
       { ...options,
-        // No MCP composition: the Hyper-ACP host hydrates the session MCP set
-        // from pod launch env. Explicit caller lists pass through verbatim;
+        // Hyper-ACP supplies built-ins. Explicit caller lists pass through verbatim;
         // recovery below resolves the original cwd only.
         resolveSessionSetup: options.resolveSessionSetup ?? (transport === 'proxy'
           ? async (sessionId, room) => (await deployments.sessionSetup(sessionId, this.id, room)).setup
@@ -5241,20 +5240,22 @@ export class Deployments {
   }
 
   /** One authenticated product command. Never attach an ACP client or replay a write. */
-  private inferenceCommand<T>(agentId: string, command: {type: string; version?: string; targets?: object},
+  private assignmentCommand<T>(agentId: string, command: {type: string; version?: string; targets?: object},
     decode: (frame: Record<string, unknown>) => T): Promise<T> {
+    const mcp = command.type.startsWith('mcp');
+    const label = mcp ? 'MCP' : 'Inference';
     const url = new URL(defaultHyperAcpWsUrl(this.apiBase));
     if (url.protocol !== 'wss:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      return Promise.reject(new Error('Inference requires secure transport'));
+      return Promise.reject(new Error(`${label} requires secure transport`));
     }
     url.searchParams.set('agent_id', agentId);
-    url.searchParams.set('inference', '1');
+    url.searchParams.set(mcp ? 'mcp' : 'inference', '1');
     url.searchParams.set('token', this.apiKey);
     const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       let ws: WebSocket;
       try { ws = new (preferredWebSocket())(url.toString()); }
-      catch { reject(new Error('Inference unavailable')); return; }
+      catch { reject(new Error(`${label} unavailable`)); return; }
       let sent = false;
       let done = false;
       const finish = (result?: T, reason?: string) => {
@@ -5262,7 +5263,7 @@ export class Deployments {
         done = true;
         clearTimeout(timer);
         if (result !== undefined) resolve(result);
-        else reject(new Error(reason ?? (sent && command.targets ? 'Inference outcome unknown' : 'Inference unavailable')));
+        else reject(new Error(reason ?? (sent && command.targets ? `${label} outcome unknown` : `${label} unavailable`)));
         ws.close();
       };
       const timer = setTimeout(() => finish(), 12000);
@@ -5276,11 +5277,11 @@ export class Deployments {
         try {
           const frame = JSON.parse(event.data);
           if (!sent || frame.requestId !== requestId || frame.type !== command.type + 'Result') return finish();
-          if (frame.error === 'conflict') return finish(undefined, 'Inference version conflict');
+          if (frame.error === 'conflict') return finish(undefined, `${label} version conflict`);
           if (frame.error === 'unavailable' || frame.error === 'invalid' || frame.error === 'storage') {
-            return finish(undefined, 'Inference unavailable');
+            return finish(undefined, `${label} unavailable`);
           }
-          if (!ownKeysEqual(frame, ['type', 'requestId', 'version', command.targets ? 'applied' : 'models'])
+          if (!ownKeysEqual(frame, ['type', 'requestId', 'version', command.targets ? 'applied' : mcp ? 'servers' : 'models'])
             || typeof frame.version !== 'string' || !frame.version) return finish();
           finish(decode(frame));
         } catch { finish(); }
@@ -5289,7 +5290,7 @@ export class Deployments {
   }
 
   inferenceModels(agentId: string) {
-    return this.inferenceCommand(agentId, { type: 'inferenceTargetsList' }, frame => {
+    return this.assignmentCommand(agentId, { type: 'inferenceTargetsList' }, frame => {
       if (!Array.isArray(frame.models)) throw new Error();
       const models = frame.models.map(({ alias, model, base_url, provider_id }) => {
         if (![alias, model, base_url].every(v => typeof v === 'string' && v)
@@ -5304,7 +5305,32 @@ export class Deployments {
 
   updateInferenceModels(agentId: string, version: string, targets: Record<string,
     { keep: true } | { provider_id?: string; base_url: string; model: string; api_key: string }>) {
-    return this.inferenceCommand(agentId, { type: 'inferenceTargets', version, targets }, frame => {
+    return this.updateAssignments(agentId, 'inferenceTargets', version, targets);
+  }
+
+  mcpServers(agentId: string) {
+    return this.assignmentCommand(agentId, { type: 'mcpTargetsList' }, frame => {
+      if (!Array.isArray(frame.servers)) throw new Error();
+      const aliases = new Set<string>();
+      const servers = frame.servers.map(row => {
+        const { alias, provider_id } = row;
+        if (!ownKeysEqual(row, provider_id === undefined ? ['alias'] : ['alias', 'provider_id'])
+          || typeof alias !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(alias) || aliases.has(alias)
+          || (provider_id !== undefined && (typeof provider_id !== 'string' || !provider_id))) throw new Error();
+        aliases.add(alias);
+        return { alias, provider_id } as { alias: string; provider_id?: string };
+      });
+      return { version: frame.version as string, servers };
+    });
+  }
+
+  updateMcpServers(agentId: string, version: string, targets: Record<string,
+    { keep: true } | { provider_id?: string; url: string; headers?: { name: string; value: string }[] }>) {
+    return this.updateAssignments(agentId, 'mcpTargets', version, targets);
+  }
+
+  private updateAssignments(agentId: string, type: string, version: string, targets: object) {
+    return this.assignmentCommand(agentId, { type, version, targets }, frame => {
       if (frame.applied !== true) throw new Error();
       return { applied: true as const, version: frame.version as string };
     });

@@ -225,8 +225,8 @@ configuration is preserved.
 Hyper-ACP composes the full session `mcpServers` list host-side from launch
 environment: the local `hypercli-agents` server with host-managed credentials,
 the product `hypercli` entry (canonical product base plus `/mcp`),
-`hypercli-docs`, and the user's saved servers from
-`HYPER_ADDITIONAL_MCP_SERVERS`. Clients send `mcpServers: []`; same-named
+and `hypercli-docs`. External provider tools use the local authenticated
+server and private per-agent storage. Clients send `mcpServers: []`; same-named
 caller entries shadow host additions. Images do not seed these entries.
 Model inference retains its independent canonical credential
 resolution. Existing user-managed OpenCode configuration is preserved.

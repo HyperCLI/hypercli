@@ -394,7 +394,6 @@ async def test_mcp_setup_explicit_empty_and_omitted_preserve_standard_entries():
         for frame in frames:
             model = {"session/new": schema.NewSessionRequest, "session/resume": schema.ResumeSessionRequest}[frame["method"]]
             model.model_validate(frame["params"])
-            assert "HYPER_ADDITIONAL_MCP_SERVERS" not in frame["params"]
 
 
 async def test_subagent_opt_in_preserves_parent_and_child_addresses():

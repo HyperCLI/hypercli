@@ -30,7 +30,6 @@ mod job_admission;
 mod job_shell;
 mod jobs;
 mod keys;
-mod mcp;
 mod memory;
 mod models;
 mod openclaw;
@@ -160,7 +159,6 @@ pub use keys::{
     issue_api_key_from_jwt, issue_api_key_from_jwt_with_http_builders, IssueApiKeyError,
     IssueApiKeyFromJwtOptions, KeysClient,
 };
-pub use mcp::build_additional_mcp_env;
 pub use memory::{
     MemoryApiClient, MemoryApiError, MemoryChunk, MemoryChunkPage, MemoryChunksOptions,
     MemoryRebuildResponse, MemorySearchHit, MemorySearchOptions, MemorySearchPage, MemorySummary,

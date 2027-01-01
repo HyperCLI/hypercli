@@ -21,7 +21,6 @@ export { discoverSessionModel, setSessionModel, type SessionModelTarget, type Se
 export { SubagentError, SubagentTranscript } from './subagents.js';
 export type * from './subagents.js';
 export * from './chat-integrations.js';
-export { buildAdditionalMcpEnv } from './mcp.js';
 export { DEFAULT_RUNNER_CONTROL_URL, defaultRunnerControlUrl } from './agent-urls.js';
 export { BrowserJobs } from './browser-jobs.js';
 export { JobSocketCloseError } from './job-socket-access.js';

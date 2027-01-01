@@ -1375,7 +1375,7 @@ describe('Agents SDK', () => {
     expect(deleteRequest).toHaveBeenCalledWith('/deployments/agent-123/secrets/KEY');
   });
 
-  it('sends inference snapshots once on the owner socket and rejects lost receipts', async () => {
+  it.each(['inference', 'mcp'])('sends %s snapshots once on the owner socket and rejects lost receipts', async lane => {
     const sent: any[] = [];
     class Socket {
       onopen!: () => void;
@@ -1383,7 +1383,7 @@ describe('Agents SDK', () => {
       onclose!: () => void;
       constructor(url: string) {
         expect(new URL(url).pathname).toBe('/ws');
-        expect(new URL(url).searchParams.get('inference')).toBe('1');
+        expect(new URL(url).searchParams.get(lane)).toBe('1');
         queueMicrotask(() => this.onopen());
       }
       close() {}
@@ -1391,7 +1391,8 @@ describe('Agents SDK', () => {
         const frame = JSON.parse(data);
         sent.push(frame);
         if (sent.length === 3) return this.onclose();
-        const result = frame.type === 'inferenceTargetsList' ? { models: [] } : { applied: true };
+        const result = frame.type === 'inferenceTargetsList' ? { models: [] }
+          : frame.type === 'mcpTargetsList' ? { servers: [{ alias: 'a' }] } : { applied: true };
         this.onmessage({ data: JSON.stringify({ type: frame.type + 'Result', requestId: frame.requestId,
           version: 'v', ...result }) });
       }
@@ -1399,6 +1400,16 @@ describe('Agents SDK', () => {
     vi.stubGlobal('WebSocket', Socket);
     try {
       const deployments = new Deployments({} as HTTPClient, 'fixture', 'https://api.test.hypercli.com/agents');
+      if (lane === 'mcp') {
+        const { version, servers } = await deployments.mcpServers('agent-123');
+        expect(servers).toEqual([{ alias: 'a' }]);
+        const targets = { a: { keep: true as const }, b: { url: 'https://example.test/mcp' } };
+        await deployments.updateMcpServers('agent-123', version, targets);
+        expect(sent[1]).toEqual({ type: 'mcpTargets', version, targets, requestId: expect.any(String) });
+        await expect(deployments.updateMcpServers('agent-123', version, {})).rejects.toThrow(/unknown/i);
+        expect(sent).toHaveLength(3);
+        return;
+      }
       const { version } = await deployments.inferenceModels('agent-123');
       const targets = { a: { keep: true as const }, b: { model: 'm', base_url: 'https://example.test', api_key: 'fixture' } };
       await deployments.updateInferenceModels('agent-123', version, targets);
