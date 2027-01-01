@@ -290,11 +290,6 @@ export interface HyperAgentAgentUsage {
   days: number;
 }
 
-/**
- * Tolerant combined view over /usage/history, /usage/keys, and /usage/agents:
- * each section degrades to null on failure so a key missing a scope family
- * never blanks the whole panel.
- */
 export interface ConversationMetrics {
   requests: number;
   input_tokens: number;
@@ -317,6 +312,11 @@ export interface ConversationUsage {
   as_of: string;
 }
 
+/**
+ * Tolerant combined view over /usage/history, /usage/keys, and /usage/agents:
+ * each section degrades to null on failure so a key missing a scope family
+ * never blanks the whole panel.
+ */
 export interface HyperAgentUsageReport {
   days: number;
   history: HyperAgentUsageHistoryEntry[] | null;

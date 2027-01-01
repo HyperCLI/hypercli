@@ -51,4 +51,4 @@ for sid in (str(uuid4()), ""):
                                 env=env, cwd=home, capture_output=True, timeout=40)
         print("exit", result.returncode, "requests", len(claims), "matched", claims == [sid or None] * len(claims))
         assert result.returncode == 0 and claims and set(claims) == {sid or None}
-        assert not any(discovery)
+        assert discovery and not any(discovery)
