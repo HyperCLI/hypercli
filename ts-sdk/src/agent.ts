@@ -291,6 +291,9 @@ export interface HyperAgentAgentUsage {
 }
 
 export interface ConversationMetrics {
+  models?: Record<string, Omit<ConversationMetrics, 'models'>>;
+  unmatched_postings?: number;
+  zero_cost?: number;
   requests: number;
   input_tokens: number;
   output_tokens: number;

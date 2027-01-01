@@ -13,14 +13,16 @@ from testlib import (  # noqa: E402
     assert_common_contract,
     assert_models,
     assert_user_config_preserved,
+    docker,
     require_image_argument,
     run,
 )
 
 
 image = require_image_argument()
-run(image, ["python3", "/tmp/conversation-check/check_conversation.py"],
-    mounts=[(Path(__file__).resolve().parent, "/tmp/conversation-check")])
+docker("run", "--rm", "--network", "none", "--add-host", "api.dev.hypercli.com:127.0.0.1",
+       "--mount", f"type=bind,src={Path(__file__).with_name('check_conversation.py').resolve()},dst=/tmp/check.py,readonly",
+       image, "python3", "/tmp/check.py")
 assert_common_contract(
     image,
     runtime="opencode",

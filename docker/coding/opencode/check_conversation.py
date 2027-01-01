@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import ssl
+import socket
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,20 +34,26 @@ class Capture(BaseHTTPRequestHandler):
 root = Path("/opt/hypercli/share/runtime")
 config = json.loads((root / "opencode.json").read_text())
 assert config["plugins"] == [str(root / "conversation")]
-source = (root / "conversation/index.js").read_text()
-server = ThreadingHTTPServer(("127.0.0.1", 0), Capture)
+origin = "https://api.dev.hypercli.com"
+assert socket.gethostbyname("api.dev.hypercli.com") == "127.0.0.1"
+server = ThreadingHTTPServer(("127.0.0.1", 443), Capture)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+with tempfile.TemporaryDirectory() as work:
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=api.dev.hypercli.com", "-addext", "subjectAltName=DNS:api.dev.hypercli.com",
+                    "-keyout", "key.pem", "-out", "cert.pem"], cwd=work, check=True, capture_output=True)
+    tls.load_cert_chain(f"{work}/cert.pem", f"{work}/key.pem")
+    cert = (Path(work) / "cert.pem").read_bytes()
+server.socket = tls.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-origin = f"http://127.0.0.1:{server.server_port}"
 for sid in (str(uuid4()), ""):
     claims: list[str | None] = []
     discovery: list[str | None] = []
     with tempfile.TemporaryDirectory() as home:
-        plugin = Path(home) / "conversation" / "index.js"
-        plugin.parent.mkdir()
-        plugin.write_text(source.replace("https://api.dev.hypercli.com", origin))
-        config["plugins"] = [str(plugin.parent)]
-        (Path(home) / "opencode.json").write_text(json.dumps(config))
+        (Path(home) / "opencode.json").write_bytes((root / "opencode.json").read_bytes())
+        (Path(home) / "cert.pem").write_bytes(cert)
         env = dict(os.environ, HOME=home, OPENCODE_CONFIG_DIR=home, HYPER_RUNTIME_API_KEY="fixture",
+                   NODE_EXTRA_CA_CERTS=f"{home}/cert.pem", SSL_CERT_FILE=f"{home}/cert.pem",
                    HYPER_INFERENCE_BASE=origin, HYPER_SESSION_ID=sid)
         result = subprocess.run(["opencode", "run", "--model", "hypercli/default", "reply ok"],
                                 env=env, cwd=home, capture_output=True, timeout=40)
