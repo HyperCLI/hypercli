@@ -1375,72 +1375,21 @@ describe('Agents SDK', () => {
     expect(deleteRequest).toHaveBeenCalledWith('/deployments/agent-123/secrets/KEY');
   });
 
-  it('lists, sets, and removes per-agent inference targets without returning key material', async () => {
-    const listing = {
-      agent_id: 'agent-123',
-      launch_epoch: 11,
-      targets: [
-        { name: 'coding', base_url: 'https://upstream.example', model: 'provider/openrouter', has_key: true },
-        { name: 'decision', base_url: 'https://decide.example', model: null, has_key: false },
-      ],
-    };
-    const receipt = { agent_id: 'agent-123', name: 'coding', present: true, key_present: true, launch_epoch: 11 };
-    const get = vi.fn().mockResolvedValue(listing);
-    const put = vi.fn().mockResolvedValue(receipt);
-    const deleteRequest = vi.fn().mockResolvedValue({ ...receipt, present: false, key_present: false });
+  it('changes one exact inference alias without tracing, replay or launch mutations', async () => {
+    const get = vi.fn().mockResolvedValue({ version: 'v', models: [] });
+    const patch = vi.fn().mockResolvedValue({ delivery: 'unconfirmed' });
     const deployments = new Deployments(
-      { get, put, delete: deleteRequest } as unknown as HTTPClient,
-      'hyper_api_test',
-      'https://api.test.hypercli.com/agents',
+      { get, patch } as unknown as HTTPClient, 'fixture', 'https://api.test.hypercli.com/agents',
     );
-
-    await expect(deployments.inferenceTargets('agent-123')).resolves.toEqual(listing);
-    const input = { base_url: 'https://upstream.example', model: 'provider/openrouter', key: 'lane-key' };
-    await expect(deployments.setInferenceTarget('agent-123', 'coding', input)).resolves.toEqual(receipt);
-    await expect(deployments.removeInferenceTarget('agent-123', 'coding'))
-      .resolves.toMatchObject({ present: false, key_present: false });
-
-    expect(get).toHaveBeenCalledWith('/deployments/agent-123/inference-targets');
-    expect(put).toHaveBeenCalledWith('/deployments/agent-123/inference-targets/coding', input);
-    expect(deleteRequest).toHaveBeenCalledWith('/deployments/agent-123/inference-targets/coding');
-  });
-
-  it('rejects inference-target client errors before any request', async () => {
-    const http = { get: vi.fn(), put: vi.fn(), delete: vi.fn() };
-    const deployments = new Deployments(http as unknown as HTTPClient, 'test', 'https://example.test/agents');
-    await expect(deployments.setInferenceTarget('agent-123', '', { base_url: 'https://u' }))
-      .rejects.toThrow('inference target slot is required');
-    await expect(deployments.setInferenceTarget('agent-123', 'coding', { base_url: '' }))
-      .rejects.toThrow('inference target base_url is required');
-    await expect(deployments.removeInferenceTarget('agent-123', ''))
-      .rejects.toThrow('inference target slot is required');
-    expect(http.put).not.toHaveBeenCalled();
-    expect(http.delete).not.toHaveBeenCalled();
-  });
-
-  it('exposes inference-target helpers on bound agents with stale-epoch checks', async () => {
-    const listing = { agent_id: 'agent-123', launch_epoch: 11, targets: [] };
-    const receipt = { agent_id: 'agent-123', name: 'default', present: true, key_present: false, launch_epoch: 11 };
-    let listingEpoch = 11;
-    const http = {
-      get: vi.fn().mockImplementation(async (path: string) =>
-        path === '/deployments/agent-123/inference-targets'
-          ? { ...listing, launch_epoch: listingEpoch }
-          : { id: 'agent-123', user_id: 'user-456', state: 'STOPPED', launch_epoch: 11 }),
-      put: vi.fn().mockResolvedValue(receipt),
-      delete: vi.fn().mockResolvedValue(receipt),
-    };
-    const deployments = new Deployments(http as unknown as HTTPClient, 'hyper_api_test', 'https://api.test.hypercli.com/agents');
-    const agent = await deployments.get('agent-123');
-
-    await expect(agent.inferenceTargets()).resolves.toEqual(listing);
-    await expect(agent.setInferenceTarget('default', { base_url: 'https://u.example' })).resolves.toEqual(receipt);
-    await expect(agent.removeInferenceTarget('default')).resolves.toEqual(receipt);
-    expect(http.put).toHaveBeenCalledWith('/deployments/agent-123/inference-targets/default', { base_url: 'https://u.example' });
-    expect(http.delete).toHaveBeenCalledWith('/deployments/agent-123/inference-targets/default');
-
-    listingEpoch = 2;
-    await expect(agent.inferenceTargets()).rejects.toThrow('older launch epoch');
+    const path = '/deployments/agent-123/inference-models';
+    const { version } = await deployments.inferenceModels('agent-123');
+    expect(get).toHaveBeenCalledWith(path);
+    for (const target of [{ provider_id: 'p', model: 'coding', base_url: 'https://example.test', api_key: 'fixture' }, null]) {
+      await expect(deployments.updateInferenceModel('agent-123', version, 'Case/Chat', target))
+        .resolves.toEqual({ delivery: 'unconfirmed' });
+      expect(patch).toHaveBeenLastCalledWith(path, { version, alias: 'Case/Chat', target },
+        { singleTransmission: true, trace: false });
+    }
   });
 
   it('keeps create, start, stop, archive, and restore as distinct lifecycle commands', async () => {

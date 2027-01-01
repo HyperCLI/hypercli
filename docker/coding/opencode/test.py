@@ -56,20 +56,10 @@ native_choices = [
     choice["value"]
     for entry in model_control["options"]
     for choice in entry.get("options", [entry])
-    if choice["value"].startswith("hypercli/")
 ]
 assert {"hypercli/default", "hypercli/coding"} <= set(native_choices)
 assert "hypercli/decision" not in native_choices
-# The additive hyper-acp loopback provider: only the two chat models
-# ride the in-pod listener (default port 18522), never the product gateway
-# directly, and the boot default stays on the hypercli contract.
-hyper_acp = [
-    choice["value"]
-    for entry in model_control["options"]
-    for choice in entry.get("options", [entry])
-    if choice["value"].startswith("hyper-acp/")
-]
-assert set(hyper_acp) == {"hyper-acp/coding", "hyper-acp/default"}
+assert not any(value.startswith("hyper-acp/") for value in native_choices)
 
 # Default routes to 1M GLM Flash; coding routes to 256k. Check the actual
 # COPY and first-boot seed path, not just the source JSON. V2 modelID maps
@@ -86,6 +76,7 @@ from pathlib import Path
 baked = json.loads(Path('/opt/hypercli/share/runtime/opencode.json').read_text())
 seeded = json.loads((Path(os.environ['OPENCODE_CONFIG_DIR']) / 'opencode.json').read_text())
 assert seeded == baked
+assert 'hyper-acp' not in seeded['providers']
 assert seeded['model'] == 'hypercli/default'
 assert seeded['permissions'] == []
 assert os.environ['OPENCODE_DISABLE_FREE_MODELS'] == '1'
@@ -112,24 +103,10 @@ for alias, (context, upstream) in expected.items():
     assert models[alias]['capabilities'] == {
         'tools': True, 'input': ['text', 'image'], 'output': ['text'],
     }, alias
-# Inference uses the inference-only base and the loopback provider names the
-# chat models against the in-pod listener.
 assert provider['settings'] == {
     'baseURL': '{env:HYPER_INFERENCE_BASE}/v1',
     'apiKey': '{env:HYPER_RUNTIME_API_KEY}',
 }
-loopback = seeded['providers']['hyper-acp']
-assert loopback['package'] == '@opencode/ai/providers/anthropic'
-assert loopback['settings'] == {
-    'baseURL': 'http://127.0.0.1:18522/v1',
-    'apiKey': '{env:HYPER_RUNTIME_API_KEY}',
-}
-assert set(loopback['models']) == {'coding', 'default'}
-for alias, upstream in (
-    ('coding', 'hyper-acp/coding'),
-    ('default', 'hyper-acp/default'),
-):
-    assert loopback['models'][alias]['modelID'] == upstream, alias
 """],
 )
 assert_user_config_preserved(

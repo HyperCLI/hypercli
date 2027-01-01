@@ -215,33 +215,12 @@ surface — served by the hosted `-anthropic` rows — and are the required wire
 for Messages-only clients; no chat-wire client references an `-anthropic`
 name.
 
-OpenCode boots with `hypercli/default`. Its seeded `hypercli` provider exposes only
-`default` and `coding`; their `modelID` values select the bare `default` and
-`coding` aliases, so both use OpenAI Chat Completions. The separate
-`hyper-acp` provider uses Anthropic Messages in OpenCode.
-
-The OpenCode, OpenClaw, and Hermes seeds additionally register the loopback
-`hyper-acp` provider surface: real provider entries pointing explicitly at
-the in-pod hyper-acp loopback inference listener (`http://127.0.0.1:18522`,
-`HYPER_ACP_INFERENCE_PORT` default). OpenCode and OpenClaw seed only
-`hyper-acp/coding` and `hyper-acp/default` as loopback chat choices.
-The listener also serves `hyper-acp/decision` for structured evaluations. The
-listener proxies `/v1/chat/completions`, `/v1/messages`, and `/v1/systemone`
-to `HYPER_INFERENCE_BASE` (defaulting to `HYPER_API_BASE`), rewriting each
-slot to its platform alias for that wire (`coding-anthropic` /
-`default-anthropic` on `/v1/messages`, the bare name on
-`/v1/chat/completions`; `decision` on `/v1/systemone` in dev and production), and
-streams responses through without any proxy-side timeout. The listener asks
-for no inbound credential — it is reachable only inside the pod — and puts
-the lane's configured key, else the runtime key, on the upstream request.
-A per-slot retarget comes from the Backend inference-target CRUD via
-`HYPER_INFERENCE_*_URL`, `HYPER_INFERENCE_*_MODEL`, and `HYPER_INFERENCE_*_KEY`.
-Because the seeded provider points at the loopback listener and nothing else,
-"localhost provider unavailable" is the only failure mode: an unreachable
-upstream answers an explicit machine-readable 503 model-unavailable error
-instead of hanging or falling back to another gateway. Boot defaults stay on
-the `hypercli/*` contract; the additive provider is selectable, never a
-default, and existing user-managed configuration is preserved.
+OpenCode boots with `hypercli/default`. The direct HyperCLI provider supports
+`default` and `coding` with their reasoning variants and native discovery.
+The `user` provider discovers assigned aliases from `http://127.0.0.1:18522/v1/models`
+and sends bare aliases to Chat Completions. No image seeds fixed loopback
+models. OpenClaw and Hermes retain direct HyperCLI inference. User-managed
+configuration is preserved.
 
 Hyper-ACP composes the full session `mcpServers` list host-side from launch
 environment: the local `hypercli-agents` server with host-managed credentials,

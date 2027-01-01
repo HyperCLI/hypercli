@@ -10,11 +10,6 @@ providers:
     api: ${env:HYPER_INFERENCE_BASE}/v1
     key_env: HYPER_RUNTIME_API_KEY
     transport: chat_completions
-  hyper-acp:
-    name: Hyper-ACP
-    api: http://127.0.0.1:18522
-    key_env: HYPER_RUNTIME_API_KEY
-    transport: anthropic_messages
 
 memory:
   provider: mem0

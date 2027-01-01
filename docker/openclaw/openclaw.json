@@ -20,36 +20,6 @@
             "maxTokens": 65536
           }
         ]
-      },
-      "hyper-acp": {
-        "baseUrl": "http://127.0.0.1:18522",
-        "apiKey": "${HYPER_RUNTIME_API_KEY}",
-        "api": "anthropic-messages",
-        "authHeader": true,
-        "models": [
-          {
-            "id": "coding",
-            "name": "coding",
-            "reasoning": true,
-            "input": [
-              "text",
-              "image"
-            ],
-            "contextWindow": 262144,
-            "maxTokens": 65536
-          },
-          {
-            "id": "default",
-            "name": "default",
-            "reasoning": true,
-            "input": [
-              "text",
-              "image"
-            ],
-            "contextWindow": 1048576,
-            "maxTokens": 65536
-          }
-        ]
       }
     }
   },

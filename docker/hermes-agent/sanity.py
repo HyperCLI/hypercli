@@ -191,18 +191,14 @@ def main() -> None:
         ).stdout
         assert "key_env: HYPER_RUNTIME_API_KEY" in seeded
         assert "api: ${env:HYPER_INFERENCE_BASE}/v1" in seeded
-        assert "hyper-acp:" in seeded
-        assert "api: http://127.0.0.1:18522" in seeded
+        assert "hyper-acp:" not in seeded
+        assert "api: http://127.0.0.1:18522" not in seeded
         assert "provider: custom:hypercli" in seeded
         assert "memory:" in seeded
         assert "provider: mem0" in seeded
         assert "/opt/hypercli/skills" not in seeded
         assert f"default: {MODEL}" in seeded
-        # The container default wire is OpenAI Chat Completions (the hypercli
-        # provider); the hyper-acp loopback provider keeps the Anthropic
-        # Messages transport against the in-pod wire-agnostic listener.
         assert "transport: chat_completions" in seeded
-        assert "transport: anthropic_messages" in seeded
         assert "gateway:" not in seeded
         assert "_config_version: 57" in seeded
 

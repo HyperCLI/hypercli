@@ -24,20 +24,18 @@ use crate::runtime_auth::{auth_status_command, RuntimeShellTokenResponse};
 use crate::types::BUZZ_DEPLOYMENT_TAG;
 use crate::{
     parse_agent_log_frame, AgentAccessIdentity, AgentCapacity, AgentDirectoryListing,
-    AgentFileEntry, AgentInferenceTargetInput, AgentInferenceTargetList,
-    AgentInferenceTargetMutation, AgentLaunchValueMutation, AgentLogFrame,
-    AgentSize, AgentsMe, ApiKey, AtlasCreateResult, AuthMe, ClientConfig,
-    CompleteDeploymentLaunchConfig, CreateApiKeyRequest, CreateDeploymentRequest,
-    DeleteDeploymentResponse, Deployment, DeploymentAccessToken, DeploymentAvatarAudioResponse,
-    DeploymentEnvironment,
-    DeploymentEvent, DeploymentFileWriteResponse, DeploymentLaunchConfig, DeploymentListFilters,
-    DeploymentLogsRead, DeploymentLogsReadOptions, DeploymentLogsToken,
-    DeploymentProfileImageResponse, DeploymentRoutes, DeploymentSecret, DeploymentSecretNames,
-    DesktopUrl, ExecDeploymentRequest, ExecDeploymentResponse, HyperAgentAgentUsage,
-    HyperAgentBillingInfo, HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse,
-    HyperAgentCurrentPlan, HyperAgentEntitlement, HyperAgentEntitlementsSummary,
-    HyperAgentGrantRedemption, HyperAgentKeyUsage, HyperAgentPayment, HyperAgentPaymentsResponse,
-    HyperAgentPlan, HyperAgentStripeBillingPortalResponse, HyperAgentStripeCheckoutResponse,
+    AgentFileEntry, AgentLaunchValueMutation, AgentLogFrame, AgentSize, AgentsMe, ApiKey,
+    AtlasCreateResult, AuthMe, ClientConfig, CompleteDeploymentLaunchConfig, CreateApiKeyRequest,
+    CreateDeploymentRequest, DeleteDeploymentResponse, Deployment, DeploymentAccessToken,
+    DeploymentAvatarAudioResponse, DeploymentEnvironment, DeploymentEvent,
+    DeploymentFileWriteResponse, DeploymentLaunchConfig, DeploymentListFilters, DeploymentLogsRead,
+    DeploymentLogsReadOptions, DeploymentLogsToken, DeploymentProfileImageResponse,
+    DeploymentRoutes, DeploymentSecret, DeploymentSecretNames, DesktopUrl, ExecDeploymentRequest,
+    ExecDeploymentResponse, HyperAgentAgentUsage, HyperAgentBillingInfo,
+    HyperAgentBillingProfileFields, HyperAgentBillingProfileResponse, HyperAgentCurrentPlan,
+    HyperAgentEntitlement, HyperAgentEntitlementsSummary, HyperAgentGrantRedemption,
+    HyperAgentKeyUsage, HyperAgentPayment, HyperAgentPaymentsResponse, HyperAgentPlan,
+    HyperAgentStripeBillingPortalResponse, HyperAgentStripeCheckoutResponse,
     HyperAgentSubscriptionList, HyperAgentSubscriptionMutationResult,
     HyperAgentSubscriptionSummary, HyperAgentTypeCatalog, HyperAgentUsageHistory,
     HyperAgentUsageSummary, HyperAgentX402CheckoutResponse, JobLifecycleEvent,
@@ -978,89 +976,6 @@ impl HyperCliClient {
         key: &str,
     ) -> Result<AgentLaunchValueMutation, HyperCliError> {
         self.mutate_launch_value("secrets", deployment_id, key, None)
-    }
-
-    /// List the deployment's per-agent inference targets (metadata and key
-    /// presence only). Matches the TypeScript SDK's `inferenceTargets` and
-    /// the Python SDK's `inference_targets`.
-    pub fn deployment_inference_targets(
-        &self,
-        deployment_id: &str,
-    ) -> Result<AgentInferenceTargetList, HyperCliError> {
-        self.get_json(&format!("deployments/{deployment_id}/inference-targets"))
-    }
-
-    /// Set one per-agent inference target while stopped. The slot is one of
-    /// the three hardcoded loopback lanes (coding, default, decision); key
-    /// material travels in the request body and is redacted from the trace.
-    pub fn set_deployment_inference_target<'a>(
-        &self,
-        deployment_id: &str,
-        slot: &str,
-        input: AgentInferenceTargetInput<'a>,
-    ) -> Result<AgentInferenceTargetMutation, HyperCliError> {
-        if slot.trim().is_empty() {
-            return Err(HyperCliError::InvalidResponse(
-                "inference target slot is required".to_owned(),
-            ));
-        }
-        if input.base_url.trim().is_empty() {
-            return Err(HyperCliError::InvalidResponse(
-                "inference target base_url is required".to_owned(),
-            ));
-        }
-        let url = self.endpoint(&format!(
-            "deployments/{deployment_id}/inference-targets/{}",
-            encode_path_key(slot)
-        ));
-        // The trace must never carry the key; record presence only.
-        let payload = json!({
-            "base_url": input.base_url,
-            "model": input.model,
-            "key": input.key,
-        });
-        let trace = Some(json!({
-            "slot": slot,
-            "base_url": input.base_url,
-            "model": input.model,
-            "key": input.key.map(|_| "<omitted>"),
-        }));
-        self.send_json(
-            "set_deployment_inference_target",
-            "PUT",
-            &url,
-            trace,
-            self.http
-                .put(&url)
-                .bearer_auth(self.api_key.expose_secret())
-                .json(&payload),
-        )
-    }
-
-    /// Remove one per-agent inference target while stopped.
-    pub fn remove_deployment_inference_target(
-        &self,
-        deployment_id: &str,
-        slot: &str,
-    ) -> Result<AgentInferenceTargetMutation, HyperCliError> {
-        if slot.trim().is_empty() {
-            return Err(HyperCliError::InvalidResponse(
-                "inference target slot is required".to_owned(),
-            ));
-        }
-        let url = self.endpoint(&format!(
-            "deployments/{deployment_id}/inference-targets/{}",
-            encode_path_key(slot)
-        ));
-        self.send_json(
-            "remove_deployment_inference_target",
-            "DELETE",
-            &url,
-            Some(json!({ "slot": slot })),
-            self.http
-                .delete(&url)
-                .bearer_auth(self.api_key.expose_secret()),
-        )
     }
 
     fn mutate_launch_value(

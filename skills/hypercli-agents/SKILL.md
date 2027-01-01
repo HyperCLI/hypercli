@@ -61,7 +61,6 @@ options matter; hidden power commands appear only in the reference pages.
 | Harness sign-in | `hyper agents login` |
 | Local DM attachment | `hyper acp attach` |
 | Routines | `hyper agents routines list`, `hyper agents routines create`, `hyper agents routines delete` |
-| Inference targets | `hyper agents inference list <id>`, `hyper agents inference set <id> <slot> --base-url URL [--model M]`, `hyper agents inference remove <id> <slot>` |
 | Grants | `hyper agents activate` |
 | Hidden power | `hyper agents token`, `hyper agents routes list`, `hyper agents routes add`, `hyper agents routes remove`, `hyper agents config get` (read-only), `hyper agents models` (OpenClaw only), `hyper agents archive`, `hyper agents restore`, `hyper agents routines update` |
 
@@ -455,24 +454,7 @@ hyper agents models <agent>
 runtime. `models` reads the per-agent model catalog and is OpenClaw-only; it
 refuses agents on other runtimes. Treat both outputs as sensitive.
 
-## Point an agent's inference slots at another endpoint
-
-A hosted agent names three inference slots — `coding`, `default` and
-`decision` — that its runtime serves through the Hyper-ACP loopback provider.
-`hyper agents inference list <id>` shows each slot's base URL, model and
-whether a key is stored; the key itself is never printed. `self` stands for
-the caller's own agent.
-
-```bash
-hyper agents inference set <agent> <slot> --base-url <url> [--model <model>] --key-stdin
-hyper agents inference remove <agent> <slot>
-```
-
-`<slot>` is `coding`, `default` or `decision`. `set` requires `--base-url`,
-and `--model` overrides the slot's upstream model. The key arrives on stdin
-(`--key-stdin`) or in a file (`--key-file`): no flag accepts it on argv. A
-slot changes only while the agent is stopped, and the runtime reads the new
-binding at its next start.
+User model assignments are managed in the App’s agent Models settings.
 
 ## Routes, archive, and restore
 

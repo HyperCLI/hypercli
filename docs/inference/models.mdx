@@ -34,24 +34,20 @@ If you are minting narrowed keys, inference routes resolve the requested model f
 
 Aliases such as `kimi-k3-anthropic`, `default`, and `coding-anthropic` still resolve back to the same canonical model for auth.
 
-## Loopback inference inside a hosted agent
+## User models inside a hosted agent
 
-A hosted ACP runtime (OpenCode, OpenClaw, Hermes) also runs a loopback
-inference listener shipped in the runtime image, serving the three hardcoded
-model names `hyper-acp/coding`, `hyper-acp/default`, and
-`hyper-acp/decision`. OpenCode and OpenClaw seed only the first two as chat
-choices. For structured evaluations, send `hyper-acp/decision` to
-`http://127.0.0.1:18522/v1/systemone`. The listener also handles
-`/v1/chat/completions` and `/v1/messages`. It retargets each name to the hosted
-runtime's configured inference lane (`HYPER_INFERENCE_BASE`, which falls
-back to `HYPER_API_BASE`). Requests may take arbitrarily long: the
-listener applies no timeout of its own, streams responses through, and
-answers an unavailable upstream with an explicit machine-readable
-`503 model_unavailable` error rather than falling back to another gateway.
+Save a provider in **Settings → Inference**, then enable, refresh or disable
+individual aliases in the agent’s **Models** settings. Refresh copies the
+latest saved credential. Deleting a provider leaves existing assignments
+in place; disable those on each agent. An unconfirmed update may leave
+previous routes active until the runtime receives the saved assignments.
 
-Per-agent targets for the three names live in the launch contract — use
-[`hyper agents inference`](/cli/commands/agents) or the deployments
-inference-target API to list, set, and remove them while the agent is stopped.
+OpenCode discovers the assigned aliases through `http://127.0.0.1:18522/v1/models`.
+Choose `user/Case/Chat` in the current chat after native discovery refreshes
+(normally within ten minutes). The Chat Completions request carries the bare
+alias `Case/Chat`. Only assigned aliases work on loopback. `hypercli/default`
+and `hypercli/coding` use the direct provider. Existing configuration files
+are preserved; older homes need the `user` discovery provider configured.
 
 ## Decision model
 

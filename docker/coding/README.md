@@ -176,8 +176,7 @@ The OpenCode V2 seed enables OpenAI discovery on `hypercli`, with explicit
 boot model is `hypercli/default`. The image disables free models and the seed
 has an empty `permissions` array. The two explicit chat entries select the
 bare `default` and `coding` aliases through OpenAI Chat Completions using
-the `@opencode/ai/providers/openai/chat` package. The separate `hyper-acp`
-loopback provider uses Anthropic Messages for `coding` and `default`.
+the `@opencode/ai/providers/openai/chat` package.
 Structured evaluations use `/v1/systemone` directly and stay out of the chat picker.
 `default` targets GLM Flash with a 1,048,576-token context, while `coding`
 carries a 262,144-token context. This follows the gateway's
@@ -190,7 +189,8 @@ persisted user-managed configuration is not migrated.
 The `user` provider discovers aliases at `http://127.0.0.1:18522/v1/models`
 and sends the bare alias to Chat Completions. Hyper-ACP reads the optional
 `HYPER_INFERENCE_TARGETS` launch secret, a JSON object mapping each alias
-to `base_url`, `model` and `api_key`. No target credentials enter the seed.
+to `base_url`, `model`, `api_key` and optional `provider_id`. Live assignments
+replace this map without restarting the agent. No target credentials enter the seed.
 
 Buzz provider launches use:
 

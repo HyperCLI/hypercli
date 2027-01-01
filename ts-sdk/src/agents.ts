@@ -350,36 +350,6 @@ export interface AgentEnvMutationResponse {
 /** Minimal response from mutating one stored launch secret; values are never returned. */
 export type AgentSecretMutationResponse = AgentEnvMutationResponse;
 
-/** One per-agent inference target (docs/AGENT.md): the three hardcoded loopback
- * lanes coding/default/decision, stored as launch env metadata plus one launch
- * secrets key. Key material is never returned. */
-export interface AgentInferenceTarget {
-  name: string;
-  base_url: string;
-  model: string | null;
-  has_key: boolean;
-}
-
-export interface AgentInferenceTargetListResponse {
-  agent_id: string;
-  targets: AgentInferenceTarget[];
-  launch_epoch: number;
-}
-
-export interface AgentInferenceTargetInput {
-  base_url: string;
-  model?: string | null;
-  key?: string | null;
-}
-
-export interface AgentInferenceTargetMutationResponse {
-  agent_id: string;
-  name: string;
-  present: boolean;
-  key_present: boolean;
-  launch_epoch: number;
-}
-
 export interface AgentSecretNamesResponse {
   agent_id: string;
   names: string[];
@@ -3268,25 +3238,6 @@ export class Agent {
     return this.requireDeployments().deleteEnv(this.id, key);
   }
 
-  async inferenceTargets(): Promise<AgentInferenceTargetListResponse> {
-    const response = await this.requireDeployments().inferenceTargets(this.id);
-    if (response.launch_epoch < this.launchEpoch) {
-      throw new Error('agent inference targets belong to an older launch epoch');
-    }
-    return response;
-  }
-
-  async setInferenceTarget(
-    slot: string,
-    input: AgentInferenceTargetInput,
-  ): Promise<AgentInferenceTargetMutationResponse> {
-    return this.requireDeployments().setInferenceTarget(this.id, slot, input);
-  }
-
-  async removeInferenceTarget(slot: string): Promise<AgentInferenceTargetMutationResponse> {
-    return this.requireDeployments().removeInferenceTarget(this.id, slot);
-  }
-
   async secretNames(): Promise<string[]> {
     const response = await this.requireDeployments().secretNames(this.id);
     if (response.launch_epoch < this.launchEpoch) {
@@ -5289,39 +5240,23 @@ export class Deployments {
     );
   }
 
-  async inferenceTargets(
-    agentIdOrName: string,
-    requestOptions: RequestOverrides = {},
-  ): Promise<AgentInferenceTargetListResponse> {
-    const agentId = await this.resolveAgentId(agentIdOrName, requestOptions);
-    const path = `${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-targets`;
-    return Object.keys(requestOptions).length === 0
-      ? this.agentHttp.get(path)
-      : this.agentHttp.get(path, undefined, requestOptions);
+  /** Owner-visible assignment metadata; provider keys never round-trip. */
+  async inferenceModels(agentIdOrName: string) {
+    const agentId = await this.resolveAgentId(agentIdOrName);
+    return this.agentHttp.get<{
+      version: string;
+      models: { alias: string; model: string; base_url: string; provider_id?: string | null }[];
+    }>(`${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-models`);
   }
 
-  async setInferenceTarget(
-    agentIdOrName: string,
-    slot: string,
-    input: AgentInferenceTargetInput,
-  ): Promise<AgentInferenceTargetMutationResponse> {
-    if (!slot) throw new Error('inference target slot is required');
-    if (!input?.base_url) throw new Error('inference target base_url is required');
+  async updateInferenceModel(
+    agentIdOrName: string, version: string, alias: string,
+    target: { provider_id: string; base_url: string; model: string; api_key: string } | null,
+  ) {
     const agentId = await this.resolveAgentId(agentIdOrName);
-    return this.agentHttp.put<AgentInferenceTargetMutationResponse>(
-      `${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-targets/${encodeURIComponent(slot)}`,
-      input,
-    );
-  }
-
-  async removeInferenceTarget(
-    agentIdOrName: string,
-    slot: string,
-  ): Promise<AgentInferenceTargetMutationResponse> {
-    if (!slot) throw new Error('inference target slot is required');
-    const agentId = await this.resolveAgentId(agentIdOrName);
-    return this.agentHttp.delete<AgentInferenceTargetMutationResponse>(
-      `${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-targets/${encodeURIComponent(slot)}`,
+    return this.agentHttp.patch<{ delivery: 'stored' | 'applied' | 'unconfirmed' }>(
+      `${DEPLOYMENTS_API_PREFIX}/${agentId}/inference-models`,
+      { version, alias, target }, { singleTransmission: true, trace: false },
     );
   }
 

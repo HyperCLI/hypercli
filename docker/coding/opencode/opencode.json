@@ -65,42 +65,6 @@
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": { "baseURL": "http://127.0.0.1:18522/v1" },
       "discovery": { "format": "openai" }
-    },
-    "hyper-acp": {
-      "package": "@opencode/ai/providers/anthropic",
-      "name": "Hyper-ACP",
-      "settings": {
-        "baseURL": "http://127.0.0.1:18522/v1",
-        "apiKey": "{env:HYPER_RUNTIME_API_KEY}"
-      },
-      "models": {
-        "coding": {
-          "name": "coding",
-          "modelID": "hyper-acp/coding",
-          "capabilities": {
-            "tools": true,
-            "input": ["text", "image"],
-            "output": ["text"]
-          },
-          "limit": {
-            "context": 262144,
-            "output": 65536
-          }
-        },
-        "default": {
-          "name": "default",
-          "modelID": "hyper-acp/default",
-          "capabilities": {
-            "tools": true,
-            "input": ["text", "image"],
-            "output": ["text"]
-          },
-          "limit": {
-            "context": 1048576,
-            "output": 65536
-          }
-        }
-      }
     }
   },
   "model": "hypercli/default",
