@@ -5310,7 +5310,7 @@ export class Deployments {
 
   mcpServers(agentId: string) {
     return this.assignmentCommand(agentId, { type: 'mcpTargetsList' }, frame => {
-      if (!Array.isArray(frame.servers)) throw new Error();
+      if (!Array.isArray(frame.servers) || frame.servers.length > 32) throw new Error();
       const aliases = new Set<string>();
       const servers = frame.servers.map(row => {
         const { alias, provider_id } = row;

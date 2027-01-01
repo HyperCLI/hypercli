@@ -1377,6 +1377,7 @@ describe('Agents SDK', () => {
 
   it.each(['inference', 'mcp'])('sends %s snapshots once on the owner socket and rejects lost receipts', async lane => {
     const sent: any[] = [];
+    let serversReply = [{ alias: 'a' }];
     class Socket {
       onopen!: () => void;
       onmessage!: (event: {data: string}) => void;
@@ -1392,7 +1393,7 @@ describe('Agents SDK', () => {
         sent.push(frame);
         if (sent.length === 3) return this.onclose();
         const result = frame.type === 'inferenceTargetsList' ? { models: [] }
-          : frame.type === 'mcpTargetsList' ? { servers: [{ alias: 'a' }] } : { applied: true };
+          : frame.type === 'mcpTargetsList' ? { servers: serversReply } : { applied: true };
         this.onmessage({ data: JSON.stringify({ type: frame.type + 'Result', requestId: frame.requestId,
           version: 'v', ...result }) });
       }
@@ -1408,6 +1409,10 @@ describe('Agents SDK', () => {
         expect(sent[1]).toEqual({ type: 'mcpTargets', version, targets, requestId: expect.any(String) });
         await expect(deployments.updateMcpServers('agent-123', version, {})).rejects.toThrow(/unknown/i);
         expect(sent).toHaveLength(3);
+        serversReply = Array.from({ length: 32 }, (_, i) => ({ alias: `a${i}` }));
+        expect((await deployments.mcpServers('agent-123')).servers).toHaveLength(32);
+        serversReply.push({ alias: 'overflow' });
+        await expect(deployments.mcpServers('agent-123')).rejects.toThrow();
         return;
       }
       const { version } = await deployments.inferenceModels('agent-123');
