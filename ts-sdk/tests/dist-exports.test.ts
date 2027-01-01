@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { execFileSync, execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -15,8 +16,8 @@ function prototypeMethods(value: unknown): string[] {
     .sort();
 }
 
-// Always compile current sources: a stale dist could hide a version or export
-// regression even when an earlier build already exists.
+// Build current sources once for both suites. A parallel build in another
+// test file can truncate declarations while the transport check reads them.
 beforeAll(() => {
   execSync('npm run build', { cwd: sdkRoot, stdio: 'inherit' });
 }, 180_000);
@@ -158,4 +159,98 @@ describe('dist export parity', () => {
       }
     });
   }
+});
+
+describe('native ESM configuration', () => {
+  let packedFiles: string[];
+
+  beforeAll(() => {
+    const [pack] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
+      cwd: sdkRoot, encoding: 'utf8',
+    }));
+    packedFiles = pack.files.map((file: { path: string }) => file.path);
+    expect(packedFiles).toEqual(expect.arrayContaining([
+      'runtime/config-require.node.js', 'runtime/config-require.browser.js', 'runtime/config-require.d.ts',
+    ]));
+  }, 180_000);
+
+  it.each([false, true])('loads saved config (getBuiltinModule removed: %s)', (removeBuiltinModule) => {
+    const home = mkdtempSync(join(tmpdir(), 'hypercli-native-esm-'));
+    try {
+      // Run only the publishable files, with no source tree or tsx loader.
+      const installedSdk = join(home, 'sdk');
+      for (const path of packedFiles) {
+        const target = join(installedSdk, path);
+        mkdirSync(dirname(target), { recursive: true });
+        cpSync(join(sdkRoot, path), target);
+      }
+      symlinkSync(join(sdkRoot, 'node_modules'), join(installedSdk, 'node_modules'), 'dir');
+      const hyperHome = join(home, 'selected');
+      mkdirSync(hyperHome);
+      writeFileSync(join(hyperHome, 'config'), [
+        'export HYPER_API_KEY="synthetic=saved-key"',
+        'export HYPER_API_BASE="https://saved.example/prefix"',
+        'export HYPER_AGENTS_API_BASE="https://control.example/tenant/api///"',
+      ].join('\n'));
+      const result = spawnSync(process.env.HYPERCLI_TEST_NODE || process.execPath, [
+        '--input-type=module', '--eval', `
+          import assert from 'node:assert/strict';
+          import { unlinkSync } from 'node:fs';
+          assert.equal(typeof require, 'undefined');
+          if (${removeBuiltinModule}) {
+            delete process.getBuiltinModule;
+            assert.equal(process.getBuiltinModule, undefined);
+          }
+          const config = await import('./dist/config.js');
+          const { HyperCLI } = await import('@hypercli.com/sdk');
+          assert.equal(config.getApiKey(), 'synthetic=saved-key');
+          assert.equal(config.getAgentApiKey(), 'synthetic=saved-key');
+          assert.equal(config.getApiUrl(), 'https://saved.example/prefix');
+          assert.equal(config.getAgentsApiBaseUrl(), 'https://control.example/tenant/agents');
+          const saved = new HyperCLI();
+          assert.equal(saved.apiKey, 'synthetic=saved-key');
+          assert.equal(saved.deployments.agentApiKey, 'synthetic=saved-key');
+          assert.equal(saved.deployments.agentApiBase, 'https://control.example/tenant/agents');
+          assert.equal(saved.deployments.agentsWsUrl, 'wss://control.example/tenant/ws');
+          assert.equal(saved.agent.baseUrl, 'https://saved.example/prefix/v1');
+
+          process.env.HYPER_API_KEY = 'synthetic-env-key';
+          process.env.HYPER_API_BASE = 'https://env.example';
+          assert.equal(config.getAgentApiKey(), 'synthetic-env-key');
+          assert.equal(config.getApiUrl(), 'https://env.example');
+          const explicit = new HyperCLI({
+            apiKey: 'synthetic-explicit-key', agentApiKey: 'synthetic-explicit-agent',
+            apiUrl: 'https://explicit.example', agentsApiBaseUrl: 'https://explicit-agent.example/agents',
+          });
+          assert.equal(explicit.apiKey, 'synthetic-explicit-key');
+          assert.equal(explicit.deployments.agentApiKey, 'synthetic-explicit-agent');
+          assert.equal(explicit.apiUrl, 'https://explicit.example');
+          assert.equal(explicit.deployments.agentApiBase, 'https://explicit-agent.example/agents');
+          delete process.env.HYPER_API_KEY;
+          delete process.env.HYPER_API_BASE;
+
+          config.configure('synthetic-updated-key');
+          assert.equal(config.getAgentApiKey(), 'synthetic-updated-key');
+          assert.equal(config.getApiUrl(), 'https://saved.example/prefix');
+          config.configure('synthetic-updated-key', 'https://updated.example');
+          assert.equal(config.getApiUrl(), 'https://updated.example');
+          assert.equal(config.getAgentsApiBaseUrl(), 'https://control.example/tenant/agents');
+          unlinkSync(process.env.HYPER_HOME + '/config');
+          assert.equal(config.getApiKey(), undefined);
+          assert.equal(config.getAgentApiKey(), 'synthetic-runtime-key');
+          assert.equal(config.getApiUrl(), config.DEFAULT_API_URL);
+        `,
+      ], {
+        cwd: installedSdk,
+        encoding: 'utf8',
+        timeout: 30_000,
+        // Do not inherit credentials, loader flags, or the user's config directory.
+        env: { HOME: home, USERPROFILE: home, HYPER_HOME: hyperHome, HYPER_AGENTS_API_KEY: 'synthetic-runtime-key' },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
