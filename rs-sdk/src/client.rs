@@ -3028,7 +3028,7 @@ impl HyperCliClient {
             }
             FileAccess::Runner(token)
                 if token.transport == "runner"
-                    && matches!(token.executor.as_deref(), None | Some("process" | "docker"))
+                    && matches!(token.executor.as_deref(), None | Some("process" | "docker" | "vm"))
                     && token.max_bytes > 0
                     && token.chunk_bytes > 0
                     && token.chunk_bytes <= token.max_bytes =>

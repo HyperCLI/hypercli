@@ -2724,15 +2724,19 @@ impl DeploymentLaunchConfig {
         Self(values)
     }
 
-    /// Validate the optional runner executor selection ("process" or
-    /// "docker"). An absent executor stays absent: the backend treats
+    /// Validate the optional runner executor selection ("process", "docker"
+    /// or "vm"). An absent executor stays absent: the backend treats
     /// pre-existing runner rows without one as docker.
     pub fn validate_executor(value: &Value) -> Result<(), HyperCliError> {
         match value {
             Value::Null => Ok(()),
-            Value::String(executor) if executor == "process" || executor == "docker" => Ok(()),
+            Value::String(executor)
+                if matches!(executor.as_str(), "process" | "docker" | "vm") =>
+            {
+                Ok(())
+            }
             _ => Err(HyperCliError::InvalidResponse(
-                "launch_config executor must be 'process' or 'docker'".into(),
+                "launch_config executor must be 'process', 'docker' or 'vm'".into(),
             )),
         }
     }
@@ -3386,7 +3390,8 @@ mod tests {
         assert!(DeploymentLaunchConfig::validate_executor(&json!("process")).is_ok());
         assert!(DeploymentLaunchConfig::validate_executor(&json!("docker")).is_ok());
         assert!(DeploymentLaunchConfig::validate_executor(&json!(null)).is_ok());
-        assert!(DeploymentLaunchConfig::validate_executor(&json!("vm")).is_err());
+        assert!(DeploymentLaunchConfig::validate_executor(&json!("vm")).is_ok());
+        assert!(DeploymentLaunchConfig::validate_executor(&json!("kvm")).is_err());
 
         assert_eq!(validate_docker_launch_options(None).unwrap(), None);
         assert_eq!(

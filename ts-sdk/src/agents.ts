@@ -837,7 +837,7 @@ export interface AgentDockerOptions {
 }
 
 /** Runner executor; required for runner-placed agents, forbidden for hosted agents. */
-export type AgentExecutor = 'process' | 'docker';
+export type AgentExecutor = 'process' | 'docker' | 'vm';
 
 /** Complete Backend launch_config replacement contract. */
 export interface AgentLaunchConfig {
@@ -919,8 +919,8 @@ function cloneCompleteLaunchConfig(value: AgentLaunchConfig): AgentLaunchConfig 
     throw new Error('launchConfig restart must be a boolean');
   }
   const executor = value.executor;
-  if (executor !== undefined && executor !== null && executor !== 'process' && executor !== 'docker') {
-    throw new Error("launchConfig executor must be 'process' or 'docker'");
+  if (executor !== undefined && executor !== null && executor !== 'process' && executor !== 'docker' && executor !== 'vm') {
+    throw new Error("launchConfig executor must be 'process', 'docker' or 'vm'");
   }
   if (executor === 'process' && value.docker != null) {
     throw new Error('docker launch options require the docker executor');
@@ -2463,8 +2463,8 @@ function normalizeExecutor(executor: string | null | undefined): AgentExecutor |
   // undefined/null leaves the stored executor alone; the Backend treats
   // pre-existing runner rows without one as docker.
   if (executor === undefined || executor === null) return undefined;
-  if (executor !== 'process' && executor !== 'docker') {
-    throw new Error("executor must be 'process' or 'docker'");
+  if (executor !== 'process' && executor !== 'docker' && executor !== 'vm') {
+    throw new Error("executor must be 'process', 'docker' or 'vm'");
   }
   return executor;
 }
@@ -3913,7 +3913,7 @@ export class Deployments {
     }
     if ('transport' in payload) {
       // Executor is informational and null until observed; the file operation determines availability.
-      if (payload.transport !== 'runner' || (payload.executor !== null && payload.executor !== 'process' && payload.executor !== 'docker') || !Number.isSafeInteger(payload.max_bytes) || payload.max_bytes <= 0) {
+      if (payload.transport !== 'runner' || (payload.executor !== null && payload.executor !== 'process' && payload.executor !== 'docker' && payload.executor !== 'vm') || !Number.isSafeInteger(payload.max_bytes) || payload.max_bytes <= 0) {
         throw new Error('Backend returned an invalid runner file transport');
       }
       const chunkBytes = payload.chunk_bytes;

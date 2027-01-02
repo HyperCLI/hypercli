@@ -901,8 +901,8 @@ def _normalize_executor(executor: str | None) -> str | None:
     treats pre-existing runner rows without one as docker)."""
     if executor is None:
         return None
-    if executor not in ("process", "docker"):
-        raise ValueError("executor must be 'process' or 'docker'")
+    if executor not in ("process", "docker", "vm"):
+        raise ValueError("executor must be 'process', 'docker' or 'vm'")
     return executor
 
 
@@ -2959,7 +2959,7 @@ class Deployments:
         if set(payload) != fields:
             raise ValueError("Backend returned an invalid Agent file token response")
         if "transport" in payload:
-            if (payload.get("transport") != "runner" or payload.get("executor") not in (None, "process", "docker")
+            if (payload.get("transport") != "runner" or payload.get("executor") not in (None, "process", "docker", "vm")
                     or type(payload.get("max_bytes")) is not int
                     or payload["max_bytes"] <= 0):
                 raise ValueError("Backend returned an invalid runner file transport")
