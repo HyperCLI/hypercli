@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-export OPENCODE_CONFIG_DIR="${OPENCODE_CONFIG_DIR-${HYPER_RUNTIME_HOME:-/home/node/.config/opencode}}"
+export OPENCODE_CONFIG_DIR="${OPENCODE_CONFIG_DIR-${HYPER_RUNTIME_HOME:-${HOME:-/home/node}/.config/opencode}}"
 : "${OPENCODE_CONFIG_DIR:?must be a non-empty directory path}"
 config_dir=${OPENCODE_CONFIG_DIR}
 config=${config_dir}/opencode.json
